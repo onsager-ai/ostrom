@@ -70,9 +70,13 @@ interface HealthOptions {
   readSpend?: SpendSummaryReader;
 }
 
-export function readPlatformHealth(store: PlatformStore, {
-  now, stallIdleMinutes = 30, tokenWarnDays = 7, zone = calendarZone(), readSpend,
-}: HealthOptions) {
+export function readPlatformHealth(store: PlatformStore, options: HealthOptions) {
+  return { ...readPlatformHealthBase(store, options), ...readBudgetsAndSpend(store, options.now, options.readSpend) };
+}
+
+export function readPlatformHealthBase(store: PlatformStore, {
+  now, stallIdleMinutes = 30, tokenWarnDays = 7, zone = calendarZone(),
+}: Omit<HealthOptions, "readSpend">) {
   const timestamp = new Date(now).getTime();
   const hosts = store.listT3HostStates();
   const activeRuns = store.listLiveRuns();
@@ -112,7 +116,6 @@ export function readPlatformHealth(store: PlatformStore, {
     githubPrs: store.listHealthGitHubPrChecks(new Date(timestamp - 7 * 86_400_000).toISOString()),
     mergedPrsToday: store.listGitHubMergesToday(new Date(now).toISOString(), zone),
     policyAlerts: store.listOpenPolicyEvents(),
-    ...readBudgetsAndSpend(store, now, readSpend),
     waits: store.listOpenT3Waits(),
     unhealthyHosts: hosts.filter((host) => ["stale", "disconnected", "auth_expired"].includes(host.connectionState)),
     pendingOwnerDecisions: pending.filter((decision) => decision.authority === "owner"),
@@ -306,16 +309,25 @@ export function evaluatePolicyAndHealth(store: PlatformStore, options: HealthOpt
         }, key, now);
         if (event !== null) events.push(event);
       }
-      if (enabled.has("goal_duplicate_open") && openGoals.length >= 2) {
-        const key = `goal-duplicate:${lane.id}`;
-        duplicateKeys.push(key);
-        const event = store.recordDedupedPolicyEvent({
-          ruleCode: "goal_duplicate_open", laneId: lane.id,
-          summary: `${lane.name}: ${openGoals.length} open goals simultaneously`,
-          detail: { laneSlug: lane.slug, openGoalIds: openGoals.map((goal) => goal.id), openCount: openGoals.length,
-            routeTo: "chief_pm", ownerPage: false },
-        }, key, now);
-        if (event !== null) events.push(event);
+      if (enabled.has("goal_duplicate_open")) {
+        const goalsByWeek = new Map<string, typeof openGoals>();
+        for (const goal of openGoals) {
+          const weekGoals = goalsByWeek.get(goal.weekStart) ?? [];
+          weekGoals.push(goal);
+          goalsByWeek.set(goal.weekStart, weekGoals);
+        }
+        for (const [weekStart, weekGoals] of goalsByWeek) {
+          if (weekGoals.length < 2) continue;
+          const key = `goal-duplicate:${lane.id}:${weekStart}`;
+          duplicateKeys.push(key);
+          const event = store.recordDedupedPolicyEvent({
+            ruleCode: "goal_duplicate_open", laneId: lane.id,
+            summary: `${lane.name}: ${weekGoals.length} open goals for week ${weekStart}`,
+            detail: { laneSlug: lane.slug, weekStart, openGoalIds: weekGoals.map((goal) => goal.id), openCount: weekGoals.length,
+              routeTo: "chief_pm", ownerPage: false },
+          }, key, now);
+          if (event !== null) events.push(event);
+        }
       }
     }
   }

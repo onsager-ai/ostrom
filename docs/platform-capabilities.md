@@ -6,10 +6,10 @@ Generated from `src/platform/capabilities.ts` by `npm run docs:capabilities`.
 
 | Interface | Coverage | Scoped rows |
 | --- | ---: | ---: |
-| CLI | 68/68 | 36 |
-| Operator MCP | 58/58 | 46 |
-| HTTP API | 101/101 | 3 |
-| UI | 54/88 | 16 |
+| CLI | 70/70 | 40 |
+| Operator MCP | 59/59 | 51 |
+| HTTP API | 107/107 | 3 |
+| UI | 54/93 | 17 |
 
 The external OAuth MCP listener serves five sanitized, read-only tools. The operator MCP uses the private socket, an explicit database, the configured SSH transport, or authenticated loopback HTTP.
 Operator MCP serves read-only tools by default and gates write tools behind `OSTROM_MCP_WRITES=1` until verified Manager identity is in place.
@@ -26,6 +26,9 @@ Default human-facing platform CLI reads are capped at 20 KiB of stdout in text a
 The CLI reports any byte-cap shortening on stderr. An explicit `--limit` requests that many rows without the default byte cap. Use `status --full` for the complete health response.
 
 The `ostrom.eta/v1` report flags tasks past 1.5 times their initial estimate and lanes with at least three slips among their last five completed tasks. Both use elapsed time, with any recorded wait shown separately. Use `ostrom eta report --json` for the complete payload.
+
+`ostrom roster snapshot` writes the raw `ostrom-roster/v1` JSON from the API. It uses a 5-second timeout and accepts up to 40,960 response bytes. Supply `--if-none-match` to revalidate an ETag. The command exits 0 for a snapshot, 3 for an unchanged snapshot, 2 for invalid usage, and 1 for transport or response errors.
+Lane slugs are immutable. Use `ostrom lane move` to change ownership. Creating, moving, or changing the status of a lane with the `chief-of-staff` or `coordinator` slug or the `chief_pm` or `coordinator` role requires a verified Cloudflare Access owner assertion on an M4 lane route.
 
 ## Shadow identity
 
@@ -60,8 +63,8 @@ To roll back to a v51 daemon, stop the daemon and back up the database. Run `DEL
 | CAP-03 | Lanes | `list_lanes` | read | `public_status` | List lanes and their current goals. | `lane list [--limit N]` | `list_lanes` | `GET /v1/lanes` | Lane directory |
 | CAP-04 | Lanes | `lane_show` | read | `authenticated_reader` | Read one lane. | `lane show <slug>` | `lane_show` | `GET /v1/lanes/:slug` | Lane profile |
 | CAP-05 | Lanes | `lane_detail` | read | `authenticated_reader` | Read lane activity and linked PRs. Defaults to 10 entries per section. | `lane detail <slug> [--limit N]` | `lane_detail` | `GET /v1/lanes/:slug/detail` | Lane timeline and PRs |
-| CAP-06 | Lanes | `lane_create` | write | `operator_socket` | Create lane. | `lane create --slug SLUG --name NAME [--priority N] [--owner-agent ID]` | `lane_create` | `POST /v1/lanes` | planned_p2 |
-| CAP-07 | Lanes | `lane_update` | write | `operator_socket` | Update lane. | `lane update <slug> [--name TEXT] [--status active\|paused\|archived] [--owner-agent ID] [--priority N]` | `lane_update` | `PUT /v1/lanes/:slug` | planned_p2 |
+| CAP-06 | Lanes | `lane_create` | write | `operator_socket` | Create an ordinary lane. | `lane create --slug SLUG --name NAME [--role lane\|observer] [--priority N] [--owner-agent ID]` | `lane_create` | `POST /v1/lanes` | planned_p2 |
+| CAP-07 | Lanes | `lane_update` | write | `operator_socket` | Update lane metadata or change the status of an ordinary lane. | `lane update <slug> [--name TEXT] [--status active\|paused\|archived] [--priority N]` | `lane_update` | `PATCH /v1/lanes/:slug`<br>`PUT /v1/lanes/:slug`<br>`POST /v1/lanes/:slug/status` | planned_p2 |
 | CAP-08 | Goals | `list_goals` | read | `authenticated_reader` | List goals. | `goal get [slug]` | `list_goals` | `GET /v1/goals` | Lane directory goals |
 | CAP-09 | Goals | `goal_get` | read | `authenticated_reader` | Read a lane goal and measured metric. | `goal get <slug>` | `goal_get` | `GET /v1/lanes/:slug/goal` | Lane goal from detail |
 | CAP-10 | Goals | `goal_set` | write | `lane_owner` | Set goal. | `goal set <slug> --statement TEXT --metric NAME --target N [--current N] [--unit TEXT]`<br>`                  [--week YYYY-MM-DD] [--plan JSON] [--approved-decision ID] [--metric-source TEXT]` | `goal_set` | `PUT /v1/lanes/:slug/goal`<br>`POST /v1/lanes/:slug/goal/self` | planned_p2 |
@@ -136,7 +139,7 @@ To roll back to a v51 daemon, stop the daemon and back up the database. Run `DEL
 | CAP-79 | M4 Owner Controls | `m4_archive_session` | write | `verified_owner` | Archive session. | E01 | E01 | `POST /v1/m4/sessions/lifecycle` | Archive |
 | CAP-80 | M4 Owner Controls | `m4_unarchive_session` | write | `verified_owner` | Unarchive session. | E01 | E01 | `POST /v1/m4/sessions/lifecycle` | planned_p2 |
 | CAP-81 | Decisions | `decision_link_goal` | write | `operator_socket` | Link or clear a decision’s follow-up goal. | `decision link-goal <id> --goal <goal-id\|none>` | `decision_link_goal` | `POST /v1/decisions/:id/follow-up-goal` | planned_p2 |
-| CAP-82 | Lanes | `lane_set` | write | `operator_socket` | Create or update a lane in the organization roster. Path and repository lists use commas. | `lane set <slug> [--name TEXT] [--status active\|paused\|archived] [--role chief_pm\|lane\|observer]`<br>`         [--owner-agent ID\|none] [--owner-host H] [--owner-env-id E] [--owner-thread-id T]`<br>`         [--priority N] [--parked-reason TEXT\|none] [--project-paths LIST] [--repositories LIST] [--silent-hours N\|default]` | `lane_set` | `PUT /v1/lanes/:slug/roster` | planned_p2 |
+| CAP-82 | Lanes | `lane_set` | write | `operator_socket` | Create or update a lane in the organization roster. Owner flags apply on creation. Path and repository lists use commas. | `lane set <slug> [--name TEXT] [--status active\|paused\|archived] [--role lane\|observer]`<br>`         [--owner-agent ID\|none] [--owner-host H] [--owner-env-id E] [--owner-thread-id T] [--owner-harness HARNESS]`<br>`         [--group NAME\|none] [--priority N] [--parked-reason TEXT\|none] [--project-paths LIST] [--repositories LIST] [--silent-hours N\|default]` | `lane_set` | `PUT /v1/lanes/:slug/roster` | planned_p2 |
 | CAP-83 | Lanes | `lane_checkin` | read | `authenticated_reader` | Read lane activity, goals, checkpoints, open owner items, and thread context. OSTROM_SILENT_LANE_HOURS defaults to 24. | `lane checkin [--silent-hours N] [--include-parked] [--limit N]` | `lane_checkin` | `GET /v1/lanes/checkin` | planned_p2 |
 | CAP-84 | Lanes | `roster_render_peers` | read | `authenticated_reader` | Render the roster as a peers.md table. | `roster peers [--limit N]` | `roster_render_peers` | `GET /v1/roster/peers` | planned_p2 |
 | CAP-85 | Lanes | `lane_nudge_candidates` | read | `authenticated_reader` | List silent lanes with a registered owner thread and no active runs. | `lane nudges [--silent-hours N] [--limit N]` | `lane_nudge_candidates` | `GET /v1/lanes/nudges` | planned_p2 |
@@ -159,6 +162,12 @@ To roll back to a v51 daemon, stop the daemon and back up the database. Run `DEL
 | CAP-102 | Shadow Identity | `identity_key_revoke` | write | `operator_socket` | Revoke an active lane key on the private socket. | E22 | E22 | `POST /v1/identity/keys/:keyId/revoke` | E22 |
 | CAP-103 | Shadow Identity | `identity_key_list` | read | `authenticated_reader` | List registered lane public keys and their status. | E22 | E22 | `GET /v1/identity/keys` | E22 |
 | CAP-104 | Shadow Identity | `identity_shadow_summary` | read | `authenticated_reader` | Read ostrom.identity-shadow/v1 attribution counts over 24 hours and seven days. | E22 | E22 | `GET /v1/identity/shadow` | E22 |
+| CAP-105 | Lanes | `lane_move` | write | `lane_owner` | Move an ordinary lane to a T3 thread and record its previous owner. | `lane move <slug> --to t3:<host>/<env>/<thread> [--harness claude\|codex\|antigravity]` | `lane_move` | `POST /v1/lanes/:slug/move` | planned_p2 |
+| CAP-106 | Lanes | `roster_snapshot` | read | `authenticated_reader` | Read the versioned roster snapshot as raw JSON, with optional ETag revalidation. | `roster snapshot [--if-none-match ETAG]` | E23 | `GET /v1/roster/snapshot` | E23 |
+| CAP-107 | Lanes | `owner_lane_create` | write | `verified_owner` | Create a lane using a verified Cloudflare Access owner assertion. | E01 | E01 | `POST /v1/m4/lanes` | planned_p2 |
+| CAP-108 | Lanes | `owner_lane_move` | write | `verified_owner` | Move a lane using a verified Cloudflare Access owner assertion. | E01 | E01 | `POST /v1/m4/lanes/:slug/move` | planned_p2 |
+| CAP-109 | Lanes | `owner_lane_status` | write | `verified_owner` | Change a lane status using a verified Cloudflare Access owner assertion. | E01 | E01 | `POST /v1/m4/lanes/:slug/status` | planned_p2 |
+| CAP-110 | Lanes | `owner_lane_group` | write | `verified_owner` | Change a lane group using a verified Cloudflare Access owner assertion. | E01 | E01 | `POST /v1/m4/lanes/:slug/group` | planned_p2 |
 
 ## External OAuth MCP tools
 
@@ -204,7 +213,7 @@ To roll back to a v51 daemon, stop the daemon and back up the database. Run `DEL
 
 | ID | Surface | Rationale |
 | --- | --- | --- |
-| E01 | Verified-owner M4 operations and Hayek owner routes | M4 owner controls require verified Access identity and owner-initiated confirmation for writes. The Hayek server proxy verifies the owner before forwarding its limited set of routes. |
+| E01 | Verified-owner M4 operations and Hayek owner routes | M4 owner controls require verified Access identity. Session and decision controls also use owner-initiated confirmations. The Hayek server proxy verifies the owner before forwarding its limited set of routes. |
 | E02 | Platform daemon and HTTP token provisioning | Starts the platform API and pollers, or provisions a local HTTP credential. |
 | E03 | Dashboard process | Starts the dashboard proxy. |
 | E04 | MCP transports | Starts the external OAuth status listener or the operator stdio server. |
@@ -226,3 +235,4 @@ To roll back to a v51 daemon, stop the daemon and back up the database. Run `DEL
 | E20 | Owner-log decision index | Owner-log routes and pointers are excluded from agent MCP, status MCP, status bundles, and digests. The dashboard verifies Cloudflare Access and the custody check gates private reads and writes. |
 | E21 | Task ETA producer | Task ETA writes and reports are available through the CLI and HTTP API. |
 | E22 | Shadow identity | Key administration and shadow reporting use the HTTP API. |
+| E23 | Roster snapshot transport | Sync clients use raw HTTP response bytes and conditional reads. |

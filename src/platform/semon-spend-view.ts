@@ -3,7 +3,7 @@ import { readSpendSummary, type SpendSummaryReader } from "./budget-observer.ts"
 import type { SemonSpendV2 } from "./semon-api.ts";
 import { aggregateLaneSpend, createScopeLaneMapper, type ScopeLaneMapper } from "./semon-spend-attribution.ts";
 import { semonSpendDayLimit, type SemonSpendQuery, type SharedSpendBundle, type WindowedSpend } from "./semon-spend-client.ts";
-import { calendarZone, type PlatformStore } from "./store.ts";
+import { calendarZone, previousDayWindow, type PlatformStore } from "./store.ts";
 import { dashboardSpendWindows, spendWindow } from "./types.ts";
 import type { AnalyticsSpendDigest, AnalyticsSummary, FactoryRangeMetrics, FactorySeriesBucket } from "./types.ts";
 
@@ -33,21 +33,32 @@ export function livePlanSpend(report: SemonSpendV2 | null) {
   return { planName: name, name, monthlyUsd, dailyUsd, todayUsd, observedAt: report?.generated_at_utc };
 }
 
-export function liveDashboardSpend(bundle: SharedSpendBundle, now: Date) {
+export function liveDashboardSpend(bundle: SharedSpendBundle, now: Date, zone: ReturnType<typeof calendarZone>) {
   const report = bundle.today;
-  const yesterday = report && offsetDay(report.date_utc, -1);
-  const yesterdayCost = report?.buckets.daily_90d.find(({ bucket }) => bucket === yesterday);
-  const coverage = report?.pricing_coverage.today;
+  const today = zone.start(zone.day(now.getTime()));
+  const prior = previousDayWindow(zone, today, now.getTime() - today);
+  const todayWindow = report?.window;
+  const yesterdayCost = todayWindow?.prior_comparable ?? (zone.timeZone === "UTC" ? report?.buckets.daily_90d
+    .find(({ bucket }) => bucket === zone.day(prior.start)) : undefined);
+  // Semon's method breakdown is a UTC-day aggregate.
+  const coverage = zone.timeZone === "UTC" ? report?.pricing_coverage.today : undefined;
   const at = report?.generated_at_utc;
   return {
     rollupPaused: false,
     ...(report && { observedAt: at, asOf: report.freshness.latest_activity_utc ?? report.freshness.latest_step_utc ?? at }),
-    windows: dashboardSpendWindows(at ?? now).map(({ methodTokens: _tokens, ...window }) => {
+    windows: dashboardSpendWindows(now).map(({ methodTokens: _tokens, ...window }) => {
       const windowReport = window.key === "yesterday" ? report : bundle[window.key];
       const observedAt = windowReport?.generated_at_utc;
-      const cost = window.key === "yesterday" ? yesterdayCost : windowReport?.totals[window.key];
+      const cost = window.key === "yesterday" ? yesterdayCost : window.key === "today"
+        ? todayWindow?.current ?? report?.totals.today : windowReport?.totals[window.key];
       const days = window.key === "7d" ? 7 : window.key === "30d" ? 30 : 0;
-      return { ...window, usdEst: cost?.exact_plus_proxy_usd ?? (window.key === "yesterday" && report ? 0 : null),
+      return { ...window, usdEst: cost?.exact_plus_proxy_usd ?? null,
+        stale: bundle.stale?.[window.key === "yesterday" ? "today" : window.key] === true,
+        ...(window.key === "today" && { since: new Date(today).toISOString() }),
+        ...(window.key === "yesterday" && {
+          since: new Date(prior.start).toISOString(), until: new Date(todayWindow ? prior.end : today).toISOString(),
+          sameTime: Boolean(todayWindow),
+        }),
         ...(observedAt !== undefined && { observedAt }),
         ...(observedAt !== undefined && days > 0 && {
           since: new Date(Date.parse(observedAt) - dayMs * days).toISOString(), until: observedAt, rolling: true,
@@ -64,18 +75,21 @@ export const spendRanges = { daily: "today", weekly: "7d", monthly: "30d" } as c
 const zeroSpend = { exact_usd: 0, priced_steps: 0, unpriced_steps: 0 };
 
 function liveSpendSummary(
-  report: SemonSpendV2 | null, filter: Parameters<SpendSummaryReader>[0], now: Date | string, laneCost?: typeof zeroSpend,
+  report: SemonSpendV2 | null, filter: Parameters<SpendSummaryReader>[0], now: Date | string,
+  stale: boolean, laneCost?: typeof zeroSpend,
 ): ReturnType<SpendSummaryReader> {
   const { period, scopeKind } = filter;
-  const cost = scopeKind === "team" ? report?.totals[spendRanges[period]] : laneCost;
+  const todayWindow = period === "daily" && report?.window.range === "today" ? report.window : null;
+  const cost = scopeKind === "team" ? todayWindow?.current ?? report?.totals[spendRanges[period]] : laneCost;
   const preferredUsd = cost?.exact_usd ?? null;
   const until = report?.generated_at_utc;
   const since = report === null || until === undefined ? undefined
-    : period === "daily" ? `${report.date_utc}T00:00:00.000Z`
-      : scopeKind === "lane" ? `${report.window.from_date}T00:00:00.000Z`
+    : todayWindow || (scopeKind === "lane" && period !== "daily")
+      ? new Date(calendarZone(report.window.tz).start(report.window.from_date)).toISOString()
+      : period === "daily" ? `${report.date_utc}T00:00:00.000Z`
       : new Date(Date.parse(until) - (period === "weekly" ? 7 : 30) * dayMs).toISOString();
   return {
-    ...filter, ...spendWindow(period, now), rollupPaused: false,
+    ...filter, ...spendWindow(period, now), rollupPaused: false, stale,
     ...(cost !== undefined && since !== undefined && until !== undefined && { since, until }),
     status: cost === undefined ? "unavailable" : "available",
     ...(cost !== undefined && report !== null && { observedAt: report.generated_at_utc }),
@@ -101,16 +115,17 @@ export function liveSpendReader(
     const { period, scopeKind, scopeId } = filter;
     const range = spendRanges[period];
     const report = bundle[range];
+    const stale = bundle.stale?.[range] === true;
     const lane = scopeKind === "lane" && scopeId !== null ? lanesById.get(scopeId) : undefined;
-    if (lane === undefined || report === null) return liveSpendSummary(report, filter, now);
-    const rows = period === "daily" ? report.by_scope : report.window.range === range ? report.window.by_scope : undefined;
-    if (rows === undefined) return liveSpendSummary(report, filter, now);
+    if (lane === undefined || report === null) return liveSpendSummary(report, filter, now, stale);
+    const rows = report.window.range === range ? report.window.by_scope : period === "daily" ? report.by_scope : undefined;
+    if (rows === undefined) return liveSpendSummary(report, filter, now, stale);
     let totals = laneSpend.get(period);
     if (totals === undefined) {
       totals = aggregateLaneSpend(rows, (scope) => mapScopeToLane(scope).toLowerCase());
       laneSpend.set(period, totals);
     }
-    return liveSpendSummary(report, filter, now, totals.get(lane.slug.toLowerCase()) ?? zeroSpend);
+    return liveSpendSummary(report, filter, now, stale, totals.get(lane.slug.toLowerCase()) ?? zeroSpend);
   };
 }
 
@@ -127,7 +142,7 @@ function partialCustomSpendWindow({ range, from, to, timeZone }: FactoryRangeMet
   return start === zone.start(zone.day(start)) && end === zone.start(zone.day(end)) ? null : { start, end, zone };
 }
 
-export function projectFactorySpend(metrics: FactoryRangeMetrics, { requested: report, today }: WindowedSpend): FactoryRangeMetrics {
+export function projectFactorySpend(metrics: FactoryRangeMetrics, { requested: report, today, stale }: WindowedSpend): FactoryRangeMetrics {
   const at = report?.generated_at_utc ?? null;
   const hourly = metrics.granularity === "hour";
   const window = report?.window;
@@ -171,10 +186,12 @@ export function projectFactorySpend(metrics: FactoryRangeMetrics, { requested: r
   const { completedGoals, mergedPrs } = metrics.ownerInteractionsPerUnit;
   return {
     ...metrics, series, spendTimeZone: metrics.timeZone,
-    todayPricedUsd: today?.totals.today.metered_exact_usd ?? null, todayTimeZone: "UTC",
-    todaySpendDate: today?.date_utc ?? metrics.todaySpendDate,
+    todayPricedUsd: today?.window?.current.exact_usd ?? today?.totals.today.metered_exact_usd ?? null,
+    todayTimeZone: today?.window?.tz ?? metrics.timeZone,
+    todaySpendDate: today?.window?.to_date ?? metrics.todaySpendDate,
     spend: {
       rollupPaused: false, observedAt: at, todayObservedAt: today?.generated_at_utc ?? null, pricedUsd, pricedSteps, unpricedSteps,
+      stale: stale?.requested === true, todayStale: stale?.today === true,
       unpricedShare: ratio(unpricedSteps, pricedSteps + unpricedSteps), bucketsWithSpend, bucketsMissingSpend,
       partialBackfill: bucketsWithSpend > 0 && bucketsMissingSpend > 0,
       costPerGoalDone: pricedUsd === null ? null : ratio(pricedUsd, completedGoals),
@@ -223,8 +240,9 @@ export function liveAnalyticsCost(
   const window = report?.window;
   const todayCost = {
     digest: today && liveAnalyticsSpendDigest(today, createScopeLaneMapper(store).mapScopeToLane),
-    todayCompare: { currentUsd: today?.totals.today.metered_exact_usd ?? null,
-      priorUsd: today?.totals.same_time_yesterday?.metered_exact_usd ?? null, mode: "same_time_yesterday" as const },
+    todayCompare: { currentUsd: today?.window?.current.exact_usd ?? today?.totals.today.metered_exact_usd ?? null,
+      priorUsd: today?.window?.prior_comparable.exact_usd ?? today?.totals.same_time_yesterday?.metered_exact_usd ?? null,
+      mode: "same_time_yesterday" as const },
   };
   if (!window || metrics.range === "24h" || partialCustomSpendWindow(metrics)) return { ...todayCost, completeDelta: null };
   const { current, prior_comparable: prior, from_date, to_date, buckets, granularity } = window;
@@ -233,7 +251,7 @@ export function liveAnalyticsCost(
   return {
     ...todayCost,
     completeDelta: {
-      comparisonBasis: "semon_window",
+      comparisonBasis: metrics.range === "today" ? "same_time_yesterday" : "semon_window",
       completeDays: (Date.parse(to_date) - Date.parse(from_date)) / dayMs + 1,
       ...(granularity === "hour" && { completeHours: buckets.filter(({ partial }) => !partial).length }),
       pricedUsd: current.exact_usd, priorPricedUsd: prior.exact_usd,

@@ -14,7 +14,8 @@ export const frictionKinds = ["correction", "repeated_ask", "owner_intervention"
 export const frictionStatuses = ["open", "selected", "kept", "reverted"] as const;
 export const connectorKinds = ["t3", "semon", "github", "magpie", "kiro", "antigravity", "codex"] as const;
 export const laneStatuses = ["active", "paused", "archived"] as const;
-export const laneRoles = ["chief_pm", "lane", "observer"] as const;
+export const laneRoles = ["chief_pm", "coordinator", "lane", "observer"] as const;
+export const laneHarnesses = ["claude", "codex", "antigravity"] as const;
 export const checkpointKinds = ["status", "shipped", "eta", "blocked", "ack"] as const;
 export const announcementPriorities = ["info", "action"] as const;
 export const budgetScopes = ["team", "lane", "agent"] as const;
@@ -34,6 +35,7 @@ export type FrictionStatus = typeof frictionStatuses[number];
 export type ConnectorKind = typeof connectorKinds[number];
 export type LaneStatus = typeof laneStatuses[number];
 export type LaneRole = typeof laneRoles[number];
+export type LaneHarness = typeof laneHarnesses[number];
 export type BudgetScope = typeof budgetScopes[number];
 export type BudgetPeriod = typeof budgetPeriods[number];
 export type SpendSourceKind = typeof spendSources[number];
@@ -96,6 +98,8 @@ export interface Lane {
   ownerHost: string | null;
   ownerEnvId: string | null;
   ownerThreadId: string | null;
+  ownerHarness: LaneHarness | null;
+  group: string | null;
   parkedReason: string | null;
   projectPaths: string[];
   repositories: string[];
@@ -725,6 +729,7 @@ export interface FactoryRangeMetrics extends CalendarZone {
   /** Separate UTC buckets when hourly spend cannot reconstruct the delivery days. */
   spendSeries?: FactorySpendBucket[];
   spend: { rollupPaused: boolean; observedAt: string | null; todayObservedAt: string | null; pricedUsd: number | null; pricedSteps: number; unpricedSteps: number; unpricedShare: number | null;
+    stale?: boolean; todayStale?: boolean;
     costPerGoalDone: number | null;
     costPerMergedPr: number | null; bucketsWithSpend: number; bucketsMissingSpend: number; partialBackfill: boolean;
     missingReason?: string; missingSince?: string | null };

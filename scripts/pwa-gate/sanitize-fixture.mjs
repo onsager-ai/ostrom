@@ -123,7 +123,8 @@ const announcement = {
   authorLaneName: scalar(laneName.accept, (value, context, row) => laneName.redact(value, context, { id: row.authorLaneId })),
   priority: choices("info", "action"), scopeLanes: [laneSlug], readByLaneSlugs: [laneSlug],
   title: literal("Approve the mobile release", "Review release notes"),
-  body: literal("Roll out the mobile candidate after the browser checks pass.", "The browser checks are ready for review."),
+  body: literal("Roll out the mobile candidate after the browser checks pass.",
+    "**Private candidate handoff**\n\nSee `notes/mobile-candidate-handoff` before wake."),
   evidence: feedEvidence, expiresAt: date, createdAt: date, readCount: receiptCount, targetLaneCount: receiptCount, readByCaller: flag,
 };
 const agent = {
@@ -148,7 +149,7 @@ const pr = {
   hostId: host, threadId, prHost: literal("github.com"), repository, number: count, url: prUrl,
   state: choices("open", "closed", "merged"), watching: flag, isDraft: flag,
   title: literal("Prepare mobile release", "Validate integration checks"),
-  source: choices("watch", "manual"), mergedAt: date,
+  source: choices("watch", "manual"), lastWakeAt: date, mergedAt: date,
 };
 const check = {
   repository, number: count, isDraft: flag, rollupState: choices("pending", "success", "failure", "error", "closed"),
@@ -223,10 +224,10 @@ const rangeInfo = {
 const factory = {
   ...rangeInfo, ...fields("s5BaselinePerDay s5BaselinePerBucket", count), s5BaselineLabel: literal("Nov"),
   hourlyAvailable: flag, series: [bucket], spendSeries: [bucket],
-  todayPricedUsd: count, todayTimeZone: choices("UTC", timeZone), sourceFreshness: [freshness],
+  todayPricedUsd: count, todayTimeZone: choices("UTC", timeZone), todaySpendDate: date, sourceFreshness: [freshness],
   spend: {
     ...fields("pricedUsd pricedSteps unpricedSteps unpricedShare costPerGoalDone costPerMergedPr bucketsWithSpend bucketsMissingSpend", count),
-    rollupPaused: flag, observedAt: date, todayObservedAt: date, partialBackfill: flag,
+    rollupPaused: flag, observedAt: date, todayObservedAt: date, partialBackfill: flag, stale: flag, todayStale: flag,
     missingReason: literal("Unavailable", "No goals done in this range · not measured yet: Ostrom measuring by 2026-12-08"),
     missingSince: date,
   },
@@ -245,7 +246,7 @@ const factory = {
 };
 const comparison = {
   ...fields("completeDays completeHours pricedUsd priorPricedUsd costPerGoalDone costPerMergedPr priorCostPerGoalDone priorCostPerMergedPr pricedShare priorPricedShare", count),
-  comparisonBasis: choices("same_time_yesterday"),
+  comparisonBasis: choices("same_time_yesterday", "semon_window"),
 };
 const traffic = { day: date, ...fields("views uniqueVisitors clones uniqueCloners", count) };
 const social = {
@@ -367,7 +368,8 @@ const dashboard = {
   ...health, timeZone: literal(timeZone), timeZoneOffset: literal("+08:00"),
   spend: {
     rollupPaused: flag, observedAt: date, planSpend, windows: [{ key: choices("today", "yesterday", "7d", "30d"),
-      ...fields("since until", date), usdEst: count, methodShares: fields("exact proxy range unpriced", count) }],
+      ...fields("since until observedAt", date), usdEst: count, stale: flag, sameTime: flag, rolling: flag,
+      methodShares: fields("exact proxy range unpriced", count) }],
   },
 };
 const digest = {
@@ -434,7 +436,7 @@ const parityValues = scalar((value) => isObject(value) && Object.entries(value).
     ? [[host.redact(key, context), visit(parityWindows, row, "", context)]] : []));
 });
 const semonAnalytics = {
-  snapshots: [{ endpoint: choices(...Object.keys(semonSchemas)), schemaVersion: choices(...Object.values(semonSchemas)),
+  snapshots: [{ endpoint: choices(...Object.keys(semonSchemas)), schemaVersion: choices(...Object.values(semonSchemas), "semon-analytics-spend/v2"),
     asiSnapshot: snapshotId, generatedAt: date, fetchedAt: date }],
   completeness: {
     schema: choices(semonSchemas.completeness), generated_at_utc: date, snapshot: snapshotId, asi_schema_version: count,
@@ -477,7 +479,9 @@ const semonAnalytics = {
     }],
   },
   spend: {
-    schema: choices(semonSchemas.spend), snapshot: snapshotId, dateUtc: date, generatedAt: date,
+    schema: choices(semonSchemas.spend, "semon-analytics-spend/v2"), snapshot: snapshotId, dateUtc: date, generatedAt: date, stale: flag,
+    window: { range: choices("today", "7d", "30d", "90d"), tz: choices("UTC", timeZone), from_date: date, to_date: date,
+      current: costTotals, prior_comparable: costTotals },
     totals: { ...fields("today 24h 7d 30d same_time_yesterday", costTotals),
       eod_projection: fields("elapsed_day_fraction exact_projected_eod_usd exact_prev_7d_daily_usd exact_projected_vs_7d_ratio exact_plus_proxy_projected_eod_usd exact_plus_proxy_prev_7d_daily_usd exact_plus_proxy_projected_vs_7d_ratio", count) },
     pricingCoverage: { today: coverage, prev_7d: coverage },
@@ -626,6 +630,20 @@ export function recordedResponse(fixture, requestPath) {
   if (!Object.hasOwn(fixture.responses, key)) return undefined;
   const response = fixture.responses[key];
   const query = new URL(requestPath, "https://example.test").searchParams;
+  if (key === "/v1/prs") {
+    const state = query.get("state") ?? "all";
+    const since = query.get("openOrSince");
+    const time = ({ lastWakeAt, mergedAt }) => Math.max(
+      lastWakeAt ? Date.parse(lastWakeAt) : -Infinity,
+      mergedAt ? Date.parse(mergedAt) : -Infinity,
+    );
+    const rows = response.filter((pr) => (state === "all" || pr.state === state)
+      && (since === null || pr.state === "open" || time(pr) >= Date.parse(since)));
+    if (since !== null) rows.sort((a, b) => Number(b.state === "open") - Number(a.state === "open")
+      || time(b) - time(a));
+    const offset = Number(query.get("offset") ?? 0);
+    return rows.slice(offset, offset + Number(query.get("limit") ?? 200));
+  }
   if (key === "/v1/checkpoints" || key === "/v1/announcements") {
     const lane = query.get("lane");
     const limit = Number(query.get("limit") ?? 50);

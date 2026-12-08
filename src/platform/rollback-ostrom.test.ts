@@ -30,7 +30,7 @@ function writeDatabase(path: string, value: string) {
   }
 }
 
-function fixture(t: TestContext) {
+function fixture(t: TestContext, { schemaChange = false } = {}) {
   const dir = mkdtempSync(join(tmpdir(), "ostrom-rollback-"));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   const checkout = join(dir, "platform checkout");
@@ -41,7 +41,9 @@ function fixture(t: TestContext) {
   const restart = join(bin, "restart service");
   const restarted = join(dir, "restarted");
   const failRestart = join(dir, "fail-restart");
+  const migrations = join(checkout, "src", "platform", "migrations.ts");
   mkdirSync(checkout);
+  mkdirSync(join(checkout, "src", "platform"), { recursive: true });
   mkdirSync(bin);
 
   const gitBinary = execFileSync("sh", ["-c", "command -v git"], { encoding: "utf8" }).trim();
@@ -53,9 +55,17 @@ function fixture(t: TestContext) {
   git("config", "user.name", "Fixture");
   git("config", "user.email", "fixture");
   git("remote", "add", "origin", expectedOrigin);
+  if (schemaChange) {
+    writeFileSync(migrations, "export const migration = 'target';\n");
+    git("add", "src/platform/migrations.ts");
+  }
   git("commit", "--allow-empty", "-m", "known-good");
   const head = () => git("rev-parse", "HEAD");
   const target = head();
+  if (schemaChange) {
+    writeFileSync(migrations, "export const migration = 'current';\n");
+    git("add", "src/platform/migrations.ts");
+  }
   git("commit", "--allow-empty", "-m", "current-release");
   const current = head();
   git("push", remote, "HEAD:refs/heads/main");
@@ -127,6 +137,28 @@ test("rollback restores a checked backup and preserves previous safety snapshots
   assert(newer);
   assert.equal(statSync(newer).mode & 0o777, 0o600);
   assert.equal(readDatabase(newer), "state before retry");
+});
+
+test("schema migration rollback requires a backup and preserves post-cutover state in its snapshot", (t) => {
+  const { current, database, dir, head, restarted, run, snapshots, target } = fixture(t, { schemaChange: true });
+  const refused = run();
+  assert.equal(refused.status, 1, refused.stderr);
+  assert.match(refused.stderr, new RegExp(`node scripts/rollback-ostrom\\.mjs --sha ${target} --backup /absolute/path/to/pre-release\\.bak`));
+  assert.equal(head(), current);
+  assert.equal(existsSync(restarted), false);
+  assert.deepEqual(snapshots(), []);
+  assert.equal(readDatabase(database), "current state");
+
+  const backup = join(dir, "pre-release.bak");
+  writeDatabase(backup, "pre-cutover state");
+  const restored = run(target, "--backup", backup);
+  assert.equal(restored.status, 0, restored.stderr);
+  assert.equal(head(), target);
+  assert.equal(readDatabase(database), "pre-cutover state");
+  const [snapshot] = snapshots();
+  assert(snapshot);
+  assert.equal(readDatabase(snapshot), "current state");
+  assert(restored.stdout.includes(`Restoring pre-cutover SQLite backup ${backup} (post-cutover writes preserved in ${snapshot})`));
 });
 
 test("rollback refuses a dirty checkout, wrong branch, and malformed, unknown or untrusted SHAs", (t) => {

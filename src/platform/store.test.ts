@@ -16,6 +16,8 @@ import type { OperatorAction, PolicyErrorCode, VerifiedOwnerActor } from "./m4-w
 import { decisionReadView } from "./migrations.ts";
 import { readPlatformHealth } from "./policy-observer.ts";
 import { pilotAttemptFixture, pilotHost, pilotReport, pilotSha } from "./pilot-attempts.fixture.ts";
+import { semonSpendV2Fixture } from "./semon-api.fixture.ts";
+import { parseSemonSpendV2 } from "./semon-api.ts";
 import { semonDigestCost, semonDigestCostWithEstimates } from "./spend-digest-cost.fixture.ts";
 import { emptySemonPricingPilot, semonPricingPilot } from "./spend.fixture.ts";
 import { unavailableSpendSource } from "./spend.ts";
@@ -70,6 +72,7 @@ const t3ReconcileIndexes = [
 ];
 
 function dropRosterMigration(db: DatabaseSync): void {
+  db.exec("DROP INDEX lane_active_owner_unique; DROP TABLE lane_owner_history; DROP TABLE roster_meta; ALTER TABLE lane DROP COLUMN owner_harness");
   for (const column of ["owner_host", "owner_env_id", "owner_thread_id", "role", "parked_reason",
     "project_paths_json", "repositories_json", "silent_threshold_hours"]) db.exec(`ALTER TABLE lane DROP COLUMN ${column}`);
   db.exec("DROP TABLE control_model_advisories; DELETE FROM platform_schema_version WHERE version >= 48");
@@ -165,7 +168,7 @@ test("migration 48 preserves lane and goal rows and backfills legacy T3 owner co
 
   const migrated = PlatformStore.open(path);
   t.after(() => migrated.close());
-  assert.equal(db.prepare("SELECT max(version) AS version FROM platform_schema_version").get()?.["version"], 52);
+  assert.equal(db.prepare("SELECT max(version) AS version FROM platform_schema_version").get()?.["version"], 54);
   assert.deepEqual(migrated.getLaneBySlug(lane.slug), {
     ...lane, ownerHost: "fixture-host", ownerEnvId: "fixture-env", ownerThreadId: "fixture-thread-1", role: "lane",
     parkedReason: null, projectPaths: [], repositories: [], silentThresholdHours: null,
@@ -175,8 +178,7 @@ test("migration 48 preserves lane and goal rows and backfills legacy T3 owner co
     const expected = { ...malformedLane, ownerAgentId: ownerId, ownerHost: null, ownerEnvId: null, ownerThreadId: null,
       role: "lane", parkedReason: null, projectPaths: [], repositories: [], silentThresholdHours: null };
     assert.deepEqual(migrated.getLaneBySlug(malformedLane.slug), expected);
-    const reapplied = migrated.setLaneRoster(malformedLane.slug, { ownerAgentId: ownerId });
-    assert.deepEqual(reapplied, { ...expected, updatedAt: reapplied.updatedAt });
+    assert.throws(() => migrated.setLaneRoster(malformedLane.slug, { ownerAgentId: ownerId }), /ostrom lane move/);
   }
   const nudgeCandidates = migrated.readLaneNudgeCandidates({ now: new Date(Date.now() + 48 * 3600_000) }).candidates;
   for (const { lane: malformedLane } of malformedLanes) {
@@ -200,7 +202,7 @@ test("migration 47 preserves version 46 decisions, linked goals, and operator au
   t.after(() => migrated.close());
   assert.deepEqual(migrated.getDecision(decision.id), decision);
   assert.deepEqual(migrated.listOperatorAudit(), [audit]);
-  assert.equal(db.prepare("SELECT max(version) AS version FROM platform_schema_version").get()?.["version"], 52);
+  assert.equal(db.prepare("SELECT max(version) AS version FROM platform_schema_version").get()?.["version"], 54);
   const entry = migrated.recordCapabilityWriteAudit({
     capabilityId: "CAP-81", capabilityName: "decision_link_goal", interface: "cli",
     actor: "operator", targetId: decision.id, outcome: "succeeded",
@@ -239,7 +241,7 @@ test("migration 45 adds indexes for T3 reconciliation to an existing platform da
 
   const migrated = PlatformStore.open(path);
   t.after(() => migrated.close());
-  assert.equal(db.prepare("SELECT max(version) AS version FROM platform_schema_version").get()?.["version"], 52);
+  assert.equal(db.prepare("SELECT max(version) AS version FROM platform_schema_version").get()?.["version"], 54);
   const indexes = db.prepare("SELECT name FROM sqlite_schema WHERE type = 'index'").all();
   for (const name of t3ReconcileIndexes) assert(indexes.some((index) => index["name"] === name), name);
 
@@ -267,7 +269,7 @@ test("migration 43 adds empty Semon analytics tables to an existing platform dat
   assert.equal(db.prepare("SELECT max(version) AS version FROM platform_schema_version").get()?.["version"], 42);
   const migrated = PlatformStore.open(path);
   t.after(() => migrated.close());
-  assert.equal(db.prepare("SELECT max(version) AS version FROM platform_schema_version").get()?.["version"], 52);
+  assert.equal(db.prepare("SELECT max(version) AS version FROM platform_schema_version").get()?.["version"], 54);
   assert.deepEqual(migrated.getLaneBySlug(lane.slug), lane);
   assert.deepEqual(migrated.listSemonAnalyticsSnapshots(), []);
   assert.deepEqual(migrated.listSemonParitySamples(), []);
@@ -469,7 +471,7 @@ test("migration 31 adds an empty publication cache and keeps adoption snapshots"
   db.exec("DROP TABLE spend_digest_readout; DROP TABLE adoption_publication_event; DELETE FROM platform_schema_version WHERE version >= 31");
   const upgraded = PlatformStore.open(path);
   t.after(() => upgraded.close());
-  assert.equal(db.prepare("SELECT max(version) AS version FROM platform_schema_version").get()?.["version"], 52);
+  assert.equal(db.prepare("SELECT max(version) AS version FROM platform_schema_version").get()?.["version"], 54);
   assert.equal(db.prepare("SELECT strict FROM pragma_table_list WHERE name = 'adoption_publication_event'").get()?.["strict"], 1);
   const summary = upgraded.readAdoptionSummary();
   assert.deepEqual(summary.products[0]?.latest, { ...snapshot, historyDays: 0 });
@@ -483,7 +485,7 @@ test("migration 32 adds the strict Semon cache and replays do not replace newer 
   let now = "2026-12-02T01:00:00Z";
   const store = PlatformStore.open(path, { now: () => now });
   t.after(() => store.close());
-  assert.equal(db.prepare("SELECT max(version) AS version FROM platform_schema_version").get()?.["version"], 52);
+  assert.equal(db.prepare("SELECT max(version) AS version FROM platform_schema_version").get()?.["version"], 54);
   assert.equal(db.prepare("SELECT strict FROM pragma_table_list WHERE name = 'spend_digest_readout'").get()?.["strict"], 1);
   const asOf = "2026-12-02T13:00:00.000Z";
   assert.equal(store.latestSemonDigestCost(asOf), null);
@@ -824,7 +826,177 @@ function registerLaneOwnerThread(store: PlatformStore, threadId: string, title: 
   return { id, threadId, title, parentThreadId: null, relationshipToParent: null, archived: false, settled: false };
 }
 
-test("a unique T3 title creates one pending proposal and an explicit roster update assigns the owner", (t) => {
+function rosterOwner() {
+  const email = "owner@example.test";
+  return verifyOwnerActor({ email }, createServerWritePolicyConfig({ ownerEmails: [email] }).ownerEmails);
+}
+
+test("a failed move rolls back the old-owner record, all owner fields and roster metadata", (t) => {
+  const { store, db } = disk(t);
+  const lane = store.createLane({ slug: "example", name: "Example", ownerHost: "host-a",
+    ownerEnvId: "env-a", ownerThreadId: "thread-a", ownerHarness: "codex" });
+  const snapshot = store.readRosterSnapshot();
+  const meta = () => db.prepare("SELECT generation, as_of FROM roster_meta WHERE id = 1").get();
+  const before = meta();
+  db.exec(`CREATE TRIGGER reject_lane_move BEFORE UPDATE OF owner_thread_id ON lane
+    WHEN NEW.owner_thread_id = 'thread-b'
+    BEGIN SELECT RAISE(ABORT, 'fixture move failure'); END`);
+  const move = () => store.moveLane(lane.slug, { to: "t3:host-b/env-b/thread-b", harness: "claude" },
+    () => ({ thread: "thread-a", environmentId: "env-a" }));
+  assert.throws(move, /fixture move failure/);
+  assert.deepEqual(store.getLaneBySlug(lane.slug), lane);
+  assert.equal(store.getAgent(t3AgentId("host-b", "env-b", "thread-b")), null);
+  assert.deepEqual(db.prepare("SELECT * FROM lane_owner_history").all(), []);
+  assert.deepEqual(meta(), before);
+  assert.strictEqual(store.readRosterSnapshot(), snapshot);
+  db.exec("DROP TRIGGER reject_lane_move");
+  assert.equal(move().ownerHarness, "claude");
+  const [history] = db.prepare("SELECT lane_id, host, env_id, thread_id, moved_at, moved_by, generation FROM lane_owner_history").all();
+  assert.deepEqual({ ...history }, { lane_id: lane.id, host: "host-a", env_id: "env-a", thread_id: "thread-a",
+    moved_by: "thread-a", moved_at: meta()?.["as_of"], generation: Number(before?.["generation"]) + 1 });
+});
+
+test("lane owner fields are capped and same-thread moves do not add history", (t) => {
+  const { store, db } = disk(t);
+  const owner = rosterOwner();
+  for (const [field, length] of [["ownerHost", 65], ["ownerEnvId", 129], ["ownerThreadId", 129]] as const) {
+    assert.throws(() => store.createLane({ slug: `bad-${field.toLowerCase()}`, name: "Bad", ownerHost: "host", ownerEnvId: "env",
+      ownerThreadId: `thread-bad-${field}`, [field]: "x".repeat(length) }), PlatformValidationError);
+    const part = field === "ownerHost" ? `h${"x".repeat(length - 1)}` : "x".repeat(length);
+    const target = field === "ownerHost" ? `t3:${part}/env/thread` : field === "ownerEnvId" ? `t3:host/${part}/thread` : `t3:host/env/${part}`;
+    const lane = store.createLane({ slug: `move-${field.toLowerCase()}`, name: "Move", ownerHost: "host", ownerEnvId: "env",
+      ownerThreadId: `thread-move-${field}` });
+    assert.throws(() => store.moveLane(lane.slug, { to: target }, owner), PlatformValidationError);
+  }
+  const lane = store.createLane({ slug: "same", name: "Same", ownerHost: "host", ownerEnvId: "env", ownerThreadId: "thread-same", ownerHarness: "codex" });
+  const generation = store.readRosterSnapshot().etag;
+  assert.throws(() => store.moveLane(lane.slug, { to: "t3:host/env/thread-same", harness: "codex" }, owner),
+    (err: unknown) => err instanceof PlatformValidationError && err.message === "lane already owns this thread");
+  assert.equal(store.readRosterSnapshot().etag, generation);
+  assert.equal(db.prepare("SELECT COUNT(*) AS count FROM lane_owner_history").get()?.["count"], 0);
+  store.moveLane(lane.slug, { to: "t3:host/env/thread-same", harness: "claude" }, owner);
+  assert.equal(store.getLaneBySlug(lane.slug)?.ownerHarness, "claude");
+  assert.equal(db.prepare("SELECT COUNT(*) AS count FROM lane_owner_history").get()?.["count"], 0);
+  assert.equal(JSON.parse(store.readRosterSnapshot().body.toString()).lanes.find((item: { id: string }) => item.id === "same").previous_threads.length, 0);
+});
+
+test("worst-case roster snapshot stays under its byte ceiling and keeps routing fields", (t) => {
+  const store = memory(t);
+  const long = (length: number, prefix = "a") => prefix + "x".repeat(length - 1);
+  const count = 35;
+  for (let index = 0; index < count; index++) {
+    const slug = `lane-${String(index).padStart(2, "0")}`;
+    const lane = store.createLane({ slug, name: long(120), ownerHost: long(64), ownerEnvId: long(128, "e"),
+      ownerThreadId: `${String(index).padStart(2, "0")}t${"x".repeat(125)}`, ownerHarness: "codex", projectPaths: Array(16).fill("p".repeat(256)),
+      repositories: Array(16).fill("r".repeat(128)) });
+    for (let move = 0; move < 5; move++) store.moveLane(slug,
+      { to: `t3:${long(64)}/${long(128, "e")}/${String(index).padStart(2, "0")}${move}${"x".repeat(125)}` }, rosterOwner());
+    assert(lane.id);
+  }
+  const snapshot = store.readRosterSnapshot();
+  assert(snapshot.body.byteLength <= 40_960);
+  const data = JSON.parse(snapshot.body.toString("utf8"));
+  assert.equal(data.lanes.length, count);
+  for (const lane of data.lanes) {
+    for (const field of ["id", "state", "role", "host", "env", "thread", "harness"]) assert(field in lane);
+  }
+});
+
+test("lane groups validate identifiers, update the roster ETag and serialize additively", (t) => {
+  const { store, db } = disk(t);
+  const lane = store.createLane({ slug: "grouped", name: "Grouped" });
+  const meta = () => db.prepare("SELECT generation FROM roster_meta WHERE id = 1").get()?.["generation"];
+  const initialGeneration = Number(meta());
+  const initialSnapshot = JSON.parse(store.readRosterSnapshot().body.toString()) as { lanes: Array<Record<string, unknown>> };
+  assert.equal(Object.hasOwn(initialSnapshot.lanes[0]!, "group"), false);
+  for (const group of ["foreground", "background", "pilot-1", null]) {
+    store.updateLane(lane.slug, { group }, rosterOwner());
+  }
+  const before = store.readRosterSnapshot();
+  const beforeGeneration = Number(meta());
+  const changed = store.updateLane(lane.slug, { group: "background" }, rosterOwner());
+  const after = store.readRosterSnapshot();
+  assert.equal(changed.group, "background");
+  assert.equal(Number(meta()), beforeGeneration + 1);
+  assert.notEqual(after.etag, before.etag);
+  assert.equal((JSON.parse(after.body.toString()) as { lanes: Array<Record<string, unknown>> }).lanes[0]!.group, "background");
+  assert(Number(meta()) > initialGeneration);
+  for (const group of ["", "Background", "bad group", "x".repeat(65)]) {
+    assert.throws(() => store.updateLane(lane.slug, { group }, rosterOwner()), PlatformValidationError);
+  }
+});
+
+test("only an active Chief or verified owner can change ordinary lane groups", (t) => {
+  const { store } = disk(t);
+  store.createLane({ slug: "chief-of-staff", name: "Chief", ownerHost: "host", ownerEnvId: "env", ownerThreadId: "chief-thread" });
+  const lane = store.createLane({ slug: "ordinary", name: "Ordinary" });
+  assert.throws(() => store.updateLane(lane.slug, { group: "background" }, undefined, { thread: "ordinary-thread" }), PlatformForbiddenError);
+  assert.equal(store.updateLane(lane.slug, { group: "background" }, undefined, { thread: "chief-thread" }).group, "background");
+  const privileged = store.createLane({ slug: "coordinator", name: "Coordinator", role: "coordinator" }, rosterOwner());
+  assert.throws(() => store.updateLane(privileged.slug, { group: "background" }, undefined, { thread: "chief-thread" }), /Cloudflare Access owner assertion/);
+  assert.equal(store.updateLane(privileged.slug, { group: "background" }, rosterOwner()).group, "background");
+});
+
+test("roster snapshots cache exact bytes, bound fields and preserve five prior threads without time filtering", (t) => {
+  let now = "2026-01-01T00:00:00Z";
+  const store = memory(t, () => now);
+  const owner = rosterOwner();
+  for (let index = 19; index >= 0; index--) {
+    const slug = `lane-${String(index).padStart(2, "0")}`;
+    store.createLane({ slug, name: `Example lane ${index}`, status: index % 4 === 0 ? "paused" : "active",
+      role: index === 1 ? "coordinator" : "lane", ownerHost: "example-host", ownerEnvId: "example-env",
+      ownerThreadId: `${slug}-thread-0`, ownerHarness: "codex",
+      projectPaths: [`/work/${slug}`, `/work/${slug}/docs`], repositories: [`example/${slug}`] });
+    for (let move = 1; move <= (index === 0 ? 7 : 2); move++) {
+      store.moveLane(slug, { to: `t3:example-host/example-env/${slug}-thread-${move}`, harness: "codex" }, owner);
+    }
+  }
+  now = "2026-03-01T02:03:04Z";
+  store.updateLane("lane-19", { name: "Different name" });
+  const initial = store.readRosterSnapshot();
+  assert(initial.body.length < 15_000);
+  const data = JSON.parse(initial.body.toString("utf8"));
+  assert.equal(data.schema, "ostrom-roster/v1");
+  assert.equal(data.as_of, "2026-03-01T02:03:04.000Z");
+  assert.equal(data.generated_at, data.as_of);
+  assert.equal(initial.etag, `"ostrom-roster-v1-${data.generation}"`);
+  assert.deepEqual(data.lanes.map(({ id }: { id: string }) => id),
+    Array.from({ length: 20 }, (_, index) => `lane-${String(index).padStart(2, "0")}`));
+  assert.deepEqual(data.lanes[0], {
+    id: "lane-00", name: "Example lane 0", state: "parked", role: "lane", host: "example-host",
+    env: "example-env", thread: "lane-00-thread-7", harness: null,
+    previous_threads: [6, 5, 4, 3, 2].map((index) => ({
+      env: "example-env", thread: `lane-00-thread-${index}`, moved_at: "2026-01-01T00:00:00.000Z",
+    })),
+    paths: ["/work/lane-00", "/work/lane-00/docs"], repos: ["example/lane-00"],
+  });
+  assert.equal(data.lanes[1].role, "coordinator");
+  assert.equal(data.lanes[1].harness, "codex");
+  const prepare = t.mock.method(DatabaseSync.prototype, "prepare");
+  const exec = t.mock.method(DatabaseSync.prototype, "exec");
+  assert.strictEqual(store.readRosterSnapshot().body, initial.body);
+  assert.strictEqual(store.readRosterSnapshot(), initial);
+  assert.equal(prepare.mock.callCount(), 0);
+  assert.equal(exec.mock.callCount(), 0);
+  store.updateLane("lane-19", { priorityRank: 50 });
+  assert.strictEqual(store.readRosterSnapshot(), initial);
+  store.updateLane("lane-19", { name: "x".repeat(121), projectPaths: Array(17).fill("p".repeat(257)),
+    repositories: Array(17).fill("r".repeat(129)), parkedReason: "Waiting" });
+  const updated = store.readRosterSnapshot();
+  assert.equal(updated.etag, `"ostrom-roster-v1-${Number(data.generation) + 1}"`);
+  const capped = JSON.parse(updated.body.toString()).lanes[19];
+  assert.equal(capped.name, "x".repeat(120));
+  assert.deepEqual(capped.paths, Array(16).fill("p".repeat(256)));
+  assert.deepEqual(capped.repos, Array(16).fill("r".repeat(128)));
+  store.createLane({ slug: "zz", name: "Last" });
+  assert.equal(store.readRosterSnapshot().etag, `"ostrom-roster-v1-${Number(data.generation) + 2}"`);
+  store.updateLaneStatus(store.getLaneBySlug("zz")!.id, "archived");
+  const parked = store.readRosterSnapshot();
+  assert.equal(parked.etag, `"ostrom-roster-v1-${Number(data.generation) + 3}"`);
+  assert.equal(JSON.parse(parked.body.toString()).lanes.at(-1).state, "parked");
+});
+
+test("a unique T3 title creates one pending proposal and an explicit owner move assigns the owner", (t) => {
   const store = memory(t);
   const lane = store.createLane({ slug: "blog", name: " Blog " });
   const pausedLane = store.createLane({ slug: "paused", name: "Paused", status: "paused" });
@@ -856,7 +1028,7 @@ test("a unique T3 title creates one pending proposal and an explicit roster upda
 
   store.answerDecision(decision.id, { status: "approved", decidedBy: "reviewer", answer: "Verified" });
   assert.equal(store.getLaneBySlug("blog")?.ownerAgentId, null);
-  store.updateLane("blog", { ownerAgentId: proposal.nextOwnerAgent });
+  store.moveLane("blog", { to: "t3:east/env-east/candidate" }, rosterOwner());
   assert.equal(store.assertLaneOwnerThread("blog", "env-east/candidate").ownerAgentId, candidate.id);
   assert.deepEqual(sync(), []);
 });
@@ -914,7 +1086,7 @@ test("lane owner sync respects duplicate titles across hosts and preserves an ow
   const store = memory(t);
   const { register, sync } = laneOwnerHosts(store);
   const east = register("east", "one");
-  const west = register("west", "two/manager");
+  const west = register("west", "two-manager");
   store.createLane({ slug: "blog", name: "Blog" });
   assert.deepEqual(sync("east", [east]), []);
   assert.deepEqual(sync("west", [west]), []);
@@ -922,7 +1094,7 @@ test("lane owner sync respects duplicate titles across hosts and preserves an ow
   const proposals = sync("east", [{ ...east, title: "Renamed" }]);
   assert.deepEqual(proposals.map(({ nextOwnerAgent }) => nextOwnerAgent), [west.id]);
   assert.equal(store.getLaneBySlug("blog")?.ownerAgentId, null);
-  store.updateLane("blog", { ownerAgentId: west.id });
+  store.moveLane("blog", { to: "t3:west/env-west/two-manager" }, rosterOwner());
   assert.deepEqual(sync("west", [{ ...west, title: "Renamed" }]), []);
   assert.deepEqual(sync("east", [east]), []);
   assert.equal(store.getLaneBySlug("blog")?.ownerAgentId, west.id);
@@ -963,7 +1135,7 @@ test("migration 44 preserves lanes and makes checkpoints append-only in SQLite",
   assert.equal(db.prepare("SELECT max(version) AS version FROM platform_schema_version").get()?.["version"], 43);
   const migrated = PlatformStore.open(path);
   t.after(() => migrated.close());
-  assert.equal(db.prepare("SELECT max(version) AS version FROM platform_schema_version").get()?.["version"], 52);
+  assert.equal(db.prepare("SELECT max(version) AS version FROM platform_schema_version").get()?.["version"], 54);
   assert.deepEqual(migrated.getLaneBySlug(lane.slug), lane);
   assert.deepEqual(db.prepare(`SELECT strict FROM pragma_table_list
     WHERE name IN ('lane_checkpoints', 'announcements', 'announcement_reads')`).all().map(({ strict }) => strict), [1, 1, 1]);
@@ -1196,13 +1368,21 @@ test("decision IDs and lane slugs reject dot segments, separators, and other uns
   for (const id of [".", "..", "one/two", "one\\two", "one two", "a".repeat(129)]) {
     assert.throws(() => store.createDecision(decisionInput(id)), PlatformValidationError);
     assert.throws(() => store.getDecision(id), PlatformValidationError);
-    assert.throws(() => store.createLane({ slug: id, name: "Product" }), PlatformValidationError);
     assert.throws(() => store.getLaneBySlug(id), PlatformValidationError);
+  }
+  for (const slug of [".", "..", "one/two", "one\\two", "one_two", "Product", "-product", "product-"]) {
+    assert.throws(() => store.createLane({ slug, name: "Product" }), PlatformValidationError);
+  }
+  for (const slug of [".", "..", "one/two", "one\\two", "-product"]) {
+    assert.throws(() => store.getLaneBySlug(slug), PlatformValidationError);
+  }
+  for (const slug of ["one_two", "Product", "product-"]) {
+    assert.equal(store.getLaneBySlug(slug), null);
   }
   const id = "Product.2026_w48-1";
   assert.equal(store.createDecision(decisionInput(id)).id, id);
-  const lane = store.createLane({ slug: id, name: "Product" });
-  assert.deepEqual(store.getLaneBySlug(id), { ...lane });
+  const lane = store.createLane({ slug: "product-2026-w48-1", name: "Product" });
+  assert.deepEqual(store.getLaneBySlug(lane.slug), { ...lane });
   assert.deepEqual(store.listLanes(), [{ ...lane }]);
 });
 
@@ -1537,7 +1717,7 @@ test("migration 40 adds metric sources and seeds goal provenance rules", (t) => 
     DELETE FROM platform_schema_version WHERE version >= 40`);
   const upgraded = PlatformStore.open(path);
   t.after(() => upgraded.close());
-  assert.equal(db.prepare("SELECT max(version) AS version FROM platform_schema_version").get()?.["version"], 52);
+  assert.equal(db.prepare("SELECT max(version) AS version FROM platform_schema_version").get()?.["version"], 54);
   assert.equal(upgraded.getLatestGoal(lane.id)?.id, original.id);
   assert.equal(upgraded.getLatestGoal(lane.id)?.metricSource, null);
   assert.deepEqual(upgraded.listPolicyRules().filter(({ code }) => code.startsWith("goal_"))
@@ -1678,54 +1858,41 @@ test("metric source updates preserve omitted bindings and require approval for c
   assert.equal(store.setGoal({ ...base, metricCurrent: 1, approvedDecisionId: decision.id }).metricSource, approved.metricSource);
 });
 
-test("health PR checks use indexed tracked-PR lookups and omit historical linked PRs", (t) => {
+test("linked PR reads resolve stale state beyond the health checks limit", (t) => {
   const { store, db } = disk(t);
   const repository = "example/project";
   const old = "2026-11-01T00:00:00.000Z";
   const recent = "2026-12-02T00:00:00.000Z";
   const closed = { headSha: null, isDraft: false, rollupState: "closed" as const, totalChecks: 0, failedChecks: 0 };
   const success = { headSha: "a", isDraft: false, rollupState: "success" as const, totalChecks: 1, failedChecks: 0 };
-  for (const number of [1, 2, 3, 4]) store.recordGitHubPrCheck(repository, number, closed);
-  store.recordGitHubPrCheck(repository, 5, success);
-  store.recordGitHubPrCheck(repository, 6, { ...success, rollupState: "pending" });
+  for (const number of [1, 2, 4, 507]) store.recordGitHubPrCheck(repository, number, closed);
+  for (const number of [7, 508]) store.recordGitHubPrCheck(repository, number, { ...success, mergedChecked: true });
+  for (const number of [6, 8]) store.recordGitHubPrCheck(repository, number, { ...success, rollupState: "pending" });
   db.prepare("UPDATE github_pr_check SET updated_at = ?").run(old);
   db.prepare("UPDATE github_pr_check SET updated_at = ? WHERE number = 4").run(recent);
-  db.prepare("UPDATE github_pr_check SET merged_checked_at = ? WHERE number = 5").run(old);
+  const recentMerge = "2026-12-01T12:00:00.000Z";
+  db.prepare("UPDATE github_pr_check SET updated_at = ?, merged_checked_at = ? WHERE number = 7").run(recentMerge, recentMerge);
+  db.prepare("UPDATE github_pr_check SET merged_checked_at = ? WHERE number = 508").run(old);
 
   reconcileFactoryPr(store, "east", "historical-merged", 1, old, { repository, state: "merged" });
   reconcileFactoryPr(store, "east", "historical-closed", 2, old, { repository, state: "closed" });
-  reconcileFactoryPr(store, "east", "active-open", 3, old, { repository, state: "open" });
-  reconcileFactoryPr(store, "east", "active-merged-check", 5, old, { repository, state: "open" });
+  reconcileFactoryPr(store, "east", "stale-open-closed", 507, old, {
+    prHost: "GitHub.com", repository: "Example/Project", state: "open",
+  });
+  reconcileFactoryPr(store, "east", "stale-open-merged", 508, old, { repository, state: "open" });
+  reconcileFactoryPr(store, "east", "unknown-merged", 7, old, { repository, state: null });
+  reconcileFactoryPr(store, "east", "still-open", 8, old, { repository, state: "open" });
 
-  const checks = store.listHealthGitHubPrChecks("2026-12-01T00:00:00.000Z", 1);
-  assert.deepEqual(checks.map(({ number }) => number), [3, 4, 5, 6]);
-  const indexes = db.prepare("SELECT name FROM sqlite_master WHERE type = 'index'").all().map(({ name }) => name);
-  assert(indexes.includes("idx_t3_thread_pr_lookup"));
-  assert(indexes.includes("idx_github_pr_check_recent_closed"));
-  assert(indexes.includes("idx_github_pr_check_open"));
-
-  const plan = db.prepare(`EXPLAIN QUERY PLAN WITH recent_closed AS (
-      SELECT repository, number FROM github_pr_check
-      WHERE (rollup_state = 'closed' OR merged_checked_at IS NOT NULL) AND updated_at >= ?
-      ORDER BY updated_at DESC, repository, number LIMIT ?
-    ), selected AS (
-      SELECT repository, number, head_sha, is_draft, rollup_state, total_checks, failed_checks, consecutive_failures,
-        failure_streak, last_checked_at, merged_checked_at, last_error, updated_at
-      FROM github_pr_check WHERE rollup_state != 'closed' AND merged_checked_at IS NULL
-      UNION
-      SELECT ci.repository, ci.number, ci.head_sha, ci.is_draft, ci.rollup_state, ci.total_checks, ci.failed_checks,
-        ci.consecutive_failures, ci.failure_streak, ci.last_checked_at, ci.merged_checked_at, ci.last_error, ci.updated_at
-      FROM github_pr_check AS ci JOIN t3_thread_pr AS pr
-        ON lower(pr.pr_host) = 'github.com' AND lower(pr.repository) = ci.repository AND pr.number = ci.number
-      WHERE pr.state = 'open' OR pr.state IS NULL
-      UNION
-      SELECT ci.repository, ci.number, ci.head_sha, ci.is_draft, ci.rollup_state, ci.total_checks, ci.failed_checks,
-        ci.consecutive_failures, ci.failure_streak, ci.last_checked_at, ci.merged_checked_at, ci.last_error, ci.updated_at
-      FROM recent_closed AS recent JOIN github_pr_check AS ci USING (repository, number)
-    ) SELECT repository, number FROM selected ORDER BY repository, number`).all("2026-12-01T00:00:00.000Z", 1)
-    .map(({ detail }) => detail).join("\n");
-  assert.match(plan, /idx_t3_thread_pr_lookup/);
-  assert.doesNotMatch(plan, /CORRELATED/);
+  const since = "2026-12-01T00:00:00.000Z";
+  assert.deepEqual(store.listHealthGitHubPrChecks(since, 1).map(({ number }) => number), [4, 6, 8]);
+  assert.deepEqual(store.listHealthGitHubPrChecks(since, 2).map(({ number }) => number), [4, 6, 7, 8]);
+  assert.deepEqual(store.listT3ThreadPrs(undefined, undefined, { state: "open" }).map(({ number }) => number), [8]);
+  assert.deepEqual(store.listT3ThreadPrs(undefined, undefined, { openOrSince: since }).map(({ number, state }) => [number, state]),
+    [[8, "open"], [7, "merged"]]);
+  const links = new Map(store.listT3ThreadPrs().map(({ number, state }) => [number, state]));
+  assert.equal(links.get(1), "merged");
+  assert.equal(links.get(507), "closed");
+  assert.equal(links.get(508), "merged");
 });
 
 test("migration 18 clears T3 observation times and never counts a legacy PR wake as a merge", (t) => {
@@ -1902,7 +2069,7 @@ test("migrations 22–32 upgrade schema 21 and enforce pairing and audit constra
   assert.equal(db.prepare("SELECT max(version) AS version FROM platform_schema_version").get()?.["version"], 21);
   const store = PlatformStore.open(path);
   t.after(() => store.close());
-  assert.equal(db.prepare("SELECT max(version) AS version FROM platform_schema_version").get()?.["version"], 52);
+  assert.equal(db.prepare("SELECT max(version) AS version FROM platform_schema_version").get()?.["version"], 54);
   for (const table of ["orchestrator_host_pairing", "operator_audit_log"]) {
     assert.equal(db.prepare("SELECT strict FROM pragma_table_list WHERE name = ?").get(table)?.["strict"], 1);
   }
@@ -1952,7 +2119,7 @@ test("migration 23 keeps existing delivery modes and restores append-only audit 
   insert("legacy-invalid");
   const store = PlatformStore.open(path);
   t.after(() => store.close());
-  assert.equal(db.prepare("SELECT max(version) AS version FROM platform_schema_version").get()?.["version"], 52);
+  assert.equal(db.prepare("SELECT max(version) AS version FROM platform_schema_version").get()?.["version"], 54);
   assert.deepEqual(store.listOperatorAudit().map((row) => [row.id, row.deliveryMode]),
     [...modes, null].map((mode, index) => [index + 1, mode]).reverse());
   assert.throws(() => insert("invalid-mode"), /CHECK constraint failed/);
@@ -2027,7 +2194,7 @@ test("migration 26 preserves inbound credentials and decision audit entries and 
       '2026-12-30T00:00:00.000Z', 'owner@example.test', '2026-12-01T00:00:00.000Z', '2026-12-01T00:00:00.000Z')`).run();
   const store = PlatformStore.open(path, { now: () => "2026-12-01T00:00:00.000Z" });
   t.after(() => store.close());
-  assert.equal(db.prepare("SELECT max(version) AS version FROM platform_schema_version").get()?.["version"], 52);
+  assert.equal(db.prepare("SELECT max(version) AS version FROM platform_schema_version").get()?.["version"], 54);
   assert.deepEqual(db.prepare("SELECT * FROM operator_audit_log").get(), before);
   assert.equal(insert.run("connector_pair_approve").lastInsertRowid, Number(existing.lastInsertRowid) + 1);
   assert.throws(() => insert.run("send"), /CHECK constraint failed/);
@@ -2056,7 +2223,7 @@ test("migration 27 retains decision and connector audits and permits connector-f
   assert.throws(() => insert.run("decision_reply", "intent"), /CHECK constraint failed/);
   const store = PlatformStore.open(path);
   t.after(() => store.close());
-  assert.equal(db.prepare("SELECT max(version) AS version FROM platform_schema_version").get()?.["version"], 52);
+  assert.equal(db.prepare("SELECT max(version) AS version FROM platform_schema_version").get()?.["version"], 54);
   assert.deepEqual(db.prepare("SELECT * FROM operator_audit_log ORDER BY id").all(), before);
   assert.equal(insert.run("decision_reply", "intent").lastInsertRowid, actions.length + 1);
   for (const action of actions) insert.run(action, "intent");
@@ -2905,7 +3072,7 @@ test("Today compares completed local hours and a lagging host does not erase obs
   store.upsertSpendRollup(spend);
   const summary = store.readAnalyticsSummary({ range: "today", tz: "Asia/Shanghai" });
   assert.equal(summary.delivery.priorRange?.from, "2026-12-01T16:00:00.000Z");
-  assert.equal(summary.delivery.priorRange?.to, "2026-12-02T09:00:00.000Z");
+  assert.equal(summary.delivery.priorRange?.to, "2026-12-02T08:20:00.000Z");
   assert.equal(summary.delivery.priorRange?.series.length, today.series.length);
   assert.equal(summary.delivery.completeDelta?.comparisonBasis, "same_time_yesterday");
   assert.equal(summary.delivery.completeDelta?.completeHours, 16);
@@ -2917,6 +3084,42 @@ test("Today compares completed local hours and a lagging host does not erase obs
   const localDays = store.readFactoryMetricsForRange({ range: "7d", tz: "Asia/Shanghai" });
   assert.equal(localDays.series.at(-1)?.ownerInteractions !== null, true);
   assert.equal(localDays.ownerInteractionsPerUnit.decisionPrompts !== null, true);
+});
+
+test("Today cost ratios and repository counts use the clipped prior local day", async (t) => {
+  const cases = [
+    ["Asia/Shanghai", "2026-12-07T18:30:00Z", "2026-12-07T16:00:00Z", "2026-12-06T16:00:00Z", "2026-12-06T18:30:00Z"],
+    ["America/Los_Angeles", "2026-12-08T04:30:00Z", "2026-12-07T08:00:00Z", "2026-12-06T08:00:00Z", "2026-12-07T04:30:00Z"],
+    ["America/Los_Angeles", "2026-11-02T07:30:00Z", "2026-11-01T07:00:00Z", "2026-10-31T07:00:00Z", "2026-11-01T07:00:00Z"],
+    ["UTC", "2026-12-08T04:30:00Z", "2026-12-08T00:00:00Z", "2026-12-07T00:00:00Z", "2026-12-07T04:30:00Z"],
+  ] as const;
+  for (const [tz, at, start, priorStart, priorEnd] of cases) await t.test(`${tz} at ${at}`, (t) => {
+    let now: string = priorStart;
+    const store = memory(t, () => now);
+    for (const [name, addedAt] of [["before", priorStart], ["boundary", priorEnd], ["current", at]] as const) {
+      now = addedAt;
+      const lane = store.createLane({ slug: name, name });
+      store.setGoal({ laneId: lane.id, statement: "Finish a goal", metricName: "Goals", metricTarget: 1 });
+      store.completeGoal(lane.id);
+      store.upsertGitHubMergedPrs([{ repository: `org/${name}`, number: 1, mergedAt: addedAt }]);
+    }
+    const options = { range: "today", ...(tz === "UTC" ? {} : { tz }) };
+    const day = calendarZone(tz).day(Date.parse(at));
+    const report = parseSemonSpendV2(semonSpendV2Fixture(at, { range: "today", granularity: "hour", tz, windowDay: day, todayUsd: 17 }));
+    const summary = store.readAnalyticsSummary(options, at, { today: report, requested: report });
+    const prior = summary.delivery.priorRange;
+    assert(prior);
+    assert.equal(summary.from, new Date(start).toISOString());
+    assert.equal(prior.from, new Date(priorStart).toISOString());
+    assert.equal(prior.to, new Date(priorEnd).toISOString());
+    assert.equal(prior.series.reduce((sum, bucket) => sum + bucket.mergedPrs, 0), 1);
+    assert.equal(prior.series.reduce((sum, bucket) => sum + bucket.completedGoals, 0), 1);
+    assert.deepEqual(summary.cost.todayCompare, { currentUsd: 4, priorUsd: 3, mode: "same_time_yesterday" });
+    assert.equal(summary.cost.completeDelta?.priorCostPerMergedPr, 3);
+    assert.equal(summary.cost.completeDelta?.priorCostPerGoalDone, 3);
+    assert.equal(summary.delivery.mergedPrsByRepo.find(({ repository }) => repository === "org/before")?.prior, 1);
+    assert.equal(summary.delivery.mergedPrsByRepo.find(({ repository }) => repository === "org/boundary")?.prior ?? 0, 0);
+  });
 });
 
 test("a host synced at 07:56 keeps the 08 hour out of hourly owner totals", (t) => {
@@ -3010,7 +3213,7 @@ test("migration 37 preserves legacy prompt counts and adds spend buckets", (t) =
     DELETE FROM platform_schema_version WHERE version >= 37`);
   const upgraded = PlatformStore.open(path, { now: () => "2026-11-30T00:00:00Z" });
   t.after(() => upgraded.close());
-  assert.equal(db.prepare("SELECT max(version) AS version FROM platform_schema_version").get()?.["version"], 52);
+  assert.equal(db.prepare("SELECT max(version) AS version FROM platform_schema_version").get()?.["version"], 54);
   assert.equal(db.prepare("SELECT card_prompts FROM owner_interaction_rollup").get()?.["card_prompts"], null);
   assert.equal(upgraded.readFactoryMetricsForRange({ from: day, to: "2026-11-30", granularity: "day" }).series[0]?.decisionPrompts, 3);
   assert.equal(db.prepare("SELECT strict FROM pragma_table_list WHERE name = 'spend_bucket_rollup'").get()?.["strict"], 1);
@@ -3332,7 +3535,7 @@ test("Shanghai Cost compares paired UTC spend days and matching completed hours 
   assert.equal(sevenDays.todayTimeZone, "Asia/Shanghai");
   assert.equal(today.todayTimeZone, "Asia/Shanghai");
   assert.deepEqual(store.readAnalyticsSummary(options).cost.todayCompare,
-    { currentUsd: 6, priorUsd: 12, mode: "same_time_yesterday" });
+    { currentUsd: 12, priorUsd: 30, mode: "yesterday" });
 
   // Full hours for just the current range leave the prior range on UTC daily rollups.
   store.upsertSpendRollup({ ...rollup, buckets: utcHours("2026-11-27T16:00:00Z", "2026-12-04T03:00:00Z")
@@ -3348,6 +3551,7 @@ test("Shanghai Cost compares paired UTC spend days and matching completed hours 
   assert.equal(local.delivery.priorRange?.spendTimeZone, "Asia/Shanghai");
   assert.deepEqual(local.cost.completeDelta, { completeDays: 6, pricedUsd: 144, priorPricedUsd: 288,
     costPerGoalDone: null, costPerMergedPr: 144, priorCostPerGoalDone: null, priorCostPerMergedPr: null, pricedShare: 1, priorPricedShare: 1 });
+  assert.deepEqual(local.cost.todayCompare, { currentUsd: 11, priorUsd: 11, mode: "same_time_yesterday" });
 });
 
 test("today spend falls back to the UTC daily bucket when local hourly spend is absent", (t) => {

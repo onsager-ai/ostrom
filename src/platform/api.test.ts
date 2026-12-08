@@ -20,15 +20,20 @@ import { startPlatformDashboard } from "./dashboard.ts";
 import type { generateOwnerDigest } from "./digest.ts";
 import type { SourceFreshness } from "./freshness.ts";
 import type { HostMetricsReadout } from "./host-metrics.ts";
+import { createHttpToken } from "./http-tokens.ts";
 import type { readLaneDetail } from "./lane-detail.ts";
 import type { readPlatformHealth } from "./policy-observer.ts";
 import { fixtureAccess, fixtureEnvironment, fixturePairCode, fixtureProject, fixtureProvider, fixtureThread, mockT3 } from "./m4-adapter.fixture.ts";
 import { createServerWritePolicyConfig, verifyOwnerActor } from "./m4-write-policy.ts";
+import { createOperatorMcpHandler } from "./mcp.ts";
 import type { OrchestratorHost } from "./orchestrator-adapter.ts";
 import { pilotAttemptFixture, pilotHost, pilotReport } from "./pilot-attempts.fixture.ts";
 import { datedAuditFixture } from "./quality-audits.fixture.ts";
+import type { readSemonAnalytics } from "./semon-api.ts";
 import { semonCheckpointsFixture, semonCommunicationFixture, semonCompletenessFixture, semonFixtureRepo, semonFixtureToken, semonFixtureUrl, semonPilotFixture,
   semonSpendFixture, semonSpendV2Fixture, semonTasksFixture } from "./semon-api.fixture.ts";
+import { parseSemonSpendV2 } from "./semon-api.ts";
+import { createSemonSpendClient } from "./semon-spend-client.ts";
 import { emptySemonPricingPilot, semonPricingPilot } from "./spend.fixture.ts";
 import { seedSpendObservation, spendObservationFixture } from "./spend-observation.fixture.ts";
 import { semonDigestCost, semonDigestCostWithEstimates } from "./spend-digest-cost.fixture.ts";
@@ -36,7 +41,7 @@ import { M4AuditWriteError, PlatformStore, weekOf } from "./store.ts";
 import type { OperatorAuditEntry, RecordOperatorAuditInput, T3PrInput, T3ThreadSnapshot } from "./store.ts";
 import { dashboardSpendWindows, spendWindow } from "./types.ts";
 import { controlModelRuleIds } from "./types.ts";
-import type { AdoptionDetail, AdoptionSummary, Announcement, CalendarZone, ControlModelAdvisoryRecord, ControlModelEvaluationResult, ControlModelHealthSnapshot, Decision, DecisionAudit, DecisionVerification, FactoryMetrics, FactoryRangeMetrics, FrictionEntry, Goal, GoalAuditEvent, DashboardSpendWindow, Lane, LaneCheckpoint, SpendMethodShares, SpendRollup, T3PendingWait } from "./types.ts";
+import type { AdoptionDetail, AdoptionSummary, Announcement, CalendarZone, ControlModelAdvisoryRecord, ControlModelEvaluationResult, ControlModelHealthSnapshot, Decision, DecisionAudit, DecisionVerification, FactoryMetrics, FactoryRangeMetrics, FrictionEntry, Goal, GoalAuditEvent, DashboardSpendWindow, Lane, LaneCheckpoint, SpendMethodShares, SpendRollup, T3PendingWait, T3ThreadPr } from "./types.ts";
 
 const entry = {
   title: "Release approval", authority: "owner", urgency: "blocking_today",
@@ -80,7 +85,7 @@ test("configured spend endpoints share live Semon reports and leave stale SQLite
       granularity: params.get("granularity") === "hour" ? "hour" : "day", windowDay: params.get("from") ?? day,
     });
     report.by_scope[0]!.exact_usd = 6;
-    report.window.by_scope[0]!.exact_usd = range === "7d" ? 13 : 29;
+    report.window.by_scope[0]!.exact_usd = range === "today" ? 6 : range === "7d" ? 13 : 29;
     // A headline copied from another report would carry the wrong totals.
     if (range !== "7d") report.totals["7d"].exact_usd = 999;
     if (range !== "30d") report.totals["30d"].exact_usd = 999;
@@ -92,7 +97,7 @@ test("configured spend endpoints share live Semon reports and leave stale SQLite
   });
   const get = <T>(path: string) => new PlatformApiClient(socketPath).request<T>("GET", path);
   const targets = {
-    dashboard: "/v1/dashboard?tz=Asia%2FShanghai", factory: "/v1/factory?range=7d", analytics: "/v1/analytics/summary",
+    dashboard: "/v1/dashboard", factory: "/v1/factory?range=7d", analytics: "/v1/analytics/summary",
     semon: "/v1/semon/analytics", team: "/v1/spend/summary?period=weekly&includeLanes=true",
     health: "/v1/health/summary", lane: "/v1/lanes/example/detail", digest: "/v1/digest?window=13:00Z",
     controlModel: "/v1/control-model/health", compact: "/v1/health/summary?compact=true", monthly: "/v1/spend/summary?period=monthly&includeLanes=true",
@@ -133,11 +138,11 @@ test("configured spend endpoints share live Semon reports and leave stale SQLite
   assert.equal(warm.controlModel?.costPerDeliverable.observedAt, weeklyAt);
   assert.equal(warm.controlModel?.coordinationLoad.status, "missing");
   assert.equal(warm.dashboard?.spend.observedAt, at);
-  assert.equal(warm.dashboard?.timeZone, "Asia/Shanghai");
-  assert.equal(warm.dashboard?.spend.windows.find(({ key }: DashboardSpendWindow) => key === "yesterday").usdEst, 0);
+  assert.equal(warm.dashboard?.timeZone, "UTC");
+  assert.equal(warm.dashboard?.spend.windows.find(({ key }: DashboardSpendWindow) => key === "yesterday").usdEst, 6);
   assert.equal(warm.dashboard?.spend.planSpend.monthlyUsd, 250);
   assert.equal(warm.dashboard?.spend.planSpend.observedAt, at);
-  assert.equal(warm.factory?.todayPricedUsd, 0);
+  assert.equal(warm.factory?.todayPricedUsd, 4);
   assert.equal(warm.factory?.spend.pricedUsd, 4);
   assert.equal(warm.factory?.spend.todayObservedAt, at);
   assert.equal(warm.factory?.series.find(({ pricedUsd }: { pricedUsd: unknown }) => pricedUsd === 4).spendObservedAt, weeklyAt);
@@ -147,8 +152,8 @@ test("configured spend endpoints share live Semon reports and leave stale SQLite
   assert.deepEqual(warm.analytics?.cost.digest.byLane, [{ lane: "example", todayUsd: 4, prev7dDailyAvgUsd: 2 }]);
   assert.equal(warm.analytics?.cost.digest.byRoute[0].route, "direct-api");
   assert.equal(warm.analytics?.cost.completeDelta.priorPricedUsd, 3);
-  assert.equal(warm.analytics?.cost.todayCompare.priorUsd, 2);
-  assert.equal(warm.analytics?.todayPricedUsd, 0);
+  assert.equal(warm.analytics?.cost.todayCompare.priorUsd, 3);
+  assert.equal(warm.analytics?.todayPricedUsd, 4);
   assert.equal(warm.semon?.spend.schema, "semon-analytics-spend/v2");
   assert.equal(warm.semon?.spend.pricingCoverage.today.priced_steps, undefined);
   assert.equal(warm.team?.preferredUsd, 44);
@@ -174,7 +179,7 @@ test("configured spend endpoints share live Semon reports and leave stale SQLite
     const daily = endpoint?.budgets.find(({ scopeId, period }: { scopeId: string; period: string }) =>
       scopeId === example.id && period === "daily").spend;
     assert.equal(daily.preferredUsd, 6);
-    assert.equal(daily.since, `${at.slice(0, 10)}T00:00:00.000Z`);
+    assert.equal(daily.since, `${day}T00:00:00.000Z`);
     const zero = endpoint?.budgets.find(({ scopeId }: { scopeId: string }) => scopeId === quiet.id).spend;
     assert.deepEqual({
       status: zero.status, preferredUsd: zero.preferredUsd, usdEst: zero.usdEst, observedAt: zero.observedAt,
@@ -218,6 +223,76 @@ test("configured spend endpoints share live Semon reports and leave stale SQLite
   assert.doesNotMatch(text, /\$46\.00\/PR/);
   const json = JSON.parse(await cli("--json")) as ControlModelHealthSnapshot;
   assert.deepEqual(json.costPerDeliverable.proxyAndRangeEstimates, expectedHeldEstimates);
+});
+
+test("owner spend endpoints share the requested zone and its Today window", async (t) => {
+  const cases = [
+    ["Asia/Shanghai", "2026-12-07T18:30:00Z", "2026-12-08", "2026-12-07T16:00:00.000Z"],
+    ["America/Los_Angeles", "2026-12-08T04:30:00Z", "2026-12-07", "2026-12-07T08:00:00.000Z"],
+    [undefined, "2026-12-08T04:30:00Z", "2026-12-08", "2026-12-08T00:00:00.000Z"],
+  ] as const;
+  for (const [tz, at, day, midnight] of cases) await t.test(tz ?? "UTC fallback", async (t) => {
+    t.mock.timers.enable({ apis: ["Date"], now: Date.parse(at) });
+    const directory = mkdtempSync(join(tmpdir(), "ostrom-viewer-spend-"));
+    t.after(() => rmSync(directory, { recursive: true, force: true }));
+    const { tokenFile } = semonFixtureToken(directory);
+    const requests: [string, string][] = [];
+    let fail = false;
+    const { store, client } = await fixture(t, () => at, {
+      OSTROM_SEMON_BASE_URL: semonFixtureUrl, OSTROM_SEMON_TOKEN_FILE: tokenFile,
+    }, undefined, async (url) => {
+      const query = new URL(String(url)).searchParams;
+      const zone = query.get("tz")!;
+      const range = query.get("range")!;
+      requests.push([zone, range]);
+      if (fail) return new Response(null, { status: 503 });
+      return Response.json(semonSpendV2Fixture(at, { tz: zone, range, windowDay: day, todayUsd: 17,
+        granularity: range === "today" ? "hour" : "day" }));
+    });
+    store.upsertGitHubMergedPrs([{ repository: "org/example", number: 1, mergedAt: midnight }]);
+    const expectedZone = tz ?? "UTC";
+    const zoned = (path: string) => tz === undefined ? path : `${path}${path.includes("?") ? "&" : "?"}tz=${encodeURIComponent(tz)}`;
+    const get = <T>(path: string) => client.request<T>("GET", zoned(path));
+    const readViews = () => Promise.all([
+      get<FactoryRangeMetrics>("/v1/factory?range=today"),
+      get<AnalyticsSummaryResponse>("/v1/analytics/summary?range=today"),
+      get<ReturnType<typeof readSemonAnalytics>>("/v1/semon/analytics"),
+      get<{ spend: { windows: (DashboardSpendWindow & { stale: boolean })[] } }>("/v1/dashboard"),
+      get<{ preferredUsd: number; since: string; stale: boolean }>("/v1/spend/summary?period=daily"),
+    ]);
+    const [factory, analytics, semon, dashboard, spend] = await readViews();
+    const current = semon.spend?.window?.current.exact_usd;
+    assert.equal(current, 4);
+    assert.equal(semon.spend?.window?.tz, expectedZone);
+    assert.equal(factory.todayTimeZone, expectedZone);
+    assert.equal(factory.todaySpendDate, day);
+    assert.equal(factory.todayPricedUsd, current);
+    assert.equal(factory.spend.pricedUsd, current);
+    assert.equal(factory.spend.costPerMergedPr, current);
+    assert.equal(analytics.spend.pricedUsd, current);
+    assert.deepEqual(analytics.cost.todayCompare, { currentUsd: current, priorUsd: 3, mode: "same_time_yesterday" });
+    assert.equal(analytics.cost.completeDelta?.comparisonBasis, "same_time_yesterday");
+    assert.equal(dashboard.spend.windows.find(({ key }) => key === "today")?.since, midnight);
+    assert.equal(dashboard.spend.windows.find(({ key }) => key === "today")?.until, new Date(at).toISOString());
+    assert.equal(dashboard.spend.windows.find(({ key }) => key === "today")?.usdEst, 7);
+    assert.equal(dashboard.spend.windows.find(({ key }) => key === "yesterday")?.usdEst, 6);
+    assert.equal(spend.since, midnight);
+    assert.equal(spend.preferredUsd, current);
+    assert.deepEqual(requests.splice(0).sort(), ["30d", "7d", "today"].map((range) => [expectedZone, range]));
+
+    t.mock.timers.setTime(Date.parse(at) + 60_001);
+    fail = true;
+    const [cachedFactory, cachedAnalytics, cachedSemon, cachedDashboard, cachedSpend] = await readViews();
+    assert(cachedFactory.spend.todayStale && cachedFactory.spend.stale && cachedAnalytics.spend.stale);
+    assert(cachedSemon.spend?.stale);
+    assert(cachedDashboard.spend.windows.every(({ stale }) => stale));
+    assert(cachedSpend.stale);
+
+    for (const path of ["/v1/dashboard", "/v1/factory", "/v1/analytics/summary", "/v1/semon/analytics", "/v1/spend/summary"]) {
+      await assert.rejects(client.request("GET", `${path}?tz=Bad%2FZone`), { status: 400 });
+      await assert.rejects(client.request("GET", `${path}?tz=UTC&tz=UTC`), { status: 400, message: "duplicate tz" });
+    }
+  });
 });
 
 test("live Factory and Analytics spend respect rolling and custom range boundaries", async (t) => {
@@ -306,7 +381,7 @@ test("a slow monthly spend window leaves the live daily and weekly budgets avail
     if (range === "30d") await delay(4_000, undefined, { ref: false });
     const report = semonSpendV2Fixture(range === "today" ? todayAt : weeklyAt, { range });
     report.by_scope[0]!.exact_usd = 6;
-    report.window.by_scope[0]!.exact_usd = 13;
+    report.window.by_scope[0]!.exact_usd = range === "today" ? 6 : 13;
     return report;
   });
   const lane = store.createLane({ slug: "example", name: "Example", repositories: [semonFixtureRepo] });
@@ -673,6 +748,47 @@ test("dashboard and health summary include the optional host metrics readout", a
   }
 });
 
+test("dashboard and health cache the store projection while applying the latest live Semon report", async (t) => {
+  const now = Date.parse("2026-12-04T12:00:00.000Z");
+  t.mock.timers.enable({ apis: ["Date"], now });
+  const store = PlatformStore.open(":memory:");
+  t.after(() => store.close());
+  const readAgents = t.mock.method(store, "listHealthAgents");
+  let observedAt = "2026-12-04T11:30:00.000Z";
+  const semonSpendClient = {
+    ...createSemonSpendClient({ env: {} }),
+    configured: true,
+    async readBundle() {
+      return { today: parseSemonSpendV2(semonSpendV2Fixture(observedAt)), "7d": null, "30d": null, requested: null };
+    },
+  };
+  const get = async (path: string) => {
+    const result = await dispatchPlatformRequest(store, "GET", path, async () => undefined, undefined, undefined, { semonSpendClient });
+    assert.equal(result.status, 200);
+    return result.body as { sourceFreshness: SourceFreshness[]; spend?: { observedAt: string }; planSpend?: { observedAt: string } };
+  };
+  const routes = ["/v1/dashboard", "/v1/health/summary"];
+  const assertLiveFreshness = async () => {
+    for (const path of routes) {
+      const { sourceFreshness, spend, planSpend } = await get(path);
+      assert.equal(sourceFreshness.find(({ key }) => key === "semon:spend")?.lastSuccessAt, observedAt);
+      assert.equal(path === "/v1/dashboard" ? spend?.observedAt : planSpend?.observedAt, observedAt);
+    }
+  };
+  await assertLiveFreshness();
+  observedAt = "2026-12-04T11:45:00.000Z";
+  await assertLiveFreshness();
+  assert.equal(readAgents.mock.callCount(), 2);
+
+  store.createLane({ slug: "release", name: "Release" });
+  await assertLiveFreshness();
+  assert.equal(readAgents.mock.callCount(), 4, "a store write invalidates both projections");
+
+  t.mock.timers.tick(3_000);
+  await assertLiveFreshness();
+  assert.equal(readAgents.mock.callCount(), 6, "both projections expire after three seconds");
+});
+
 test("the platform health summary includes Factory metrics", async (t) => {
   const { client } = await fixture(t);
   const { factory } = await client.request<{ factory: FactoryMetrics }>("GET", "/v1/health/summary");
@@ -818,17 +934,23 @@ test("health and dashboard retain live work and cap recent agents across a large
   const recent = new Date(now - 60_000).toISOString();
   let clock = old;
   const { client, store } = await fixture(t, () => clock);
-  const lanes = ["first", "second", "third"].map((slug) => store.createLane({ id: slug, slug, name: slug }));
   const connector = { connectorKind: "t3", hostId: "fixture-host" } as const;
-  const addAgent = (id: string, laneId: string, status: Parameters<typeof store.upsertAgent>[0]["status"] = "idle",
+  const addAgent = (id: string, laneId: string | null, status: Parameters<typeof store.upsertAgent>[0]["status"] = "idle",
     role: Parameters<typeof store.upsertAgent>[0]["role"] = "worker") =>
     store.upsertAgent({ ...connector, id, laneId, status, role, externalRef: `fixture-env/${id}`, label: id });
+  addAgent("owner", null, "idle", "manager");
+  const lanes = [store.createLane({ id: "first", slug: "first", name: "first", ownerAgentId: "owner" }),
+    ...["second", "third"].map((slug) => store.createLane({ id: slug, slug, name: slug }))];
   const required = [
-    addAgent("owner", "first"), addAgent("manager", "first", "offline", "manager"),
-    addAgent("chief", "second", "idle", "chief_pm"), addAgent("sentinel", "third", "idle", "sentinel"),
+    addAgent("owner", "first", "idle", "manager"), addAgent("active-manager", "first", "active", "manager"),
     addAgent("active", "first", "active"), addAgent("waiting", "second", "waiting"), addAgent("open-wait", "third"),
   ];
-  store.updateLane("first", { ownerAgentId: "owner" });
+  addAgent("offline-manager", "first", "offline", "manager");
+  addAgent("ancient-manager", null, "idle", "manager");
+  clock = recent;
+  required.push(addAgent("manager", "first", "idle", "manager"),
+    addAgent("chief", "second", "idle", "chief_pm"), addAgent("sentinel", "third", "idle", "sentinel"));
+  clock = old;
   store.upsertT3HostState({ hostId: connector.hostId, label: "Fixture host", mcpUrl: "http://127.0.0.1/mcp",
     originNamespace: null, connectionState: "connected" });
   store.recordT3Wait({ hostId: connector.hostId, threadId: "open-wait", requestId: "fixture-wait",
@@ -875,6 +997,7 @@ test("health and dashboard retain live work and cap recent agents across a large
     assert(summary.latestRuns.every(({ agentId }) => agentIds.has(agentId)));
     assert.equal(summary.agents.length, required.length + 50);
     assert(!agentIds.has("worker-0"));
+    assert(!agentIds.has("ancient-manager"));
     assert(agentIds.has("worker-659"));
     assert.deepEqual(summary.laneAgentCounts, lanes.map(({ id: laneId }) =>
       ({ laneId, finished: 220, stale: laneId === "first" ? 1 : 0 })));
@@ -889,7 +1012,7 @@ test("health and dashboard retain live work and cap recent agents across a large
     assert(bytes <= 256 * 1024, `${path} exceeded 256 KiB (${bytes} bytes)`);
     assert(bytes < 100 * 1024, `${path} exceeded 100 KiB (${bytes} bytes)`);
   }
-  assert.equal((await client.request<unknown[]>("GET", "/v1/agents")).length, 660 + required.length);
+  assert.equal((await client.request<unknown[]>("GET", "/v1/agents")).length, 660 + required.length + 2);
   assert.equal((await client.request<unknown[]>("GET", "/v1/runs")).length, 660 * 3 + liveStatuses.length);
 });
 
@@ -1051,7 +1174,7 @@ test("Factory GET validates range, granularity and custom UTC boundaries", async
   assert.equal(today.granularity, "hour");
   assert.equal(today.series.at(-1)?.partial, true);
   const todaySummary = await getAnalytics("?range=today&tz=Asia%2FShanghai");
-  assert.equal(todaySummary.delivery.priorRange?.series.length, today.series.length);
+  assert.equal(todaySummary.delivery.priorRange?.to, "2026-11-02T08:20:00.000Z");
   assert.equal(todaySummary.delivery.completeDelta?.comparisonBasis, "same_time_yesterday");
   const custom = await get("?from=2026-11-02T10:15%2B08:00&to=2026-11-02T04:30Z&granularity=hour");
   assert.equal(custom.from, "2026-11-02T02:15:00.000Z");
@@ -1528,18 +1651,17 @@ test("registry, policy, friction, budget, agent, and run endpoints use the same 
   const agent = store.upsertAgent({ id: "manager", role: "manager", laneId: lane.id, connectorKind: "t3",
     hostId: "host", externalRef: "external-agent", label: "Manager", status: "idle" });
   const lanePath = "/v1/lanes/platform";
-  const update = { name: "Platform Work", status: "paused", ownerAgentId: agent.id, priorityRank: 5 };
-  const updatedLane = await client.request<Lane>("PUT", lanePath, update);
+  const update = { name: "Platform Work", status: "paused", priorityRank: 5 };
+  const updatedLane = await client.request<Lane>("PATCH", lanePath, update);
   assert.deepEqual(updatedLane, { ...lane, ...update, updatedAt: updatedLane.updatedAt });
   assert.deepEqual(await client.request("GET", lanePath), { ...updatedLane, goal });
-  const cleared = await client.request<Lane>("PUT", lanePath, { ownerAgentId: null });
-  assert.deepEqual(cleared, { ...updatedLane, ownerAgentId: null, updatedAt: cleared.updatedAt });
+  await assert.rejects(client.request("PUT", lanePath, { ownerAgentId: null }), { status: 400, message: /ostrom lane move/ });
   for (const invalid of [{ name: " " }, { status: "blocked" }, { ownerAgentId: "" }, { ownerAgentId: "missing" },
     { priorityRank: 0.5 }, { priorityRank: null }]) {
     await assert.rejects(client.request("PUT", lanePath, invalid), { status: 400 });
   }
   await assert.rejects(client.request("PUT", "/v1/lanes/missing", update), { status: 404 });
-  assert.deepEqual(await client.request("GET", lanePath), { ...cleared, goal });
+  assert.deepEqual(await client.request("GET", lanePath), { ...updatedLane, goal });
   const run = store.upsertRun({ id: "run", agentId: agent.id, laneId: lane.id, connectorKind: "t3", hostId: "host",
     externalRunRef: "external-run", status: "completed" });
   assert.deepEqual(await client.request("GET", "/v1/agents"), [agent]);
@@ -1578,10 +1700,13 @@ test("lane detail returns scoped live records, joined PR checks and a bounded ti
   const { client, store } = await fixture(t, undefined, { OSTROM_LANE_REPO_ALIASES: '{"crawlab":["crawlab-pro","crawlab-docs"]}' });
   const now = new Date();
   const at = (hoursAgo: number) => new Date(now.getTime() - hoursAgo * 3_600_000).toISOString();
-  const lane = store.createLane({ slug: "crawlab", name: "Crawlab" });
-  const other = store.createLane({ slug: "other", name: "Other" });
   const host = { hostId: "fixture-host", label: "Fixture host", mcpUrl: "https://fixture.example/mcp",
     originNamespace: null, connectionState: "connected" as const };
+  const manager = { id: "manager", role: "manager", connectorKind: "t3", hostId: host.hostId,
+    externalRef: "environment/owner-thread", label: "Lane Manager", status: "active", lastSeenAt: at(1) } as const;
+  store.upsertAgent(manager);
+  const lane = store.createLane({ slug: "crawlab", name: "Crawlab", ownerAgentId: manager.id });
+  const other = store.createLane({ slug: "other", name: "Other" });
   const pr = (threadId: string, repository: string, number: number): T3PrInput => ({
     hostId: host.hostId, threadId, prHost: "github.com", repository, number,
     url: `https://github.com/${repository}/pull/${number}`, source: "manual", state: "open", watching: true,
@@ -1592,8 +1717,7 @@ test("lane detail returns scoped live records, joined PR checks and a bounded ti
   const merged: T3PrInput = { ...pr("foreign-thread", "org/crawlab-docs", 3), state: "merged" };
   const snapshots: T3ThreadSnapshot[] = [{
     threadId: "owner-thread",
-    agent: { id: "manager", role: "manager", connectorKind: "t3", hostId: host.hostId,
-      externalRef: "environment/owner-thread", label: "Lane Manager", status: "active", lastSeenAt: at(1) },
+    agent: manager,
     runs: [{ id: "owner-run", agentId: "manager", connectorKind: "t3", hostId: host.hostId,
       externalRunRef: "private-owner-run", status: "running", model: "openai/gpt-6.2-sol", startedAt: at(1) }],
     prs: [ownerPr, pr("owner-thread", "org/crawlab-pro", alias.number)],
@@ -1620,7 +1744,6 @@ test("lane detail returns scoped live records, joined PR checks and a bounded ti
     externalRunRef: "private-older-run", status: "running", startedAt: at(4) });
   store.upsertRun({ id: "lane-a-run", agentId: "foreign", laneId: lane.id, connectorKind: "t3", hostId: host.hostId,
     externalRunRef: "private-tied-run", status: "running", startedAt: at(3) });
-  const ownedLane = store.updateLane(lane.slug, { ownerAgentId: "manager" });
   const goalInput = { statement: "Ship the first update", metricName: "Releases", metricTarget: 1 };
   store.setGoalAsOwner(lane.slug, "owner-thread", goalInput);
   const completed = store.completeGoalAsOwner(lane.slug, "owner-thread", { metricCurrent: 1 }).goal;
@@ -1651,7 +1774,7 @@ test("lane detail returns scoped live records, joined PR checks and a bounded ti
   const path = "/v1/lanes/%63rawlab/detail";
   type Detail = ReturnType<typeof readLaneDetail>;
   const detail = await client.request<Detail>("GET", path);
-  assert.deepEqual(detail.lane, ownedLane);
+  assert.deepEqual(detail.lane, lane);
   assert.deepEqual(detail.goal, current);
   assert.deepEqual(detail.goalHistory, [current, completed]);
   assert.deepEqual(detail.prs.map(({ number }) => number).sort((a, b) => a - b), [3, 9, 12]);
@@ -1733,6 +1856,69 @@ test("the Unix API writes budgets and exposes spend and GitHub PR observations",
   });
   assert.deepEqual(await client.request("GET", "/v1/github/prs"), store.listGitHubPrChecks());
   await assert.rejects(client.request("PUT", "/v1/github/prs", {}), { status: 404 });
+});
+
+test("linked PR reads paginate and include open or recently updated PRs", async (t) => {
+  const old = "2026-11-30T00:00:00.000Z";
+  const since = "2026-12-01T00:00:00.000Z";
+  const { store, client } = await fixture(t, () => old, {});
+  const lane = store.createLane({ slug: "release", name: "Release" });
+  const host = { hostId: "example", label: "Example", mcpUrl: "https://example.test/mcp", originNamespace: null,
+    connectionState: "connected" } as const;
+  const pr = (number: number, state: T3PrInput["state"], threadId = "release-thread"): T3PrInput => ({
+    hostId: host.hostId, threadId, prHost: "github.com", repository: "example/project", number,
+    url: `https://github.com/example/project/pull/${number}`, source: "manual", state, watching: false,
+    title: null, headBranch: null, baseBranch: null, isDraft: false,
+  });
+  const snapshot = (threadId: string, laneId: string | null, prs: T3PrInput[]): T3ThreadSnapshot => ({
+    threadId, prs, runs: [],
+    agent: { id: threadId, role: "worker", connectorKind: "t3", hostId: host.hostId, externalRef: `env/${threadId}`,
+      laneId, label: "Worker", status: "idle" },
+  });
+  store.reconcileT3Host(host, [
+    snapshot("release-thread", lane.id, [
+      ...Array.from({ length: 202 }, (_, index) => pr(index + 1, "open")),
+      pr(203, "closed"), pr(204, "merged"), pr(205, "closed"), pr(206, "merged"), pr(507, "open"), pr(508, "open"),
+    ]),
+    snapshot("other-thread", null, [pr(207, "open", "other-thread")]),
+  ], { observedAt: since });
+  const wake = (number: number, occurredAt: string) => store.recordT3PrWake({
+    hostId: host.hostId, threadId: "release-thread", prHost: "github.com", repository: "example/project", number,
+    outcome: "completed", summary: "Checks passed", occurredAt, watchEnded: true,
+  });
+  wake(203, since);
+  wake(205, old);
+  wake(206, old);
+  store.setThreadPrMergedAt("github.com", "example/project", 204, since);
+  store.setThreadPrMergedAt("github.com", "example/project", 206, since);
+  wake(507, old);
+  wake(508, old);
+  const check = { headSha: null, isDraft: false, totalChecks: 0, failedChecks: 0 };
+  store.recordGitHubPrCheck("example/project", 507, { ...check, rollupState: "closed" });
+  store.recordGitHubPrCheck("example/project", 508, { ...check, rollupState: "success", mergedChecked: true });
+
+  const list = (query = "") => client.request<T3ThreadPr[]>("GET", "/v1/prs" + query);
+  const all = await list("?limit=500");
+  assert.equal(all.length, 209);
+  const firstPage = await list();
+  assert.deepEqual(firstPage, all.slice(0, 200));
+  assert.deepEqual(firstPage.filter(({ number }) => number >= 507).map(({ number, state }) => [number, state]),
+    [[507, "closed"], [508, "merged"]]);
+  assert.deepEqual(await list("?offset=200"), all.slice(200));
+  assert.deepEqual(await list("?offset=2&limit=2"), all.slice(2, 4));
+  assert.deepEqual(await list("?state=open&lane=release&limit=500"), all.filter(({ state, number }) => state === "open" && number < 207));
+  assert((await list("?state=open")).every(({ number }) => number < 507));
+  assert.deepEqual((await list("?state=merged")).map(({ number }) => number), [206, 508, 204]);
+  const recent = `openOrSince=${encodeURIComponent(since)}`;
+  const rows = await list(`?state=all&${recent}&limit=500`);
+  assert.equal(rows.length, 206);
+  assert(rows.slice(0, 203).every(({ state }) => state === "open"));
+  assert.deepEqual(rows.slice(203).map(({ number }) => number), [203, 206, 204]);
+  assert.deepEqual(await list(`?${recent}&offset=203&limit=2`), rows.slice(203, 205));
+  for (const query of ["?limit=501", "?offset=-1", "?offset=1.5", "?offset=", "?offset=9007199254740992",
+    "?openOrSince=invalid", "?openOrSince=2026-02-30T00:00:00Z", `?state=closed&${recent}`]) {
+    await assert.rejects(list(query), { status: 400 }, query);
+  }
 });
 
 test("the team spend summary can include lane costs for the same window", async (t) => {
@@ -2079,6 +2265,198 @@ function m4Get(socketPath: string, assertion?: string) {
   const headers = assertion === undefined ? {} : { "cf-access-jwt-assertion": assertion };
   return async <T = unknown>(path: string) => m4Response<T>(await rawRequest(socketPath, "GET", path, headers));
 }
+
+test("privileged lane creation, moves and status changes require verified Access on the owner lane routes", async (t) => {
+  const directory = mkdtempSync(join(tmpdir(), "ostrom-lane-auth-"));
+  const socketPath = join(directory, "api.sock");
+  const tokenRegistry = join(directory, "tokens.json");
+  const token = createHttpToken(tokenRegistry, "fixture-writer", "read,lane-write").token;
+  const store = PlatformStore.open(":memory:");
+  const email = "owner@example.test";
+  const access = fixtureAccess();
+  const env = { ...access.env, OSTROM_M4_OWNER_EMAILS: email, OSTROM_MCP_WRITES: "1", XDG_STATE_HOME: directory };
+  const api = await startPlatformApiServer({ store, socketPath, env, fetchAccessJwks: access.options.fetchJwks,
+    httpListen: "127.0.0.1:0", httpTokensFile: tokenRegistry });
+  t.after(async () => { await api.close(); store.close(); rmSync(directory, { recursive: true, force: true }); });
+  const dashboardOrigin = "https://dashboard.example.test";
+  const dashboard = await startPlatformDashboard({ socketPath, publicUrl: dashboardOrigin, cfAccess: access.options });
+  t.after(() => dashboard.close());
+  const assertion = access.assertion(email, { sub: "fixture-subject" });
+  const client = new PlatformApiClient(socketPath);
+  const ownerRequired = { status: 403, code: "owner_identity_required" };
+  const ownerHeaders = { "cf-access-jwt-assertion": assertion };
+  const socketHeaders = { "x-ostrom-caller-thread": "actor-thread", "x-ostrom-caller-environment": "example-env" };
+  const mcpEnv = { ...env, T3CODE_THREAD_ID: "actor-thread" };
+  const enabledMcp = createOperatorMcpHandler({ socketPath, env: mcpEnv });
+  const defaultMcp = createOperatorMcpHandler({ socketPath, env: { ...mcpEnv, OSTROM_MCP_WRITES: undefined } });
+  async function rejectsMcp(name: string, args: object) {
+    for (const mcp of [enabledMcp, defaultMcp]) {
+      const result = await mcp({ jsonrpc: "2.0", id: 1, method: "tools/call",
+        params: { name, arguments: args } }) as { result: { isError: boolean; content: { text: string }[] } };
+      assert.equal(result.result.isError, true);
+      assert.equal(JSON.parse(result.result.content[0]!.text).code, ownerRequired.code);
+    }
+  }
+  async function denied(method: "POST" | "PUT" | "PATCH", path: string, input: object) {
+    await assert.rejects(client.request(method, path, input, socketHeaders), ownerRequired);
+    const response = await fetch(new URL(path, api.httpUrl!), { method,
+      headers: { authorization: `Bearer ${token}`, "content-type": "application/json", ...socketHeaders, ...ownerHeaders },
+      body: JSON.stringify(input) });
+    assert.equal(response.status, 403);
+    assert.equal((await response.json() as { code: string }).code, ownerRequired.code);
+  }
+  function dashboardRequest(method: "GET" | "POST", path: string, headers: OutgoingHttpHeaders, raw?: string) {
+    return new Promise<{ status: number | undefined; headers: import("node:http").IncomingHttpHeaders; body: Buffer }>((resolve, reject) => {
+      const outgoing = request(new URL(path, dashboard.url), { method, headers: {
+        ...ownerHeaders, host: new URL(dashboardOrigin).host, ...headers,
+        ...(raw === undefined ? {} : { "content-length": Buffer.byteLength(raw) }),
+      } }, (response) => {
+        const chunks: Buffer[] = [];
+        response.on("data", (chunk: Buffer) => chunks.push(chunk));
+        response.once("error", reject);
+        response.once("end", () => resolve({ status: response.statusCode, headers: response.headers, body: Buffer.concat(chunks) }));
+      });
+      outgoing.once("error", reject);
+      outgoing.end(raw);
+    });
+  }
+  async function dashboardOwner(path: string, input: object, status: number) {
+    const response = await dashboardRequest("POST", path, { origin: dashboardOrigin,
+      "content-type": "application/json", "sec-fetch-site": "same-origin" }, JSON.stringify(input));
+    assert.equal(response.status, status, response.body.toString());
+    return JSON.parse(response.body.toString()) as Lane;
+  }
+  for (const [slug, role] of [["chief-of-staff", "lane"], ["coordinator", "observer"],
+    ["authority-lane", "chief_pm"], ["relay-lane", "coordinator"]] as const) {
+    const input = { slug, role, name: slug, ownerHost: "example-host", ownerEnvId: "example-env", ownerThreadId: slug + "-old" };
+    await denied("POST", "/v1/lanes", input);
+    await denied("PUT", `/v1/lanes/${slug}/roster`, input);
+    await rejectsMcp("lane_create", input);
+    await rejectsMcp("lane_set", input);
+    assert.equal(store.getLaneBySlug(slug), null);
+    await denied("POST", "/v1/m4/lanes", input);
+    for (const invalid of ["forged", access.assertion("other@example.test"), access.assertion(email, { common_name: "fixture-service" })]) {
+      const response = await rawPost(socketPath, "/v1/m4/lanes", JSON.stringify(input), undefined, { "cf-access-jwt-assertion": invalid });
+      assert.equal(response.status, 403);
+      assert.equal((response.data as { code: string }).code, ownerRequired.code);
+    }
+    assert.equal((await dashboardOwner("/v1/m4/lanes", input, 201)).role, role);
+    const move = { to: `t3:example-host/example-env/${slug}-new`, harness: "codex" };
+    await denied("POST", `/v1/lanes/${slug}/move`, move);
+    await denied("POST", `/v1/m4/lanes/${slug}/move`, move);
+    await rejectsMcp("lane_move", { slug, ...move });
+    await assert.rejects(client.request("POST", `/v1/lanes/${slug}/move`, move, {
+      ...ownerHeaders, "x-ostrom-caller-thread": input.ownerThreadId,
+    }), ownerRequired);
+    assert.equal((await dashboardOwner(`/v1/m4/lanes/${slug}/move`, move, 200)).ownerThreadId, slug + "-new");
+    for (const status of ["paused", "archived", "active"] as const) {
+      await denied("POST", `/v1/lanes/${slug}/status`, { status });
+      await denied("PATCH", `/v1/lanes/${slug}`, { status });
+      await denied("PUT", `/v1/lanes/${slug}/roster`, { status });
+      await denied("POST", `/v1/m4/lanes/${slug}/status`, { status });
+      await rejectsMcp("lane_update", { slug, status });
+      await rejectsMcp("lane_set", { slug, status });
+      assert.equal((await dashboardOwner(`/v1/m4/lanes/${slug}/status`, { status }, 200)).status, status);
+    }
+    assert.equal((await dashboardOwner(`/v1/m4/lanes/${slug}/group`, { group: "background" }, 200)).group, "background");
+  }
+  const result = await dashboardRequest("GET", "/v1/roster/snapshot", { "accept-encoding": "gzip" });
+  const etag = result.headers.etag!;
+  assert.equal(result.status, 200);
+  assert.equal(result.headers["cache-control"], "private, no-cache");
+  assert.equal(result.headers["content-encoding"], undefined);
+  assert.deepEqual(result.body, store.readRosterSnapshot().body);
+  const conditional = await dashboardRequest("GET", "/v1/roster/snapshot", { "if-none-match": etag });
+  assert.equal(conditional.status, 304);
+  assert.equal(conditional.headers.etag, etag);
+  assert.equal(conditional.headers["cache-control"], "private, no-cache");
+  assert.equal(conditional.body.length, 0);
+  assert(store.listCapabilityWriteAudit().some(({ capabilityId, actor, outcome }) =>
+    capabilityId === "CAP-108" && actor === email && outcome === "succeeded"));
+});
+
+test("lane group writes require an active Chief or verified owner and protect privileged lanes", async (t) => {
+  const { store, client } = await fixture(t);
+  const email = "owner@example.test";
+  const verified = verifyOwnerActor({ email }, createServerWritePolicyConfig({ ownerEmails: [email] }).ownerEmails);
+  store.createLane({ slug: "chief-of-staff", name: "Chief", ownerHost: "host", ownerEnvId: "env", ownerThreadId: "chief-thread" });
+  const ordinary = store.createLane({ slug: "ordinary", name: "Ordinary" });
+  const privileged = store.createLane({ slug: "coordinator", name: "Coordinator", role: "coordinator" }, verified);
+  const groupRequest = (method: "PATCH" | "PUT", slug: string, body: object, callerThread: string) =>
+    client.request<Lane>(method, method === "PUT" ? `/v1/lanes/${slug}/roster` : `/v1/lanes/${slug}`,
+      { ...body, callerThread });
+  await assert.rejects(groupRequest("PATCH", ordinary.slug, { group: "background" }, "unknown"), { status: 403 });
+  await assert.rejects(groupRequest("PUT", ordinary.slug, { group: "background" }, "ordinary-thread"), { status: 403 });
+  assert.equal((await groupRequest("PUT", ordinary.slug, { group: "background" }, "chief-thread")).group, "background");
+  assert.equal((await groupRequest("PATCH", ordinary.slug, { group: null }, "chief-thread")).group, null);
+  await assert.rejects(groupRequest("PATCH", privileged.slug, { group: "background" }, "chief-thread"), { status: 403 });
+});
+
+test("ordinary lane moves use the current owners and a live Chief of Staff assignment", async (t) => {
+  const { store, client } = await fixture(t);
+  await assert.rejects(client.request("GET", "/v1/lanes/%E0%A4%A"), { status: 400 });
+  await assert.rejects(client.request("PATCH", "/v1/lanes/%E0%A4%A", { name: "Bad" }), { status: 400 });
+  await assert.rejects(client.request("POST", "/v1/lanes/%E0%A4%A/move", { to: "t3:host/env/thread" }), { status: 400 });
+  const owner = (thread: string) => ({ ownerHost: "example-host", ownerEnvId: "example-env", ownerThreadId: thread });
+  store.createLane({ slug: "example", name: "Example", ...owner("lane-thread") });
+  const chief = store.createLane({ slug: "chief-of-staff", name: "Chief of Staff", ...owner("chief-thread") });
+  const path = "/v1/lanes/example/move";
+  const input = { to: "t3:new-host/new-env/new-thread", harness: "antigravity" };
+  await assert.rejects(client.request("POST", path, { ...input, callerThread: "other-thread" }), { status: 403 });
+  await assert.rejects(client.request("POST", path, input, { "x-ostrom-caller-thread": "lane-thread",
+    "x-ostrom-caller-environment": "other-env" }), { status: 403 });
+  for (const to of ["http:host/env/thread", "t3:/env/thread", "t3:host//thread", "t3:host/env/",
+    "t3:host/env/thread/extra", "t3:host/env/thread\n", "t3:host/env/thread?option=1", "t3:host/env/.."]) {
+    await assert.rejects(client.request("POST", path, { to, callerThread: "lane-thread" }), { status: 400 });
+  }
+  await assert.rejects(client.request("POST", path, { ...input, harness: "other", callerThread: "lane-thread" }), { status: 400 });
+  await assert.rejects(client.request("POST", path, { to: "t3:another-host/example-env/chief-thread",
+    callerThread: "lane-thread" }), { status: 409 });
+  const snapshot = store.readRosterSnapshot();
+  const moved = await client.request<Lane>("POST", path, { ...input, callerThread: "lane-thread" });
+  assert.equal(moved.ownerHarness, "antigravity");
+  assert.deepEqual([moved.ownerHost, moved.ownerEnvId, moved.ownerThreadId], ["new-host", "new-env", "new-thread"]);
+  assert.notEqual(store.readRosterSnapshot().etag, snapshot.etag);
+  await assert.rejects(client.request("POST", path, { ...input, callerThread: "lane-thread" }), { status: 403 });
+  const byChief = await client.request<Lane>("POST", path, { to: "t3:third-host/third-env/third-thread" }, {
+    "x-ostrom-caller-thread": "chief-thread", "x-ostrom-caller-environment": "example-env",
+  });
+  assert.equal(byChief.ownerHarness, null);
+  const email = "owner@example.test";
+  const verified = verifyOwnerActor({ email }, createServerWritePolicyConfig({ ownerEmails: [email] }).ownerEmails);
+  store.moveLane(chief.slug, { to: "t3:example-host/example-env/new-chief" }, verified);
+  await assert.rejects(client.request("POST", path, { ...input, callerThread: "chief-thread" }), { status: 403 });
+  assert.equal((await client.request<Lane>("POST", path, { ...input, callerThread: "new-chief" })).ownerThreadId, "new-thread");
+  store.updateLane(chief.slug, { status: "paused" }, verified);
+  await assert.rejects(client.request("POST", path, { ...input, callerThread: "new-chief" }), { status: 403 });
+  const authorityChief = store.createLane({ slug: "authority-chief", name: "Authority Chief", role: "chief_pm",
+    ...owner("authority-chief-thread") });
+  const byAuthorityChief = await client.request<Lane>("POST", path, { to: "t3:fourth-host/fourth-env/fourth-thread" }, {
+    "x-ostrom-caller-thread": "authority-chief-thread", "x-ostrom-caller-environment": "example-env",
+  });
+  assert.equal(byAuthorityChief.ownerThreadId, "fourth-thread");
+  store.updateLane(authorityChief.slug, { status: "paused" }, verified);
+  await assert.rejects(client.request("POST", path, { ...input, callerThread: "authority-chief-thread" }), { status: 403 });
+  assert(store.listCapabilityWriteAudit().some(({ capabilityId, actor, outcome }) =>
+    capabilityId === "CAP-105" && actor === "lane-thread" && outcome === "succeeded"));
+});
+
+test("lane creation validates slugs and both update routes freeze the slug and owner fields", async (t) => {
+  const { client } = await fixture(t);
+  for (const slug of ["", "Alpha", "a_b", "-a", "a-", "a.b", "a b", "a\n", "a".repeat(65)]) {
+    await assert.rejects(client.request("POST", "/v1/lanes", { slug, name: "Example" }), { status: 400 });
+  }
+  for (const slug of ["a", `a${"-".repeat(62)}z`]) {
+    assert.equal((await client.request<Lane>("POST", "/v1/lanes", { slug, name: "Example" })).slug, slug);
+  }
+  for (const method of ["PATCH", "PUT"] as const) {
+    await assert.rejects(client.request(method, "/v1/lanes/a", { slug: "other" }), { status: 400, message: /immutable/ });
+    for (const field of ["ownerHost", "ownerEnvId", "ownerThreadId", "ownerAgentId", "ownerHarness"]) {
+      await assert.rejects(client.request(method, "/v1/lanes/a", { [field]: null }), { status: 400, message: /ostrom lane move/ });
+    }
+    await assert.rejects(client.request(method, "/v1/lanes/a", { role: "chief_pm" }), { status: 403, code: "owner_identity_required" });
+  }
+});
 
 async function confirmed(
   post: ReturnType<typeof m4Post>, action: string, body: object,

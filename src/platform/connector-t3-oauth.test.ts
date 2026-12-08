@@ -139,7 +139,8 @@ async function fixture(t: TestContext, {
         OSTROM_CONNECTOR_SERVER: serverUrl, OSTROM_CONNECTOR_SERVER_KEY_FINGERPRINT: computeKeyFingerprint(serverKeys.publicKeySpki),
         ...(configuredTokenPath === undefined ? {} : { OSTROM_T3_TOKEN_PATH: configuredTokenPath }),
       },
-      stdout: { write(message) {
+      stdout: { write(chunk) {
+        const message = typeof chunk === "string" ? chunk : chunk.toString("utf8");
         output += message;
         const line = message.split("\n").find((line) => line.startsWith(`${oauthOrigin}/oauth/mcp/authorize?`));
         if (line) {

@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { execFile, spawn, spawnSync } from "node:child_process";
 import { once } from "node:events";
+import { createServer as createHttpServer } from "node:http";
 import { createServer, type AddressInfo } from "node:net";
 import { chmodSync, existsSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -12,7 +13,7 @@ import { setTimeout as delay } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 
-import { defaultPlatformSocketPath, PlatformApiClient, startPlatformApiServer } from "./api.ts";
+import { defaultPlatformSocketPath, PlatformApiClient, rosterSnapshotMaxBytes, startPlatformApiServer } from "./api.ts";
 import { runPlatformCli } from "./cli.ts";
 import { capabilities } from "./capabilities.ts";
 import { defaultTrackedReposPath, loadTrackedRepos } from "./config.ts";
@@ -36,6 +37,67 @@ async function cli(argv: string[], input?: string, run = runPlatformCli,
   });
   return { code, stdout, stderr };
 }
+
+test("roster snapshot CLI buffers exact bytes and bounds responses and time", async (t) => {
+  const directory = mkdtempSync(join(tmpdir(), "ostrom-roster-cli-"));
+  const socket = join(directory, "api.sock");
+  const exactBytes = Buffer.alloc(rosterSnapshotMaxBytes, 0xff);
+  let mode: "success" | "unchanged" | "oversized" | "error" | "timeout" = "success";
+  const server = createHttpServer((incoming, response) => {
+    assert.equal(incoming.method, "GET");
+    assert.equal(incoming.url, "/v1/roster/snapshot");
+    if (mode === "unchanged") {
+      assert.equal(incoming.headers["if-none-match"], 'W/"ostrom-roster-v1-7"');
+      response.writeHead(304).end();
+    } else if (mode === "error") {
+      response.writeHead(500).end('{"error":"unavailable"}');
+    } else if (mode === "oversized") {
+      response.writeHead(200).write(exactBytes);
+      response.end(Buffer.from([0]));
+    } else if (mode === "timeout") {
+      response.writeHead(200).write("partial response");
+    } else {
+      response.writeHead(200).end(exactBytes);
+    }
+  });
+  server.listen(socket);
+  await once(server, "listening");
+  t.after(async () => {
+    server.closeAllConnections();
+    await new Promise<void>((resolve, reject) => server.close((error) => error ? reject(error) : resolve()));
+    rmSync(directory, { recursive: true, force: true });
+  });
+  async function snapshot(...args: string[]) {
+    const stdout: Buffer[] = [];
+    let stderr = "";
+    const code = await runPlatformCli(["--socket", socket, "roster", "snapshot", ...args], {
+      env: {}, stdout: { write: (chunk) => {
+        assert(Buffer.isBuffer(chunk));
+        stdout.push(chunk);
+      } }, stderr: { write: (line) => { stderr += line; } },
+    });
+    return { code, body: Buffer.concat(stdout), stderr };
+  }
+  assert.deepEqual(await snapshot(), { code: 0, body: exactBytes, stderr: "" });
+  mode = "unchanged";
+  assert.deepEqual(await snapshot("--if-none-match", 'W/"ostrom-roster-v1-7"'), { code: 3, body: Buffer.alloc(0), stderr: "" });
+  for (const args of [["--invalid", "value"], ["--if-none-match"], ["--if-none-match="], ["extra"]]) {
+    const result = await snapshot(...args);
+    assert.equal(result.code, 2);
+    assert.equal(result.body.length, 0);
+    assert.match(result.stderr, /^[^\r\n]+\n$/);
+  }
+  for (const [failure, message] of [
+    ["oversized", /exceeds 40960 bytes/], ["error", /HTTP 500/], ["timeout", /timed out|aborted/],
+  ] as const) {
+    mode = failure;
+    const result = await snapshot();
+    assert.equal(result.code, 1);
+    assert.equal(result.body.length, 0);
+    assert.match(result.stderr, message);
+    assert.match(result.stderr, /^[^\r\n]+\n$/);
+  }
+});
 
 test("adoption collect polls configured publications in posts-only and full socket collection", async (t) => {
   const directory = mkdtempSync(join(tmpdir(), "ostrom-adoption-feeds-cli-"));
@@ -348,7 +410,8 @@ for (const transport of ["db", "socket"]) {
       }
     });
     const global = [`--${transport}`, transport === "db" ? dbPath : socketPath];
-    const run = (...args: string[]) => cli([...global, ...args, "--json"]);
+    const run = (...args: string[]) => cli([...global, ...args, "--json"], undefined, runPlatformCli,
+      { env: { T3CODE_ENVIRONMENT_ID: "fixture", T3CODE_THREAD_ID: "platform-owner" } });
     const call = async <T>(...args: string[]): Promise<T> => {
       const result = await run(...args);
       assert.equal(result.code, 0, result.stderr);
@@ -364,7 +427,11 @@ for (const transport of ["db", "socket"]) {
       assert.equal(output.status, status);
     };
 
-    const lane = await call<Lane>("lane", "create", "--slug", "platform", "--name", "Platform", "--priority", "2");
+    const ownerId = t3AgentId("fixture", "fixture", "platform-owner");
+    const owner = store.upsertAgent({ id: ownerId, role: "manager", connectorKind: "t3", hostId: "fixture",
+      externalRef: "fixture/platform-owner", label: "Platform manager", status: "active" });
+    const lane = await call<Lane>("lane", "create", "--slug", "platform", "--name", "Platform", "--priority", "2",
+      "--owner-agent", owner.id);
     assert.equal(lane.priorityRank, 2);
     assert.deepEqual(await call<Lane[]>("lane", "list"), [lane]);
     const create = (title: string, category: Decision["category"] = "weekly_plan") => call<Decision>("decision", "create",
@@ -438,9 +505,11 @@ for (const transport of ["db", "socket"]) {
     const agentId = JSON.stringify(["t3", "east", "env-1", "thread-1"]);
     store.upsertAgent({ id: agentId, role: "worker", connectorKind: "t3", hostId: "east", externalRef: "thread-1",
       label: "Worker", status: "active" });
-    const updated = await call<Lane>("lane", "update", "platform", "--owner-agent", agentId, "--status", "paused");
-    assert.deepEqual(updated, { ...lane, ownerAgentId: agentId, status: "paused", updatedAt: updated.updatedAt,
-      ownerHost: "east", ownerEnvId: "env-1", ownerThreadId: "thread-1" });
+    const forbiddenOwnerUpdate = await run("lane", "update", "platform", "--owner-agent", agentId);
+    assert.equal(forbiddenOwnerUpdate.code, 1);
+    assert.match(forbiddenOwnerUpdate.stderr, /ostrom lane move/);
+    const updated = await call<Lane>("lane", "update", "platform", "--status", "paused");
+    assert.deepEqual(updated, { ...lane, status: "paused", updatedAt: updated.updatedAt });
     assert.deepEqual(await call("lane", "show", "platform"), { ...updated, goal });
     const reprioritized = await call<Lane>("lane", "update", "platform", "--priority", "0", "--name", "Platform Work");
     assert.deepEqual(reprioritized, { ...updated, name: "Platform Work", priorityRank: 0, updatedAt: reprioritized.updatedAt });
@@ -508,18 +577,18 @@ for (const transport of ["db", "socket"]) {
     const goalSelf = ["goal-self", "set", "platform", "--statement", "Ship the next release", "--metric", "Releases", "--target", "1"];
     assert.equal((await run(...goalSelf)).code, 2);
     assert.equal((await run(...goalSelf, "--thread", "another-thread")).code, 1);
-    assert.equal((await run("goal-self", "complete", "missing", "--thread", "thread-1")).code, 1);
+    assert.equal((await run("goal-self", "complete", "missing", "--thread", "platform-owner")).code, 1);
     assert.deepEqual(await call<GoalAuditEvent[]>("goal", "audit"), []);
     type OwnerResult = { goal: Goal; audit: GoalAuditEvent };
-    const set = await call<OwnerResult>(...goalSelf, "--thread", "thread-1", "--week", goal.weekStart);
+    const set = await call<OwnerResult>(...goalSelf, "--thread", "platform-owner", "--week", goal.weekStart);
     assert.equal(set.audit.action, "set");
-    const selfCompleted = await call<OwnerResult>("goal-self", "complete", "platform", "--thread", "thread-1", "--current", "1");
+    const selfCompleted = await call<OwnerResult>("goal-self", "complete", "platform", "--thread", "platform-owner", "--current", "1");
     assert.equal(selfCompleted.goal.id, set.goal.id);
-    assert.equal(selfCompleted.audit.callerThread, "thread-1");
+    assert.equal(selfCompleted.audit.callerThread, "platform-owner");
     const stdin = (input: string) => cli([...global, "--json", "goal-self", "--stdin-json"], input);
     assert.equal((await stdin("{broken")).code, 2);
-    assert.equal((await stdin(JSON.stringify({ action: "delete", slug: "platform", callerThread: "thread-1" }))).code, 2);
-    const stdinResult = await stdin(JSON.stringify({ action: "set", slug: "platform", callerThread: "thread-1",
+    assert.equal((await stdin(JSON.stringify({ action: "delete", slug: "platform", callerThread: "platform-owner" }))).code, 2);
+    const stdinResult = await stdin(JSON.stringify({ action: "set", slug: "platform", callerThread: "platform-owner",
       statement: "Test the next release", metricName: "Releases", metricTarget: 3, weekStart: goal.weekStart }));
     assert.equal(stdinResult.code, 0, stdinResult.stderr);
     const stdinSet = JSON.parse(stdinResult.stdout) as OwnerResult;
@@ -1036,7 +1105,7 @@ test("default database reads fit in 20 KiB in text and JSON on a populated platf
     assert.equal(compact.agents, undefined);
     const full = await json<{ agents: unknown[] }>("status", "--full");
     assert.equal(full.agents.length, 30);
-    assert.deepEqual(await client.request("GET", "/v1/prs"), store.listT3ThreadPrs());
+    assert.deepEqual(await client.request("GET", "/v1/prs"), store.listT3ThreadPrs(undefined, undefined, { limit: 200 }));
     assert.deepEqual(await client.request("GET", "/v1/github/prs"), store.listGitHubPrChecks());
     assert.deepEqual(await client.request("GET", "/v1/runs"), store.listRuns());
     assert.deepEqual(await client.request("GET", "/v1/agents"), store.listAgents());

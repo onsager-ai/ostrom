@@ -158,16 +158,45 @@ test("the fixed bundle keeps only today's cached report when its refresh fails a
     return Response.json(semonSpendV2Fixture(new Date(now).toISOString(), { range }));
   } });
   const fresh = await client.readBundle();
-  assert.deepEqual(fresh.stale, { today: false, "7d": false, "30d": false });
+  assert.deepEqual(fresh.stale, { today: false, "7d": false, "30d": false, requested: false });
   assert(fresh.today && fresh["7d"] && fresh["30d"]);
   now += 60_001;
-  const refreshed = await client.readBundle();
-  assert.deepEqual(refreshed.stale, { today: true, "7d": false, "30d": false });
+  const refreshed = await client.readBundle({ range: "today" });
+  assert.deepEqual(refreshed.stale, { today: true, "7d": false, "30d": false, requested: true });
   assert.deepEqual(refreshed.today, fresh.today);
+  assert.equal(refreshed.requested, refreshed.today);
   for (const range of ["7d", "30d"] as const) {
     assert.equal(refreshed[range]?.generated_at_utc, new Date(now).toISOString());
   }
   assert.deepEqual(ranges.sort(), ["30d", "30d", "7d", "7d", "today", "today"]);
+  now += 30 * 60_000;
+  assert.equal((await client.readBundle()).today, null);
+});
+
+test("fixed and requested windows use the viewer zone and expire across that zone's midnight", async (t) => {
+  const directory = mkdtempSync(join(tmpdir(), "ostrom-semon-bundle-"));
+  t.after(() => rmSync(directory, { recursive: true, force: true }));
+  const { tokenFile } = semonFixtureToken(directory);
+  let now = Date.parse("2026-12-07T15:59:59Z");
+  const calls: [string, string][] = [];
+  const client = createSemonSpendClient({ baseUrl: semonFixtureUrl, tokenFile, now: () => now, fetcher: async (url) => {
+    const params = new URL(String(url)).searchParams;
+    const range = params.get("range")!;
+    const tz = params.get("tz")!;
+    calls.push([tz, range]);
+    return Response.json(semonSpendV2Fixture(new Date(now).toISOString(), { range, tz }));
+  } });
+  for (const tz of ["Asia/Shanghai", "America/Los_Angeles", undefined]) {
+    const report = await client.readBundle({ range: "today" }, tz);
+    assert.equal(report.today?.window.tz, tz ?? "UTC");
+    assert.equal(report.requested, report.today);
+    assert.deepEqual(calls.splice(0).sort(), ["30d", "7d", "today"].map((range) => [tz ?? "UTC", range]));
+  }
+  now += 1_000;
+  assert.equal((await client.readBundle(undefined, "Asia/Shanghai")).today?.generated_at_utc, new Date(now).toISOString());
+  assert.deepEqual(calls.splice(0).sort(), ["30d", "7d", "today"].map((range) => ["Asia/Shanghai", range]));
+  assert.notEqual((await client.readBundle(undefined, "America/Los_Angeles")).today?.generated_at_utc, new Date(now).toISOString());
+  assert.deepEqual(calls, []);
 });
 
 test("unconfigured or insecure Semon origins never send credentials", async () => {

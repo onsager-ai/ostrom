@@ -1,6 +1,8 @@
 #!/usr/bin/env node
 
+import { existsSync } from "node:fs";
 import { access } from "node:fs/promises";
+import { validateHeaderValue } from "node:http";
 import { isIP } from "node:net";
 import { hostname } from "node:os";
 import { resolve } from "node:path";
@@ -16,9 +18,9 @@ import {
 
 import {
   collectFeedsSocketPath, collectKirznerSocketPath, defaultPlatformDbPath, defaultPlatformSocketPath, dispatchPlatformRequest,
-  apiError, decisionAuditMismatch, platformCallerHeaders, PlatformApiClient, PlatformApiError, startPlatformApiServer,
+  apiError, decisionAuditMismatch, platformCallerHeaders, PlatformApiClient, PlatformApiError, rosterSnapshotMaxBytes, startPlatformApiServer,
 } from "./api.ts";
-import { createHttpToken } from "./http-tokens.ts";
+import { createHttpToken, parseHttpApiUrl } from "./http-tokens.ts";
 import { adoptionCaptureTime, adoptionValue, collectAdoptionProduct, pageViewTableRows, publishedPostLines, syncFeedPublications, syncKirznerAdoption } from "./adoption.ts";
 import type { KirznerCollectionOptions } from "./adoption.ts";
 import { buildCliRegistry, capabilities } from "./capabilities.ts";
@@ -200,7 +202,7 @@ async function recordPilotAttempts(call: Call, payload: unknown): Promise<unknow
 interface CliIO {
   stdin?: Readable;
   fetcher?: typeof fetch;
-  stdout?: { write(text: string): unknown };
+  stdout?: { write(text: string | Buffer): unknown };
   stderr?: { write(text: string): unknown };
   env?: NodeJS.ProcessEnv;
 }
@@ -714,7 +716,7 @@ async function execute(call: Call, command: string, operand: string, flags: Map<
     case "lane create":
       return { data: await call("POST", "/v1/lanes", {
         slug: required("slug"), name: required("name"), priorityRank: parseNumber(optional("priority"), "priority"),
-        ownerAgentId: optional("owner-agent"),
+        role: optional("role"), ownerAgentId: optional("owner-agent"),
       }) };
     case "lane list":
       return { data: await call("GET", withQuery("/v1/lanes", { limit })) };
@@ -748,14 +750,25 @@ async function execute(call: Call, command: string, operand: string, flags: Map<
       ]) };
     }
     case "lane update":
-      return { data: await call("PUT", `/v1/lanes/${id}`, {
-        name: optional("name"), status: optional("status"), ownerAgentId: optional("owner-agent"),
+      return { data: await call("PATCH", `/v1/lanes/${id}`, {
+        slug: optional("slug"), name: optional("name"), status: optional("status"), ownerAgentId: optional("owner-agent"),
+        ownerHost: optional("owner-host"), ownerEnvId: optional("owner-env-id"), ownerThreadId: optional("owner-thread-id"),
+        ownerHarness: optional("owner-harness"),
         priorityRank: parseNumber(optional("priority"), "priority"),
       }) };
+    case "lane move":
+      return { data: await call("POST", `/v1/lanes/${id}/move`, { to: required("to"), harness: optional("harness") }) };
     case "lane set": {
       const ownerAgent = optional("owner-agent");
       const parkedReason = optional("parked-reason");
       const silentHours = optional("silent-hours");
+      const group = optional("group");
+      const explicitCallerThread = optional("caller-thread");
+      const runtimeThread = env["T3_THREAD_ID"]?.trim() || env["T3CODE_THREAD_ID"]?.trim();
+      if (explicitCallerThread !== undefined && runtimeThread && explicitCallerThread !== runtimeThread) {
+        throw new UsageError("--caller-thread must match the runtime thread");
+      }
+      const callerThread = explicitCallerThread ?? runtimeThread;
       const list = (name: string) => {
         const value = optional(name);
         return value === "" ? [] : value?.split(",").map((item) => item.trim());
@@ -764,9 +777,12 @@ async function execute(call: Call, command: string, operand: string, flags: Map<
         name: optional("name"), status: optional("status"), role: optional("role"),
         ownerAgentId: ownerAgent === "none" ? null : ownerAgent,
         ownerHost: optional("owner-host"), ownerEnvId: optional("owner-env-id"), ownerThreadId: optional("owner-thread-id"),
+        ownerHarness: optional("owner-harness"),
         priorityRank: parseNumber(optional("priority"), "priority"), parkedReason: parkedReason === "none" ? null : parkedReason,
         projectPaths: list("project-paths"), repositories: list("repositories"),
         silentThresholdHours: silentHours === "default" ? null : parseNumber(silentHours, "silent-hours"),
+        ...(group === undefined ? {} : { group: group === "none" ? null : group,
+          ...(callerThread === undefined || callerThread === "" ? {} : { callerThread }) }),
       }) };
     }
     case "lane checkin": {
@@ -893,6 +909,10 @@ async function execute(call: Call, command: string, operand: string, flags: Map<
     case "github-pr list": {
       const query = { state: optional("state") ?? "open", lane: optional("lane"), limit: optional("limit") ?? "50" };
       if (command === "pr list") {
+        const requestedLimit = Number(query.limit);
+        if (!Number.isInteger(requestedLimit) || requestedLimit < 1 || requestedLimit > 200) {
+          throw new UsageError("--limit must be an integer from 1 to 200");
+        }
         const data = await call("GET", withQuery("/v1/prs", query)) as T3ThreadPr[];
         return { data, text: tsv([["Repo", "#", "State", "Thread", "Title"],
           ...data.map(({ repository, number, state, threadId, title }) => [repository, number, state, threadId, title])]) };
@@ -1372,6 +1392,35 @@ async function runCli(argv: readonly string[], program: "ostrom" | "ostrom-platf
       return 0;
     }
     const implicitTransport = db === undefined && socket === undefined;
+    if (command === "roster snapshot") {
+      if (db !== undefined) throw new UsageError("roster snapshot uses the Ostrom API socket or URL");
+      const etag = flags.get("--if-none-match");
+      if (etag !== undefined) {
+        try {
+          if (etag.trim() === "") throw new Error();
+          validateHeaderValue("if-none-match", etag);
+        } catch {
+          throw new UsageError("--if-none-match requires a valid non-empty HTTP header value");
+        }
+      }
+      if (apiUrl !== undefined && tokenFile === undefined) throw new UsageError("an API URL requires an API token file");
+      if (argv.some((arg) => arg === "--api-url" || arg.startsWith("--api-url=")) && apiUrl !== undefined) {
+        try { parseHttpApiUrl(apiUrl); } catch (error) { throw new UsageError((error as Error).message); }
+      }
+      const remoteSnapshot = unified && apiUrl === undefined && implicitTransport ? remoteTransport(socketPath, env, ssh) : undefined;
+      if (remoteSnapshot) {
+        const result = remoteSnapshot(argv, "", undefined, { limits: { timeout: 5_000, maxBuffer: rosterSnapshotMaxBytes } });
+        if (result.status === 3) return 3;
+        if (result.status !== 0) throw new Error(result.stderr.trim() || "remote roster snapshot failed");
+        if (Buffer.byteLength(result.stdout) > rosterSnapshotMaxBytes) throw new Error(`roster snapshot exceeds ${rosterSnapshotMaxBytes} bytes`);
+        stdout.write(result.stdout);
+      } else {
+        const bytes = await new PlatformApiClient(socketPath, transport).requestRosterSnapshot(etag);
+        if (bytes === null) return 3;
+        stdout.write(bytes);
+      }
+      return 0;
+    }
     const remote = unified && apiUrl === undefined && implicitTransport && remoteCommands.has(command)
       ? remoteTransport(socketPath, env, ssh)
       : undefined;
@@ -1416,7 +1465,9 @@ async function runCli(argv: readonly string[], program: "ostrom" | "ostrom-platf
         : decisionSelfRequest !== undefined
         ? remote([...(json ? ["--json"] : []), "decision-self", "--stdin-json"], `${JSON.stringify(decisionSelfRequest)}\n`)
         : ownerRequest === undefined
-          ? remote(argv, "", command === "decision link-goal" || command === "friction add" || command === "friction update" || command === "lane set" ? sessionThread : undefined)
+          ? remote(argv, "", command === "decision link-goal" || command === "friction add" || command === "friction update"
+            || command === "lane set" || command === "lane move" ? sessionThread : undefined,
+            command === "lane move" ? { callerEnvironment: headers["x-ostrom-caller-environment"] } : undefined)
           : remote([...(json ? ["--json"] : []), "goal-self", "--stdin-json"], `${JSON.stringify(ownerRequest)}\n`);
       stdout.write(result.stdout);
       stderr.write(result.stderr);
@@ -1457,7 +1508,7 @@ async function runCli(argv: readonly string[], program: "ostrom" | "ostrom-platf
       store?.close();
     }
   } catch (error) {
-    const message = error instanceof Error ? error.message : String(error);
+    const message = (error instanceof Error ? error.message : String(error)).replace(/[\r\n]+/g, " ");
     const failure = error instanceof UsageError
       ? new PlatformApiError(400, message, "invalid_usage", `Run ${program} --help for command syntax.`)
       : apiError(error);

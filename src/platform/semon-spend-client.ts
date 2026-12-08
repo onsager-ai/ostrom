@@ -1,6 +1,7 @@
 import { isAbsolute } from "node:path";
 
 import { isAdoptionDay, offsetDay } from "./adoption.ts";
+import { SEMON_STALE_THRESHOLD_MS } from "./freshness.ts";
 import { parseSemonSpendV2, readSemonReadToken, semonOrigin, type SemonSpendV2 } from "./semon-api.ts";
 import { calendarZone, PlatformValidationError } from "./store.ts";
 
@@ -34,9 +35,9 @@ const dayMs = 86_400_000;
 const maxRequestTimeoutMs = 2_000;
 const fixedRanges = ["today", "7d", "30d"] as const;
 export type SharedSpendBundle = Record<typeof fixedRanges[number], SemonSpendV2 | null> & {
-  stale?: Partial<Record<typeof fixedRanges[number], boolean>> | undefined;
+  stale?: Partial<Record<typeof fixedRanges[number] | "requested", boolean>> | undefined;
 };
-export type WindowedSpend = Pick<SharedSpendBundle, "today"> & { requested: SemonSpendV2 | null };
+export type WindowedSpend = Pick<SharedSpendBundle, "today" | "stale"> & { requested: SemonSpendV2 | null };
 
 export function semonSpendDayLimit(granularity: "hour" | "day") {
   return granularity === "hour" ? 7 : 90;
@@ -87,13 +88,13 @@ export function createSemonSpendClient({
   const cache = new Map<string, { report: SemonSpendV2; fetchedAtMs: number }>();
   const inFlight = new Map<string, Promise<SemonSpendV2 | null>>();
 
-  async function refresh(key: string): Promise<SemonSpendV2 | null> {
+  async function refresh(query: string, key: string): Promise<SemonSpendV2 | null> {
     try {
       const origin = semonOrigin(baseUrl, fetcher !== fetch);
       if (!isAbsolute(tokenFile!)) return null;
       const signal = AbortSignal.timeout(upstreamTimeoutMs);
       const token = await readSemonReadToken(tokenFile!);
-      const response = await fetcher(new URL(`/api/analytics/spend?${key}`, origin), {
+      const response = await fetcher(new URL(`/api/analytics/spend?${query}`, origin), {
         method: "GET", headers: { Accept: "application/json", Authorization: `Bearer ${token}` }, redirect: "error", signal,
       });
       if (!response.ok) {
@@ -110,13 +111,16 @@ export function createSemonSpendClient({
     }
   }
 
-  async function readKey(key: string, deadlineMs: number): Promise<ReadResult> {
+  async function readKey(params: URLSearchParams, queryTime: number, deadlineMs: number): Promise<ReadResult> {
     if (!configured) return { status: "unconfigured" };
+    const query = params.toString();
+    // Presets resolve to different dates after midnight in the requested zone.
+    const key = params.has("range") ? `${query}:${calendarZone(params.get("tz")!).day(queryTime)}` : query;
     const prior = cache.get(key);
     if (prior && now() - prior.fetchedAtMs < ttlMs) return { status: "ok", report: prior.report, stale: false };
     let pending = inFlight.get(key);
     if (pending === undefined) {
-      pending = refresh(key).finally(() => inFlight.delete(key));
+      pending = refresh(query, key).finally(() => inFlight.delete(key));
       inFlight.set(key, pending);
     }
     let timer: NodeJS.Timeout | undefined;
@@ -129,7 +133,8 @@ export function createSemonSpendClient({
       if (result !== expired && result !== null && performance.now() <= deadlineMs) {
         return { status: "ok", report: result, stale: false };
       }
-      return prior ? { status: "ok", report: prior.report, stale: true }
+      return prior && now() - prior.fetchedAtMs <= SEMON_STALE_THRESHOLD_MS
+        ? { status: "ok", report: prior.report, stale: true }
         : { status: "unavailable", refreshing: result === expired };
     } finally {
       clearTimeout(timer);
@@ -140,24 +145,26 @@ export function createSemonSpendClient({
     configured,
     read(query: SemonSpendQuery): Promise<ReadResult> {
       const deadlineMs = performance.now() + waitMs;
-      return configured ? readKey(semonSpendParams(query, now()).toString(), deadlineMs)
+      const queryTime = now();
+      return configured ? readKey(semonSpendParams(query, queryTime), queryTime, deadlineMs)
         : Promise.resolve({ status: "unconfigured" });
     },
-    async readBundle(extraQuery?: SemonSpendQuery | null): Promise<SharedSpendBundle & WindowedSpend> {
+    async readBundle(extraQuery?: SemonSpendQuery | null, tz = "UTC"): Promise<SharedSpendBundle & WindowedSpend> {
       const deadlineMs = performance.now() + waitMs;
       const queryTime = now();
-      const keys = fixedRanges.map((range) => semonSpendParams({ range, tz: "UTC" }, queryTime).toString());
-      const extraKey = extraQuery == null ? undefined : semonSpendParams(extraQuery, queryTime).toString();
-      if (extraKey !== undefined && !keys.includes(extraKey)) keys.push(extraKey);
-      const results = await Promise.all(keys.map((key) => readKey(key, deadlineMs)));
+      const queries = fixedRanges.map((range) => semonSpendParams({ range, tz }, queryTime));
+      const extra = extraQuery == null ? null : semonSpendParams({ tz, ...extraQuery }, queryTime);
+      let requestedIndex = extra === null ? -1 : queries.findIndex((query) => query.toString() === extra.toString());
+      if (extra !== null && requestedIndex < 0) requestedIndex = queries.push(extra) - 1;
+      const results = await Promise.all(queries.map((query) => readKey(query, queryTime, deadlineMs)));
       const reports = results.map((result) => result.status === "ok" ? result.report : null);
       const staleOf = (index: number) => {
         const result = results[index]!;
-        return result.status === "ok" && result.stale;
+        return result?.status === "ok" && result.stale;
       };
       return { today: reports[0]!, "7d": reports[1]!, "30d": reports[2]!,
-        stale: { today: staleOf(0), "7d": staleOf(1), "30d": staleOf(2) },
-        requested: extraKey === undefined ? null : reports[keys.indexOf(extraKey)]! };
+        stale: { today: staleOf(0), "7d": staleOf(1), "30d": staleOf(2), requested: staleOf(requestedIndex) },
+        requested: reports[requestedIndex] ?? null };
     },
   };
 }

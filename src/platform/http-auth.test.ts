@@ -189,6 +189,41 @@ test("HTTP enforces bearer scopes, keeps authority private, and audits writes by
   assert.deepEqual(await socket.request("GET", "/v1/health"), { ok: true });
 });
 
+test("a read bearer token can revalidate a roster snapshot without downloading it", async (t) => {
+  const { start, tokens, store } = fixture(t);
+  const token = createHttpToken(tokens, "snapshot-reader", "read").token;
+  const { httpUrl } = await start("127.0.0.1:0", tokens);
+  assert(httpUrl);
+  const lane = store.createLane({ slug: "example", name: "Example" });
+  const path = new URL("/v1/roster/snapshot", httpUrl);
+  assert.equal((await fetch(path)).status, 401);
+  const headers = { authorization: `Bearer ${token}` };
+  const original = await fetch(path, { headers });
+  assert.equal(original.status, 200);
+  const etag = original.headers.get("etag");
+  assert.equal(etag, '"ostrom-roster-v1-2"');
+  assert(etag);
+  assert.equal(original.headers.get("cache-control"), "private, no-cache");
+  assert.deepEqual(Buffer.from(await original.arrayBuffer()), store.readRosterSnapshot().body);
+  for (const condition of [etag, `W/${etag}`, `"other", W/${etag}, "another"`, "*"]) {
+    const response = await fetch(path, { headers: { ...headers, "if-none-match": condition } });
+    assert.equal(response.status, 304);
+    assert.equal(response.headers.get("etag"), etag);
+    assert.equal(response.headers.get("cache-control"), "private, no-cache");
+    assert.equal((await response.arrayBuffer()).byteLength, 0);
+  }
+  store.updateLane(lane.slug, { name: "Updated name" });
+  const updated = await fetch(path, { headers: { ...headers, "if-none-match": etag } });
+  assert.equal(updated.status, 200);
+  assert.equal(updated.headers.get("etag"), '"ostrom-roster-v1-3"');
+  const snapshot = await updated.json() as { lanes: { name: string }[] };
+  assert.equal(snapshot.lanes[0]?.name, "Updated name");
+
+  const socketOnly = new URL("/v1/lanes/coordinator/move", httpUrl);
+  const refused = await fetch(socketOnly, { method: "POST", headers, body: JSON.stringify({ to: "t3:example/env/thread" }) });
+  assert.equal(refused.status, 403);
+});
+
 test("SIGHUP replaces a valid token set and preserves it on invalid reload", async (t) => {
   const { start, tokens } = fixture(t);
   const first = createHttpToken(tokens, "reader", "read").token;

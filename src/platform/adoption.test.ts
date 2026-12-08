@@ -340,7 +340,7 @@ test("CLI refuses private or unverified repositories and syncs Kirzner posts and
   const cmd = ["adoption", "collect", "--socket", socketPath, "--products-config", config,
     "--first-party-file", firstPartyFile, "--now", capturedAt];
   const status = await runPlatformCli(cmd, {
-    stdout: { write: (line) => output.push(line) },
+    stdout: { write: (line) => output.push(String(line)) },
     stderr: { write: (line) => output.push(line) },
     env: { ...env, OSTROM_ADOPTION_TOKENS_JSON: encTokens, GH_TOKEN: fineGrained },
     fetcher: async (...args) => {
@@ -377,7 +377,7 @@ test("CLI refuses private or unverified repositories and syncs Kirzner posts and
   publications = [];
   const runSelective = (flag: string) => runPlatformCli(["adoption", "collect", "--socket", socketPath, flag], {
     env: {}, fetcher: async () => assert.fail("the daemon should pull from Kirzner"),
-    stdout: { write: (line) => output.push(line) },
+    stdout: { write: (line) => output.push(String(line)) },
   });
   assert.equal(await runSelective("--pages-only"), 0);
   assert.equal(kirznerRequests, 2);
@@ -406,7 +406,7 @@ test("CLI refuses private or unverified repositories and syncs Kirzner posts and
   for (const json of [false, true]) {
     const lines: string[] = [];
     assert.equal(await runPlatformCli(["adoption", "summary", "--socket", socketPath, ...(json ? ["--json"] : [])],
-      { stdout: { write: (line) => lines.push(line) } }), 0);
+      { stdout: { write: (line) => lines.push(String(line)) } }), 0);
     if (json) {
       assert.deepEqual(JSON.parse(lines.join("")).products, summary.products);
       assert.deepEqual(JSON.parse(lines.join("")).publishedPosts, summary.publishedPosts);

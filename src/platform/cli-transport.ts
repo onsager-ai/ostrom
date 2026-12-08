@@ -33,8 +33,11 @@ function shellQuote(value: string): string {
   return `'${value.replaceAll("'", "'\\''")}'`;
 }
 
-function runSsh(args: string[], input: string, env: NodeJS.ProcessEnv) {
-  return spawnSync("ssh", args, { input, env, encoding: "utf8", maxBuffer: 4 * 1024 * 1024 });
+type SshLimits = { timeout: number; maxBuffer: number };
+type RemoteCommandOptions = { limits?: SshLimits; callerEnvironment?: string | undefined; mcpReadOnly?: boolean };
+
+function runSsh(args: string[], input: string, env: NodeJS.ProcessEnv, limits?: SshLimits) {
+  return spawnSync("ssh", args, { input, env, encoding: "utf8", maxBuffer: 4 * 1024 * 1024, ...limits });
 }
 
 export function remoteTransport(socketPath: string, env: NodeJS.ProcessEnv, ssh = runSsh) {
@@ -46,12 +49,17 @@ export function remoteTransport(socketPath: string, env: NodeJS.ProcessEnv, ssh 
   const remoteCli = config.remoteCli ?? "ostrom-platform";
   const executable = config.remoteNode === undefined ? [remoteCli] : [config.remoteNode, "--", remoteCli];
 
-  return (argv: readonly string[], input = "", callerThread?: string) => {
+  return (argv: readonly string[], input = "", callerThread?: string, options: RemoteCommandOptions = {}) => {
     // SSH joins the remote command into shell text. Quote every argument as a literal.
     const command = [...executable, ...argv].map(shellQuote).join(" ");
-    const remote = callerThread === undefined ? command : `T3CODE_THREAD_ID=${shellQuote(callerThread)} ${command}`;
+    const remote = [
+      ...(callerThread === undefined ? [] : [`T3CODE_THREAD_ID=${shellQuote(callerThread)}`]),
+      ...(options.callerEnvironment ? [`T3CODE_ENVIRONMENT_ID=${shellQuote(options.callerEnvironment)}`] : []),
+      ...(options.mcpReadOnly ? ["OSTROM_MCP_WRITES=0"] : []),
+      command,
+    ].join(" ");
     const result = ssh(["-o", "BatchMode=yes", "-o", "ConnectTimeout=5", "-o", "StrictHostKeyChecking=accept-new",
-      "--", target, remote], input, env);
+      "--", target, remote], input, env, options.limits);
     if (result.error !== undefined) throw result.error;
     return result;
   };
