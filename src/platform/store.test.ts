@@ -1678,7 +1678,7 @@ test("metric source updates preserve omitted bindings and require approval for c
   assert.equal(store.setGoal({ ...base, metricCurrent: 1, approvedDecisionId: decision.id }).metricSource, approved.metricSource);
 });
 
-test("health PR checks use indexed tracked-PR lookups and omit historical linked PRs", (t) => {
+test("health PR checks apply the recent closed limit even with stale open or unknown links", (t) => {
   const { store, db } = disk(t);
   const repository = "example/project";
   const old = "2026-11-01T00:00:00.000Z";
@@ -1686,46 +1686,22 @@ test("health PR checks use indexed tracked-PR lookups and omit historical linked
   const closed = { headSha: null, isDraft: false, rollupState: "closed" as const, totalChecks: 0, failedChecks: 0 };
   const success = { headSha: "a", isDraft: false, rollupState: "success" as const, totalChecks: 1, failedChecks: 0 };
   for (const number of [1, 2, 3, 4]) store.recordGitHubPrCheck(repository, number, closed);
-  store.recordGitHubPrCheck(repository, 5, success);
-  store.recordGitHubPrCheck(repository, 6, { ...success, rollupState: "pending" });
+  for (const number of [5, 7]) store.recordGitHubPrCheck(repository, number, { ...success, mergedChecked: true });
+  for (const number of [6, 8]) store.recordGitHubPrCheck(repository, number, { ...success, rollupState: "pending" });
   db.prepare("UPDATE github_pr_check SET updated_at = ?").run(old);
   db.prepare("UPDATE github_pr_check SET updated_at = ? WHERE number = 4").run(recent);
-  db.prepare("UPDATE github_pr_check SET merged_checked_at = ? WHERE number = 5").run(old);
+  db.prepare("UPDATE github_pr_check SET updated_at = ? WHERE number = 7").run("2026-12-01T12:00:00.000Z");
 
   reconcileFactoryPr(store, "east", "historical-merged", 1, old, { repository, state: "merged" });
   reconcileFactoryPr(store, "east", "historical-closed", 2, old, { repository, state: "closed" });
-  reconcileFactoryPr(store, "east", "active-open", 3, old, { repository, state: "open" });
-  reconcileFactoryPr(store, "east", "active-merged-check", 5, old, { repository, state: "open" });
+  reconcileFactoryPr(store, "east", "stale-open-closed", 3, old, { repository, state: "open" });
+  reconcileFactoryPr(store, "east", "stale-open-merged", 5, old, { repository, state: "open" });
+  reconcileFactoryPr(store, "east", "unknown-merged", 7, old, { repository, state: null });
+  reconcileFactoryPr(store, "east", "still-open", 8, old, { repository, state: "open" });
 
-  const checks = store.listHealthGitHubPrChecks("2026-12-01T00:00:00.000Z", 1);
-  assert.deepEqual(checks.map(({ number }) => number), [3, 4, 5, 6]);
-  const indexes = db.prepare("SELECT name FROM sqlite_master WHERE type = 'index'").all().map(({ name }) => name);
-  assert(indexes.includes("idx_t3_thread_pr_lookup"));
-  assert(indexes.includes("idx_github_pr_check_recent_closed"));
-  assert(indexes.includes("idx_github_pr_check_open"));
-
-  const plan = db.prepare(`EXPLAIN QUERY PLAN WITH recent_closed AS (
-      SELECT repository, number FROM github_pr_check
-      WHERE (rollup_state = 'closed' OR merged_checked_at IS NOT NULL) AND updated_at >= ?
-      ORDER BY updated_at DESC, repository, number LIMIT ?
-    ), selected AS (
-      SELECT repository, number, head_sha, is_draft, rollup_state, total_checks, failed_checks, consecutive_failures,
-        failure_streak, last_checked_at, merged_checked_at, last_error, updated_at
-      FROM github_pr_check WHERE rollup_state != 'closed' AND merged_checked_at IS NULL
-      UNION
-      SELECT ci.repository, ci.number, ci.head_sha, ci.is_draft, ci.rollup_state, ci.total_checks, ci.failed_checks,
-        ci.consecutive_failures, ci.failure_streak, ci.last_checked_at, ci.merged_checked_at, ci.last_error, ci.updated_at
-      FROM github_pr_check AS ci JOIN t3_thread_pr AS pr
-        ON lower(pr.pr_host) = 'github.com' AND lower(pr.repository) = ci.repository AND pr.number = ci.number
-      WHERE pr.state = 'open' OR pr.state IS NULL
-      UNION
-      SELECT ci.repository, ci.number, ci.head_sha, ci.is_draft, ci.rollup_state, ci.total_checks, ci.failed_checks,
-        ci.consecutive_failures, ci.failure_streak, ci.last_checked_at, ci.merged_checked_at, ci.last_error, ci.updated_at
-      FROM recent_closed AS recent JOIN github_pr_check AS ci USING (repository, number)
-    ) SELECT repository, number FROM selected ORDER BY repository, number`).all("2026-12-01T00:00:00.000Z", 1)
-    .map(({ detail }) => detail).join("\n");
-  assert.match(plan, /idx_t3_thread_pr_lookup/);
-  assert.doesNotMatch(plan, /CORRELATED/);
+  const since = "2026-12-01T00:00:00.000Z";
+  assert.deepEqual(store.listHealthGitHubPrChecks(since, 1).map(({ number }) => number), [4, 6, 8]);
+  assert.deepEqual(store.listHealthGitHubPrChecks(since, 2).map(({ number }) => number), [4, 6, 7, 8]);
 });
 
 test("migration 18 clears T3 observation times and never counts a legacy PR wake as a merge", (t) => {

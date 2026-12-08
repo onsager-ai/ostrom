@@ -7,7 +7,7 @@ import { dirname, isAbsolute, join } from "node:path";
 import { syncFeedPublications, syncKirznerAdoption } from "./adoption.ts";
 import { availabilityReader } from "./availability.ts";
 import { spendRollupPaused } from "./spend-rollup-status.ts";
-import { readSpendSummary } from "./budget-observer.ts";
+import { readBudgetsAndSpend, readSpendSummary } from "./budget-observer.ts";
 import { readPlatformBuild, unknownBuild, type PlatformBuild } from "./build.ts";
 import { callerIdentityFields, matchCapabilityWrite } from "./capabilities.ts";
 import type { CapabilityMethod as Method } from "./capabilities.ts";
@@ -38,10 +38,11 @@ import { M4WritePolicyError, createServerWritePolicyConfig, verifyDecisionOwner,
 import { adoptionFreshness, liveSemonSpendIngestAt, qualityAuditFreshness, readFactoryFreshness, readLiveSemonCompleteness, readSemonFreshness, readSourceFreshness, STALE_THRESHOLD_MS } from "./freshness.ts";
 import { createOwnerLogHandler, isOwnerLogPath } from "./owner-log-api.ts";
 import type { SemonOwnerLogOptions } from "./semon-owner-log-client.ts";
-import { readPlatformHealth } from "./policy-observer.ts";
+import { readPlatformHealthBase } from "./policy-observer.ts";
 import { qualityAuditsReader } from "./quality-audits.ts";
 import { readSemonAnalytics, semonParityFilters, SemonApiUpstreamError, SemonApiValidationError, SemonSyncConfigError, syncSemonAnalytics } from "./semon-api.ts";
 import { createSemonSpendClient, type SemonSpendClient, type SemonSpendOptions } from "./semon-spend-client.ts";
+import { createScopeLaneMapper } from "./semon-spend-attribution.ts";
 import { factorySpendQuery, liveDashboardSpend, livePlanSpend, liveSpendReader, projectFactorySpend, spendRanges } from "./semon-spend-view.ts";
 import { SemonPricingPilotValidationError } from "./spend.ts";
 import { semonDashboardPlanSpend, semonPlanSpend, SemonDigestCostValidationError } from "./spend-digest-cost.ts";
@@ -302,12 +303,12 @@ function readLaneFilter(store: PlatformStore, query: URLSearchParams) {
   return lane;
 }
 
-function readPrFilter(store: PlatformStore, query: URLSearchParams): PrReadFilter {
+function readPrFilter(store: PlatformStore, query: URLSearchParams, maxLimit?: number): PrReadFilter {
   const state = query.get("state");
   if (state !== null && state !== "all" && state !== "open" && state !== "closed" && state !== "merged") {
     throw new PlatformValidationError("state must be open, closed, merged, or all");
   }
-  return { state: state === null || state === "all" ? undefined : state, lane: readLaneFilter(store, query), limit: readLimit(query) };
+  return { state: state === null || state === "all" ? undefined : state, lane: readLaneFilter(store, query), limit: readLimit(query, maxLimit) };
 }
 
 function querySwitch(query: URLSearchParams, key: string): boolean {
@@ -497,7 +498,22 @@ async function dispatch(
     identity.targetLaneId = () => store.getLaneBySlug(input.lane)?.id;
     return ok(store.completeEta(input));
   }
-  if (get && route === "/v1/prs") return ok(store.listT3ThreadPrs(undefined, undefined, readPrFilter(store, query)));
+  if (get && route === "/v1/prs") {
+    const filter = readPrFilter(store, query, 500);
+    const rawOffset = query.get("offset") ?? "0";
+    const offset = Number(rawOffset);
+    if (!/^\d+$/.test(rawOffset) || !Number.isSafeInteger(offset) || query.getAll("offset").length > 1) {
+      throw new PlatformValidationError("offset must be a non-negative integer");
+    }
+    const openOrSince = query.get("openOrSince");
+    if (query.getAll("openOrSince").length > 1) throw new PlatformValidationError("duplicate openOrSince");
+    if (openOrSince !== null && filter.state !== undefined) {
+      throw new PlatformValidationError("openOrSince requires state=all or no state filter");
+    }
+    return ok(store.listT3ThreadPrs(undefined, undefined, {
+      ...filter, limit: filter.limit ?? 200, offset, ...(openOrSince === null ? {} : { openOrSince }),
+    }));
+  }
   if (get && route === "/v1/github/prs") {
     const filter = readPrFilter(store, query);
     return ok(query.has("state") || filter.lane !== undefined || filter.limit !== undefined
@@ -643,62 +659,13 @@ async function dispatch(
   }
   const { hostAlertOwner, defaultPolicyOwner, decisionDeliveryTarget, repoAliases } = store.displayConfig;
   const displayConfig = { hostAlertOwner, defaultPolicyOwner, decisionDeliveryTarget, repoAliases };
-  if (get && route === "/v1/dashboard") {
+  if (get && (route === "/v1/dashboard" || route === "/v1/health/summary")) {
+    const dashboard = route === "/v1/dashboard";
     if (query.getAll("tz").length > 1) throw new PlatformValidationError("duplicate tz");
     const zone = calendarZone(query.get("tz") ?? undefined);
     const now = new Date();
     const generatedAt = now.toISOString();
-    const [availability, hostMetrics, qualityAudits, bundle] = await Promise.all([
-      readouts.readAvailability(now), readouts.readHostMetrics(now),
-      readouts.readQualityAudits(), semonSpend?.readBundle(),
-    ]);
-    const report = bundle?.today;
-    const project = () => {
-      if (bundle !== undefined) return {
-        ...readPlatformHealth(store, { now, zone, readSpend: liveSpendReader(store, now, bundle) }),
-        ownerActionSlo: store.readOwnerActionSlo(now), displayConfig, hasSemonDigest: bundle.today !== null,
-        timeZone: zone.timeZone, timeZoneOffset: zone.offsetAt(now.getTime()), spend: liveDashboardSpend(bundle, now),
-        waits: store.listDashboardT3Waits(),
-        sourceFreshness: readSourceFreshness(store, now, readSemonFreshness(store, now, null,
-          report?.completeness ?? readLiveSemonCompleteness(store, null), undefined, undefined, report?.generated_at_utc ?? null)),
-        staleThresholdMinutes: STALE_THRESHOLD_MS / 60_000,
-      };
-      const { since } = spendWindow("daily", now);
-      const rollup = store.getSpendRollup({ scopeKind: "team", scopeId: null, period: "daily", source: "semon" }, since);
-      const estimate = rollup?.dashboardEstimate;
-      const observedAt = rollup?.observedAt ?? null;
-      const digest = store.latestSemonDigestCost(generatedAt);
-      const live = readLiveSemonCompleteness(store, digest);
-      const ingestAt = liveSemonSpendIngestAt(live);
-      return {
-        ...readPlatformHealth(store, { now, zone }),
-        ownerActionSlo: store.readOwnerActionSlo(now),
-        displayConfig,
-        hasSemonDigest: digest !== null,
-        timeZone: zone.timeZone,
-        timeZoneOffset: zone.offsetAt(now.getTime()),
-        spend: {
-          rollupPaused: spendRollupPaused(),
-          windows: (estimate?.windows ?? dashboardSpendWindows(now)).map(({ methodTokens, ...window }) =>
-            ({ ...window, methodShares: spendMethodShares(methodTokens, window.unpricedTokens) })),
-          ...(observedAt === null ? {} : { observedAt }),
-          ...(ingestAt === null ? {} : { asOf: ingestAt }),
-          planSpend: semonDashboardPlanSpend(digest, since.slice(0, 10)),
-        },
-        waits: store.listDashboardT3Waits(),
-        sourceFreshness: readSourceFreshness(store, now, readSemonFreshness(store, now, digest, live)),
-        staleThresholdMinutes: STALE_THRESHOLD_MS / 60_000,
-      };
-    };
-    const data = bundle === undefined ? cachedRead(store, route, query, project) : project();
-    return ok({ ...data, generatedAt, availability, hostMetrics, build: readouts.build, sourceFreshness: [...data.sourceFreshness, qualityAuditFreshness(qualityAudits, now)] });
-  }
-  if (get && route === "/v1/health/summary") {
-    if (query.getAll("tz").length > 1) throw new PlatformValidationError("duplicate tz");
-    const zone = calendarZone(query.get("tz") ?? undefined);
-    const now = new Date();
-    const generatedAt = now.toISOString();
-    if (querySwitch(query, "compact")) {
+    if (!dashboard && querySwitch(query, "compact")) {
       const allHosts = store.listT3HostStates();
       const [availability, bundle] = await Promise.all([readouts.readAvailability(now), semonSpend?.readBundle()]);
       const filter = { scopeKind: "team", scopeId: null, period: "monthly", source: "semon" } as const;
@@ -718,25 +685,55 @@ async function dispatch(
       readouts.readAvailability(now), readouts.readHostMetrics(now),
       readouts.readQualityAudits(), semonSpend?.readBundle(),
     ]);
-    const report = bundle?.today;
-    const project = () => {
-      if (bundle !== undefined) return {
-        ...readPlatformHealth(store, { now, zone, readSpend: liveSpendReader(store, now, bundle) }),
-        displayConfig, ownerActionSlo: store.readOwnerActionSlo(now), hasSemonDigest: bundle.today !== null,
-        sourceFreshness: readSourceFreshness(store, now, readSemonFreshness(store, now, null,
-          report?.completeness ?? readLiveSemonCompleteness(store, null), undefined, undefined, report?.generated_at_utc ?? null)),
-        planSpend: livePlanSpend(bundle.today), staleThresholdMinutes: STALE_THRESHOLD_MS / 60_000,
+    const base = cachedRead(store, route, query, () => {
+      const health = readPlatformHealthBase(store, { now, zone });
+      return {
+        ...health, displayConfig, ownerActionSlo: store.readOwnerActionSlo(now),
+        staleThresholdMinutes: STALE_THRESHOLD_MS / 60_000,
+        ...(dashboard ? {
+          timeZone: zone.timeZone, timeZoneOffset: zone.offsetAt(now.getTime()), waits: store.listDashboardT3Waits(),
+        } : {}),
       };
+    });
+    const spend = bundle === undefined ? cachedRead(store, route + ":spend", query, () => {
       const digest = store.latestSemonDigestCost(generatedAt);
       const live = readLiveSemonCompleteness(store, digest);
-      return { ...readPlatformHealth(store, { now, zone }), displayConfig, ownerActionSlo: store.readOwnerActionSlo(now),
+      const summary = {
+        ...readBudgetsAndSpend(store, now),
         hasSemonDigest: digest !== null,
         sourceFreshness: readSourceFreshness(store, now, readSemonFreshness(store, now, digest, live)),
-        planSpend: semonDashboardPlanSpend(digest, generatedAt.slice(0, 10)),
-        staleThresholdMinutes: STALE_THRESHOLD_MS / 60_000 };
-    };
-    const data = bundle === undefined ? cachedRead(store, route, query, project) : project();
-    return ok({ ...data, generatedAt, availability, hostMetrics, build: readouts.build, sourceFreshness: [...data.sourceFreshness, qualityAuditFreshness(qualityAudits, now)] });
+      };
+      if (!dashboard) return { ...summary, planSpend: semonDashboardPlanSpend(digest, generatedAt.slice(0, 10)) };
+      const { since } = spendWindow("daily", now);
+      const rollup = store.getSpendRollup({ scopeKind: "team", scopeId: null, period: "daily", source: "semon" }, since);
+      const observedAt = rollup?.observedAt ?? null;
+      const ingestAt = liveSemonSpendIngestAt(live);
+      return {
+        ...summary,
+        spend: {
+          rollupPaused: spendRollupPaused(),
+          windows: (rollup?.dashboardEstimate?.windows ?? dashboardSpendWindows(now)).map(({ methodTokens, ...window }) =>
+            ({ ...window, methodShares: spendMethodShares(methodTokens, window.unpricedTokens) })),
+          ...(observedAt === null ? {} : { observedAt }),
+          ...(ingestAt === null ? {} : { asOf: ingestAt }),
+          planSpend: semonDashboardPlanSpend(digest, since.slice(0, 10)),
+        },
+      };
+    }) : (() => {
+      const { budgets, mapper } = cachedRead(store, "/v1/health/live-spend-inputs", new URLSearchParams(), () => ({
+        budgets: store.listBudgets(), mapper: createScopeLaneMapper(store),
+      }));
+      const report = bundle.today;
+      return {
+        ...readBudgetsAndSpend(store, now, liveSpendReader(store, now, bundle, mapper), budgets),
+        hasSemonDigest: report !== null,
+        sourceFreshness: readSourceFreshness(store, now, readSemonFreshness(store, now, null,
+          report?.completeness ?? readLiveSemonCompleteness(store, null), undefined, undefined, report?.generated_at_utc ?? null)),
+        ...(dashboard ? { spend: liveDashboardSpend(bundle, now) } : { planSpend: livePlanSpend(report) }),
+      };
+    })();
+    return ok({ ...base, ...spend, generatedAt, availability, hostMetrics, build: readouts.build,
+      sourceFreshness: [...spend.sourceFreshness, qualityAuditFreshness(qualityAudits, now)] });
   }
   if (get && route === "/v1/control-model/health") {
     return ok(readControlModelHealth(store, await controlModelSources(new Date(options.now?.() ?? Date.now()), readouts, semonSpend)));

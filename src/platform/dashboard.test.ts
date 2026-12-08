@@ -3400,8 +3400,10 @@ function operationsFixture() {
     if (path === "/v1/health/summary") return health;
     if (path === "/v1/dashboard") return {
       generatedAt: new Date().toISOString(), spend: { windows: [], planSpend: null }, waits: [], sourceFreshness,
+      agents: health.agents, activeRuns: health.activeRuns, stalledRuns: health.stalledRuns, githubPrs: [],
     };
-    if (path === "/v1/prs") return linked;
+    if (path === "/v1/prs?state=open&limit=200") return linked.filter(({ state }) => state === "open");
+    if (path.startsWith("/v1/prs?openOrSince=")) return linked;
     if (path === "/v1/friction?status=open") return friction;
     if (path === "/v1/lanes") return [lane];
     if (path === "/v1/goals") return [goal];
@@ -3900,13 +3902,14 @@ for (const populated of [false, true]) {
   });
 }
 
-test("a warm tab shows saved feed freshness when another endpoint returns HTTP 500 before its feed responds", async () => {
+test("a warm tab keeps saved announcements when the host status and announcements fail", async () => {
   const { feeds, responseFor } = populatedFeedFixture();
   let now = Date.now();
   class FixtureDate extends Date {
     static override now() { return now; }
   }
   const held = Promise.withResolvers<{ ok: false; status: number }>();
+  const feed = Promise.withResolvers<{ ok: false; status: number }>();
   let revalidating = false;
   const browser = await previewFunctions(true, responseFor, {
     hash: "#lanes",
@@ -3914,7 +3917,7 @@ test("a warm tab shows saved feed freshness when another endpoint returns HTTP 5
     respond: (path) => {
       if (!revalidating) return;
       if (path === "/v1/hosts") return held.promise;
-      if (Object.hasOwn(feeds, path)) return hang();
+      if (Object.hasOwn(feeds, path)) return feed.promise;
     },
   });
   await browserTurn();
@@ -3931,7 +3934,10 @@ test("a warm tab shows saved feed freshness when another endpoint returns HTTP 5
   assert.doesNotMatch(previewText(optimistic), /live update unavailable/);
   held.resolve({ ok: false, status: 500 });
   await browserTurn();
-  assert.match(previewText(browser.element("snapshot-banner")), /Stale data/);
+  assert.equal(browser.element("sync-line").hidden, false);
+  feed.resolve({ ok: false, status: 502 });
+  await browserTurn();
+  assert.match(previewText(browser.element("snapshot-banner")), /Some panels are unavailable/);
   const saved = view.querySelector(".lane-feed");
   assert(saved);
   assert.match(previewText(saved), /Showing saved announcements · Updated .+ · live update unavailable/);
@@ -4115,9 +4121,9 @@ test("Home shows when nothing needs the owner and puts today's viewer-local inte
   let rangeSpendAvailable = true;
   const browser = await previewFunctions(true, (path) => {
     if (path.startsWith("/v1/decisions?") || path === "/v1/lanes" || path === "/v1/goals") return [];
-    if (path.startsWith("/v1/dashboard?")) return { generatedAt: asOf, sourceFreshness: [], budgets: [], policyAlerts: [],
+    if (path.startsWith("/v1/dashboard?")) return { ...Object(fixture.responseFor("/v1/dashboard")),
+      generatedAt: asOf, sourceFreshness: [], budgets: [], policyAlerts: [],
       availability: { window24h: { uptimePct: 99.9 } } };
-    if (path.startsWith("/v1/health/summary?")) return { ...fixture.health, sourceFreshness: [] };
     if (path.startsWith("/v1/factory?")) return { series: [
       { bucket: "2026-12-02", ownerInteractions: 98, completedGoals: 1, mergedPrs: 3, costPerGoalDone: 2 },
       { bucket: "2026-12-03", ownerInteractions: 99, completedGoals: 2, mergedPrs: 6, costPerGoalDone: 5 },
@@ -4154,7 +4160,7 @@ test("Home shows when nothing needs the owner and puts today's viewer-local inte
   const stats = () => view.querySelectorAll(".pulse-stat-tile");
   assert.deepEqual(stats().map(previewText),
     ["Today's spend Unavailable", "Owner interactions 7 today",
-      "Failing open PRs — GitHub PR checks have not synced yet", "Active & blocked lanes 0 0 blocked",
+      "Failing open PRs 0 all green", "Active & blocked lanes 0 0 blocked",
       "Weekly goals hit — No goals due in this range", "Ostrom uptime 99.9% 24h"]);
   assert.equal(stats()[1]?.href, "#analytics?range=today&target=interactions");
   assert.equal(stats()[5]?.href, "#system?target=uptime");
@@ -4176,7 +4182,7 @@ test("Home fills six compact metric tiles using already fetched data", async () 
   let failing = true;
   const browser = await previewFunctions(true, (path) => {
     const basePath = path.split("?")[0];
-    if (basePath === "/v1/dashboard") return { generatedAt: now, githubPrs: [
+    if (basePath === "/v1/dashboard") return { ...Object(fixture.responseFor("/v1/dashboard")), generatedAt: now, githubPrs: [
       { isDraft: false, rollupState: failing ? "failure" : "success" }, { isDraft: false, rollupState: failing ? "error" : "closed" },
       { isDraft: false, rollupState: "failure", mergedCheckedAt: now },
       { isDraft: true, rollupState: "failure" }, { isDraft: false, rollupState: "closed" },
@@ -4190,13 +4196,14 @@ test("Home fills six compact metric tiles using already fetched data", async () 
     };
     if (basePath === "/v1/decisions") return [{ ...decisionInput, id: "blocking", laneId: fixture.lane.id,
       title: "Review CI", status: "pending", authority: "chief_pm", urgency: "blocking_today", createdAt: now }];
-    return fixture.responseFor(basePath === "/v1/health/summary" ? basePath : path);
+    return fixture.responseFor(path);
   }, { hash: "#home", mobile: true, timeZone: "Asia/Shanghai", globals: { Date: FixedDate } });
   await browserTurn();
   const view = browser.element("view");
   const pulse = view.querySelector(".pulse");
   assert(pulse);
-  assert.deepEqual(pulse.children.map(({ className }) => className), ["pulse-hero", "pulse-desktop-grid"]);
+  assert.deepEqual(pulse.children.map(({ className }) => className), ["pulse-hero", "pulse-desktop-grid", "pulse-announcements"]);
+  assert.equal(pulse.querySelector(".pulse-announcements")?.hidden, true);
   assert.equal(pulse.querySelector(".pulse-col-left")?.children.at(-1)?.className, "pulse-stats");
   assert.equal(pulse.querySelector(".pulse-hero")?.querySelector("h2")?.textContent, "Nothing needs you");
   const tiles = () => pulse.querySelectorAll(".pulse-stat-tile");
@@ -4387,6 +4394,73 @@ test("desktop Home shows open alerts and a sorted Lane Summary from loaded entri
   assert.match(html, /\.pulse-lanes \{ display: none/);
 });
 
+test("Home shares its reads and keeps decisions and alerts usable when delivery, PRs, or announcements fail", async () => {
+  const fixture = operationsFixture();
+  const cases = [
+    ["/v1/factory?range=7d", ".pulse-tiles"],
+    ["/v1/prs?state=open&limit=200", ".pulse-lane-panel"],
+    ["/v1/announcements?limit=20", ".pulse-announcements"],
+  ] as const;
+  for (const [failedPath, selector] of cases) {
+    let failing = true;
+    const browser = await previewFunctions(true, (path) => path === "/v1/dashboard"
+      ? { ...Object(fixture.responseFor(path)), hosts: fixture.health.hosts } : fixture.responseFor(path), {
+      hash: "#home",
+      respond: (path) => failing && path === failedPath ? { ok: false, status: 502 } : undefined,
+    });
+    await browserTurn();
+    const paths = browser.calls.map(({ path }) => path);
+    assert.equal(paths.filter((path) => path.startsWith("/v1/dashboard")).length, 1);
+    assert.equal(paths.filter((path) => path.startsWith("/v1/health/summary")).length, 0);
+    assert.deepEqual(paths.filter((path) => path.startsWith("/v1/decisions")), ["/v1/decisions?status=all&authority=owner"]);
+    assert.deepEqual(paths.filter((path) => path.startsWith("/v1/prs")), ["/v1/prs?state=open&limit=200"]);
+
+    const view = browser.element("view");
+    const hero = view.querySelector(".pulse-hero");
+    const panel = view.querySelector(selector);
+    assert(hero && panel);
+    assert.equal(view.dataset.viewReady, "home");
+    assert.equal(hero.querySelector("h2")?.textContent, "1 thing needs you");
+    assert.equal(hero.querySelector(".pulse-decision-title")?.href, "#decisions/decision/decision");
+    const alerts = view.querySelector(".pulse-problems-btn");
+    assert(alerts);
+    assert.match(previewText(alerts), /East sign-in expired/);
+    alerts.events.get("click")?.();
+    assert.equal(view.querySelector(".pulse-problems")?.hidden, true);
+    assert.match(previewText(panel), /unavailable/i);
+    assert.doesNotMatch(previewText(hero), /unavailable/i);
+    if (selector !== ".pulse-tiles") assert.equal(view.querySelectorAll(".pulse-tile").length, 3);
+    if (selector !== ".pulse-lane-panel") assert(view.querySelector(".pulse-lanes"));
+    const banner = browser.element("snapshot-banner");
+    assert.equal(banner.hidden, false);
+    assert.match(banner.textContent, /Some panels are unavailable · retrying in 2s/);
+    assert(browser.timers.has(2000));
+
+    failing = false;
+    browser.timers.get(2000)?.();
+    await browserTurn();
+    assert.equal(banner.hidden, true);
+    assert.equal(panel.querySelector(".load-error"), undefined);
+    assert.equal(view.querySelector(".announcement-strip"), undefined);
+  }
+});
+
+test("Lanes stays usable during simultaneous announcements and Semon outages", async () => {
+  const fixture = operationsFixture();
+  const browser = await previewFunctions(true, fixture.responseFor, {
+    hash: "#lanes",
+    respond: (path) => path === "/v1/semon/analytics" || path.startsWith("/v1/announcements?")
+      ? { ok: false, status: 502 } : undefined,
+  });
+  await browserTurn();
+  const view = browser.element("view");
+  assert.equal(view.dataset.viewReady, "lanes");
+  assert(view.querySelector(".fleet-card"));
+  assert.match(previewText(view), /Announcements unavailable right now/);
+  assert.match(previewText(view), /Task summary unavailable right now/);
+  assert.match(browser.element("snapshot-banner").textContent, /Some panels are unavailable/);
+});
+
 test("Home summarizes lane issues quietly and opens owner alert details in place", async () => {
   const fixture = operationsFixture();
   const asOf = "2026-12-04T09:15:00Z";
@@ -4405,8 +4479,8 @@ test("Home summarizes lane issues quietly and opens owner alert details in place
     detail: { fixBy: "22:30" } }] };
   const browser = await previewFunctions(true, (path) => {
     if (path === "/v1/dashboard") return { ...Object(fixture.responseFor(path)), hostMetrics, sourceFreshness,
+      agents: [], stalledRuns: [], activeRuns: [], waits: [],
       displayConfig: { hostAlertOwner: "Deming" } };
-    if (path === "/v1/health/summary") return { ...fixture.health, hostMetrics, sourceFreshness, agents: [], stalledRuns: [], activeRuns: [], waits: [] };
     if (path === "/v1/lanes") return [{ ...fixture.lane, ownerAgentId: null }];
     if (path === "/v1/goals") return [{ ...fixture.goal, updatedAt: "2026-12-02T08:00:00Z" }];
     if (path.startsWith("/v1/decisions?")) return [];
@@ -4554,10 +4628,10 @@ test("Home repeated failure details name the lane and link directly to its pull 
   let policyAlerts: object[] = [alert];
   let defaultPolicyOwner: string | undefined = "Coase";
   const browser = await previewFunctions(true, (path) => {
-    if (path === "/v1/dashboard") return { policyAlerts, sourceFreshness: [], displayConfig: { defaultPolicyOwner } };
+    if (path === "/v1/dashboard") return { policyAlerts, sourceFreshness: [], displayConfig: { defaultPolicyOwner },
+      githubPrs: [], agents: [], activeRuns: [], stalledRuns: [], waits: [] };
     if (path === "/v1/lanes") return [lane];
     if (path === "/v1/goals" || path.startsWith("/v1/decisions?")) return [];
-    if (path === "/v1/health/summary") return { ...fixture.health, sourceFreshness: [], agents: [], activeRuns: [], stalledRuns: [], waits: [] };
     if (path.startsWith("/v1/factory?")) return { ...Object(fixture.responseFor(path)),
       series: [{ bucket: "2026-12-04", mergedPrs: 2, completedGoals: 0 }] };
     return fixture.responseFor(path);
@@ -4795,7 +4869,7 @@ test("Lanes counts tracked and linked PR merges on the viewer's local day", asyn
     .map((mergedAt, index) => ({ prHost: "github.com", repository, number: index + 1, state: "merged", mergedAt }));
   const browser = await previewFunctions(true, (path) => {
     if (path === healthPath) return { ...health, mergedPrsToday: [{ repository, number: 3 }, { repository, number: 6 }] };
-    if (path === "/v1/prs") return linked;
+    if (path.startsWith("/v1/prs?openOrSince=")) return linked;
     return responseFor(path);
   }, { hash: "#lanes", timeZone: "Asia/Shanghai", globals: { Date: FixedDate } });
   await browserTurn();
@@ -5060,7 +5134,7 @@ test("Populated Hayek Lane Detail separates navigation, lane waits, and complete
       if (path === "/v1/lanes/hayek/detail") return { lane, goal: latestGoal, currentWeekGoal, prs: [pr], decisions: [],
         timeline: [{ at: completedAt, summary: "Completed the weekly goal", kind: "goal_completed" }], spend: health.spend };
       if (path === "/v1/health/summary") return health;
-      if (path === "/v1/prs") return [pr];
+      if (path.startsWith("/v1/prs?openOrSince=")) return [pr];
       if (path.startsWith("/v1/decisions?")) return [];
       if (path.startsWith("/v1/digest?")) return { sections: { lanes: [lane], policyAlerts: [] } };
       return fixture.responseFor(path);
@@ -5293,7 +5367,7 @@ test("Home links lane issues to Fleet, which keeps blockers, stale goals, and po
   const health = { ...fixture.health, agents, waits: [waits[1], { ...waits[0], occurredAt: now }], activeRuns: [], stalledRuns: [],
     policyAlerts: alerts, pendingOwnerDecisions: [] };
   const browser = await previewFunctions(true, (path) => {
-    if (path === "/v1/dashboard") return { generatedAt: now, waits, policyAlerts: alerts };
+    if (path === "/v1/dashboard") return { ...health, generatedAt: now };
     if (path === "/v1/health/summary") return health;
     if (path === "/v1/lanes") return lanes;
     if (path === "/v1/goals") return goals;
@@ -5366,7 +5440,9 @@ test("Fleet keeps finished and stale sessions out of the overview and pages thei
     };
     if (path === "/v1/lanes") return [lane, quiet];
     if (path.startsWith("/v1/decisions?")) return [];
-    if (path === "/v1/prs") return [{ prHost: "github.com", repository: "org/platform", number: 7, state: "merged", mergedAt: today }];
+    if (path.startsWith("/v1/prs?openOrSince=")) {
+      return [{ prHost: "github.com", repository: "org/platform", number: 7, state: "merged", mergedAt: today }];
+    }
     return responseFor(path);
   };
   const browser = await previewFunctions(true, respond, { hash: "#lanes", globals: { Date: FixtureDate } });
@@ -6176,9 +6252,13 @@ const hang = () => new Promise<never>(() => {});
 test("cached snapshots paint tab switches at once, persist only non-Control reads, and revalidate in the background", async () => {
   const fixture = operationsFixture();
   const storage = fakeIndexedDb();
+  let now = Date.now();
+  class FixtureDate extends Date {
+    static override now() { return now; }
+  }
   let hold = false;
   const responseFor = (path: string) => hold ? hang() : path === "/v1/m4/hosts" ? { hosts: [] } : fixture.responseFor(path);
-  const browser = await previewFunctions(true, responseFor, { hash: "#system", globals: { indexedDB: storage.api } });
+  const browser = await previewFunctions(true, responseFor, { hash: "#system", globals: { indexedDB: storage.api, Date: FixtureDate } });
   await browserTurn();
   const view = browser.element("view");
   assert.match(previewText(view), /Hosts/);
@@ -6198,8 +6278,9 @@ test("cached snapshots paint tab switches at once, persist only non-Control read
     assert(Date.now() - record.cachedAt < 60_000);
   }
 
-  // The network now hangs: the System view still paints from memory while revalidation is pending.
+  // The System view can still paint from memory after the PR cutoff advances.
   hold = true;
+  now += 3_600_000;
   browser.navigate("#system");
   assert.equal(browser.element("snapshot-age").textContent, "");
   await browserTurn();
@@ -6208,6 +6289,8 @@ test("cached snapshots paint tab switches at once, persist only non-Control read
   assert.equal(browser.element("sync-line").hidden, false);
   assert.equal(browser.element("snapshot-age").textContent, "2 sources stale");
   assert(browser.calls.filter(({ path }) => path === "/v1/health/summary").length >= 2, "the switch still revalidates");
+  const prReads = browser.calls.map(({ path }) => path).filter((path) => path.startsWith("/v1/prs?openOrSince="));
+  assert.equal(new Set(prReads).size, 2, "the live request uses the new cutoff");
 });
 
 test("only allowlisted dashboard GET paths reach IndexedDB", async () => {
@@ -7309,8 +7392,7 @@ test("Home shows a single lane link when there are only quiet and blocked lanes"
   const browser = await previewFunctions(true, (path) => {
     if (path === "/v1/lanes") return lanes;
     if (path === "/v1/goals") return goals;
-    if (path === "/v1/dashboard") return { sourceFreshness: [] };
-    if (path === "/v1/health/summary") return { ...fixture.health, sourceFreshness: [] };
+    if (path === "/v1/dashboard") return { ...fixture.health, sourceFreshness: [], policyAlerts: [] };
     if (path.startsWith("/v1/factory?")) return { ...Object(fixture.responseFor(path)), sourceFreshness: [] };
     if (path.startsWith("/v1/decisions?")) return [];
     return fixture.responseFor(path);

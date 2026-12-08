@@ -4815,7 +4815,7 @@ export class PlatformStore {
   listHealthAgents(recentSince: string, liveAgentIds: readonly string[]): Agent[] {
     return this.all<AgentRow>(`WITH required AS MATERIALIZED (
       SELECT id FROM agent
-      WHERE role IN ('manager', 'chief_pm', 'sentinel') OR status IN ('active', 'waiting')
+      WHERE (role IN ('manager', 'chief_pm', 'sentinel') AND updated_at >= ?) OR status IN ('active', 'waiting')
         OR id IN (SELECT owner_agent_id FROM lane WHERE owner_agent_id IS NOT NULL)
         OR id IN (SELECT value FROM json_each(?))
         OR (connector_kind = 't3' AND EXISTS (
@@ -4829,7 +4829,7 @@ export class PlatformStore {
       ORDER BY updated_at DESC, id LIMIT 50
     )
     SELECT ${agentColumns} FROM agent WHERE id IN (SELECT id FROM required UNION ALL SELECT id FROM recent)
-    ORDER BY id`, JSON.stringify(liveAgentIds), recentSince).map(agentFromRow);
+    ORDER BY id`, recentSince, JSON.stringify(liveAgentIds), recentSince).map(agentFromRow);
   }
 
   countLaneAgentHistory(): { laneId: string; finished: number; stale: number }[] {
@@ -5180,16 +5180,12 @@ export class PlatformStore {
       SELECT repository, number FROM github_pr_check
       WHERE (rollup_state = 'closed' OR merged_checked_at IS NOT NULL) AND updated_at >= ?
       ORDER BY updated_at DESC, repository, number LIMIT ?
-    ), watched AS (
-      SELECT lower(repository), number FROM t3_thread_pr
-      WHERE lower(pr_host) = 'github.com' AND (state = 'open' OR state IS NULL)
     )
     SELECT repository, number, head_sha AS headSha, is_draft AS isDraft, rollup_state AS rollupState,
       total_checks AS totalChecks, failed_checks AS failedChecks, consecutive_failures AS consecutiveFailures,
       failure_streak AS failureStreak, last_checked_at AS lastCheckedAt, merged_checked_at AS mergedCheckedAt,
       last_error AS lastError, updated_at AS updatedAt
     FROM github_pr_check WHERE (rollup_state != 'closed' AND merged_checked_at IS NULL)
-      OR (repository, number) IN (SELECT * FROM watched)
       OR (repository, number) IN (SELECT * FROM recent_closed)
     ORDER BY repository, number`);
     statement.setReturnArrays(true);
@@ -5263,13 +5259,19 @@ export class PlatformStore {
       wake.outcome, wake.summary, wake.occurredAt, Number(wake.watchEnded));
   }
 
-  listT3ThreadPrs(hostId?: string, threadId?: string, { state, lane, limit }: PrReadFilter = {}): T3ThreadPr[] {
+  listT3ThreadPrs(hostId?: string, threadId?: string,
+    { state, lane, limit, offset = 0, openOrSince }: PrReadFilter & { offset?: number; openOrSince?: string } = {},
+  ): T3ThreadPr[] {
+    const since = openOrSince === undefined ? null : isoTimestamp(openOrSince, "openOrSince");
     return this.all<T3PrRow>(`SELECT ${t3PrColumns} FROM t3_thread_pr AS pr
       WHERE host_id = coalesce(?, host_id) AND thread_id = coalesce(?, thread_id)
         AND (? IS NULL OR state = ?)
+        AND (? IS NULL OR state = 'open' OR coalesce(last_wake_at, merged_at) >= ?)
         AND (? IS NULL OR ${lanePrThreadSql})
-      ORDER BY ${t3PrOrder} LIMIT ?`,
-    hostId ?? null, threadId ?? null, state ?? null, state ?? null, lane?.id ?? null, ...lanePrThreadParams(lane), limit ?? -1)
+      ORDER BY ${since === null ? "" : "(state = 'open') IS TRUE DESC, coalesce(last_wake_at, merged_at) DESC, "}
+        ${t3PrOrder} LIMIT ? OFFSET ?`,
+    hostId ?? null, threadId ?? null, state ?? null, state ?? null, since, since,
+    lane?.id ?? null, ...lanePrThreadParams(lane), limit ?? -1, offset)
       .map(t3PrFromRow);
   }
 

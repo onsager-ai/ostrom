@@ -148,7 +148,7 @@ const pr = {
   hostId: host, threadId, prHost: literal("github.com"), repository, number: count, url: prUrl,
   state: choices("open", "closed", "merged"), watching: flag, isDraft: flag,
   title: literal("Prepare mobile release", "Validate integration checks"),
-  source: choices("watch", "manual"), mergedAt: date,
+  source: choices("watch", "manual"), lastWakeAt: date, mergedAt: date,
 };
 const check = {
   repository, number: count, isDraft: flag, rollupState: choices("pending", "success", "failure", "error", "closed"),
@@ -626,6 +626,17 @@ export function recordedResponse(fixture, requestPath) {
   if (!Object.hasOwn(fixture.responses, key)) return undefined;
   const response = fixture.responses[key];
   const query = new URL(requestPath, "https://example.test").searchParams;
+  if (key === "/v1/prs") {
+    const state = query.get("state") ?? "all";
+    const since = query.get("openOrSince");
+    const time = ({ lastWakeAt, mergedAt }) => lastWakeAt || mergedAt ? Date.parse(lastWakeAt ?? mergedAt) : -Infinity;
+    const rows = response.filter((pr) => (state === "all" || pr.state === state)
+      && (since === null || pr.state === "open" || time(pr) >= Date.parse(since)));
+    if (since !== null) rows.sort((a, b) => Number(b.state === "open") - Number(a.state === "open")
+      || time(b) - time(a));
+    const offset = Number(query.get("offset") ?? 0);
+    return rows.slice(offset, offset + Number(query.get("limit") ?? 200));
+  }
   if (key === "/v1/checkpoints" || key === "/v1/announcements") {
     const lane = query.get("lane");
     const limit = Number(query.get("limit") ?? 50);
