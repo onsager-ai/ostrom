@@ -65,6 +65,9 @@ test("unified CLI reads goals and checks the calling Manager on the local socket
   const goal = store.getLatestGoal(lane.id);
   assert.equal(goal?.statement, "Ship");
   assert.deepEqual(await read("goal", "get", lane.slug), { ...goal, metricInputStatus: "unconfigured", measuredMetric: null });
+  const versionOperand = await run("goal", "get", "version");
+  assert.equal(versionOperand.code, 1);
+  assert.doesNotMatch(versionOperand.stdout, /"shortSha"/);
   assert.deepEqual(await read("goal", "get"), [{ ...goal, metricInputStatus: "unconfigured", measuredMetric: null }]);
   assert.equal((await run("goal", "get", "missing")).code, 1);
 

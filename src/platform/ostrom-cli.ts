@@ -6,23 +6,16 @@ import { runConnectorCheckCli } from "./connector-check.ts";
 import { runTelegramCli } from "./telegram-cli.ts";
 import { readPlatformVersion } from "./build.ts";
 
-function runVersion(argv: readonly string[], io: Parameters<typeof runManagerCli>[1]): number {
-  let json = false;
-  let versionSeen = false;
+function runVersion(argv: readonly string[], io: Parameters<typeof runManagerCli>[1], initialJson = false): number {
+  let json = initialJson;
   for (let index = 0; index < argv.length; index++) {
     const arg = argv[index]!;
-    if (arg === "version") {
-      if (versionSeen) throw new Error("unexpected argument version");
-      versionSeen = true;
-    } else if (arg === "--json") {
+    if (arg === "--json") {
       json = true;
-    } else if (arg === "--socket" && index + 1 < argv.length && !argv[index + 1]!.startsWith("--")) {
-      index++;
     } else {
       throw new Error(`unexpected argument or option ${arg}`);
     }
   }
-  if (!versionSeen) return -1;
   const version = readPlatformVersion();
   const stdout = io.stdout ?? process.stdout;
   if (json) stdout.write(`${JSON.stringify(version)}\n`);
@@ -31,10 +24,22 @@ function runVersion(argv: readonly string[], io: Parameters<typeof runManagerCli
 }
 
 export async function runOstromCli(argv: readonly string[], io: Parameters<typeof runManagerCli>[1] = {}): Promise<number> {
-  if (argv.includes("version")) {
+  let subcommandIndex = 0;
+  let initialJson = false;
+  while (subcommandIndex < argv.length) {
+    const arg = argv[subcommandIndex]!;
+    if (arg === "--json") {
+      initialJson = true;
+      subcommandIndex++;
+    } else if (["--socket", "--db", "--api-url", "--token-file"].includes(arg) && subcommandIndex + 1 < argv.length) {
+      subcommandIndex += 2;
+    } else {
+      break;
+    }
+  }
+  if (argv[subcommandIndex] === "version") {
     try {
-      const result = runVersion(argv, io);
-      if (result >= 0) return result;
+      return runVersion(argv.slice(subcommandIndex + 1), io, initialJson);
     } catch (error) {
       (io.stderr ?? process.stderr).write(`ostrom: ${error instanceof Error ? error.message : String(error)}\n`);
       return 2;

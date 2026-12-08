@@ -679,7 +679,7 @@ export function buildCliRegistry() {
     const lines = help
       .filter((item) => program === "ostrom" ? !item.platformOnly : !item.unifiedOnly)
       .map(({ syntax, description }) => `  ${syntax}\n    ${description}`);
-    const version = program === "ostrom" ? "  ostrom version [--json]\n    Show the local checkout version without connecting to the platform service.\n\n" : "";
+    const version = program === "ostrom" ? "  version [--json]\n    Show the local checkout version without connecting to the platform service.\n" : "";
     return `usage: ${program} [--db <path> | --socket <path> | --api-url <url> --token-file <path>] [--json] <command>\n\n${version}${lines.join("\n")}\n\nDecision categories: ${decisionCategories.join(", ")}`;
   }
   return { commands, aliases, remoteCommands, renderUsage };
