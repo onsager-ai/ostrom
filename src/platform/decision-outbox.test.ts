@@ -10,9 +10,10 @@ import { test } from "node:test";
 import { setTimeout } from "node:timers/promises";
 
 import { startDecisionOutbox } from "./decision-outbox.ts";
-import { startLaneInboxRouter } from "./lane-inbox-router.ts";
+import { startLaneInboxRouter, type LaneInboxRouterClient } from "./lane-inbox-router.ts";
+import type { LaneInboxMessage } from "./lane-inbox.ts";
 import { createServerWritePolicyConfig, verifyDecisionOwner } from "./m4-write-policy.ts";
-import { PlatformStore } from "./store.ts";
+import { PlatformStore, type DecisionDelivery } from "./store.ts";
 import { T3ControlClient } from "./t3-orchestrator-adapter.ts";
 
 test("the decision outbox queues only to the fixed T3 recipient, retries, and delivers a retraction after the original", async (t) => {
@@ -441,6 +442,100 @@ test("inbox events stay out of the v55 drain through retries and rollback with a
   assert.equal(db.prepare("SELECT delivered_at FROM decision_outbox WHERE audit_id = ?").get(event.audit_id)?.delivered_at, receiptTime);
   assertV55Drain();
   assertMissingTargetAlerts();
+});
+
+test("maximum-length approval and retraction keys reach the Chief intact and reconcile from queued receipts", async (t) => {
+  const directory = mkdtempSync(join(tmpdir(), "ostrom-decision-inbox-max-key-"));
+  const path = join(directory, "platform.sqlite");
+  const clock = { now: () => "2026-12-09T12:00:00.000Z" };
+  const store = PlatformStore.open(path, clock);
+  t.after(() => { store.close(); rmSync(directory, { recursive: true, force: true }); });
+  const config = { threadId: null, environmentId: null, tokenPath: "unused", t3Url: "http://127.0.0.1:1" };
+  const runProducer = async () => { await startDecisionOutbox(store, config).close(); };
+  const actor = { sub: "fixture-subject", email: "fixture-owner@example.test" };
+  const owner = verifyDecisionOwner(actor, createServerWritePolicyConfig({ ownerSub: actor.sub, ownerEmails: [actor.email] }));
+  const chief = store.createLane({ slug: "operations-lead", name: "Chief", role: "chief_pm",
+    ownerHost: "host", ownerEnvId: "fixture-chief-env", ownerThreadId: "fixture-chief-thread" });
+  const { id } = store.createDecision({ id: "d".repeat(128), title: "Release", authority: "owner", category: "release",
+    urgency: "digest", recommendation: "Approve", requestedBy: "fixture-team" });
+  assert.equal(id.length, 128);
+
+  const notices: { event: DecisionDelivery; message: LaneInboxMessage }[] = [];
+  for (const action of ["approve", "retract"] as const) {
+    const { confirmationToken } = store.issueOwnerDecisionChallenge(id, action, owner);
+    store.recordOwnerDecision(id, action, owner, confirmationToken, null, "https://dashboard.example.test", null,
+      { deliveryPath: "inbox" });
+    const [event] = store.pendingDecisionDeliveries();
+    assert(event);
+    const key = `decision:${id}:${event.audit_id}`;
+    assert.equal(key.length, 180);
+    await runProducer();
+    const message = store.listLaneInboxMessages({}).find(({ wbMsgId }) => wbMsgId === event.wb_msg_id);
+    assert(message?.body);
+    assert.equal(message.clientRequestId, key);
+    assert.equal(message.targetLaneSlug, chief.slug);
+    const original = notices[0];
+    assert.equal(message.reId, original?.message.wbMsgId ?? null);
+    notices.push({ event, message });
+
+    const started = Promise.withResolvers<Parameters<LaneInboxRouterClient["sendQueuedMessage"]>>();
+    const receipt = Promise.withResolvers<{ receiptId: string; delivery: "queued" }>();
+    const receiptValue = { receiptId: `receipt-${action}`, delivery: "queued" } as const;
+    const receiptTime = "2026-12-09T12:01:00.000Z";
+    const router = startLaneInboxRouter(store, { tokenPath: config.tokenPath, autoStart: false,
+      now: () => Date.parse(receiptTime),
+      clientFactory: () => ({ sendQueuedMessage: (...args) => {
+        started.resolve(args);
+        return receipt.promise;
+      } }),
+    });
+    const draining = router.drainOnce();
+    try {
+      const [call, meta] = await Promise.race([started.promise, draining.then(() => {
+        throw new Error("Router drained without requesting a queued T3 send");
+      })]);
+      assert.deepEqual([call.environmentId, call.threadId, call.mode, meta.inboxId],
+        ["fixture-chief-env", "fixture-chief-thread", "queue", message.id]);
+      assert.equal(call.clientRequestId, `ostrom-decision-outbox:${key}`);
+      assert.equal(call.clientRequestId.length, 203);
+      assert.match(call.message.split("\n").at(-1)!, /^-- WB_MSG from=native:ostrom:decision-outbox kind=decision /);
+      assert(call.message.endsWith(`id=${message.wbMsgId} re=${original?.message.wbMsgId ?? "none"} inbox_id=${message.id} attempt=1`));
+      const body = JSON.parse(call.message.split("\n")[1]!);
+      assert.equal(body.action, action === "approve" ? "approved" : "retracted");
+      assert.equal(body.audit_id, event.audit_id);
+      assert.equal(body.decision_sha256, event.decision_sha256);
+      if (original) {
+        assert.equal(body.retracted_audit_id, original.event.audit_id);
+        assert.equal(body.original_wb_msg_id, original.message.wbMsgId);
+      }
+
+      await runProducer();
+      const rows = store.listLaneInboxMessages({});
+      assert.equal(rows.length, notices.length);
+      const leased = rows.find(({ id }) => id === message.id);
+      assert.deepEqual([leased?.wbMsgId, leased?.clientRequestId, leased?.queuedAtT3, leased?.t3ReceiptId],
+        [message.wbMsgId, key, null, null]);
+      assert.equal(store.verifyDecisionAudit(event.audit_id)?.delivery_status, "pending");
+    } finally {
+      receipt.resolve(receiptValue);
+      try { await draining; } finally { await router.close(); }
+    }
+    const delivered = store.listLaneInboxMessages({}).find((row) => row.id === message.id);
+    assert.deepEqual([delivered?.t3ReceiptId, delivered?.queuedAtT3], [receiptValue.receiptId, receiptTime]);
+    assert.equal(store.verifyDecisionAudit(event.audit_id)?.delivery_status, "pending");
+    await runProducer();
+    assert.equal(store.verifyDecisionAudit(event.audit_id)?.delivery_status, "delivered");
+  }
+
+  assert.equal(store.pruneExpiredLaneInboxBodies("2027-01-01T12:00:00.000Z"), 2);
+  const pruned = store.listLaneInboxMessages({});
+  for (const { event, message } of notices) {
+    const row = pruned.find(({ id }) => id === message.id);
+    assert.deepEqual([row?.body, row?.bodySha256, row?.wbMsgId], [null, message.bodySha256, message.wbMsgId]);
+    const audit = store.verifyDecisionAudit(event.audit_id);
+    assert.deepEqual([audit?.delivery_status, audit?.decision_sha256, audit?.wb_msg_id],
+      ["delivered", event.decision_sha256, event.wb_msg_id]);
+  }
 });
 
 test("inbox retraction correlates to the legacy audit and reports a dead inbox without falling back", async (t) => {
