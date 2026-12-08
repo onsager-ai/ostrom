@@ -350,7 +350,7 @@ test("migration 54 adds nullable lane groups without disturbing existing lanes o
   initial.close();
   const db = new DatabaseSync(path);
   t.after(() => { db.close(); rmSync(directory, { recursive: true, force: true }); });
-  db.exec("ALTER TABLE lane DROP COLUMN lane_group; DELETE FROM platform_schema_version WHERE version = 54");
+  db.exec("ALTER TABLE lane DROP COLUMN lane_group; DROP TABLE IF EXISTS lane_inbox; DROP TABLE IF EXISTS lane_inbox_seq; DELETE FROM platform_schema_version WHERE version >= 54");
   const migrated = PlatformStore.open(path);
   t.after(() => migrated.close());
   assert.equal(migrated.getLaneBySlug(lane.slug)?.group, null);

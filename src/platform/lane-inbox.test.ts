@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Readable } from "node:stream";
 import { test } from "node:test";
-import { dispatchPlatformRequest } from "./api.ts";
+import { apiError, dispatchPlatformRequest } from "./api.ts";
 import { runPlatformCli } from "./cli.ts";
 import { startLaneInboxRouter } from "./lane-inbox-router.ts";
 import { formatLaneInboxDeliveryMessage } from "./lane-inbox.ts";
@@ -229,8 +229,11 @@ test("HTTP inbox routes accept empty ack bodies, reject malformed paths and spoo
     const ack = await dispatchPlatformRequest(store, "POST", `/v1/messages/${row.id}/ack`, async () => undefined, undefined, undefined,
       { headers: { ...headers, "x-ostrom-caller-thread": "beta-thread" } });
     assert.equal((ack.body as { status: string }).status, "acked");
-    await assert.rejects(dispatchPlatformRequest(store, "POST", "/v1/messages/%/ack", async () => undefined, undefined, undefined,
-      { headers: { ...headers, "x-ostrom-caller-thread": "beta-thread" } }), { status: 400 });
+    await assert.rejects(
+      dispatchPlatformRequest(store, "POST", "/v1/messages/%/ack", async () => undefined, undefined, undefined,
+        { headers: { ...headers, "x-ostrom-caller-thread": "beta-thread" } }),
+      (error: unknown) => error instanceof PlatformValidationError && apiError(error).status === 400,
+    );
     await assert.rejects(dispatchPlatformRequest(store, "POST", "/v1/messages/send", async () => ({ to: "beta", kind: "work_request", body: "spoof", sender: "fake" }), undefined, undefined, { headers }),
       { code: "caller_identity_forbidden" });
   } finally { store.close(); }
