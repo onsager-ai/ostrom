@@ -15,6 +15,8 @@ and cannot be used by a Manager to regroup itself.
 Hooks read `group` from the local `ostrom-roster/v1` snapshot through the lane/lineage resolver, with zero network I/O. Missing group defaults to `foreground`; unknown or unconfigured
 groups fail closed on background routing and cross-group sends. Before forwarding each row, Ostrom rechecks the current roster generation.
 
+Hooks accept only a local `ostrom-roster/v1` snapshot fetched within a bounded maximum age (for example, a few minutes after the last good fetch); older snapshots fail closed for background routing and cross-group sends. Pilot acceptance tests this stale-snapshot behavior.
+
 **Per-group communication policy.** Hooks and Ostrom service admission checks enforce the same policy. The foreground Chief (`role: "chief_pm"`) may send directly to any group with
 verified native `senderThreadId` authority. Background Managers may message background peers and notify or wake the registered Chief through `ostrom message send` / `lane_inbox`; they may
 not message arbitrary foreground threads. Workers and non-enrolled sessions are denied `ostrom message send`. Checks cover direct `t3_thread_send` and Ostrom sends. Chief wakeups retain
@@ -69,15 +71,19 @@ against `senderThreadId`. No provider login sharing or second-server router cred
 parent-origin allowlist. The session cookie is `HttpOnly`, `Path=/`, `SameSite=Lax`, and secure on HTTPS. Same-site HTTPS iframe requests can send it behind the same Access login. Ostrom's
 `src/platform/dashboard.ts` denies framing; retain `frame-ancestors 'none'`, add `X-Frame-Options: DENY`, and pin `frame-src` to the configured T3 origin.
 
-**Sidebar finding and fallback.** Same-origin subpath mounting at `https://<ostrom-origin>/t3/...` is not viable without body rewriting: `apps/web/vite.config.ts` defaults to `base: "/"`,
-and TanStack Router defines no `basepath`, so T3 uses root-relative `/assets/*`, `/api/*`, `/ws`, and `/$environmentId/$threadId` paths. Rewriting HTML or JS bodies violates the
-header-only/no-injection constraint; serving Ostrom's shell on T3's origin collapses origin isolation. With sibling HTTPS origins, Ostrom cannot write `chat_thread_sidebar_open` in T3's
-cross-origin `localStorage`. **Applied fallback:** the operator collapses the sidebar once per browser; `chat_thread_sidebar_open=false` then persists in T3 localStorage until upstream
-supports `?sidebar=hidden`.
+**Sidebar bootstrap.** Same-origin subpath mounting at `https://<ostrom-origin>/t3/...` is not viable without body rewriting: `apps/web/vite.config.ts` defaults to `base: "/"`, and
+TanStack Router defines no `basepath`, so T3 uses root-relative `/assets/*`, `/api/*`, `/ws`, and `/$environmentId/$threadId` paths. Ostrom's main page at `https://ostrom.example.com` keeps its
+group-driven sidebar, `/v1/*` API, `frame-ancestors 'none'`, and `X-Frame-Options: DENY`, with `frame-src https://t3.example.com`. To hide T3's sidebar by default without per-browser manual
+steps or CSS/script injection into T3 pages, Caddy serves a tiny static bootstrap page at reserved `https://t3.example.com/_ostrom/embed` on T3's own origin, behind the same Access login.
+Ostrom's iframe loads `https://t3.example.com/_ostrom/embed?to=/<env>/<thread>`; the bootstrap strictly validates `to` as a relative same-origin thread path, rejecting schemes, `//`, and
+arbitrary URLs, with no open redirect or echoed HTML. It writes `localStorage.setItem("chat_thread_sidebar_open", "false")` using T3's setting, then navigates with `location.replace(to)` to
+the unmodified T3 thread route. Serving this path on T3's origin shares T3's browser origin (including `localStorage` and session cookies) with the minimal bootstrapper rather than providing
+full cross-origin isolation; the owner accepts this tradeoff. Keep it static, tiny, and restricted to setting the sidebar key and redirecting, never an app shell. The shared browser
+`localStorage` setting also leaves standalone T3 web collapsed in that browser profile until toggled open.
 
 ### Plan-only owner infrastructure diff
 
-This is plan-only. The infrastructure operator applies it only after the owner approves the concrete production diff.
+This is plan-only. The infrastructure operator applies Caddy, Cloudflare Tunnel/DNS, and Access changes only after owner approval and architecture review of the concrete host and diff, including verification of top-level Access re-authentication and rollback before go-live.
 
 1. **Caddy:** Match only the exact upstream `Content-Security-Policy: frame-ancestors 'none'`; sandboxed HTML attachments (`sandbox ...`) and any changed upstream CSP pass through untouched (fail-closed). Illustrative Caddy v2
    structure:
@@ -91,22 +97,28 @@ t3.example.com {
     }
     handle_response @spa_frame {
       header -X-Frame-Options
-      header Content-Security-Policy "frame-ancestors https://ostrom.example.com"
+      header Content-Security-Policy "frame-ancestors https://ostrom.example.com 'self'"
       copy_response
     }
   }
+  handle /_ostrom/embed {
+    root * /srv/ostrom/embed
+    header Content-Security-Policy "default-src 'none'; script-src 'sha256-<bootstrap-script-hash>'; frame-ancestors https://ostrom.example.com 'self'"
+    file_server
+  }
 }
 ```
+
+The `@spa_frame` matcher remains exact on `Content-Type: text/html*` and `Content-Security-Policy: frame-ancestors 'none'`; sandboxed HTML attachments and other non-matching responses pass through unchanged. The reserved bootstrap route has no `X-Frame-Options: DENY` so Ostrom can frame it.
 
 2. **Cloudflare Tunnel / DNS:** Route `t3.example.com` through the local Caddy proxy port, on the same registrable domain as `ostrom.example.com`. Rollback restores the direct T3 upstream
    target.
 3. **Cloudflare Access:** Verify both origins share the same login policy; verify no edge Transform Rule reasserts `X-Frame-Options: DENY` or `frame-ancestors 'none'` on T3. Keep top-level
    navigation available for Access re-authentication if the identity provider forbids framing.
 
-**Upstream T3 request remains in place.** To retire the proxy and one-time sidebar collapse after upstream ships, request both: (1) an opt-in `--frame-ancestors <origins>` allowlist for
-SPA HTML, defaulting to the current deny behavior; and (2) `?sidebar=hidden` on thread routes without changing standalone `chat_thread_sidebar_open`. Do not request `background: true`.
-
 **Admission.** Before enabling a lane, verify enrollment and check sender group, role, and command permissions at CLI, API, and MCP boundaries, including if a local hook is absent.
+
+At the `src/connectors/t3/` connector layer, allowlist only queued `t3_thread_send` for `orchestration:operate`, so only the inbox router can invoke it; the PWA and supervisor remain read-only. Test that every other write RPC is refused before reaching T3, and log each send with its inbox ID.
 
 ## 3. `lane_inbox` messaging contract
 
@@ -126,8 +138,9 @@ uses direct native T3 delivery verified by `senderThreadId`; bridged body or foo
 **24-hour pilot acceptance.** Put one Manager lane in `background`. Verify permitted background peer and Chief sends, denied Worker and cross-group sends (including background to unrelated
 foreground), and denied routine `kind=plan` to the Chief. Verify queue sends preserve exact `re`, `eta`, and stable `id` across a lane move and retry; reconcile `queued_at_t3` and
 `acked_at` separately in T3 and Semon; verify direct Chief sends by `senderThreadId`. Test rollback with one leased and one queued row. Verify the embedded proxy view independently: framing-header
-and cookie drift checks, the one-time sidebar collapse fallback, the Ostrom sidebar showing `foreground` and folding or expanding `background` with full history, and rollback by removing the
-proxy. Once upstream framing and `?sidebar=hidden` land, retire the proxy. No messages may be lost.
+and cookie drift checks, `/_ostrom/embed` hiding T3's sidebar by default and strict path validation rejecting external redirects, the Ostrom sidebar showing `foreground` and folding or
+expanding `background` with full history, and rollback by removing the proxy and `/_ostrom/embed`. Test refusal of all non-queued-send write RPCs before T3 and stale-roster fail-closed behavior.
+No messages may be lost.
 
 **Retention.** Delete `lane_inbox.body` at the earliest of 7 days after ack, 14 days after T3 queue receipt, or 7 days after entering `dead`. Retain only non-sensitive audit metadata.
 
