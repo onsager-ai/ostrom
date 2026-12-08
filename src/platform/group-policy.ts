@@ -164,8 +164,8 @@ export function evaluateGroupMessagePolicy(request: GroupMessagePolicyRequest): 
   if (request.channel === "direct_t3_send") {
     if (worker) {
       if (target) {
-        if (!isConfiguredGroup(resolveEffectiveGroup(target.group), configured)) return deny("unknown_group_denied");
-        if (resolveEffectiveGroup(target.group) !== "foreground") return deny("worker_background_send_denied");
+        if (!isConfiguredGroup(targetGroup!, configured)) return deny("unknown_group_denied");
+        if (targetGroup !== "foreground") return deny("worker_background_send_denied");
       }
       return decision(true, "legacy_worker_direct_preserved", sender, target, freshness.generation);
     }
