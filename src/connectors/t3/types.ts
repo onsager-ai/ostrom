@@ -49,7 +49,7 @@ export interface T3McpDiscoverResult {
 }
 
 interface T3EnvironmentArgs {
-  environmentId?: string | undefined;
+  environmentId?: string;
 }
 
 interface T3ThreadArgs extends T3EnvironmentArgs {
@@ -339,7 +339,7 @@ export interface T3McpToolResult {
 }
 
 export interface T3QueuedSendArgs {
-  environmentId?: string;
+  environmentId?: string | undefined;
   threadId: string;
   message: string;
   mode: "queue";
