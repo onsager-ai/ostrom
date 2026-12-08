@@ -1,5 +1,6 @@
 import { chmodSync, lstatSync, mkdirSync, writeFileSync } from "node:fs";
 import { createServer, request as httpRequest } from "node:http";
+import { request as httpsRequest } from "node:https";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { homedir, userInfo } from "node:os";
 import { dirname, isAbsolute, join } from "node:path";
@@ -34,6 +35,7 @@ import { alertSource, laneAlerts, hostMetricsReader } from "./host-metrics.ts";
 import { loopbackAccess } from "./http-routes.ts";
 import { GroupMessagePolicyError } from "./group-policy.ts";
 import { authenticateHttpToken, loadHttpTokens, parseHttpApiUrl, parseHttpListen, readHttpClientToken } from "./http-tokens.ts";
+import type { HttpToken } from "./http-tokens.ts";
 import { createIdentityShadowVerifier } from "./identity-shadow.ts";
 import { readLaneDetail } from "./lane-detail.ts";
 import { M4BusyError, M4Control, dashboardOriginHeader, decisionRequestOrigin, isM4LaneWriteRoute, isM4WriteRoute, isOwnerDecisionWrite } from "./m4-control.ts";
@@ -137,6 +139,7 @@ type RequestIdentity = {
   actor?: string;
   thread?: string;
   environment?: string;
+  boundLaneSlug?: string;
   mcpReadOnly?: boolean;
   payload?: unknown;
   targetLaneId?: () => string | null | undefined;
@@ -175,7 +178,7 @@ function callerThread(input: { callerThread?: string }, identity: RequestIdentit
     }
     return identity.thread;
   }
-  if (identity.interface !== "mcp" && input.callerThread !== undefined) return input.callerThread;
+  if (identity.interface !== "mcp" && identity.tokenId === undefined && input.callerThread !== undefined) return input.callerThread;
   throw new PlatformApiError(403, "authenticated caller thread is required", "caller_identity_required", identityFix);
 }
 
@@ -343,6 +346,7 @@ interface M4Dispatch {
 interface PlatformRequestOptions {
   headers?: RequestHeaders;
   httpTokenId?: string;
+  httpToken?: HttpToken;
   loopbackWriteDenied?: boolean;
   env?: NodeJS.ProcessEnv;
   semonFetch?: typeof fetch;
@@ -426,6 +430,37 @@ export async function dispatchPlatformRequest(
   const identity: RequestIdentity = { interface: "http",
     ...(options.observeIdentity === undefined ? {} : { observeIdentity: options.observeIdentity }),
     ...(options.httpTokenId === undefined ? {} : { tokenId: options.httpTokenId }) };
+  const token = options.httpToken;
+  const laneWrite = token !== undefined && loopbackAccess(method, path) === "lane-write";
+  const route = path.split("?", 1)[0]!;
+  const messageRead = method === "GET" && route === "/v1/messages";
+  if ((laneWrite || messageRead) && (token?.lane !== undefined || token?.ownerHost !== undefined)) {
+    let lane = token.lane === undefined ? null : store.getLaneBySlug(token.lane);
+    const ownerHost = token.ownerHost;
+    if (ownerHost !== undefined) {
+      const readHeader = (name: string) => {
+        const values = Object.entries(options.headers ?? {}).flatMap(([key, value]) => key.toLowerCase() !== name || value === undefined ? [] : typeof value === "string" ? [value] : value);
+        if (values.length > 1) throw new PlatformApiError(403, "authenticated caller thread is required", "caller_identity_required");
+        return values[0]?.trim();
+      };
+      const reqThread = readHeader("x-ostrom-caller-thread");
+      if (reqThread) {
+        const reqEnv = readHeader("x-ostrom-caller-environment");
+        lane = store.listLanes().find((item) => item.status === "active" && item.ownerHost === ownerHost && item.ownerThreadId === reqThread && (reqEnv === undefined || item.ownerEnvId === reqEnv)) ?? null;
+        if (lane?.role === "chief_pm" || lane?.slug === "chief-of-staff") lane = null;
+      } else if (laneWrite) {
+        throw new PlatformApiError(403, "authenticated caller thread is required", "caller_identity_required");
+      }
+    }
+    if (lane?.status === "active" && lane.ownerThreadId && lane.ownerEnvId) {
+      identity.thread = lane.ownerThreadId;
+      identity.environment = lane.ownerEnvId;
+      identity.actor = lane.ownerThreadId;
+      identity.boundLaneSlug = lane.slug;
+    } else if (laneWrite) {
+      throw new PlatformApiError(403, "Bound lane is not active or missing registered thread identity");
+    }
+  }
   const inputs = readouts ?? (options.env === undefined ? defaultReadouts
     : { ...defaultReadouts, readHostMetrics: hostMetricsReader(options.env) });
   return auditCapabilityWrite(store, method, path, identity, async () => {
@@ -630,7 +665,9 @@ async function dispatch(
   }
   if (get && route === "/v1/owner-interactions") return ok(store.readOwnerInteractionSummary());
   if (post && (route === "/v1/owner-interactions/rollups" || route === "/v1/owner-interactions/rollup")) {
-    return ok(store.upsertOwnerInteractionRollup(await body<OwnerInteractionRollupInput>()));
+    const input = await body<OwnerInteractionRollupInput>();
+    if (options.httpToken && (typeof input.hostId !== "string" || !options.httpToken.ownerInteractionHosts?.includes(input.hostId))) throw new PlatformApiError(403, "This token is not authorized for that host");
+    return ok(store.upsertOwnerInteractionRollup(input));
   }
   if (post && route === "/v1/semon/sync") {
     let input = await readBody();
@@ -870,6 +907,7 @@ async function dispatch(
   }
   if (post && route === "/v1/checkpoints/self") {
     const input = await body<AddCheckpointInput & { callerThread: string; laneSlug?: string }>();
+    if (identity.boundLaneSlug !== undefined && input.laneSlug !== undefined && input.laneSlug !== identity.boundLaneSlug) throw new PlatformApiError(403, "This token cannot write checkpoints for another lane");
     const thread = callerThread(input, identity);
     const result = store.addCheckpointAsOwner(thread, input);
     identity.targetLaneId = () => result.laneId;
@@ -924,6 +962,7 @@ async function dispatch(
   }
   if (post && route === "/v1/decisions/self/create") {
     const input = await body<{ callerThread: string; laneSlug?: string } & CreateDecisionInput>();
+    if (identity.boundLaneSlug !== undefined && input.laneSlug !== undefined && input.laneSlug !== identity.boundLaneSlug) throw new PlatformApiError(403, "This token cannot create decisions for another lane");
     const thread = callerThread(input, identity);
     const result = store.createDecisionAsOwner(thread, input);
     identity.targetLaneId = () => result.laneId;
@@ -1069,6 +1108,7 @@ async function dispatch(
     || (get && (laneAction === "detail" || laneAction === "goal"))
     || (put && laneAction === "goal") || (post && (laneAction === "goal/complete" || laneAction === "goal/self")))) {
     const slug = decodeRouteParam(lane[1]);
+    if (identity.boundLaneSlug !== undefined && ["goal", "goal/complete", "goal/self"].includes(laneAction ?? "") && slug !== identity.boundLaneSlug) throw new PlatformApiError(403, "This token cannot modify goals for another lane");
     if (!get) identity.targetLaneId = () => store.getLaneBySlug(slug)?.id;
     if (laneAction === "goal/self") {
       const input = await body<{ callerThread: string; laneId?: string; laneSlug?: string } & (
@@ -1131,7 +1171,11 @@ async function dispatch(
       laneId: entry?.id ?? query.get("laneId") ?? undefined, limit,
     }));
   }
-  if (post && route === "/v1/reminders/sync") return ok(store.syncDigestReminders(await body<SyncDigestRemindersInput>()));
+  if (post && route === "/v1/reminders/sync") {
+    const input = await body<SyncDigestRemindersInput>();
+    if (options.httpToken && (typeof input.source !== "string" || !options.httpToken.reminderSources?.includes(input.source))) throw new PlatformApiError(403, "This token is not authorized for that reminder source");
+    return ok(store.syncDigestReminders(input));
+  }
   if (get && route === "/v1/reminders") return ok(store.listDigestReminders(query.get("source") ?? undefined, readLimit(query)));
   if (route === "/v1/friction") {
     if (get) return ok(store.listFriction({ ...Object.fromEntries(query) as { status?: FrictionStatus; kind?: FrictionKind }, limit: readLimit(query) }));
@@ -1670,7 +1714,7 @@ export async function startPlatformApiServer({
           const shadow = shadowRequest(request, path);
           const result = await dispatchPlatformRequest(
             store, request.method, path, shadow.readBody, undefined, readouts,
-            { httpTokenId: token.id, headers: request.headersDistinct, loopbackWriteDenied: denied, env, semonFetch, semonSpendClient, now,
+            { httpTokenId: token.id, httpToken: token, headers: request.headersDistinct, loopbackWriteDenied: denied, env, semonFetch, semonSpendClient, now,
               instanceId: identityAudience(instanceId, env), observeIdentity: shadow.observeIdentity },
           );
           reply(response, result.status, result.body, result.headers);
@@ -1734,7 +1778,7 @@ export const rosterSnapshotMaxBytes = 40_960;
 
 export class PlatformApiClient {
   readonly socketPath: string;
-  readonly #http: { hostname: string; port: number; token: string } | undefined;
+  readonly #http: { protocol: "http:" | "https:"; hostname: string; port: number; token: string } | undefined;
 
   constructor(socketPath: string, { apiUrl, tokenFile }: PlatformApiTransport = {}) {
     this.socketPath = socketPath;
@@ -1749,7 +1793,7 @@ export class PlatformApiClient {
     const http = this.#http;
     // Keep bearer tokens on a direct loopback connection.
     return http === undefined ? { socketPath: this.socketPath }
-      : { hostname: http.hostname, port: http.port, agent: false as const };
+      : { protocol: http.protocol, hostname: http.hostname, port: http.port, agent: false as const };
   }
 
   requestRosterSnapshot(etag?: string): Promise<Buffer | null> {
@@ -1760,7 +1804,7 @@ export class PlatformApiClient {
         ...(this.#http === undefined ? {} : { authorization: `Bearer ${this.#http.token}` }),
         ...(etag === undefined ? {} : { "if-none-match": etag }),
       };
-      const request = httpRequest({ ...this.target(), method: "GET", path: "/v1/roster/snapshot", headers, signal }, (response) => {
+      const request = (this.#http?.protocol === "https:" ? httpsRequest : httpRequest)({ ...this.target(), method: "GET", path: "/v1/roster/snapshot", headers, signal }, (response) => {
         switch (response.statusCode) {
           case 304:
             response.resume();
@@ -1796,7 +1840,10 @@ export class PlatformApiClient {
     return new Promise((resolve, reject) => {
       const encoded = body === undefined ? undefined : JSON.stringify(body);
       const http = this.#http;
-      const headers = { ...(http === undefined ? callerHeaders : { authorization: `Bearer ${http.token}` }), ...(encoded === undefined ? {} : {
+      const headers = { ...(http === undefined ? callerHeaders : { authorization: `Bearer ${http.token}`,
+        ...(callerHeaders?.["x-ostrom-caller-thread"] === undefined ? {} : { "x-ostrom-caller-thread": callerHeaders["x-ostrom-caller-thread"] }),
+        ...(callerHeaders?.["x-ostrom-caller-environment"] === undefined ? {} : { "x-ostrom-caller-environment": callerHeaders["x-ostrom-caller-environment"] }),
+      }), ...(encoded === undefined ? {} : {
         "content-type": "application/json",
         "content-length": Buffer.byteLength(encoded),
       }) };
@@ -1804,7 +1851,7 @@ export class PlatformApiClient {
         503, "Could not reach the Ostrom loopback HTTP API", "platform_unavailable",
         "Check OSTROM_API_URL and whether the platform daemon is listening.",
       ));
-      const request = httpRequest({ ...this.target(), method, path, headers }, (response) => {
+      const request = (http?.protocol === "https:" ? httpsRequest : httpRequest)({ ...this.target(), method, path, headers }, (response) => {
         let text = "";
         response.setEncoding("utf8");
         response.on("data", (chunk: string) => { text += chunk; });

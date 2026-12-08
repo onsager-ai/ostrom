@@ -19,10 +19,13 @@ try {
   const { values } = parseArgs({ options: {
     sha: { type: "string" }, backup: { type: "string" }, "cli-dir": { type: "string" },
     "target-dir": { type: "string" }, "db-path": { type: "string" }, "restart-cmd": { type: "string" },
+    "service-mode": { type: "string" },
   } });
   const sha = values.sha?.toLowerCase();
   if (!/^[a-f0-9]{40}$/.test(sha ?? "")) throw new Error("--sha requires a 40-hex Git commit SHA");
   const { backup, "cli-dir": cli, "target-dir": checkout, "db-path": database, "restart-cmd": restart } = values;
+  const serviceMode = values["service-mode"] ?? process.env.OSTROM_SERVICE_MODE ?? "user";
+  if (!["user", "system"].includes(serviceMode)) throw new Error("--service-mode must be user or system");
   if (backup !== undefined && !isAbsolute(backup)) throw new Error("--backup requires an absolute path on the platform host");
   const testMode = checkout !== undefined || database !== undefined || restart !== undefined;
   if (testMode && ![checkout, database, restart].every((path) => path !== undefined && isAbsolute(path))) {
@@ -35,7 +38,7 @@ try {
   const script = readFileSync(new URL("./rollback-ostrom-host.sh", import.meta.url));
   const cliDir = cli === undefined ? undefined : resolve(cli);
   if (cliDir !== undefined) runHost(script, ["check-cli", sha, cliDir, "", "", ""]);
-  runHost(script, ["rollback", sha, checkout ?? "", database ?? "", restart ?? "", backup ?? ""], ssh);
+  runHost(script, ["rollback", sha, checkout ?? "", database ?? "", restart ?? "", backup ?? "", serviceMode], ssh);
   if (cliDir !== undefined) runHost(script, ["cli", sha, cliDir, "", "", ""]);
   if (performance.now() - start > 120_000) {
     console.error("Rollback finished after the 120-second target");
