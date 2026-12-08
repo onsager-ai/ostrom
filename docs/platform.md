@@ -159,6 +159,16 @@ Approve, Defer, and Retract require two steps. A confirmation lasts two minutes.
 
 Use `ostrom decision verify <audit_id> --json` or the read-only status MCP tool `decision_verify` with `audit_id` to verify a message. The underlying audit route is `GET /v1/decisions/audit/:auditId` on the private socket. For an approval, check `action`, `active`, and the other audit fields against the message. An audit lookup succeeds for any matching record, including a retracted approval, so check `active` before relying on it. The SHA-256 covers canonical JSON containing `title`, `recommendation`, and `options`.
 
+#### Lane inbox delivery
+
+Owner writes default to the legacy T3 sender. `OSTROM_DECISION_OUTBOX_INBOX_ENABLED=1` pins new events to the lane inbox at commit. Existing events keep their recorded paths and request IDs. Inbox events wait for the active, enrolled `chief-of-staff` lane with role `chief_pm` and use its roster endpoint through the shared router. The router runs with `OSTROM_INBOX_ROUTER_ENABLED=1`. A failed enqueue leaves the event pending for the existing decision outbox cycle to retry. Only legacy events use the direct sender.
+
+The inbox body contains the decision ID, action, notice ID (`wb_msg_id`), audit ID, audit digest, decision time and display title. A retraction includes the original audit and notice IDs and a nullable reason. Its inbox reply reference also uses the original notice ID, including for a legacy original. The title and reason carry a `text` field with at most 200 and 500 Unicode code points, respectively. When cut, each field also carries `truncated: true` and the SHA-256 (`sha256`) of its full stored UTF-8 text. Coase checks the decision and notice against the Ostrom audit and its digest before acting. He reads the decision from Ostrom for the full answer and waits if Ostrom cannot be reached.
+
+An inbox event counts as delivered when the decision outbox reconciles the router's `queued_at_t3` receipt. A local inbox row or acknowledgment alone leaves the event pending. A dead inbox row produces a `decision_delivery_failed` policy event. The audit, original notice linkage and decision delivery status remain available after inbox body pruning.
+
+To roll back new writes, unset `OSTROM_DECISION_OUTBOX_INBOX_ENABLED` and keep the inbox router and current binary running until the pinned inbox backlog has settled. Before rolling the binary back to schema 55, stop the daemon and verify that no inbox-bound decision outbox rows have delivery status `pending` or `pending_retry`. Only then remove schema marker 56. Keep the added column and its values for re-upgrade. The older sender reads all pending rows as legacy.
+
 ## 5. Spend adapter boundary (Semon PM contract)
 
 Agreed against `onsager-ai/semon@4dd600fc/docs/design/asi-store.md`:

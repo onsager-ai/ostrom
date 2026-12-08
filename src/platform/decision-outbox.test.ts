@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { once } from "node:events";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
@@ -10,8 +10,10 @@ import { test } from "node:test";
 import { setTimeout } from "node:timers/promises";
 
 import { startDecisionOutbox } from "./decision-outbox.ts";
+import { startLaneInboxRouter } from "./lane-inbox-router.ts";
 import { createServerWritePolicyConfig, verifyDecisionOwner } from "./m4-write-policy.ts";
 import { PlatformStore } from "./store.ts";
+import { T3ControlClient } from "./t3-orchestrator-adapter.ts";
 
 test("the decision outbox queues only to the fixed T3 recipient, retries, and delivers a retraction after the original", async (t) => {
   const directory = mkdtempSync(join(tmpdir(), "ostrom-decision-outbox-"));
@@ -286,4 +288,141 @@ test("a wake during delivery drains newly queued decisions immediately", async (
   assert.equal(requestCount, 2);
   assert.equal(store.verifyDecisionAudit(firstAuditId)?.delivery_status, "delivered");
   assert.equal(store.verifyDecisionAudit(secondAuditId)?.delivery_status, "delivered");
+});
+
+test("inbox events retry enrollment, survive restart, and reconcile the router's queue receipt", async (t) => {
+  const directory = mkdtempSync(join(tmpdir(), "ostrom-decision-inbox-"));
+  const path = join(directory, "platform.sqlite");
+  const tokenPath = join(directory, "local-token");
+  writeFileSync(tokenPath, randomUUID(), { mode: 0o600 });
+  const config = { threadId: "legacy-thread", environmentId: "legacy-env", tokenPath, t3Url: "http://127.0.0.1:1" };
+  const legacySend = t.mock.method(T3ControlClient.prototype, "call", async () => { throw new Error("unexpected legacy send"); });
+  t.mock.method(console, "warn", () => {});
+  const actor = { sub: "fixture-subject", email: "fixture-owner@example.test" };
+  const owner = verifyDecisionOwner(actor, createServerWritePolicyConfig({ ownerSub: actor.sub, ownerEmails: [actor.email] }));
+  const clock = { now: () => "2026-12-09T12:00:00.000Z" };
+  let store = PlatformStore.open(path, clock);
+  t.after(() => { store.close(); rmSync(directory, { recursive: true, force: true }); });
+  const runProducer = async () => {
+    const worker = startDecisionOutbox(store, config);
+    try { await worker.wake(); } finally { await worker.close(); }
+  };
+  store.createLane({ slug: "other-chief", name: "Other Chief", role: "chief_pm",
+    ownerHost: "host", ownerEnvId: "env", ownerThreadId: "other-thread" });
+  const title = "🐙".repeat(200) + "é";
+  const { id } = store.createDecision({ id: "inbox-approval", title, authority: "owner", category: "release", urgency: "digest",
+    recommendation: "Full answer", requestedBy: "fixture-team" });
+  const { confirmationToken } = store.issueOwnerDecisionChallenge(id, "approve", owner);
+  store.recordOwnerDecision(id, "approve", owner, confirmationToken, "Original note", "https://dashboard.example.test", null,
+    { deliveryPath: "inbox" });
+  const [event] = store.pendingDecisionDeliveries();
+  assert(event);
+  await runProducer();
+  assert.equal(store.getDecision(id)?.status, "approved");
+  assert.equal(store.verifyDecisionAudit(event.audit_id)?.delivery_status, "pending_retry");
+  assert.deepEqual(store.listLaneInboxMessages({}), []);
+  assert.equal(legacySend.mock.callCount(), 0);
+
+  store.close();
+  store = PlatformStore.open(path, clock);
+  store.createLane({ slug: "chief-of-staff", name: "Chief", role: "chief_pm",
+    ownerHost: "host", ownerEnvId: "env", ownerThreadId: "chief-thread" });
+  const enqueueFailure = t.mock.method(store, "enqueueSystemDecisionNotice", (_input: Parameters<PlatformStore["enqueueSystemDecisionNotice"]>[0]) => {
+    throw new Error("inbox unavailable");
+  }, { times: 1 });
+  await runProducer();
+  const [message] = store.listLaneInboxMessages({});
+  assert(message?.body);
+  assert.equal(message.targetLaneSlug, "chief-of-staff");
+  assert.equal(message.wbMsgId, event.wb_msg_id);
+  assert.equal(message.clientRequestId, `decision:${id}:${event.audit_id}`);
+  assert.equal(message.reId, null);
+  assert.deepEqual(enqueueFailure.mock.calls[0]?.arguments[0], {
+    targetLaneSlug: message.targetLaneSlug, clientRequestId: message.clientRequestId,
+    wbMsgId: message.wbMsgId, reId: undefined, body: message.body,
+  });
+  assert.deepEqual(JSON.parse(message.body), {
+    decision_id: id, action: "approved", wb_msg_id: event.wb_msg_id, audit_id: event.audit_id,
+    decision_sha256: event.decision_sha256, confirmed_at: event.confirmed_at,
+    title: { text: "🐙".repeat(200), truncated: true, sha256: createHash("sha256").update(title).digest("hex") },
+  });
+  assert.equal(store.verifyDecisionAudit(event.audit_id)?.delivery_status, "pending_retry");
+  assert.equal(store.readOwnerActionSlo(new Date(clock.now())).window24h.decisionDeliveries.delivered, 0);
+  await runProducer();
+  assert.deepEqual(store.listLaneInboxMessages({}).map(({ id }) => id), [message.id]);
+
+  const receiptTime = "2026-12-09T12:01:00.000Z";
+  const router = startLaneInboxRouter(store, {
+    tokenPath, autoStart: false, now: () => Date.parse(receiptTime),
+    clientFactory: () => ({ sendQueuedMessage: async (args) => {
+      assert.equal(args.threadId, "chief-thread");
+      assert.equal(args.environmentId, "env");
+      assert.equal(args.clientRequestId, `ostrom-decision-outbox:${message.clientRequestId}`);
+      return { receiptId: "router-receipt" };
+    } }),
+  });
+  try { await router.drainOnce(); } finally { await router.close(); }
+  assert.equal(store.listLaneInboxMessages({})[0]?.queuedAtT3, receiptTime);
+
+  store.close();
+  store = PlatformStore.open(path, clock);
+  assert.equal(store.pruneExpiredLaneInboxBodies("2027-01-01T12:00:00.000Z"), 1);
+  await runProducer();
+  assert.equal(store.verifyDecisionAudit(event.audit_id)?.delivery_status, "delivered");
+  assert.equal(store.verifyDecisionAudit(event.audit_id)?.decision_sha256, event.decision_sha256);
+  assert.equal(store.listLaneInboxMessages({})[0]?.body, null);
+  assert.equal(legacySend.mock.callCount(), 0);
+  const db = new DatabaseSync(path);
+  try { assert.equal(db.prepare("SELECT delivered_at FROM decision_outbox WHERE audit_id = ?").get(event.audit_id)?.delivered_at, receiptTime); }
+  finally { db.close(); }
+});
+
+test("inbox retraction correlates to the legacy audit and reports a dead inbox without falling back", async (t) => {
+  const now = "2026-12-09T12:00:00.000Z";
+  const store = PlatformStore.open(":memory:", { now: () => now });
+  t.after(() => store.close());
+  t.mock.method(console, "error", () => {});
+  const actor = { sub: "fixture-subject", email: "fixture-owner@example.test" };
+  const owner = verifyDecisionOwner(actor, createServerWritePolicyConfig({ ownerSub: actor.sub, ownerEmails: [actor.email] }));
+  store.createLane({ slug: "chief-of-staff", name: "Chief", role: "chief_pm",
+    ownerHost: "host", ownerEnvId: "env", ownerThreadId: "chief-thread" });
+  const { id } = store.createDecision({ id: "mixed", title: "Release", authority: "owner", category: "release", urgency: "digest",
+    recommendation: "Approve", requestedBy: "fixture-team" });
+  const token = (action: "approve" | "retract") => store.issueOwnerDecisionChallenge(id, action, owner).confirmationToken;
+  const origin = "https://dashboard.example.test";
+  store.recordOwnerDecision(id, "approve", owner, token("approve"), "Original note", origin);
+  const [original] = store.pendingDecisionDeliveries();
+  assert(original);
+  const reason = "🐙".repeat(500) + "é";
+  store.recordOwnerDecision(id, "retract", owner, token("retract"), reason, origin, null, { deliveryPath: "inbox" });
+  const config = { threadId: null, environmentId: null, tokenPath: "unused", t3Url: "http://127.0.0.1:1" };
+  const runProducer = async () => { await startDecisionOutbox(store, config).close(); };
+  await runProducer();
+  assert.deepEqual(store.listLaneInboxMessages({}), []);
+  store.recordDecisionDelivery(original.audit_id, true);
+  await runProducer();
+
+  const [event] = store.pendingDecisionDeliveries();
+  const [message] = store.listLaneInboxMessages({});
+  assert(event && message?.body);
+  assert.deepEqual(JSON.parse(message.body), {
+    decision_id: id, action: "retracted", wb_msg_id: event.wb_msg_id, audit_id: event.audit_id,
+    decision_sha256: event.decision_sha256, confirmed_at: event.confirmed_at, title: { text: "Release" },
+    retracted_audit_id: original.audit_id, original_wb_msg_id: original.wb_msg_id,
+    reason: { text: "🐙".repeat(500), truncated: true, sha256: createHash("sha256").update(reason).digest("hex") },
+  });
+  assert.equal(message.reId, original.wb_msg_id);
+  assert.equal(store.verifyDecisionAudit(original.audit_id)?.active, false);
+  assert.equal(store.verifyDecisionAudit(event.audit_id)?.delivery_status, "pending");
+
+  const lease = store.leaseNextLaneInboxMessage({ leaseOwner: "router", leaseTtlMs: 1000, pausedLaneSlugs: [], maxAttempts: 1, now });
+  assert.equal(lease?.id, message.id);
+  store.releaseLaneInboxLease({ id: message.id, leaseOwner: "router", maxAttempts: 1, error: "T3 unavailable" });
+  await runProducer();
+  await runProducer();
+  assert.equal(store.verifyDecisionAudit(event.audit_id)?.delivery_status, "failed");
+  assert.equal(store.verifyDecisionAudit(original.audit_id)?.delivery_status, "delivered");
+  assert.equal(store.listLaneInboxMessages({})[0]?.lastError, "T3 unavailable");
+  assert.deepEqual(store.listOpenPolicyEvents().map((alert) => [alert.ruleCode, alert.detail]),
+    [["decision_delivery_failed", { decisionId: id, auditId: event.audit_id, attempts: 1 }]]);
 });

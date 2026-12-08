@@ -1435,6 +1435,14 @@ ${operatorAuditIndexesAndTriggers}
       next_seq INTEGER NOT NULL CHECK (next_seq >= 1)
     ) STRICT;
   `,
+  // A v55 binary drains every pending outbox row directly. Remove marker 56
+  // only after inbox-bound events have drained, and retain the column.
+  (db: DatabaseSync) => {
+    if (!db.prepare("PRAGMA table_info(decision_outbox)").all().some((row) => row["name"] === "delivery_path")) {
+      db.exec(`ALTER TABLE decision_outbox ADD COLUMN delivery_path TEXT NOT NULL DEFAULT 'legacy'
+        CHECK (delivery_path IN ('legacy', 'inbox'))`);
+    }
+  },
 ];
 
 // Read the version with the writer lock held so simultaneous opens cannot apply the same migration.

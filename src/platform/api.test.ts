@@ -2892,6 +2892,21 @@ test("owner decision API stores selected options and replies, validates answers,
   assert.equal(store.getDecision(rejected.id)?.answer, "Rejected");
 });
 
+test("owner decision API commits an inbox-bound event even when the Chief inbox is unavailable", async (t) => {
+  t.mock.method(console, "warn", () => {});
+  const { store, wire, issue } = await decisionWriteFixture(t, undefined, { OSTROM_DECISION_OUTBOX_INBOX_ENABLED: "1" });
+  const { id } = store.createDecision({ ...entry, id: "inbox-decision" });
+  const confirmation = await issue(id, "approve");
+  assert.equal((await wire(`/v1/m4/decisions/${id}/resolve`, { action: "approve", ...confirmation })).status, 200);
+  const [event] = store.pendingDecisionDeliveries();
+  assert(event);
+  assert.equal(event.delivery_path, "inbox");
+  assert.equal(event.client_request_id, `decision:${id}:${event.audit_id}`);
+  assert.equal(store.getDecision(id)?.status, "approved");
+  assert.equal(store.verifyDecisionAudit(event.audit_id)?.active, true);
+  assert.equal(store.listLaneInboxMessages({}).length, 0);
+});
+
 test("only a verified allowlisted Access subject can pin the owner and start the decision outbox", async (t) => {
   const log = t.mock.method(console, "log", () => {});
   const { access, store, socketPath, wire, issue } = await decisionWriteFixture(t, undefined, { OSTROM_M4_OWNER_SUB: undefined });

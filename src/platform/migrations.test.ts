@@ -8,7 +8,7 @@ import { test } from "node:test";
 import { recordControlModelEvaluation } from "./control-model-health.ts";
 import { PlatformStore } from "./store.ts";
 import { controlModelRuleIds } from "./types.ts";
-import { createServerWritePolicyConfig, verifyOwnerActor } from "./m4-write-policy.ts";
+import { createServerWritePolicyConfig, verifyDecisionOwner, verifyOwnerActor } from "./m4-write-policy.ts";
 
 const migrationOwner = () => {
   const email = "owner@example.test";
@@ -33,7 +33,7 @@ test("migration 49 adds an append-only advisory log and preserves existing table
   assert.equal(version(), 48);
 
   const migrated = PlatformStore.open(path);
-  assert.equal(version(), 55);
+  assert.equal(version(), 56);
   assert.deepEqual(existingSchema(), schema);
   assert.deepEqual(migrated.getLaneBySlug(lane.slug), lane);
   assert.deepEqual(db.prepare("PRAGMA foreign_key_check").all(), []);
@@ -72,7 +72,7 @@ test("migration 49 adds an append-only advisory log and preserves existing table
   assert.deepEqual(existingSchema(), schema);
   const reapplied = PlatformStore.open(path);
   t.after(() => reapplied.close());
-  assert.equal(version(), 55);
+  assert.equal(version(), 56);
   assert.deepEqual(reapplied.listControlModelAdvisories(), rows);
   assert.deepEqual(reapplied.getLaneBySlug(lane.slug), lane);
 });
@@ -99,7 +99,7 @@ test("migration 50 adds pointer-only links and retains them across a v49 rollbac
   const createdAt = "2026-01-01T00:00:00.000Z";
   const link = { entryId, decisionId: decision.id, createdAt };
   const migrated = PlatformStore.open(path);
-  assert.equal(version(), 55);
+  assert.equal(version(), 56);
   assert.deepEqual(db.prepare("PRAGMA table_info(owner_log_decision_links)").all().map((row) => row["name"]),
     ["entry_id", "decision_id", "created_at"]);
   assert.throws(() => migrated.linkOwnerLogDecision("ol_0" + "z".repeat(23), decision.id, createdAt), /invalid owner-log entry ID/);
@@ -118,7 +118,7 @@ test("migration 50 adds pointer-only links and retains them across a v49 rollbac
   assert.equal(version(), 49);
   const reapplied = PlatformStore.open(path);
   t.after(() => reapplied.close());
-  assert.equal(version(), 55);
+  assert.equal(version(), 56);
   assert.deepEqual(reapplied.listOwnerLogLinksForEntries([entryId]), [link]);
   const [foreignKey] = db.prepare("PRAGMA foreign_key_list(owner_log_decision_links)").all();
   assert.equal(foreignKey?.["table"], "decision");
@@ -145,7 +145,7 @@ test("migration 51 enforces ETA constraints and preserves records across a v50 r
   const schema = existingSchema();
   assert.equal(version(), 50);
   PlatformStore.open(path).close();
-  assert.equal(version(), 55);
+  assert.equal(version(), 56);
   assert.deepEqual(existingSchema(), schema);
   assert(db.prepare("PRAGMA index_list(lane_task_etas)").all().some(({ name }) => name === "idx_lane_task_etas_lane_completed"));
 
@@ -187,7 +187,7 @@ test("migration 51 enforces ETA constraints and preserves records across a v50 r
   assert.equal(version(), 50);
   assert.deepEqual(rows(), before);
   PlatformStore.open(path).close();
-  assert.equal(version(), 55);
+  assert.equal(version(), 56);
   assert.deepEqual(rows(), before);
   assert.deepEqual(db.prepare("PRAGMA foreign_key_check").all(), []);
   db.prepare("DELETE FROM lane WHERE id = ?").run(lane.id);
@@ -220,7 +220,7 @@ test("migration 52 enforces key lifecycle and retains shadow history across a v5
     VALUES (?, 'CAP-97', 'eta_start', 'http', 'fixture', NULL, 'succeeded', NULL)`);
   oldWrite.run("2026-01-01T00:00:00.000Z");
   const migrated = PlatformStore.open(path);
-  assert.equal(version(), 55);
+  assert.equal(version(), 56);
   assert.equal(migrated.listCapabilityWriteAudit()[0]?.identityStatus, null);
 
   const keyId = "ed25519-" + "a".repeat(64);
@@ -268,7 +268,7 @@ test("migration 52 enforces key lifecycle and retains shadow history across a v5
 
   const reapplied = PlatformStore.open(path);
   t.after(() => reapplied.close());
-  assert.equal(version(), 55);
+  assert.equal(version(), 56);
   assert.deepEqual(reapplied.getIdentityKey(keyId), revoked);
   assert.deepEqual(reapplied.listCapabilityWriteAudit().find((row) => row.id === audit.id), audit);
   assert.equal(reapplied.listCapabilityWriteAudit().filter((row) => row.identityStatus === null).length, 2);
@@ -319,7 +319,7 @@ test("migration 53 rebuilds a v52 lane while preserving indexes, owner data and 
 
   const migrated = PlatformStore.open(path);
   t.after(() => migrated.close());
-  assert.equal(version(), 55);
+  assert.equal(version(), 56);
   assert.deepEqual(migrated.getLaneBySlug(lane.slug), lane);
   assert.deepEqual(migrated.getLatestGoal(lane.id), goal);
   assert.deepEqual(db.prepare("PRAGMA foreign_key_check").all(), []);
@@ -358,4 +358,47 @@ test("migration 54 adds nullable lane groups without disturbing existing lanes o
   assert.equal(migrated.getLaneBySlug(lane.slug)?.group, "background");
   assert.deepEqual(db.prepare("PRAGMA foreign_key_check").all(), []);
   assert.equal(db.prepare("PRAGMA integrity_check").get()?.["integrity_check"], "ok");
+});
+
+test("migration 56 defaults old outbox rows to legacy and preserves pinned paths on reapply", (t) => {
+  const directory = mkdtempSync(join(tmpdir(), "ostrom-decision-migration-"));
+  t.after(() => rmSync(directory, { recursive: true, force: true }));
+  const path = join(directory, "platform.sqlite");
+  const actor = { email: "fixture-owner@example.test", sub: "fixture-subject" };
+  const owner = verifyDecisionOwner(actor, createServerWritePolicyConfig({ ownerEmails: [actor.email], ownerSub: actor.sub }));
+  const approve = (store: PlatformStore, id: string, deliveryPath?: "inbox") => {
+    store.createDecision({ id, authority: "owner", title: id, category: "release", urgency: "digest",
+      recommendation: "Approve", requestedBy: "fixture" });
+    const { confirmationToken } = store.issueOwnerDecisionChallenge(id, "approve", owner);
+    store.recordOwnerDecision(id, "approve", owner, confirmationToken, null, "https://dashboard.example.test", null,
+      deliveryPath ? { deliveryPath } : undefined);
+  };
+  const initial = PlatformStore.open(path);
+  approve(initial, "old-delivered");
+  initial.recordDecisionDelivery(initial.pendingDecisionDeliveries()[0]!.audit_id, true);
+  approve(initial, "old-pending");
+  initial.close();
+  const db = new DatabaseSync(path);
+  t.after(() => db.close());
+  db.exec("ALTER TABLE decision_outbox DROP COLUMN delivery_path; DELETE FROM platform_schema_version WHERE version = 56");
+  const oldRows = () => db.prepare(`SELECT rowid, audit_id, client_request_id, wb_msg_id, delivery_status, delivered_at, thread_mismatches
+    FROM decision_outbox ORDER BY rowid LIMIT 2`).all();
+  const before = oldRows();
+  const migrated = PlatformStore.open(path);
+  assert.deepEqual(oldRows(), before);
+  assert.deepEqual(db.prepare("SELECT delivery_path FROM decision_outbox ORDER BY rowid").all().map((row) => row.delivery_path),
+    ["legacy", "legacy"]);
+  approve(migrated, "new-inbox", "inbox");
+  const inboxEvent = migrated.pendingDecisionDeliveries().find((row) => row.decision_id === "new-inbox");
+  assert(inboxEvent);
+  migrated.close();
+
+  // A rollback of the activation keeps the column and pending inbox events.
+  // Simulate reapplying the migration marker without starting the old sender.
+  db.exec("DELETE FROM platform_schema_version WHERE version = 56");
+  const reopened = PlatformStore.open(path);
+  t.after(() => reopened.close());
+  assert.deepEqual(reopened.pendingDecisionDeliveries().find((row) => row.audit_id === inboxEvent.audit_id), inboxEvent);
+  assert.deepEqual(oldRows(), before);
+  assert.deepEqual(db.prepare("PRAGMA foreign_key_check").all(), []);
 });
