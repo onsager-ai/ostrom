@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { createHash, generateKeyPairSync, sign } from "node:crypto";
 import { mkdtempSync } from "node:fs";
-import { chmod, mkdir, mkdtemp, readFile, rm, stat, symlink, writeFile } from "node:fs/promises";
+import { chmod, mkdir, mkdtemp, readFile, readdir, rm, stat, symlink, writeFile } from "node:fs/promises";
 import { createServer, request } from "node:http";
 import type { OutgoingHttpHeaders } from "node:http";
 import { tmpdir } from "node:os";
@@ -21,8 +21,9 @@ import { datedAuditFixture } from "./quality-audits.fixture.ts";
 import type { DatedQualityAudit } from "./quality-audits.ts";
 import { controlModelSpendFixture } from "./control-model-health.fixture.ts";
 import { readControlModelHealth, recordControlModelEvaluation } from "./control-model-health.ts";
-import type { readSemonAnalytics } from "./semon-api.ts";
-import { semonCompletenessFixture } from "./semon-api.fixture.ts";
+import { parseSemonSpendV2, readSemonAnalytics } from "./semon-api.ts";
+import { semonCompletenessFixture, semonSpendV2Fixture } from "./semon-api.fixture.ts";
+import { projectFactorySpend } from "./semon-spend-view.ts";
 import { seedSpendObservation, spendObservationFixture } from "./spend-observation.fixture.ts";
 import { semonDigestCost } from "./spend-digest-cost.fixture.ts";
 import { PlatformStore } from "./store.ts";
@@ -1220,8 +1221,14 @@ async function previewFunctions(proxy: boolean, responseFor: (path: string, opti
     },
     history,
     Intl: { NumberFormat: Intl.NumberFormat, DateTimeFormat: class extends Intl.DateTimeFormat {
+      private readonly missingBrowserZone: boolean;
       constructor(locales?: string | string[], options?: Intl.DateTimeFormatOptions) {
-        super(locales, { timeZone, ...options });
+        super(locales, { timeZone: timeZone || "UTC", ...options });
+        this.missingBrowserZone = timeZone === "" && options?.timeZone === undefined;
+      }
+      override resolvedOptions() {
+        const options = super.resolvedOptions();
+        return this.missingBrowserZone ? { ...options, timeZone: "" } : options;
       }
     } },
     location, URL, URLSearchParams, AbortController, AbortSignal,
@@ -2579,7 +2586,7 @@ test("Delivery marks the 08 hour unavailable when one of three hosts last synced
   await browserTurn();
   const cards = analyticsPanelsOf(browser.element("view"))[0]?.querySelectorAll(".kpi-cell") ?? [];
   assert.match(previewText(cards[2]!), /6 interactions · 1 PRs merged · through 08:00Z/);
-  assert.match(previewText(cards[3]!), /Fixed Nov baseline · 53\/day · through 08:00Z/);
+  assert.match(previewText(cards[3]!), /Fixed Nov baseline · 53\/day · through 2026-12-03 16:00 UTC\+8/);
 });
 
 test("local seven-day Delivery shows the observed-through hour when hourly coverage is unavailable", async (t) => {
@@ -2595,7 +2602,7 @@ test("local seven-day Delivery shows the observed-through hour when hourly cover
   }, { hash: "#analytics", timeZone: "Asia/Shanghai", globals: fixture.globals });
   await browserTurn();
   const delivery = analyticsPanelsOf(browser.element("view"))[0]!;
-  assert.match(previewText(delivery), /Fixed Nov baseline · 53\/day · through 08:00Z/);
+  assert.match(previewText(delivery), /Fixed Nov baseline · 53\/day · through 2026-12-03 16:00 UTC\+8/);
 });
 
 test("phone Analytics shows a single title and shares range and comparison settings with desktop", async (t) => {
@@ -3312,7 +3319,8 @@ test("Factory tiles use concise summaries and matching weekly goal counts", asyn
 function previewNodes(node: PreviewTestElement): PreviewTestElement[] {
   return [node, ...node.children.flatMap(previewNodes)];
 }
-const previewText = (node: PreviewTestElement) => previewNodes(node).map(({ textContent }) => textContent).filter(Boolean).join(" ");
+const previewText = (node: PreviewTestElement) => previewNodes(node).map(({ textContent }) => textContent)
+  .filter(Boolean).join(" ").replace(/ {2,}/g, " ");
 const browserTurn = () => new Promise<void>((resolve) => setImmediate(resolve));
 
 function operationsFixture() {
@@ -3392,6 +3400,7 @@ function operationsFixture() {
   const analytics = store.readAnalyticsSummary({ range: "7d" }, now);
   store.close();
   function responseFor(path: string): unknown {
+    if (/^\/v1\/(dashboard|health\/summary|semon\/analytics|lanes\/[^/]+\/detail)\?tz=/.test(path)) path = path.split("?")[0]!;
     if (path === "/v1/hosts" || path === "/v1/reminders") return [];
     if (path === "/v1/semon/analytics") return null;
     if (path === "/v1/announcements?limit=20" || path.startsWith("/v1/checkpoints?")) return [];
@@ -3568,7 +3577,7 @@ test("Analytics Quality shows feedback, checkpoint health, daemon alerts and aud
   assert.match(staleAudit, /Stale · 8d ago Latest audit is 8d old \(exceeds 7d limit\)/);
   assert.doesNotMatch(staleAudit, /within 7d limit/);
   const liveSpend = cost!.querySelector(".live-semon-spend")!;
-  assert.match(previewText(liveSpend), /Semon API snapshot 2643 · as of 2026-12-04 14:16Z.*\$74\.12.*\$52\.65.*96\.4%.*3\.6% unpriced \(360 of 10,360 steps unpriced; below 5% alert cap\)/);
+  assert.match(previewText(liveSpend), /Semon API snapshot 2643 · as of 2026-12-04 14:16 UTC.*\$74\.12.*\$52\.65.*96\.4%.*3\.6% unpriced \(360 of 10,360 steps unpriced; below 5% alert cap\)/);
 });
 
 test("Analytics shows saved Semon checkpoints and spend during an isolated outage and clears the notices on recovery", async (t) => {
@@ -4316,7 +4325,7 @@ test("Home and Analytics Cost keep recorded zero and its observation age separat
       assert(homeSpend);
       const suffix = unpaused ? " · stale" : ", rollup paused";
       const observed = todayFactory.spend.todayObservedAt;
-      const observation = observed ? `as of ${observed.slice(0, 16).replace("T", " ")}Z${suffix}` : "rollup paused";
+      const observation = observed ? `as of ${observed.slice(0, 16).replace("T", " ")} UTC${suffix}` : "rollup paused";
       if (missing) assert.equal(previewText(homeSpend), "Today's spend Unavailable rollup paused");
       else {
         assert.match(previewText(homeSpend), /^Today's spend \$0\.00 Exact-priced only/);
@@ -4726,7 +4735,7 @@ test("System renders Classic operations, folds draft and closed PRs, and switche
   browser.element("freshness-close").events.get("click")?.();
   const staleWaits = previewNodes(view).find((node) => node.tag === "details" && node.children[0]?.textContent?.startsWith("Stale delegated"));
   assert.equal(staleWaits?.open, false);
-  assert.match(previewText(view), /(?:01|13):00Z digest · +Summary unavailable/);
+  assert.match(previewText(view), /(?:01|13):00 UTC digest · +Summary unavailable/);
   const times = previewNodes(view).filter(({ tag }) => tag === "time");
   assert(times.some(({ title, attrs }) => title === expiry && attrs.get("datetime") === expiry));
   assert(times.some(({ title, attrs }) => title === occurredAt && attrs.get("datetime") === occurredAt));
@@ -4749,7 +4758,7 @@ test("System renders Classic operations, folds draft and closed PRs, and switche
   const windows = ["01:00Z", "13:00Z", "weekly"].filter((value) => value !== initial);
   assert.equal(windows.length, 2);
   for (const value of [...windows, initial]) {
-    const change = find("button", value);
+    const change = find("button", value === "weekly" ? value : value.replace("Z", " UTC"));
     assert(change);
     const start = browser.calls.length;
     change.events.get("click")?.();
@@ -6567,17 +6576,18 @@ test("Factory tracks each source once across health and all spend periods", asyn
   assert.equal(age.getAttribute("href"), "#system?tab=hosts&target=source%3Asemon%3Aclaude");
 });
 
-test("Analytics flags today's spend estimate only when its observation is over six hours old", async () => {
+test("Analytics flags spend observations over 30 minutes old and stale cache hits", async () => {
   const { responseFor } = operationsFixture();
   const now = "2026-12-03T09:00:00.000Z";
   class FixedDate extends Date {
     static override now() { return Date.parse(now); }
   }
-  const windows = dashboardSpendWindows(now).map((window) => ({ ...window, usdEst: 12, methodShares: null }));
-  for (const [observedAt, label] of [
-    ["2026-12-03T03:00:00.000Z", "Today (Dec 3 UTC, partial) · as of 2026-12-03 03:00Z"],
-    ["2026-12-03T02:59:59.999Z", "Today (Dec 3 UTC, partial) · as of 2026-12-03 02:59Z · stale"],
+  for (const [observedAt, cached, label] of [
+    ["2026-12-03T08:30:00.000Z", false, "Today (Dec 3, partial) · as of 2026-12-03 08:30 UTC"],
+    ["2026-12-03T08:29:59.999Z", false, "Today (Dec 3, partial) · as of 2026-12-03 08:29 UTC · stale"],
+    ["2026-12-03T08:59:00.000Z", true, "Today (Dec 3, partial) · as of 2026-12-03 08:59 UTC · stale"],
   ] as const) {
+    const windows = dashboardSpendWindows(now).map((window) => ({ ...window, usdEst: 12, methodShares: null, stale: cached }));
     const browser = await previewFunctions(true, (path) => path === "/v1/dashboard"
       ? { generatedAt: now, waits: [], sourceFreshness: [], spend: { asOf: now, observedAt, windows } }
       : responseFor(path), { hash: "#analytics", globals: { Date: FixedDate } });
@@ -6591,6 +6601,51 @@ test("Analytics flags today's spend estimate only when its observation is over s
     assert.equal(headings.find((heading) => heading.startsWith("Today")), label);
     assert.equal(headings.filter((heading) => heading.endsWith(" · stale")).length, label.endsWith(" · stale") ? windows.length : 0);
   }
+});
+
+test("Analytics Cost uses the same local Today across its spend cards", async (t) => {
+  const cases = [
+    ["Asia/Shanghai", "2026-12-07T18:30:00Z", "2026-12-07T18:12:00Z", "2026-12-08", "2026-12-08 02:12 UTC+8"],
+    ["America/Los_Angeles", "2026-12-08T04:30:00Z", "2026-12-08T04:12:00Z", "2026-12-07", "2026-12-07 20:12 UTC-8"],
+    ["", "2026-12-08T04:30:00Z", "2026-12-08T04:12:00Z", "2026-12-08", "2026-12-08 04:12 UTC"],
+  ] as const;
+  for (const [browserZone, now, observedAt, day, localTime] of cases) await t.test(browserZone || "missing browser zone", async (t) => {
+    const tz = browserZone || "UTC";
+    const { store, responseFor, globals } = analyticsFixture(t, now);
+    store.upsertGitHubMergedPrs([{ repository: "org/example", number: 1, mergedAt: observedAt }]);
+    const report = parseSemonSpendV2(semonSpendV2Fixture(observedAt, { range: "today", granularity: "hour", tz, windowDay: day, todayUsd: 17 }));
+    const bundle = { today: report, requested: report };
+    const browser = await previewFunctions(true, (path) => {
+      const url = new URL(path, "https://example.test");
+      const options = Object.fromEntries(url.searchParams);
+      if (url.pathname === "/v1/factory") return projectFactorySpend(store.readFactoryMetricsForRange(options), bundle);
+      if (url.pathname === "/v1/analytics/summary") return store.readAnalyticsSummary(options, now, bundle);
+      if (url.pathname === "/v1/semon/analytics") return readSemonAnalytics(store, report, true);
+      return responseFor(path);
+    }, { hash: "#analytics/cost?range=today", timeZone: browserZone, globals, mobile: true });
+    await browserTurn();
+    const panel = analyticsPanelsOf(browser.element("view"))[1]!;
+    const live = panel.querySelector(".live-semon-spend")!;
+    const kpis = panel.querySelector(".kpi-grid")!;
+    for (const label of ["Today's spend", "Metered Spend", "Cost per merged PR"]) {
+      const card = kpis.children.find((node) => node.querySelector(".kpi-lbl")?.textContent === label)!;
+      assert.equal(card.querySelector(".kpi-val")?.textContent, "$4.00", label);
+      assert(previewText(card).includes(`as of ${localTime}`), previewText(card));
+      const observed = card.querySelector("time")!;
+      assert.equal(observed.attrs.get("datetime"), observedAt);
+      assert.equal(observed.title, observedAt);
+    }
+    assert.match(previewText(kpis), /vs same time yesterday/);
+    assert.equal(live.querySelectorAll(".kpi-val").at(-1)?.textContent, "$4.00");
+    assert(previewText(live).includes(`Metered exact USD since midnight ${tz}`));
+    assert(previewText(live).includes(`as of ${localTime} · stale`));
+    assert.equal(live.querySelector("time")?.title, observedAt);
+    for (const resource of ["/v1/dashboard", "/v1/factory", "/v1/analytics/summary", "/v1/semon/analytics"]) {
+      const requested = browser.calls.find(({ path }) => path.split("?")[0] === resource);
+      assert(requested, resource);
+      assert.equal(new URL(requested.path, "https://example.test").searchParams.get("tz"), browserZone || null);
+    }
+  });
 });
 
 test("Analytics Cost shows observation times for each rollup in Data Health", async (t) => {
@@ -6608,15 +6663,15 @@ test("Analytics Cost shows observation times for each rollup in Data Health", as
     { usdEst: 29, observedAt: monthly },
   ];
   const cases = [
-    { name: "distinct times", observedAt: today, data: priced, times: ["18:09Z", "16:14Z", "10:14Z"] },
+    { name: "distinct times", observedAt: today, data: priced, times: ["18:09 UTC", "16:14 UTC", "10:14 UTC"] },
     { name: "today timed out", observedAt: undefined,
-      data: [{ usdEst: null, observedAt: null }, priced[1], priced[2]], times: [null, "16:14Z", "10:14Z"] },
+      data: [{ usdEst: null, observedAt: null }, priced[1], priced[2]], times: [null, "16:14 UTC", "10:14 UTC"] },
     { name: "monthly timed out", observedAt: today,
-      data: [priced[0], priced[1], { usdEst: null, observedAt: monthly }], times: ["18:09Z", "16:14Z", null] },
+      data: [priced[0], priced[1], { usdEst: null, observedAt: monthly }], times: ["18:09 UTC", "16:14 UTC", null] },
     { name: "explicitly missing weekly time", observedAt: today,
-      data: [priced[0], { usdEst: 13, observedAt: null }, priced[2]], times: ["18:09Z", null, "10:14Z"] },
+      data: [priced[0], { usdEst: 13, observedAt: null }, priced[2]], times: ["18:09 UTC", null, "10:14 UTC"] },
     { name: "legacy SQLite fallback", observedAt: today,
-      data: [{ usdEst: 5 }, { usdEst: 13 }, { usdEst: 29 }], times: ["18:09Z", "18:09Z", "18:09Z"] },
+      data: [{ usdEst: 5 }, { usdEst: 13 }, { usdEst: 29 }], times: ["18:09 UTC", "18:09 UTC", "18:09 UTC"] },
   ];
 
   for (const { name, observedAt, data, times } of cases) {
@@ -6638,7 +6693,7 @@ test("Analytics Cost shows observation times for each rollup in Data Health", as
         assert(row, label);
         const heading = row.querySelector("h3")!.textContent;
         const time = times[index];
-        assert.deepEqual(heading.match(/\d{2}:\d{2}Z/g), time === null ? null : [time], heading);
+        assert.deepEqual(heading.match(/\d{2}:\d{2} UTC/g), time === null ? null : [time], heading);
         const amount = data[index]!.usdEst;
         assert.equal(row.querySelector(".rollup-amount")?.textContent, amount === null ? "Unavailable" : `$${amount.toFixed(2)}`);
       }
@@ -6699,8 +6754,8 @@ test("Analytics Cost keeps exact rollups and freshness, and Adoption keeps its d
   assert.match(previewText(spend), /Today's spend Unavailable.*Metered Spend Unavailable/);
   assert.doesNotMatch(previewText(spend), /Projected Today \(EOD\)|\$1,\d{3}(?:\.\d{2})?/);
   assert.doesNotMatch(previewText(spend), /7d rollup/);
-  assert.match(previewText(spend), /Yesterday \(Nov 30, final\) · as of 2026-12-01 08:54Z \$14\.00/);
-  assert.match(previewText(spend), /7d \(Nov 24–Nov 30\) · as of 2026-12-01 08:54Z \$15\.00.*30d \(Nov 1–Nov 30\) Unavailable.*Today \(Dec 1 UTC, partial\) · as of 2026-12-01 08:54Z \$17\.00/);
+  assert.match(previewText(spend), /Yesterday \(Nov 30, final\) · as of 2026-12-01 08:54 UTC \$14\.00/);
+  assert.match(previewText(spend), /7d \(Nov 24–Nov 30\) · as of 2026-12-01 08:54 UTC \$15\.00.*30d \(Nov 1–Nov 30\) Unavailable.*Today \(Dec 1, partial\) · as of 2026-12-01 08:54 UTC \$17\.00/);
   assert.match(previewText(spend), /\$15\.00 exact 20\.00% · proxy 20\.00% · range 20\.00% · 40% unpriced/);
   assert.match(previewText(spend), /Unavailable exact 0\.00% · proxy 0\.00% · range 0\.00% · 100% unpriced/);
   assert.equal(previewText(spend).match(/exact 33\.34% · proxy 33\.33% · range 33\.33%(?! ·)/g)?.length, 2);
@@ -6806,10 +6861,10 @@ test("Duhem #4 Cost identifies UTC digest estimates and groups cache variants un
   assert(coverage);
   assert.match(previewText(today!), /\$526\.58 Exact-priced only · 2026-12-04 Asia\/Shanghai so far/);
   assert.match(previewText(metered!), /\$526\.58 Exact-priced only · Today · Asia\/Shanghai/);
-  assert.match(previewText(coverage), /100% Of all digest tokens priced by any method · 54% exact-priced · 2026-12-03 UTC/);
+  assert.match(previewText(coverage), /100% Of all digest tokens priced by any method · 54% exact-priced · as of 2026-12-04 01:00 UTC\+8/);
   const card = (title: string) => cost.querySelectorAll(".band").find((node) => node.querySelector("h2")?.textContent === title)!;
   const routes = card("By Route & Access");
-  assert.match(previewText(routes), /2026-12-03 UTC.*List-price estimate including proxy, range and subscription pricing.*fixture · subscription \$679\.73 1 call/);
+  assert.match(previewText(routes), /List-price estimate including proxy, range and subscription pricing.*as of 2026-12-04 01:00 UTC\+8.*fixture · subscription \$679\.73 1 call/);
   const models = card("Top Models").querySelectorAll(".analytics-row");
   assert.deepEqual(models.map((row) => row.children.slice(0, 2).map(({ textContent }) => textContent)), [
     ["fixture-model · codex", "$13.00 ($7.00)"], ["fixture-model · claude", "$4.00 ($5.00)"],
@@ -6878,7 +6933,7 @@ test("Analytics Cost uses only today's metered buckets and preserves historical 
   const spendChart = spend.querySelectorAll(".analytics-multiple").find(({ dataset }) => dataset.metric === "pricedUsd")!;
   const partialHit = spendChart.querySelectorAll("rect").filter(({ attrs }) => attrs.get("class") === "analytics-hit").at(-1);
   partialHit?.events.get("click")?.();
-  assert.match(previewText(spendChart.querySelector(".analytics-readout")!), /18:00–19:00 · \$0.00.*in progress · synced 16:54/);
+  assert.match(previewText(spendChart.querySelector(".analytics-readout")!), /18:00–19:00 · \$0.00.*in progress · synced 2026-12-03 08:54 UTC/);
   const unpricedHit = spendChart.querySelectorAll("rect").filter(({ attrs }) => attrs.get("class") === "analytics-hit").at(-2);
   unpricedHit?.events.get("click")?.();
   const unpriced = previewText(spendChart.querySelector(".analytics-readout")!);
@@ -6899,7 +6954,7 @@ test("Analytics Cost uses only today's metered buckets and preserves historical 
   await browserTurn();
   assert.equal(metered()[0], "Unavailable");
   assert.equal(spend.querySelectorAll(".kpi-cell")[0]?.querySelector(".pill"), undefined);
-  assert(!previewText(spend.querySelectorAll(".kpi-cell")[0]!).includes("vs yest."));
+  assert(!previewText(spend.querySelectorAll(".kpi-cell")[0]!).includes("vs same time yesterday"));
   assert.match(previewText(spend), /Exact-priced only · selected range · UTC/);
 });
 
@@ -6907,9 +6962,9 @@ test("Today Cost keeps recorded zero, observation age, and comparison amounts in
   const fixture = analyticsFixture(t, "2026-12-03T17:00:00Z");
   for (const { todayObservedAt, observedAt, completeDays, summarySpend } of [
     { todayObservedAt: "2026-12-03T10:00:00Z", observedAt: "2026-12-03T10:15:00Z", completeDays: 0, summarySpend: 0 },
-    { todayObservedAt: "2026-12-03T16:00:00Z", observedAt: "2026-12-03T16:15:00Z", completeDays: 0, summarySpend: 0 },
-    { todayObservedAt: "2026-12-03T16:00:00Z", observedAt: "2026-12-03T16:15:00Z", completeDays: 1, summarySpend: 61.68 },
-    { todayObservedAt: "2026-12-03T10:00:00Z", observedAt: "2026-12-03T16:15:00Z", completeDays: 0, summarySpend: 0 },
+    { todayObservedAt: "2026-12-03T16:45:00Z", observedAt: "2026-12-03T16:50:00Z", completeDays: 0, summarySpend: 0 },
+    { todayObservedAt: "2026-12-03T16:45:00Z", observedAt: "2026-12-03T16:50:00Z", completeDays: 1, summarySpend: 61.68 },
+    { todayObservedAt: "2026-12-03T10:00:00Z", observedAt: "2026-12-03T16:50:00Z", completeDays: 0, summarySpend: 0 },
   ]) {
     const todayStale = todayObservedAt.includes("T10:");
     const rangeStale = observedAt.includes("T10:");
@@ -6940,9 +6995,9 @@ test("Today Cost keeps recorded zero, observation age, and comparison amounts in
     assert(todayCard);
     assert(spend.every((card) => card.querySelector(".kpi-val")?.textContent === "$0.00"));
     assert(spend.every((card) => !card.querySelector(".pill")));
-    assert.match(previewText(todayCard), todayStale ? /as of 2026-12-03 10:00Z · stale/ : /2026-12-04 Asia\/Shanghai so far · as of 2026-12-03 16:00Z/);
+    assert.match(previewText(todayCard), todayStale ? /as of 2026-12-03 18:00 UTC\+8 · stale/ : /2026-12-04 Asia\/Shanghai so far · as of 2026-12-04 00:45 UTC\+8/);
     for (const card of rangeCards) {
-      assert.match(previewText(card), rangeStale ? /as of 2026-12-03 10:15Z · stale/ : /as of 2026-12-03 16:15Z/);
+      assert.match(previewText(card), rangeStale ? /as of 2026-12-03 18:15 UTC\+8 · stale/ : /as of 2026-12-04 00:50 UTC\+8/);
     }
   }
 });
@@ -7086,7 +7141,7 @@ test("the freshness sheet lists all sources, guards invalid ages and shows curre
     "Semon · Kiro Missing cause unknown — Semon investigating",
     "Adoption Missing cause unknown — Ostrom investigating",
     `GitHub PRs Error · <fixture failure> Updated 1m ago · ${outageAt}`,
-    "Lane goals Updated 2m ago · 2026-12-01T08:58:00.000Z",
+    "Lane goals Updated 2m ago · 2026-12-01 08:58 UTC",
   ]);
   assert.equal(list.children[3]?.querySelector("time")?.attrs.get("datetime"), outageAt);
   now += 60_000;
@@ -7276,7 +7331,7 @@ test("Appearance controls persist theme, sidebar and analytics comparison", asyn
   assert.equal(storage.get("ostrom-preview-sidebar"), "collapsed");
   click("Compare prior period", "Off");
   assert.equal(storage.get("ostrom-analytics-compare"), "off");
-  assert.match(previewText(view), /Time zone Asia\/Shanghai Used for Home and Analytics daily buckets/);
+  assert.match(previewText(view), /Time zone Auto \(Asia\/Shanghai\)/);
   const settingsKey = "ostrom-filter-v1:settings";
   const saved = "theme=dark&rail=collapsed&compare=off";
   assert.equal(storage.get(settingsKey), saved);
@@ -7293,6 +7348,56 @@ test("Appearance controls persist theme, sidebar and analytics comparison", asyn
   await browserTurn();
   const compare = previewNodes(reloaded.element("view")).find(({ textContent }) => textContent === "Compare prior");
   assert.equal(compare?.attrs.get("aria-pressed"), "false");
+});
+
+test("Appearance validates, saves and resets the timezone used by subsequent reads", async () => {
+  const storage = new Map<string, string>();
+  const ops = operationsFixture();
+  const responseFor = (path: string) => path === "/v1/m4/hosts" ? { hosts: [] } : ops.responseFor(path);
+  const browser = await previewFunctions(true, responseFor, { hash: "#settings/appearance", storage, timeZone: "Asia/Shanghai" });
+  const view = browser.element("view");
+  const input = () => view.querySelectorAll("input").find(({ id }) => id === "settings-time-zone")!;
+  const click = (label: string) => view.querySelectorAll("button").find(({ textContent }) => textContent === label)!.events.get("click")!();
+  const settingsRequests = () => browser.calls.flatMap(({ path }) => path.startsWith("/v1/health/summary")
+    ? [new URL(path, "https://example.test").searchParams.get("tz")] : []);
+  await browserTurn();
+  assert.match(previewText(view), /Auto \(Asia\/Shanghai\)/);
+  assert.equal(settingsRequests().at(-1), "Asia/Shanghai");
+
+  input().value = "Not/AZone";
+  click("Save time zone");
+  assert.match(previewText(view), /Enter a valid IANA time zone/);
+  assert.equal(input().attrs.get("aria-invalid"), "true");
+  assert(!storage.has("ostrom-time-zone"));
+
+  input().value = "America/Los_Angeles";
+  click("Save time zone");
+  await browserTurn();
+  assert.equal(input().value, "America/Los_Angeles");
+  assert(!input().attrs.has("aria-invalid"));
+  assert.equal(storage.get("ostrom-time-zone"), "America/Los_Angeles");
+  assert.equal(settingsRequests().at(-1), "America/Los_Angeles");
+
+  const reloaded = await previewFunctions(true, responseFor, { hash: "#factory", storage, timeZone: "Asia/Shanghai" });
+  await browserTurn();
+  const spendReads = reloaded.calls.filter(({ path }) => path.startsWith("/v1/spend/summary?"));
+  assert.equal(spendReads.length, 3);
+  assert(spendReads.every(({ path }) => new URL(path, "https://example.test").searchParams.get("tz") === "America/Los_Angeles"));
+
+  click("Reset to Auto");
+  await browserTurn();
+  assert.match(previewText(view), /Auto \(Asia\/Shanghai\)/);
+  assert.equal(input().value, "");
+  assert(!storage.has("ostrom-time-zone"));
+  assert.equal(settingsRequests().at(-1), "Asia/Shanghai");
+});
+
+test("production source does not pin a viewer timezone", async () => {
+  const root = new URL("../", import.meta.url);
+  const paths = await readdir(root, { recursive: true });
+  for (const path of paths.filter((path) => /\.(?:ts|js|html)$/.test(path) && !/\.(?:test|fixture)\.[^.]+$/.test(path))) {
+    assert.doesNotMatch(await readFile(new URL(path, root), "utf8"), /Asia\/Shanghai|America\/Los_Angeles/, path);
+  }
 });
 
 test("Home shows a single lane link when there are only quiet and blocked lanes", async () => {
@@ -7425,7 +7530,8 @@ test("Owner Log searches live entries, restores its caller, and keeps public row
   await browserTurn();
   assert.match(previewText(view), /Semon owner log · Stale · last captured 3h ago/);
   assert.match(previewText(view), /1 linked decision/);
-  assert.match(previewText(view), /08:00:01\.123456789 UTC/);
+  assert.match(previewText(view), /2026-02-01 08:00 UTC/);
+  assert(view.querySelectorAll("time").some((node) => node.attrs.get("datetime") === entry.authoredAt && node.title === entry.authoredAt));
   const initial = new URLSearchParams(calls.find(({ path }) => path.startsWith(root))?.path.split("?")[1]);
   assert.equal(initial.get("includePrivate"), "false");
   assert.equal(initial.get("since"), "2026-02-01T00:00:00Z");
@@ -7811,7 +7917,7 @@ test("Duhem #8 System & Health keeps its title and pluralizes live runs across i
   assert.match(previewText(sections[2]!), /Stalled Runs.*Open Waits.*Active Runs.*Open PRs/);
   tabs[3]?.events.get("click")?.();
   assert.deepEqual(sections.map(({ hidden }) => hidden), [true, true, true, false]);
-  assert.match(previewText(sections[3]!), /Owner Digest.*01:00Z.*13:00Z.*weekly.*Copy Markdown.*View full digest/);
+  assert.match(previewText(sections[3]!), /Owner Digest.*01:00 UTC.*13:00 UTC.*weekly.*Copy Markdown.*View full digest/);
   more.events.get("click")?.();
   copy.events.get("click")?.();
   await browserTurn();
@@ -8381,7 +8487,7 @@ test("rollup spend views label paused figures with their UTC observation time", 
       const view = browser.element("view");
       assert(view.querySelector(selector), hash);
       const text = previewText(view);
-      assert.equal(text.includes("as of 2026-12-06 05:50Z, rollup paused"), rollupPaused, hash);
+      assert.equal(text.includes("as of 2026-12-06 05:50 UTC, rollup paused"), rollupPaused, hash);
     }
   }
 });
@@ -8422,8 +8528,8 @@ test("spend views preserve each backing source's observation time and availabili
           const today = previewText(todayTile);
           const goal = previewText(view.querySelector(".pulse-tile-cost")!);
           if (unequal) {
-            assert.match(today, /Today's spend \$52\.65 .*as of 2026-12-04 11:10Z, rollup paused/);
-            assert.match(goal, /\$52\.65 .*as of 2026-12-04 11:20Z, rollup paused/);
+            assert.match(today, /Today's spend \$52\.65 .*as of 2026-12-04 11:10 UTC, rollup paused/);
+            assert.match(goal, /\$52\.65 .*as of 2026-12-04 11:20 UTC, rollup paused/);
           } else {
             assert.equal(today, "Today's spend Unavailable rollup paused");
             assert.match(goal, /Unavailable · rollup paused/);
@@ -8437,12 +8543,12 @@ test("spend views preserve each backing source's observation time and availabili
           const charts = cost.querySelectorAll(".analytics-multiple").map(previewText);
           const kpis = previewText(cost.querySelector(".kpi-grid")!);
           if (unequal) {
-            assert.match(kpis, /Today's spend .*\$52\.65 .*11:10Z.*Metered Spend .*\$52\.65 .*11:20Z/);
+            assert.match(kpis, /Today's spend .*\$52\.65 .*11:10 UTC.*Metered Spend .*\$52\.65 .*11:20 UTC/);
             assert.match(charts[0]!, /Exact-priced only · UTC · rollup paused/);
-            assert.match(charts[1]!, /as of 2026-12-04 11:20Z/);
-            assert.match(health, /Today .*as of 2026-12-04 10:20Z, rollup paused \$52\.65/);
-            assert.match(previewText(cost), /Spend by Lane .*report generated 2026-12-04 13:40 UTC/);
-            assert.doesNotMatch(previewText(cost), /12:20Z|14:19Z/);
+            assert.match(charts[1]!, /as of 2026-12-04 11:20 UTC/);
+            assert.match(health, /Today .*as of 2026-12-04 10:20 UTC, rollup paused(?: · stale)? \$52\.65/);
+            assert.match(previewText(cost), /Spend by Lane .*as of 2026-12-04 13:40 UTC/);
+            assert.doesNotMatch(previewText(cost), /12:20 UTC|14:19 UTC/);
           } else {
             assert.match(kpis, /Today's spend Unavailable rollup paused.*Metered Spend Unavailable 7d · UTC · rollup paused.*Cost per goal done Unavailable rollup paused/);
             assert.match(charts[0]!, /Unavailable · UTC · rollup paused/);
@@ -8458,22 +8564,22 @@ test("spend views preserve each backing source's observation time and availabili
           }
           else {
             const live = previewText(cost.querySelector(".live-semon-spend")!);
-            assert.match(live, /Semon API snapshot 12 · as of 2026-12-04 14:18Z/);
+            assert.match(live, /Semon API snapshot 12 · as of 2026-12-04 14:18 UTC/);
             if (!unequal) assert.match(live, /Last 24h Unavailable .*Today Unavailable/);
           }
         } else if (hash === "#factory") {
           if (unequal) {
-            assert.match(text, /as of 2026-12-04 11:20Z, rollup paused/);
-            assert.match(text, /Today \$52\.65 as of 2026-12-04 10:20Z, rollup paused/);
-            assert.match(text, /Month \$0\.00 as of 2026-12-04 12:20Z, rollup paused/);
+            assert.match(text, /as of 2026-12-04 11:20 UTC, rollup paused/);
+            assert.match(text, /Today \$52\.65 as of 2026-12-04 10:20 UTC, rollup paused/);
+            assert.match(text, /Month \$0\.00 as of 2026-12-04 12:20 UTC, rollup paused/);
           } else {
             assert.match(text, /Today Unavailable rollup paused.*This Week Unavailable rollup paused.*Month Unavailable rollup paused/);
             assert.doesNotMatch(text, /as of .*rollup paused/);
           }
         } else {
-          assert.match(text, unequal ? /This week · \$17\.00 · .*as of 2026-12-03 13:20Z, rollup paused/
+          assert.match(text, unequal ? /This week · \$17\.00 · .*as of 2026-12-03 13:20 UTC, rollup paused/
             : /This week · Unavailable · rollup paused/);
-          assert.doesNotMatch(text, /12:20Z|This week · — · unknown/);
+          assert.doesNotMatch(text, /12:20 UTC|This week · — · unknown/);
         }
       }
     });

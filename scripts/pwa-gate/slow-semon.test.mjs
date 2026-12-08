@@ -15,7 +15,7 @@ import { PlatformStore } from "../../src/platform/store.ts";
 
 // DUHEM_SIDECAR_DIR=... node --test scripts/pwa-gate/slow-semon.test.mjs
 const { chromium } = await import(pathToFileURL(join(process.env.DUHEM_SIDECAR_DIR, "node_modules/playwright/index.mjs")).href);
-const stamp = (iso) => iso.slice(0, 16).replace("T", " ") + "Z";
+const stamp = (iso) => iso.slice(0, 16).replace("T", " ") + " UTC";
 
 async function listen(server) {
   server.listen(0, "127.0.0.1");
@@ -58,8 +58,8 @@ test("Chromium keeps Home and Analytics Cost responsive through cold and expired
     await delay(upstreamDelay);
     const report = semonSpendV2Fixture(replacement ? nextTime : observedTimes[range], {
       range, windowDay, tz: searchParams.get("tz"), granularity: searchParams.get("granularity"),
-      todayUsd: replacement ? 42 : 0,
     });
+    if (range === "today") report.window.current.exact_usd = replacement ? 42 : 0;
     outgoing.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify(report));
     finished.set(range, (finished.get(range) ?? 0) + 1);
   });
@@ -154,7 +154,7 @@ test("Chromium keeps Home and Analytics Cost responsive through cold and expired
     await hits.nth(await hits.count() - 2).dispatchEvent("click");
     const priced = await inspection.innerText();
     assert.match(priced, /\$4\.00/);
-    assert(priced.includes(`synced ${originalTime.slice(11, 16)}Z`), priced);
+    assert(priced.includes(`synced ${stamp(originalTime)}`), priced);
     await hits.last().dispatchEvent("click");
     const unpriced = await inspection.innerText();
     assert.match(unpriced, /Unavailable.*in progress/s);

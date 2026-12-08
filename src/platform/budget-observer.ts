@@ -7,6 +7,7 @@ type SpendSummary = Omit<ReturnType<PlatformStore["summarizeSpend"]>, "coverage"
   coverage: "complete" | "partial" | "unknown";
   sourceCoverage: string | null;
   rollupPaused: boolean;
+  stale?: boolean;
   observedAt?: string;
   asOf?: string | null;
   snapshotId?: string | null;

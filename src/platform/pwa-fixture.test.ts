@@ -58,6 +58,7 @@ test("Semon analytics replays task pricing, spend and checkpoint summaries", () 
   const path = "/v1/semon/analytics";
   const report = recordedResponse(fixture, path) as ReturnType<typeof import("./semon-api.ts").readSemonAnalytics>;
   assert.deepEqual(report, fixture.responses[path]);
+  assert.deepEqual(recordedResponse(fixture, `${path}?tz=${encodeURIComponent(fixture.timeZone)}`), report);
   assert.deepEqual(report.tasks?.tasks.map(({ pricingStatus }) => pricingStatus), ["partly_priced", "not_priced", "exact"]);
   assert.equal(report.spend?.pricingCoverage.today.unpriced_pct, 3.6);
   assert.equal(report.checkpoints?.sources.length, 4);

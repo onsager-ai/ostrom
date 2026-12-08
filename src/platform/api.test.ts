@@ -27,6 +27,7 @@ import { createServerWritePolicyConfig, verifyOwnerActor } from "./m4-write-poli
 import type { OrchestratorHost } from "./orchestrator-adapter.ts";
 import { pilotAttemptFixture, pilotHost, pilotReport } from "./pilot-attempts.fixture.ts";
 import { datedAuditFixture } from "./quality-audits.fixture.ts";
+import type { readSemonAnalytics } from "./semon-api.ts";
 import { semonCheckpointsFixture, semonCommunicationFixture, semonCompletenessFixture, semonFixtureRepo, semonFixtureToken, semonFixtureUrl, semonPilotFixture,
   semonSpendFixture, semonSpendV2Fixture, semonTasksFixture } from "./semon-api.fixture.ts";
 import { emptySemonPricingPilot, semonPricingPilot } from "./spend.fixture.ts";
@@ -80,7 +81,7 @@ test("configured spend endpoints share live Semon reports and leave stale SQLite
       granularity: params.get("granularity") === "hour" ? "hour" : "day", windowDay: params.get("from") ?? day,
     });
     report.by_scope[0]!.exact_usd = 6;
-    report.window.by_scope[0]!.exact_usd = range === "7d" ? 13 : 29;
+    report.window.by_scope[0]!.exact_usd = range === "today" ? 6 : range === "7d" ? 13 : 29;
     // A headline copied from another report would carry the wrong totals.
     if (range !== "7d") report.totals["7d"].exact_usd = 999;
     if (range !== "30d") report.totals["30d"].exact_usd = 999;
@@ -92,7 +93,7 @@ test("configured spend endpoints share live Semon reports and leave stale SQLite
   });
   const get = <T>(path: string) => new PlatformApiClient(socketPath).request<T>("GET", path);
   const targets = {
-    dashboard: "/v1/dashboard?tz=Asia%2FShanghai", factory: "/v1/factory?range=7d", analytics: "/v1/analytics/summary",
+    dashboard: "/v1/dashboard", factory: "/v1/factory?range=7d", analytics: "/v1/analytics/summary",
     semon: "/v1/semon/analytics", team: "/v1/spend/summary?period=weekly&includeLanes=true",
     health: "/v1/health/summary", lane: "/v1/lanes/example/detail", digest: "/v1/digest?window=13:00Z",
     controlModel: "/v1/control-model/health", compact: "/v1/health/summary?compact=true", monthly: "/v1/spend/summary?period=monthly&includeLanes=true",
@@ -133,11 +134,11 @@ test("configured spend endpoints share live Semon reports and leave stale SQLite
   assert.equal(warm.controlModel?.costPerDeliverable.observedAt, weeklyAt);
   assert.equal(warm.controlModel?.coordinationLoad.status, "missing");
   assert.equal(warm.dashboard?.spend.observedAt, at);
-  assert.equal(warm.dashboard?.timeZone, "Asia/Shanghai");
-  assert.equal(warm.dashboard?.spend.windows.find(({ key }: DashboardSpendWindow) => key === "yesterday").usdEst, 0);
+  assert.equal(warm.dashboard?.timeZone, "UTC");
+  assert.equal(warm.dashboard?.spend.windows.find(({ key }: DashboardSpendWindow) => key === "yesterday").usdEst, 6);
   assert.equal(warm.dashboard?.spend.planSpend.monthlyUsd, 250);
   assert.equal(warm.dashboard?.spend.planSpend.observedAt, at);
-  assert.equal(warm.factory?.todayPricedUsd, 0);
+  assert.equal(warm.factory?.todayPricedUsd, 4);
   assert.equal(warm.factory?.spend.pricedUsd, 4);
   assert.equal(warm.factory?.spend.todayObservedAt, at);
   assert.equal(warm.factory?.series.find(({ pricedUsd }: { pricedUsd: unknown }) => pricedUsd === 4).spendObservedAt, weeklyAt);
@@ -147,8 +148,8 @@ test("configured spend endpoints share live Semon reports and leave stale SQLite
   assert.deepEqual(warm.analytics?.cost.digest.byLane, [{ lane: "example", todayUsd: 4, prev7dDailyAvgUsd: 2 }]);
   assert.equal(warm.analytics?.cost.digest.byRoute[0].route, "direct-api");
   assert.equal(warm.analytics?.cost.completeDelta.priorPricedUsd, 3);
-  assert.equal(warm.analytics?.cost.todayCompare.priorUsd, 2);
-  assert.equal(warm.analytics?.todayPricedUsd, 0);
+  assert.equal(warm.analytics?.cost.todayCompare.priorUsd, 3);
+  assert.equal(warm.analytics?.todayPricedUsd, 4);
   assert.equal(warm.semon?.spend.schema, "semon-analytics-spend/v2");
   assert.equal(warm.semon?.spend.pricingCoverage.today.priced_steps, undefined);
   assert.equal(warm.team?.preferredUsd, 44);
@@ -174,7 +175,7 @@ test("configured spend endpoints share live Semon reports and leave stale SQLite
     const daily = endpoint?.budgets.find(({ scopeId, period }: { scopeId: string; period: string }) =>
       scopeId === example.id && period === "daily").spend;
     assert.equal(daily.preferredUsd, 6);
-    assert.equal(daily.since, `${at.slice(0, 10)}T00:00:00.000Z`);
+    assert.equal(daily.since, `${day}T00:00:00.000Z`);
     const zero = endpoint?.budgets.find(({ scopeId }: { scopeId: string }) => scopeId === quiet.id).spend;
     assert.deepEqual({
       status: zero.status, preferredUsd: zero.preferredUsd, usdEst: zero.usdEst, observedAt: zero.observedAt,
@@ -218,6 +219,76 @@ test("configured spend endpoints share live Semon reports and leave stale SQLite
   assert.doesNotMatch(text, /\$46\.00\/PR/);
   const json = JSON.parse(await cli("--json")) as ControlModelHealthSnapshot;
   assert.deepEqual(json.costPerDeliverable.proxyAndRangeEstimates, expectedHeldEstimates);
+});
+
+test("owner spend endpoints share the requested zone and its Today window", async (t) => {
+  const cases = [
+    ["Asia/Shanghai", "2026-12-07T18:30:00Z", "2026-12-08", "2026-12-07T16:00:00.000Z"],
+    ["America/Los_Angeles", "2026-12-08T04:30:00Z", "2026-12-07", "2026-12-07T08:00:00.000Z"],
+    [undefined, "2026-12-08T04:30:00Z", "2026-12-08", "2026-12-08T00:00:00.000Z"],
+  ] as const;
+  for (const [tz, at, day, midnight] of cases) await t.test(tz ?? "UTC fallback", async (t) => {
+    t.mock.timers.enable({ apis: ["Date"], now: Date.parse(at) });
+    const directory = mkdtempSync(join(tmpdir(), "ostrom-viewer-spend-"));
+    t.after(() => rmSync(directory, { recursive: true, force: true }));
+    const { tokenFile } = semonFixtureToken(directory);
+    const requests: [string, string][] = [];
+    let fail = false;
+    const { store, client } = await fixture(t, () => at, {
+      OSTROM_SEMON_BASE_URL: semonFixtureUrl, OSTROM_SEMON_TOKEN_FILE: tokenFile,
+    }, undefined, async (url) => {
+      const query = new URL(String(url)).searchParams;
+      const zone = query.get("tz")!;
+      const range = query.get("range")!;
+      requests.push([zone, range]);
+      if (fail) return new Response(null, { status: 503 });
+      return Response.json(semonSpendV2Fixture(at, { tz: zone, range, windowDay: day, todayUsd: 17,
+        granularity: range === "today" ? "hour" : "day" }));
+    });
+    store.upsertGitHubMergedPrs([{ repository: "org/example", number: 1, mergedAt: midnight }]);
+    const expectedZone = tz ?? "UTC";
+    const zoned = (path: string) => tz === undefined ? path : `${path}${path.includes("?") ? "&" : "?"}tz=${encodeURIComponent(tz)}`;
+    const get = <T>(path: string) => client.request<T>("GET", zoned(path));
+    const readViews = () => Promise.all([
+      get<FactoryRangeMetrics>("/v1/factory?range=today"),
+      get<AnalyticsSummaryResponse>("/v1/analytics/summary?range=today"),
+      get<ReturnType<typeof readSemonAnalytics>>("/v1/semon/analytics"),
+      get<{ spend: { windows: (DashboardSpendWindow & { stale: boolean })[] } }>("/v1/dashboard"),
+      get<{ preferredUsd: number; since: string; stale: boolean }>("/v1/spend/summary?period=daily"),
+    ]);
+    const [factory, analytics, semon, dashboard, spend] = await readViews();
+    const current = semon.spend?.window?.current.exact_usd;
+    assert.equal(current, 4);
+    assert.equal(semon.spend?.window?.tz, expectedZone);
+    assert.equal(factory.todayTimeZone, expectedZone);
+    assert.equal(factory.todaySpendDate, day);
+    assert.equal(factory.todayPricedUsd, current);
+    assert.equal(factory.spend.pricedUsd, current);
+    assert.equal(factory.spend.costPerMergedPr, current);
+    assert.equal(analytics.spend.pricedUsd, current);
+    assert.deepEqual(analytics.cost.todayCompare, { currentUsd: current, priorUsd: 3, mode: "same_time_yesterday" });
+    assert.equal(analytics.cost.completeDelta?.comparisonBasis, "same_time_yesterday");
+    assert.equal(dashboard.spend.windows.find(({ key }) => key === "today")?.since, midnight);
+    assert.equal(dashboard.spend.windows.find(({ key }) => key === "today")?.until, new Date(at).toISOString());
+    assert.equal(dashboard.spend.windows.find(({ key }) => key === "today")?.usdEst, 7);
+    assert.equal(dashboard.spend.windows.find(({ key }) => key === "yesterday")?.usdEst, 6);
+    assert.equal(spend.since, midnight);
+    assert.equal(spend.preferredUsd, current);
+    assert.deepEqual(requests.splice(0).sort(), ["30d", "7d", "today"].map((range) => [expectedZone, range]));
+
+    t.mock.timers.setTime(Date.parse(at) + 60_001);
+    fail = true;
+    const [cachedFactory, cachedAnalytics, cachedSemon, cachedDashboard, cachedSpend] = await readViews();
+    assert(cachedFactory.spend.todayStale && cachedFactory.spend.stale && cachedAnalytics.spend.stale);
+    assert(cachedSemon.spend?.stale);
+    assert(cachedDashboard.spend.windows.every(({ stale }) => stale));
+    assert(cachedSpend.stale);
+
+    for (const path of ["/v1/dashboard", "/v1/factory", "/v1/analytics/summary", "/v1/semon/analytics", "/v1/spend/summary"]) {
+      await assert.rejects(client.request("GET", `${path}?tz=Bad%2FZone`), { status: 400 });
+      await assert.rejects(client.request("GET", `${path}?tz=UTC&tz=UTC`), { status: 400, message: "duplicate tz" });
+    }
+  });
 });
 
 test("live Factory and Analytics spend respect rolling and custom range boundaries", async (t) => {
@@ -306,7 +377,7 @@ test("a slow monthly spend window leaves the live daily and weekly budgets avail
     if (range === "30d") await delay(4_000, undefined, { ref: false });
     const report = semonSpendV2Fixture(range === "today" ? todayAt : weeklyAt, { range });
     report.by_scope[0]!.exact_usd = 6;
-    report.window.by_scope[0]!.exact_usd = 13;
+    report.window.by_scope[0]!.exact_usd = range === "today" ? 6 : 13;
     return report;
   });
   const lane = store.createLane({ slug: "example", name: "Example", repositories: [semonFixtureRepo] });
@@ -1051,7 +1122,7 @@ test("Factory GET validates range, granularity and custom UTC boundaries", async
   assert.equal(today.granularity, "hour");
   assert.equal(today.series.at(-1)?.partial, true);
   const todaySummary = await getAnalytics("?range=today&tz=Asia%2FShanghai");
-  assert.equal(todaySummary.delivery.priorRange?.series.length, today.series.length);
+  assert.equal(todaySummary.delivery.priorRange?.to, "2026-11-02T08:20:00.000Z");
   assert.equal(todaySummary.delivery.completeDelta?.comparisonBasis, "same_time_yesterday");
   const custom = await get("?from=2026-11-02T10:15%2B08:00&to=2026-11-02T04:30Z&granularity=hour");
   assert.equal(custom.from, "2026-11-02T02:15:00.000Z");

@@ -189,7 +189,7 @@ async function replyDraftAndReturn(page) {
     "Canceling a draft should leave the fixture decision unchanged");
 }
 
-async function ownerDecisionExpiry(page, { now }) {
+async function ownerDecisionExpiry(page, { now, timeZone }) {
   const decisionsPath = "/v1/decisions?status=all&authority=owner";
   const decisions = await fixtureJson(page, decisionsPath);
   const original = Array.isArray(decisions) && decisions.find(({ title }) => title === internalTitle);
@@ -218,7 +218,11 @@ async function ownerDecisionExpiry(page, { now }) {
   const detail = page.locator(".inbox-pane");
   const due = detail.locator(`summary time[datetime="${expiresAt}"]`);
   await due.waitFor();
-  assert.equal(await due.innerText(), `Due ${expiresAt.replace("T", " ").slice(0, 16)} UTC`);
+  const local = new Intl.DateTimeFormat("sv-SE", {
+    timeZone, year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", hourCycle: "h23",
+  }).format(Date.parse(expiresAt));
+  assert((await due.innerText()).startsWith(`Due ${local} UTC`));
+  assert.equal(await due.getAttribute("title"), expiresAt);
   const layout = () => assertFeedLayout(page, ".inbox-pane", "h2, h3, p, summary, .metadata, .acts, .confirm-strip, button, textarea");
   await layout();
 
@@ -362,7 +366,7 @@ async function costFromHome(page, { phone }) {
   const byLane = page.locator("#analytics-cost .band, #analytics-cost .analytics-card").filter({
     has: heading(page, "Spend by Lane"),
   });
-  await byLane.getByText(/\d{4}-\d{2}-\d{2} UTC.*daily averages over the prior 7 UTC days/).waitFor();
+  await byLane.getByText(/as of \d{4}-\d{2}-\d{2} \d{2}:\d{2} UTC.*daily averages over the prior 7 UTC days/).waitFor();
   await pressBack(page, "browser");
   await at(page, "#home");
 }

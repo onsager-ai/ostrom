@@ -657,6 +657,10 @@ html[data-input-modality="keyboard"] :is(.reply-input, .search, .custom-bar inpu
 .settings-field > .seg { width: 100% }
 .settings-field > .seg button { flex: 1 1 0; min-width: 0 }
 .settings-field .description { color: var(--muted) }
+.settings-field .reply-input { min-height: 44px; resize: none }
+.settings-field .time-zone-error:empty { display: none }
+.settings-field .time-zone-error { color: var(--risk) }
+.kpi-cell .comparison-badge { white-space: normal; max-width: 100% }
 @media (max-width: 720px) { .settings-shell { display: block } .settings-nav { display: none } }
 dialog {
   width: min(460px, calc(100% - 28px)); margin: max(7vh, calc(12px + env(safe-area-inset-top))) auto 0; padding: 0; color: var(--ink);
@@ -1407,7 +1411,8 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
   const byId = (id) => document.getElementById(id);
   function el(tag, text = "", className = "") {
     const node = document.createElement(tag);
-    node.textContent = text;
+    if (typeof text?.setAttribute === "function") node.append(text);
+    else node.textContent = text;
     if (className) node.className = className;
     return node;
   }
@@ -1539,16 +1544,25 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
   const words = (value) => (value ?? "—").replaceAll("_", " ");
   const dayMs = 86_400_000;
   const utcDay = (time) => new Date(time).toISOString().slice(0, 10);
-  const viewerTimeZone = new Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC";
+  const timeZonePreference = "ostrom-time-zone";
+  function validTimeZone(value) {
+    if (!value || /^[+-]/.test(value)) return null;
+    try { return new Intl.DateTimeFormat(undefined, { timeZone: value }).resolvedOptions().timeZone || null; }
+    catch { return null; }
+  }
+  const browserTimeZone = validTimeZone(new Intl.DateTimeFormat().resolvedOptions().timeZone) ?? "UTC";
+  let timeZoneOverride = validTimeZone(preference(timeZonePreference));
+  const activeTimeZone = () => timeZoneOverride ?? browserTimeZone;
   const viewerPath = (path, options = {}) => {
     const query = new URLSearchParams(options);
-    if (viewerTimeZone !== "UTC") query.set("tz", viewerTimeZone);
+    const timeZone = activeTimeZone();
+    if (timeZone !== "UTC") query.set("tz", timeZone);
     return query.size ? `${path}?${query}` : path;
   };
-  const zoneDay = (time, timeZone) => new Intl.DateTimeFormat("sv-SE", {
+  const zoneDay = (time, timeZone = activeTimeZone()) => new Intl.DateTimeFormat("sv-SE", {
     timeZone, calendar: "iso8601", year: "numeric", month: "2-digit", day: "2-digit",
   }).format(time);
-  const zoneLabel = (timeZone = "UTC", offset) => timeZone === "UTC" ? "UTC" : [timeZone, offset].filter(Boolean).join(", ");
+  const zoneLabel = (timeZone = activeTimeZone(), offset) => timeZone === "UTC" ? "UTC" : [timeZone, offset].filter(Boolean).join(", ");
   const bucketZoneLabel = ({ granularity, timeZone, timeZoneOffset }) =>
     `${granularity === "hour" ? "Hours" : "Days"} in ${zoneLabel(timeZone, timeZoneOffset)}`;
   const bucketTime = (bucket) => Date.parse(bucket.length === 13 ? `${bucket}:00:00Z` : bucket);
@@ -1556,7 +1570,7 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
     const index = rows.findLastIndex((row) => !row.partial);
     return index < 0 ? rows.length - 1 : index;
   };
-  function chartBucketLabel(row, timeZone = "UTC") {
+  function chartBucketLabel(row, timeZone = activeTimeZone()) {
     if (row.bucket.length !== 13) return new Intl.DateTimeFormat("en-US", {
       month: "short", day: "numeric", timeZone: "UTC",
     }).format(new Date(row.bucket.slice(0, 10)));
@@ -1564,14 +1578,14 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
     const start = bucketTime(row.bucket);
     return `${clock.format(start)}–${clock.format(start + 3_600_000)}`;
   }
-  function bucketDisplay({ bucket }, timeZone = "UTC") {
+  function bucketDisplay({ bucket }, timeZone = activeTimeZone()) {
     if (bucket.length !== 13) return bucket;
     if (timeZone === "UTC") return `${bucket.replace("T", " ")}:00`;
     const time = bucketTime(bucket);
     const clock = new Intl.DateTimeFormat("en-GB", { timeZone, hour: "2-digit", minute: "2-digit", hourCycle: "h23" });
     return `${zoneDay(time, timeZone)} ${clock.format(time)}`;
   }
-  function bucketZone({ bucket }, timeZone = "UTC", offset) {
+  function bucketZone({ bucket }, timeZone = activeTimeZone(), offset) {
     if (bucket.length === 13 && timeZone !== "UTC") {
       const formatter = new Intl.DateTimeFormat("en-US", { timeZone, timeZoneName: "shortOffset" });
       offset = formatter.formatToParts(bucketTime(bucket)).find(({ type }) => type === "timeZoneName").value.replace(/^GMT(?:[+-]0(?::00)?)?$/, "UTC").replace("GMT", "UTC");
@@ -1580,8 +1594,37 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
   }
   const dailySpendUtcNote = "Days in UTC (daily spend rollups)";
   const usd = new Intl.NumberFormat("en-US", { style: "currency", currency: "USD" });
-  const utcMinute = (value) => new Date(value).toISOString().slice(0, 16).replace("T", " ") + "Z";
-  const timestamp = (value) => value ? `${value.replace("T", " ").slice(0, 16)} UTC` : "—";
+  const isoTime = (value) => {
+    const at = typeof value === "number" ? value : Date.parse(value);
+    if (!Number.isFinite(at)) return null;
+    return typeof value === "string" && /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?Z$/.test(value)
+      ? value : new Date(at).toISOString();
+  };
+  function timestamp(value) {
+    const iso = isoTime(value);
+    if (!iso) return "—";
+    const parts = Object.fromEntries(new Intl.DateTimeFormat("sv-SE", {
+      timeZone: activeTimeZone(), calendar: "iso8601", numberingSystem: "latn", hourCycle: "h23",
+      year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", timeZoneName: "shortOffset",
+    }).formatToParts(new Date(iso)).map(({ type, value }) => [type, value]));
+    const offset = parts.timeZoneName.replace(/^(GMT|UTC)/, "UTC").replace(/−/g, "-");
+    return `${parts.year}-${parts.month}-${parts.day} ${parts.hour}:${parts.minute} ${offset}`;
+  }
+  function timeElement(value, label = timestamp(value), className = "") {
+    const iso = isoTime(value);
+    const node = el(iso ? "time" : "span", label, className);
+    if (iso) {
+      node.setAttribute("datetime", iso);
+      node.title = iso;
+    }
+    return node;
+  }
+  function inlineDetails(...parts) {
+    const children = parts.filter(Boolean);
+    return children.length ? group("span", "", ...children.flatMap((part, index) => [
+      ...(index ? [el("span", " · ")] : []), typeof part === "string" ? el("span", part) : part,
+    ])) : undefined;
+  }
 
   // Keep controls and open confirmations mounted when a background read returns the same data.
   function sameData(a, b) {
@@ -2149,8 +2192,7 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
     }
     if (entry.timestamp !== null && !staleReadout) {
       const updated = entry.relative === "just now" ? "Updated just now" : `Updated ${entry.relative}`;
-      const time = el("time", showExact ? `${updated} · ${entry.lastSuccessAt}` : updated, "muted");
-      time.setAttribute("datetime", entry.lastSuccessAt);
+      const time = timeElement(entry.lastSuccessAt, showExact ? `${updated} · ${timestamp(entry.lastSuccessAt)}` : updated, "muted");
       row.append(time);
     }
     return row;
@@ -2204,10 +2246,11 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
     const retryIn = `retrying in ${delay / 1000}s.`;
     const failure = isRenderError ? "Could not display the dashboard."
       : !error.status || error.status >= 500 ? "Could not reach the platform." : errorMessage(error);
-    const savedTime = cached && new Date(snapshot.updatedAt).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", hourCycle: "h23" });
+    const savedTime = cached && timestamp(snapshot.updatedAt);
     banner.textContent = snapshot.offline && cached
       ? `Offline · data from ${savedTime} · ${retryIn}`
       : `${cached ? "Stale data" : "Dashboard unavailable"} — ${retryIn} ${failure}`;
+    banner.title = cached ? isoTime(snapshot.updatedAt) : "";
     banner.classList.toggle("calm", cached);
     banner.hidden = false;
     if (!isRenderError && snapshot.optimisticCache) {
@@ -2526,6 +2569,11 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
     toastTimer = setTimeout(() => { status.hidden = true; }, 5000);
   }
   const defaultDigestWindow = () => new Date().getUTCHours() >= 13 ? "13:00Z" : "01:00Z";
+  function digestWindowLabel(window, time = Date.now()) {
+    if (window === "weekly") return "weekly";
+    const at = Date.parse(`${utcDay(time)}T${window.slice(0, 5)}:00Z`);
+    return timestamp(at).slice(11);
+  }
   let digestWindow = defaultDigestWindow();
   let digestWindowExplicit = false;
   const readDigest = () => read(`/v1/digest?${new URLSearchParams({ window: digestWindow })}`);
@@ -2892,7 +2940,7 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
           if (value == null) { flush(); return; }
           const at = x(index), high = y(value, series);
           const partial = row.partial ?? row.bucket === (data.granularity === "hour"
-            ? new Date(Date.now()).toISOString().slice(0, 13) : zoneDay(Date.now(), data.timeZone ?? "UTC"));
+            ? new Date(Date.now()).toISOString().slice(0, 13) : zoneDay(Date.now(), data.timeZone));
           if (series.bar) {
             const barWidth = Math.max(2, Math.min(15, (right - left) / Math.max(rows.length, 1) * .55));
             nodes.push(svg("rect", { x: at - barWidth / 2, y: high, width: barWidth, height: Math.max(1, bottom - high),
@@ -2926,14 +2974,14 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
         const row = rows[selected];
         if (!row) { readout.replaceChildren(note("No activity in this range.")); return; }
         const partial = row.partial ?? row.bucket === (data.granularity === "hour"
-          ? new Date(Date.now()).toISOString().slice(0, 13) : zoneDay(Date.now(), data.timeZone ?? "UTC"));
+          ? new Date(Date.now()).toISOString().slice(0, 13) : zoneDay(Date.now(), data.timeZone));
         readout.replaceChildren(el("strong", `${chartBucketLabel(row, data.timeZone)} · ${bucketZone(row, data.timeZone, data.timeZoneOffset)}${partial ? " · partial" : ""}`, partial ? "trend-partial" : ""),
           ...active.map((series) => {
             const value = row[series.key];
             const observation = series.axis === "USD" && Number.isFinite(value)
-              ? spendObservationLabel(data.spend, row.spendObservedAt ?? null) : "";
+              ? spendObservation(data.spend, row.spendObservedAt ?? null) : null;
             const label = value == null ? "Unavailable" : series.axis === "USD" ? money(value) : number(value);
-            return el("span", `${series.label}: ${label}${observation ? ` · ${observation}` : ""}`);
+            return inlineDetails(`${series.label}: ${label}`, observation);
           }));
       };
       updateSelection();
@@ -3028,12 +3076,12 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
     const to = el("input");
     from.type = to.type = "date";
     from.required = to.required = true;
-    to.defaultValue = to.value = zoneDay(Date.now(), viewerTimeZone);
+    to.defaultValue = to.value = zoneDay(Date.now(), activeTimeZone());
     from.defaultValue = from.value = utcDay(Date.parse(to.value) - 6 * dayMs);
     trackFields(from, to);
     const apply = el("button", "Apply", "btn-primary");
     apply.type = "submit";
-    const hint = note(`Dates in ${viewerTimeZone}, inclusive.`);
+    const hint = note(`Dates in ${activeTimeZone()}, inclusive.`);
     const error = el("span");
     error.setAttribute("role", "status");
     custom.append(group("label", "lineup", el("span", "From"), from), group("label", "lineup", el("span", "Through"), to), apply, hint, error);
@@ -3080,7 +3128,7 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
     const reload = load(output, () => read(factoryPath(options)), (result) => {
       const graph = flexibleFactoryChart(result, entry);
       const coverage = result.hourlyAvailable === false ? note("Some hourly interaction buckets are unavailable.") : null;
-      const activity = group("section", "band", note([bucketZoneLabel(result), spendObservationLabel(result.spend)].filter(Boolean).join(" · ")),
+      const activity = group("section", "band", note(inlineDetails(bucketZoneLabel(result), spendObservation(result.spend))),
         ...(coverage ? [coverage] : []), graph);
       output.replaceChildren(factoryKpis(result), activity);
     }, "Loading Factory activity…");
@@ -3147,7 +3195,6 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
     const eta = firstText(detail?.eta, detail?.fixBy);
     if (!eta) return "no ETA set";
     if (/^\d{1,2}:\d{2}\b/.test(eta)) return `by ${eta}`;
-    if (/^\d{4}-\d{2}-\d{2}T.*Z$/.test(eta)) return `by ${timestamp(eta)}`;
     return eta;
   }
   function openPulseAlert(problem, row, disclosure) {
@@ -3157,16 +3204,14 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
     showSheet();
   }
   function showPulseAlert(problem, row, disclosure) {
-    const { tone, label, href, summary, owner, eta, at, timeLabel, context, pr } = problem;
+    const { tone, label, href, summary, owner, eta, etaAt, at, timeLabel, context, pr } = problem;
     byId("pulse-alert-heading").textContent = label;
     byId("pulse-alert-status").replaceChildren(pill(pulseStatus[tone], tone === "critical" ? "err" : "warn"));
-    const { timestamp, relative } = observedAge(at);
-    const exact = timestamp === null ? "" : new Date(timestamp).toISOString();
-    const since = exact ? el("time", exact) : null;
-    if (since) since.setAttribute("datetime", exact);
+    const { timestamp: instant, relative } = observedAge(at);
+    const since = instant === null ? null : timeElement(instant);
     const facts = group("dl", "pulse-alert-facts",
       ...(owner ? [group("div", "", el("dt", "Owner"), el("dd", owner))] : []),
-      group("div", "", el("dt", "Fix ETA"), el("dd", eta)),
+      group("div", "", el("dt", "Fix ETA"), el("dd", etaAt ? timeElement(etaAt, eta) : eta)),
       group("div", "", el("dt", timeLabel ?? "Since"), group("dd", "", el("span", since ? relative : "Time unknown"),
         ...(since ? [since] : []))),
       ...(context ? [group("div", "", el("dt", "Context"), el("dd", context))] : []));
@@ -3227,11 +3272,11 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
     chart.append(svg("path", { d: path }));
     return chart;
   }
-  function pulseTile(label, value, values, href, { className = "", format = number, reason } = {}) {
+  function pulseTile(label, value, values, href, { className = "", format = number, reason, observedAt } = {}) {
     const tile = link("", href, `pulse-tile ${className}`.trim());
     const spark = pulseSpark(values);
     tile.append(el("span", label, "pulse-tile-label"), el("strong", value), spark);
-    if (reason) tile.append(el("span", reason, "pulse-tile-reason"));
+    if (reason) tile.append(timeElement(observedAt, reason, "pulse-tile-reason"));
     const valid = values.filter(Number.isFinite);
     if (valid.length) {
       const summary = `7d ${format(Math.min(...valid))}–${format(Math.max(...valid))}`;
@@ -3279,10 +3324,11 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
       ...(active.length > 7 ? [link(`+${number(active.length - 7)} more ›`, "#lanes?filter=active")] : [])));
     return card;
   }
-  function pulseStatTile(label, value, detail, href, warn = false) {
+  function pulseStatTile(label, value, detail, href, warn = false, observedAt) {
     if (value == null || String(value).includes("—") || value === "NaN") detail = detail || "Data has not synced yet";
     const tile = link("", href, warn ? "pulse-stat-tile warn" : "pulse-stat-tile");
-    tile.append(el("span", label), group("div", "pulse-stat-value", el("strong", value), ...(detail ? [el("span", detail)] : [])));
+    tile.append(el("span", label), group("div", "pulse-stat-value", el("strong", value),
+      ...(detail ? [el("span", isoTime(observedAt) ? timeElement(observedAt, detail) : detail)] : [])));
     return tile;
   }
   function pulseAlertName(name) {
@@ -3358,7 +3404,7 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
     }
   }
   function pulseReadout(dashboard, entries, factory, now, sources) {
-    const today = factory.series.find(({ bucket }) => bucket === zoneDay(now, viewerTimeZone));
+    const today = factory.series.find(({ bucket }) => bucket === zoneDay(now, activeTimeZone()));
     const cost = factory.spend?.costPerGoalDone ?? null;
     const availability = dashboard.availability;
     const uptime = availability?.window24h?.uptimePct;
@@ -3367,7 +3413,9 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
     const goals = factory.weeklyGoalsHit;
     const problems = [];
     const add = (tone, label, { detail, ...problem }) => {
-      problems.push({ tone, label, eta: pulseAlertEta(detail), ...problem });
+      const eta = firstText(detail?.eta, detail?.fixBy);
+      const etaAt = /^\d{4}-\d{2}-\d{2}T/.test(eta ?? "") ? isoTime(eta) : null;
+      problems.push({ tone, label, eta: etaAt ? `by ${timestamp(etaAt)}` : pulseAlertEta(detail), etaAt, ...problem });
     };
 
     pulseHostProblems(dashboard, add);
@@ -3441,15 +3489,15 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
     }
     problems.sort((a, b) => pulseRank[b.tone] - pulseRank[a.tone]);
     const todaySpend = todayMetered(factory, now);
-    const todayObservation = spendObservationLabel(factory.spend, factory.spend?.todayObservedAt ?? null, now);
+    const todayObservation = spendObservationLabel(todaySpendObservation(factory.spend), factory.spend?.todayObservedAt ?? null, now);
     const rangeObservation = spendObservationLabel(factory.spend, factory.spend?.observedAt, now);
     const spendScope = [todaySpend === null ? "" : todaySpendScope(factory, now), todayObservation].filter(Boolean).join(" · ");
     return { problems, laneIssues,
       goalsDone: number(today?.completedGoals), prsMerged: number(today?.mergedPrs), cost,
-      rangeObservation, hasRangeSpend: Number.isFinite(factory.spend?.pricedUsd),
+      rangeObservation, rangeObservedAt: factory.spend?.observedAt, hasRangeSpend: Number.isFinite(factory.spend?.pricedUsd),
       costMissingReason: costPerGoalMissingReason(factory.spend),
       metrics: [
-        ["Today's spend", spendMoney(todaySpend), spendScope, "#analytics/cost?range=today&target=spend"],
+        ["Today's spend", spendMoney(todaySpend), spendScope, "#analytics/cost?range=today&target=spend", false, factory.spend?.todayObservedAt],
         ["Owner interactions", number(today?.ownerInteractions), "today", "#analytics?range=today&target=interactions"],
         ["Failing open PRs", number(failures), failures === undefined ? "GitHub PR checks have not synced yet"
           : failures > 0 ? "open" : "all green", "#analytics/quality?filter=failing&target=failing-prs", failures > 0],
@@ -3566,6 +3614,7 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
           "#analytics/cost?target=cost-per-goal", {
             className: "pulse-tile-cost pulse-tile-wide", format: money,
             reason: [data.cost === null ? data.costMissingReason : "", data.rangeObservation].filter(Boolean).join(" · "),
+            observedAt: data.rangeObservedAt,
           }));
       stats?.remove();
       stats = group("div", "pulse-stats", ...data.metrics.map((args) => pulseStatTile(...args)));
@@ -3597,10 +3646,7 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
     if (!Number.isFinite(elapsed)) return el("span", prefix + (expiry ? "expiry unknown" : "time unknown"), "muted");
     const relative = elapsed < 1000 ? "just now" : `${duration(elapsed)} ago`;
     const label = expiry ? elapsed < 0 ? `expires in ${duration(-elapsed)}` : `expired ${relative}` : relative;
-    const time = el("time", prefix + label, "muted");
-    time.setAttribute("datetime", iso);
-    time.title = iso;
-    return time;
+    return timeElement(iso, prefix + label, "muted");
   }
   const hostTones = { connected: "good", stale: "warn", auth_expired: "err", disconnected: "err" };
   const checkTones = { success: "good", pending: "warn", failure: "err", error: "err" };
@@ -3842,7 +3888,7 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
       ?? lanes.find(({ slug }) => slug === alert.detail?.laneSlug);
   }
   const laneAlerts = (lane, lanes, alerts, aliases) => alerts.filter((alert) => alertLane(alert, lanes, aliases)?.id === lane.id);
-  async function readOperations(healthPath = "/v1/health/summary") {
+  async function readOperations(healthPath = viewerPath("/v1/health/summary")) {
     const [health, digest, friction, linkedPrs] = await Promise.all([
       read(healthPath), readDigest(), read("/v1/friction?status=open"), read("/v1/prs"),
     ]);
@@ -3954,7 +4000,7 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
     phoneCopy.setAttribute("aria-label", "Copy Markdown");
     setCopyButtons(true);
     const windows = responsiveSegments("digest-window-menu", "Digest window",
-      ["01:00Z", "13:00Z", "weekly"].map((value) => [value, value]), digestWindow, (value) => {
+      ["01:00Z", "13:00Z", "weekly"].map((value) => [value, digestWindowLabel(value)]), digestWindow, (value) => {
         const changed = value !== digestWindow;
         digestWindowExplicit = value !== defaultDigestWindow();
         digestWindow = value;
@@ -3992,7 +4038,7 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
       const runs = health.activeRuns.filter(({ id }) => !stalledIds.has(id));
       const runCount = runs.length + health.stalledRuns.length;
       hints[2].textContent = `${number(runCount)} ${runCount === 1 ? "run" : "runs"}`;
-      hints[3].textContent = digest.window;
+      hints[3].textContent = digestWindowLabel(digest.window);
       const availability = health.availability;
       const uptime = availability?.window24h?.uptimePct;
       const sources = [...extractFreshness([dashboard, health, digest, factory]).values()];
@@ -4012,7 +4058,8 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
         opsBand("Open PRs", prRows(prs, "system"), "No GitHub PRs."));
       if (output.children[0] !== panels[0]) output.replaceChildren(...panels);
       markdown.textContent = digest.markdown;
-      preview.replaceChildren(el("span", `${digest.window === "weekly" ? "Weekly" : digest.window} digest · `),
+      const digestLabel = digest.window === "weekly" ? "Weekly" : digestWindowLabel(digest.window, Date.parse(digest.generatedAt) || now);
+      preview.replaceChildren(el("span", `${digestLabel} digest · `),
         ...(digest.generatedAt ? [age(digest.generatedAt, "generated "), el("span", " · ")] : []),
         el("span", digest.summary || "Summary unavailable"));
       renderedWindow = digest.window;
@@ -4021,18 +4068,24 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
       setCopyButtons(copying);
     }, "Loading…", () => {
       digestStatus.textContent = renderedWindow === undefined ? "Digest unavailable."
-        : renderedWindow === digestWindow ? "" : `Showing the ${renderedWindow} digest; ${digestWindow} is unavailable.`;
+        : renderedWindow === digestWindow ? "" : `Showing the ${digestWindowLabel(renderedWindow)} digest; ${digestWindowLabel(digestWindow)} is unavailable.`;
       setCopyButtons(copying || renderedWindow === undefined);
     });
   }
 
-  const spendStaleAfterMs = 6 * 60 * 60 * 1000;
+  const spendStaleAfterMs = 30 * 60 * 1000;
+  const staleSpend = (spend, at, now) => spend?.stale === true || now - Date.parse(at) > spendStaleAfterMs;
   function spendObservationLabel(spend, at = spend?.observedAt, now = Date.now()) {
-    const observed = Date.parse(at);
-    if (!Number.isFinite(observed)) return spend?.rollupPaused ? "rollup paused" : "";
-    const age = spend?.rollupPaused ? ", rollup paused" : now - observed > spendStaleAfterMs ? " · stale" : "";
-    return `as of ${utcMinute(at)}${age}`;
+    const label = isoTime(at) ? `as of ${timestamp(at)}` : "";
+    const paused = spend?.rollupPaused ? (label ? ", rollup paused" : "rollup paused") : "";
+    const stale = staleSpend(spend, at, now) ? (label || paused ? " · stale" : "Stale") : "";
+    return label + paused + stale;
   }
+  function spendObservation(spend, at = spend?.observedAt, now = Date.now()) {
+    const label = spendObservationLabel(spend, at, now);
+    return label ? timeElement(at, label) : undefined;
+  }
+  const todaySpendObservation = (spend) => ({ ...spend, stale: spend?.todayStale ?? spend?.stale });
   function spendAmount(spend) {
     return spend?.status === "available" ? spend.preferredUsd : null;
   }
@@ -4041,20 +4094,18 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
   const spendMoney = (value) => Number.isFinite(value) ? money(value) : spendUnavailable;
   const noPricedSpend = (spend) => `No priced ${semonRollup(spend) ? "steps" : "sessions"}`;
   function spendRow(title, spend) {
-    if (spend.status === "unavailable") return opsRow(title, [spendUnavailable, spendObservationLabel(spend)].filter(Boolean).join(" · "));
-    if (Number.isFinite(spend.pricedSteps)) return opsRow(title, [
+    if (spend.status === "unavailable") return opsRow(title, inlineDetails(spendUnavailable, spendObservation(spend)));
+    if (Number.isFinite(spend.pricedSteps)) return opsRow(title, inlineDetails(
       `Estimated USD ${spendMoney(spend.usdEst)}`, `Coverage ${spend.coverage}`,
-      `${number(spend.unpricedCount)} of ${number(spend.pricedSteps + spend.unpricedCount)} steps unpriced`, spendObservationLabel(spend),
-    ].filter(Boolean).join(" · "));
+      `${number(spend.unpricedCount)} of ${number(spend.pricedSteps + spend.unpricedCount)} steps unpriced`, spendObservation(spend)));
     const unpriced = semonRollup(spend) ? `${spend.unpricedCount} unpriced steps across ${spend.sessionCount} sessions`
       : `${spend.unpricedCount} of ${spend.sessionCount} sessions unpriced`;
-    return opsRow(title, [
+    return opsRow(title, inlineDetails(
       ...(spendAmount(spend) == null ? [noPricedSpend(spend)] : []),
       `Estimated USD ${money(spend.usdEst)}`, `Reported USD ${money(spend.sourceReportedUsd)}`,
       `Billed USD ${money(spend.billedUsd)}`, `Coverage ${spend.coverage}`, unpriced,
       `${spend.unlinkedRunCount} unlinked runs`, `${spend.missingSnapshotCount} runs missing a snapshot`,
-      `${spend.staleSnapshotCount} stale snapshots`, spendObservationLabel(spend),
-    ].filter(Boolean).join(" · "));
+      `${spend.staleSnapshotCount} stale snapshots`, spendObservation(spend)));
   }
   function monthlySpend({ budgets, spend }) {
     const budget = budgets.find(({ enabled, scopeKind, period }) => enabled && scopeKind === "team" && period === "monthly");
@@ -4063,7 +4114,7 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
     const cap = budget?.capUsd;
     const readout = amount == null ? summary.status === "unavailable" ? spendUnavailable : noPricedSpend(summary)
       : `Monthly spend ${money(amount)}${cap == null ? "" : ` / ${money(cap)} cap`}`;
-    const result = group("div", "stack", note([readout, spendObservationLabel(summary)].filter(Boolean).join(" · ")));
+    const result = group("div", "stack", note(inlineDetails(readout, spendObservation(summary))));
     if (amount != null && cap > 0) {
       const meter = el("progress", "", "spend-meter");
       meter.max = cap;
@@ -4073,14 +4124,14 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
     }
     return result;
   }
-  const spendSummaryPath = (period) => `/v1/spend/summary?period=${period}&source=semon&rollupOnly=true`;
+  const spendSummaryPath = (period) => viewerPath("/v1/spend/summary", { period, source: "semon", rollupOnly: "true" });
   const spendPeriods = [["daily", "Today"], ["weekly", "This Week"], ["monthly", "Month"]];
-  const spendDay = new Intl.DateTimeFormat("en-US", { timeZone: "UTC", month: "short", day: "numeric" });
-  function spendWindowLabel({ key, since, until, rolling }) {
-    const first = spendDay.format(new Date(since));
-    if (key === "yesterday") return `Yesterday (${first}, final)`;
-    if (key === "today") return `Today (${first} UTC, partial)`;
-    return `${key} (${first}–${spendDay.format(new Date(Date.parse(until) - (rolling ? 0 : dayMs)))})`;
+  const spendDay = (time) => new Intl.DateTimeFormat("en-US", { timeZone: activeTimeZone(), month: "short", day: "numeric" }).format(time);
+  function spendWindowLabel({ key, since, until, rolling, sameTime }) {
+    const first = spendDay(Date.parse(since));
+    if (key === "yesterday") return `Yesterday (${first}, ${sameTime ? "same time" : "final"})`;
+    if (key === "today") return `Today (${first}, partial)`;
+    return `${key} (${first}–${spendDay(Date.parse(until) - (rolling ? 0 : 1))})`;
   }
   const costAttributionPending = "No goals done in this range · not measured yet: Ostrom measuring by 2026-12-08";
   const costPerGoalMissingReason = (spend) => spend?.pricedUsd === null
@@ -4156,10 +4207,11 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
   function completeDayBadge(delta, key, priorKey, lowerIsBetter = false) {
     if (!delta) return null;
     const badge = analyticsDelta(delta[key], delta[priorKey], { lowerIsBetter,
-      suffix: delta.comparisonBasis === "same_time_yesterday" ? " (vs yest.)" : ` vs prior ${delta.completeDays}d` });
+      suffix: delta.comparisonBasis === "same_time_yesterday" ? " vs same time yesterday" : ` vs prior ${delta.completeDays}d` });
+    if (badge && delta.comparisonBasis === "same_time_yesterday") badge.classList.add("comparison-badge");
     if (badge) badge.title = delta.comparisonBasis === "semon_window" ? "Compared with Semon’s prior comparable window"
       : delta.comparisonBasis === "same_time_yesterday"
-      ? `Compared with the same ${delta.completeHours} completed hours yesterday`
+      ? `Compared with the same elapsed time yesterday in ${activeTimeZone()}`
       : `Compared with ${delta.completeDays} complete prior ${delta.completeDays === 1 ? "day" : "days"}`;
     return badge;
   }
@@ -4297,12 +4349,9 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
       const partial = row.partial || prior[index]?.partial;
       const badge = partial ? pill("partial") : analyticsDelta(values[index], previous[index], { neutral: true });
       const date = bucketDisplay(row, timeZone).slice(0, 10);
-      const syncZone = row.bucket.length === 13 ? timeZone : viewerTimeZone;
       const observedAt = (key === "pricedUsd" || key === "costPerGoalDone") && Number.isFinite(values[index]) ? row.spendObservedAt : null;
-      const synced = observedAt && Number.isFinite(Date.parse(observedAt)) ? `synced ${new Intl.DateTimeFormat("en-GB", {
-        timeZone: syncZone, hour: "2-digit", minute: "2-digit", hourCycle: "h23",
-      }).format(Date.parse(observedAt))}${syncZone === "UTC" ? "Z" : ""}` : null;
-      const status = row.partial && key === "pricedUsd" ? `in progress · ${synced ?? "excluded from delta"}` : row.partial
+      const synced = isoTime(observedAt) ? timeElement(observedAt, `synced ${timestamp(observedAt)}`) : null;
+      const status = row.partial && key === "pricedUsd" ? inlineDetails("in progress", synced ?? "excluded from delta") : row.partial
         ? row.bucket.length === 13 ? "Partial hour · excluded from delta"
           : date === zoneDay(Date.now(), timeZone) ? "Today (partial · excluded from delta)" : "Partial bucket · excluded from delta"
         : prior[index]?.partial ? "Prior bucket partial · excluded from delta" : "";
@@ -4313,7 +4362,7 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
     }
     return { card, inspect };
   }
-  function analyticsMultiples(definitions, rows, prior, selection, { timeZone = "UTC", timeZoneOffset, baseline, s5BaselineLabel } = {}) {
+  function analyticsMultiples(definitions, rows, prior, selection, { timeZone = activeTimeZone(), timeZoneOffset, baseline, s5BaselineLabel } = {}) {
     if (!rows.length) return analyticsGrid(...definitions.map((metric) => analyticsChart(metric, rows, prior).card));
     let index = rows.findIndex(({ bucket }) => bucket === selection.bucket);
     if (index < 0) index = latestCompleteIndex(rows);
@@ -4336,7 +4385,8 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
       const compared = priorBucket ? bucketDisplay(priorBucket, timeZone) : "";
       full.textContent = `Inspecting ${current}${compared ? ` vs ${compared}` : ""} · ${bucketZone(row, timeZone, timeZoneOffset)}`;
       short.textContent = `${day(current)}${current.length > 10 ? `, ${current.slice(11)}` : ""}${compared ? ` vs ${day(compared)}` : ""}`;
-      short.title = full.textContent;
+      short.title = row.bucket.length === 13 ? [row, priorBucket].filter(Boolean)
+        .map(({ bucket }) => isoTime(bucketTime(bucket))).join(" · ") : full.textContent;
       previous.disabled = index === 0;
       next.disabled = index === rows.length - 1;
       for (const chart of cards) chart.inspect(index);
@@ -4361,10 +4411,11 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
     const { ownerInteractionsPerUnit: i, weeklyGoalsHit: g, goalCycleTime: c, s5BaselineLabel: label } = factory;
     const baseline = s5PerDay(factory);
     const through = factory.hourlyAvailable !== true && i.observedThroughAt
-      ? ` · through ${i.observedThroughAt.slice(11, 16)}Z` : "";
+      ? () => timeElement(i.observedThroughAt, `through ${timestamp(i.observedThroughAt)}`) : () => undefined;
     const delta = prior.length ? delivery.completeDelta : null;
     const interactionsPerMergedPr = i.interactionsPerMergedPr ?? interactionsPerMerge(i);
-    const interactionDetail = `${i.missingReason ?? "No owner interactions in this range"}${i.missingSince ? ` since ${timestamp(i.missingSince)}` : ""}`;
+    const interactionDetail = () => inlineDetails(i.missingReason ?? "No owner interactions in this range",
+      i.missingSince ? timeElement(i.missingSince, `since ${timestamp(i.missingSince)}`) : undefined);
     const repoRows = delivery.mergedPrsByRepo.filter(({ current }) => prior.length || current > 0)
       .map(({ repository, current, prior: before }) => analyticsRow(repository,
         prior.length ? `${number(current)} (${number(before)})` : number(current),
@@ -4377,14 +4428,14 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
           { target: "prs-merged", badge: completeDayBadge(delta, "mergedPrs", "priorMergedPrs") }),
         kpi("Interactions / merged PR", number(interactionsPerMergedPr), interactionsPerMergedPr === null
           ? i.mergedPrs === 0 && Number.isFinite(i.ownerInteractions) ? "No merged PRs in this range"
-            : interactionDetail
-          : `${number(i.ownerInteractions)} interactions · ${number(i.mergedPrs)} PRs merged${through}`,
+            : interactionDetail()
+          : inlineDetails(`${number(i.ownerInteractions)} interactions · ${number(i.mergedPrs)} PRs merged`, through()),
           { target: "interactions", badge: completeDayBadge(delta, "interactionsPerMergedPr", "priorInteractionsPerMergedPr", true) }),
         kpi("Decision Prompts", number(i.decisionPromptsPerDay), i.decisionPromptsPerDay === null
-          ? interactionDetail
+          ? interactionDetail()
           : Number.isFinite(baseline)
-            ? `${label ? `Fixed ${label} baseline` : "Baseline"} · ${number(baseline)}/day${through}`
-            : `Daily average${through}`,
+            ? inlineDetails(`${label ? `Fixed ${label} baseline` : "Baseline"} · ${number(baseline)}/day`, through())
+            : inlineDetails("Daily average", through()),
           { unit: "/ day", badge: completeDayBadge(delta, "decisionPrompts", "priorDecisionPrompts", true) }),
         kpi("Weekly Goals Hit", percent(g.rate), `${metricRatio(g.completed, g.total)} completed · ${c.medianHours == null ? "no timed goals" : `${hoursText(c.medianHours)} median cycle`}`, { target: "goals" })),
       analyticsMetaNote(bucketZoneLabel(factory)),
@@ -4408,8 +4459,10 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
           `${methodShares.unpriced.toLocaleString("en-US", { maximumFractionDigits: 2 })}% unpriced`,
         ]),
       ].join(" · ") : "";
-      return group("div", "rollup-window", el("h3", [spendWindowLabel(window),
-        spendObservationLabel(estimate, usdEst === null ? null : observedAt, now)].filter(Boolean).join(" · ")),
+      const observation = spendObservationLabel({ ...estimate, stale: window.stale }, usdEst === null ? null : observedAt, now);
+      const heading = el("h3", [spendWindowLabel(window), observation].filter(Boolean).join(" · "));
+      if (usdEst !== null && isoTime(observedAt)) heading.title = isoTime(observedAt);
+      return group("div", "rollup-window", heading,
         el("strong", spendMoney(usdEst), "rollup-amount"),
         ...(mix ? [note(mix)] : []));
     });
@@ -4442,18 +4495,20 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
     return Number.isFinite(todaySpend) && !(todaySpend === 0 && rollupAt === undefined) ? todaySpend : null;
   }
   function todaySpendZone(factory) {
-    return factory.todayTimeZone ?? (factory.spendSeries ? "UTC" : factory.timeZone ?? "UTC");
+    return factory.todayTimeZone ?? (factory.spendSeries ? "UTC" : factory.timeZone ?? activeTimeZone());
   }
   function todaySpendScope(factory, now = Date.now()) {
     const zone = todaySpendZone(factory);
     return `Exact-priced only · ${factory.todaySpendDate ?? zoneDay(now, zone)} ${zone} so far`;
   }
-  function todaySpendBadge(comparison) {
+  function todaySpendBadge(comparison, zone) {
     if (!Number.isFinite(comparison?.priorUsd)) return pill("No prior day");
     const sameTime = comparison.mode === "same_time_yesterday";
-    const badge = analyticsDelta(comparison.currentUsd, comparison.priorUsd, { lowerIsBetter: true, suffix: sameTime ? " (vs yest.)" : " (full day)" })
-      ?? pill(`${money(comparison.priorUsd)} yest.`);
-    badge.title = sameTime ? "Compared with the same completed UTC hours yesterday" : "Compared with yesterday’s full UTC daily rollup";
+    const suffix = sameTime ? " vs same time yesterday" : " vs full day yesterday";
+    const badge = analyticsDelta(comparison.currentUsd, comparison.priorUsd, { lowerIsBetter: true, suffix })
+      ?? pill(`${money(comparison.priorUsd)}${suffix}`);
+    badge.classList.add("comparison-badge");
+    badge.title = sameTime ? `Compared with the same elapsed time yesterday in ${zone}` : `Compared with yesterday’s full daily rollup in ${zone}`;
     return badge;
   }
   function coverageBadge(current, prior, suffix) {
@@ -4473,9 +4528,12 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
     const spend = semonResult.data?.spend;
     if (!spend) return analyticsCard(title, note("Unavailable"));
     const coverageToday = spend.pricingCoverage.today;
-    const { unpriced_pct: unpriced, unpriced_tokens: unpricedTokens } = coverageToday;
-    const pricedSteps = coverageToday.priced_steps ?? spend.totals.today?.priced_steps;
-    const unpricedSteps = coverageToday.unpriced_steps ?? spend.totals.today?.unpriced_steps;
+    const window = spend.window?.range === "today" ? spend.window : null;
+    const local = window?.current;
+    const unpricedTokens = local?.unpriced_tokens ?? coverageToday.unpriced_tokens;
+    const unpriced = local ? (local.total_tokens > 0 ? 100 * unpricedTokens / local.total_tokens : 0) : coverageToday.unpriced_pct;
+    const pricedSteps = local?.priced_steps ?? coverageToday.priced_steps ?? spend.totals.today?.priced_steps;
+    const unpricedSteps = local?.unpriced_steps ?? coverageToday.unpriced_steps ?? spend.totals.today?.unpriced_steps;
     const totalSteps = pricedSteps + unpricedSteps;
     const cause = Number.isFinite(pricedSteps) && Number.isFinite(unpricedSteps) && totalSteps > 0
       ? `${number(unpricedSteps)} of ${number(totalSteps)} steps unpriced`
@@ -4484,14 +4542,16 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
     coverage.dataset.tone = unpriced > 5 ? "warn" : "good";
     const cap = unpriced > 5 ? "above" : unpriced === 5 ? "at" : "below";
     const last24h = spend.totals["24h"]?.metered_exact_usd;
-    const today = spend.totals.today?.metered_exact_usd;
+    const today = window
+      ? window.to_date === zoneDay(Date.now(), window.tz) ? local.exact_usd : null
+      : spend.totals.today?.metered_exact_usd;
     return analyticsCard(title,
       group("div", "stack live-semon-spend analytics-detail-row",
-        note([`Semon API snapshot ${spend.snapshot}`, spendObservationLabel({ observedAt: spend.generatedAt })].filter(Boolean).join(" · ")),
+        note(inlineDetails(`Semon API snapshot ${spend.snapshot}`, spendObservation(spend, spend.generatedAt))),
         ...(semonResult.unavailable ? [savedFeedNote(semonResult, "Semon spend")] : []),
         analyticsKpis(
           kpi("Last 24h", last24h == null ? "Unavailable" : money(last24h), "Metered exact USD in the last 24 hours"),
-          kpi("Today", today == null ? "Unavailable" : money(today), "Metered exact USD since midnight UTC")),
+          kpi("Today", spendMoney(today), `Metered exact USD since midnight ${window?.tz ?? "UTC"}`)),
         coverage, note(`${number(unpriced)}% unpriced (${cause}; ${cap} 5% alert cap)`)));
   }
   function analyticsCost(factory, { cost, delivery }, dashboard, rows, prior, selection, comparing, semonResult) {
@@ -4501,21 +4561,19 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
     const notConnected = semonNotConnected(dashboard, semonResult, digest);
     const exactCoverage = digest?.pricingCoverage?.exactPct;
     const exactShare = Number.isFinite(exactCoverage) ? `${number(exactCoverage)}% exact-priced` : null;
-    const spendZone = factory.spendTimeZone ?? factory.timeZone ?? "UTC";
+    const spendZone = factory.spendTimeZone ?? factory.timeZone ?? activeTimeZone();
     const rangeLabel = factory.range === "today" ? "Today" : factory.range === "custom" ? "selected range" : factory.range;
     const now = Date.now();
-    const todayObservation = spendObservationLabel(spend, spend.todayObservedAt ?? null, now);
-    const rangeObservation = spendObservationLabel(spend, spend.observedAt, now);
-    const rangeScope = [rangeLabel, spendZone, rangeObservation].filter(Boolean).join(" · ");
-    const digestWindow = digest?.dateUtc ? `${digest.dateUtc} UTC` : "UTC digest day";
-    const digestTime = digest?.generatedAtUtc ? ` · report generated ${timestamp(digest.generatedAtUtc)}` : "";
-    const digestLabel = digest ? spendObservationLabel(estimate, digest.generatedAtUtc ?? null) : "";
-    const digestScope = [`${digestWindow}${digestTime} · List-price estimate including proxy, range and subscription pricing`, digestLabel].filter(Boolean).join(" · ");
+    const todayObservation = () => spendObservation(todaySpendObservation(spend), spend.todayObservedAt ?? null, now);
+    const rangeObservation = () => spendObservation(spend, spend.observedAt, now);
+    const rangeScope = (label) => inlineDetails(label, rangeLabel, spendZone, rangeObservation());
+    const digestLabel = () => digest && spendObservation(estimate, digest.generatedAtUtc ?? null, now);
+    const digestScope = (average) => inlineDetails("List-price estimate including proxy, range and subscription pricing",
+      digestLabel(), average);
     const priorAverage = "Values in parentheses are daily averages over the prior 7 UTC days.";
     const delta = cost.completeDelta === undefined && prior.length ? delivery.completeDelta : null;
     const reportedCostDelta = cost.completeDelta ?? delta;
-    const comparableCost = reportedCostDelta?.comparisonBasis === "same_time_yesterday"
-      ? reportedCostDelta.completeHours > 0 : reportedCostDelta?.completeDays > 0;
+    const comparableCost = reportedCostDelta?.comparisonBasis === "same_time_yesterday" || reportedCostDelta?.completeDays > 0;
     const costDelta = comparing && comparableCost ? reportedCostDelta : null;
     const coverage = digest?.pricingCoverage?.pricedPct;
     const pricedShare = Number.isFinite(coverage) ? coverage / 100 : Number.isFinite(spend.unpricedShare) ? 1 - spend.unpricedShare : null;
@@ -4526,7 +4584,7 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
       ? coverageBadge(coverage, digest.pricingCoverage.prev7dPricedPct, " (7d)")
       : costDelta && pricedShare === costDelta.pricedShare && Number.isFinite(costDelta.priorPricedShare)
         ? coverageBadge(pricedShare * 100, costDelta.priorPricedShare * 100,
-          costDelta.comparisonBasis === "same_time_yesterday" ? " (vs yest.)" : ` vs prior ${costDelta.completeDays}d`) : null;
+          costDelta.comparisonBasis === "same_time_yesterday" ? " vs same time yesterday" : ` vs prior ${costDelta.completeDays}d`) : null;
     const comparisonZone = factory.spendTimeZone === "UTC" || delivery.priorRange?.spendTimeZone === "UTC"
       ? "UTC" : zoneLabel(factory.timeZone, factory.timeZoneOffset);
     const drivers = (entries, name) => (entries ?? []).map((entry) => {
@@ -4539,56 +4597,55 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
       ...(rows.length ? [note(scope), ...rows] : [note(unavailable)]));
     const quota = digest?.antigravityQuota;
     const plan = digest || estimate.planSpend?.observedAt ? estimate.planSpend : null;
-    const planObservation = plan ? spendObservationLabel(estimate, plan.observedAt ?? digest?.generatedAtUtc ?? null) : "";
+    const planObservation = plan ? spendObservation(estimate, plan.observedAt ?? digest?.generatedAtUtc ?? null) : undefined;
     const todaySpend = todayMetered(factory, now);
     const rangeSpend = spend.pricedUsd;
     const spendRows = factory.spendSeries ?? rows;
     const compareToday = comparing && todaySpend !== null
       ? factory.range === "today" && rangeSpend !== null && spendZone === todaySpendZone(factory) && todaySpend === costDelta?.pricedUsd
         ? completeDayBadge(costDelta, "pricedUsd", "priorPricedUsd", true)
-        : todaySpendZone(factory) === "UTC" && todaySpend === cost.todayCompare?.currentUsd
-          ? todaySpendBadge(cost.todayCompare) : null
+        : todaySpend === cost.todayCompare?.currentUsd
+          ? todaySpendBadge(cost.todayCompare, todaySpendZone(factory)) : null
       : null;
     const unitCost = (label, key, priorKey, missingReason, options = {}) => {
       const amount = rangeSpend === null ? null : spend[key];
-      const detail = amount == null ? [rangeSpend === null ? "" : missingReason, rangeObservation].filter(Boolean).join(" · ")
-        : `Exact-priced spend · ${rangeScope}`;
+      const detail = amount == null ? inlineDetails(rangeSpend === null ? "" : missingReason, rangeObservation())
+        : rangeScope("Exact-priced spend");
       return kpi(label, spendMoney(amount), detail, { ...options, badge: periodBadge(amount, key, priorKey) });
     };
     return [
       analyticsKpis(
         kpi("Today's spend", spendMoney(todaySpend),
-          [todaySpend === null ? "" : todaySpendScope(factory, now), todayObservation].filter(Boolean).join(" · "), { target: "spend", badge: compareToday }),
-        kpi("Metered Spend", spendMoney(rangeSpend), rangeSpend === null
-          ? [rangeLabel, spendZone, rangeObservation].filter(Boolean).join(" · ")
-          : `Exact-priced only · ${rangeScope}`,
+          inlineDetails(todaySpend === null ? "" : todaySpendScope(factory, now), todayObservation()), { target: "spend", badge: compareToday }),
+        kpi("Metered Spend", spendMoney(rangeSpend), rangeScope(rangeSpend === null ? "" : "Exact-priced only"),
           { badge: periodBadge(rangeSpend, "pricedUsd", "priorPricedUsd") }),
         unitCost("Cost per goal done", "costPerGoalDone", "priorCostPerGoalDone",
           costPerGoalMissingReason(spend), { target: "cost-per-goal" }),
         unitCost("Cost per merged PR", "costPerMergedPr", "priorCostPerMergedPr", "No merged PRs in this range"),
         kpi("Pricing Coverage", pricedShare === null ? "Unavailable" : percent(pricedShare), Number.isFinite(coverage)
-          ? `Of all digest tokens priced by any method${exactShare ? ` · ${exactShare}` : ""} · ${digestWindow}${digestLabel ? " · " + digestLabel : ""}`
-          : pricedShare === null ? "" : `Of all recorded steps priced · ${rangeScope}`, { badge: pricedShare === null ? null : pricingBadge })),
+          ? inlineDetails("Of all digest tokens priced by any method", exactShare, digestLabel())
+          : pricedShare === null ? "" : rangeScope("Of all recorded steps priced"), { badge: pricedShare === null ? null : pricingBadge })),
       ...(notConnected || semonResult.unavailable || (!semonResult.missing && semonResult.data)
         ? [liveSemonSpend(semonResult, notConnected)] : []),
       analyticsMetaNote(factory.granularity === "day" && factory.timeZone !== "UTC" && factory.spendTimeZone === "UTC"
         ? dailySpendUtcNote : bucketZoneLabel(factory)),
-      ...(costDelta?.comparisonBasis === "semon_window" ? [analyticsComparisonNote(factory, costDelta, comparisonZone)]
-        : factory.range === "today" ? [analyticsComparisonNote(factory, { completeHours: rows.filter(({ partial }) => !partial).length })]
-          : costDelta ? [analyticsComparisonNote(factory, costDelta, comparisonZone)] : []),
+      ...(costDelta?.comparisonBasis === "same_time_yesterday"
+        ? [analyticsMetaNote(`Partial day · ${costDelta.completeHours} complete hours so far (vs same time yesterday) · ${comparisonZone}`)]
+        : costDelta ? [analyticsComparisonNote(factory, costDelta, comparisonZone)]
+          : factory.range === "today" ? [analyticsComparisonNote(factory, { completeHours: rows.filter(({ partial }) => !partial).length })] : []),
       analyticsMultiples(costSeries.map((metric) => metric.key === "pricedUsd" ? {
         ...metric, label: factory.granularity === "hour" ? "Hourly Metered Spend" : "Daily Metered Spend",
         format: spendMoney,
         coverageText: [`${spendRows.some(({ pricedUsd }) => Number.isFinite(pricedUsd)) ? "Exact-priced only" : "Unavailable"} · ${spendZone}`,
           spend.rollupPaused ? "rollup paused" : ""].filter(Boolean).join(" · "),
-      } : { ...metric, format: spendMoney, coverageText: rangeSpend === null ? ["Unavailable", rangeObservation].filter(Boolean).join(" · ") : rangeObservation }), spendRows, prior, selection, factory.spendSeries ? {} : factory),
+      } : { ...metric, format: spendMoney, coverageText: inlineDetails(rangeSpend === null ? "Unavailable" : "", rangeObservation()) }), spendRows, prior, selection, factory.spendSeries ? { timeZone: spendZone } : factory),
       analyticsGrid(
-        breakdown("Spend by Lane", drivers(digest?.byLane, ({ lane }) => lane), `${digestScope}. ${priorAverage}`),
-        breakdown("Top Models", drivers(digest?.byModel, ({ model, harness }) => `${model} · ${harness}`), `${digestScope}. ${priorAverage}`),
+        breakdown("Spend by Lane", drivers(digest?.byLane, ({ lane }) => lane), digestScope(priorAverage)),
+        breakdown("Top Models", drivers(digest?.byModel, ({ model, harness }) => `${model} · ${harness}`), digestScope(priorAverage)),
         breakdown("By Route & Access", (digest?.byRoute ?? []).map(({ route, access, calls, todayUsd }) => analyticsRow(
-          `${route} · ${words(access)}`, spendMoney(todayUsd), pill(`${number(calls)} ${calls === 1 ? "call" : "calls"}`))), digestScope),
+          `${route} · ${words(access)}`, spendMoney(todayUsd), pill(`${number(calls)} ${calls === 1 ? "call" : "calls"}`))), digestScope()),
         analyticsCard(plan?.planName ? `${plan.planName} · plan allocation` : "Plan allocation",
-          note(plan ? `${money(plan.monthlyUsd).replace(/\.00$/, "")}/mo · ${money(plan.dailyUsd)}/day · ${spendMoney(plan.todayUsd)} today${planObservation ? " · " + planObservation : ""}`
+          note(plan ? inlineDetails(`${money(plan.monthlyUsd).replace(/\.00$/, "")}/mo · ${money(plan.dailyUsd)}/day · ${spendMoney(plan.todayUsd)} today`, planObservation)
             : "Plan allocation unavailable."),
           ...(quota && Number.isFinite(quota.quotaPct) ? [note(`${number(quota.quotaPct)}% weekly quota used`)] : []),
           ...(quota && Number.isFinite(quota.limitHits24h) ? [note(`${number(quota.limitHits24h)} limit hits in 24h`)] : []))),
@@ -4688,7 +4745,7 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
     const { ciVerifiedMergeRate: merge, ciFailureRate: ci } = factory;
     const openAlerts = policyEvents.reduce((sum, event) => sum + event.openCount, 0);
     return [
-      note(`${timestamp(factory.from)} to ${timestamp(factory.to)}`),
+      note(group("span", "", timeElement(factory.from), el("span", " to "), timeElement(factory.to))),
       analyticsKpis(
         kpi("CI-Verified Merges", percent(merge.rate), `${metricRatio(merge.verifiedMergedPrs, merge.observedMergedPrs)} verified · ${number(merge.totalMergedPrs)} total`),
         kpi("CI Failure Rate", percent(ci.rate), `${metricRatio(ci.failedPrs, ci.observedPrs)} failed · ${number(ci.twoFailureStops)} two-failure stops`),
@@ -4746,7 +4803,8 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
         "No product activity recorded.", group("div", "analytics-links", link("Open-Source ›", "#adoption/product", "link-more"))),
         analyticsList("Top Blog Posts (7d) & Publications", [
           ...posts.map(({ requestPath, pageviews7d }) => analyticsRow(requestPath, `${number(pageviews7d)} views`)),
-          ...publications.map(({ title, channel, postedAt }) => analyticsRow(title, postedAt ? postedAt.slice(0, 10) : "—", pill(words(channel)))),
+          ...publications.map(({ title, channel, postedAt }) => analyticsRow(title,
+            isoTime(postedAt) ? timeElement(postedAt, zoneDay(Date.parse(postedAt))) : "—", pill(words(channel)))),
         ], "No blog or publication activity recorded.", group("div", "analytics-links",
           link("Blog pages ›", "#adoption/page", "link-more"), link("Publications ›", "#adoption/publication", "link-more"),
           link("Published posts ›", "#adoption/post", "link-more")))),
@@ -4916,19 +4974,14 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
     const labels = { recommend: "Recommend", warn: "Warn", hold: "Hold", no_change: "No change" };
     const badge = (action) => pill(labels[action], action === "recommend" || action === "warn" ? "warn" : "");
     const confirmation = (rule) => rule.bypassConfirmation ? "Immediate" : `${rule.windowsConfirmed}/${rule.confirmationWindows}`;
-    const timestamp = (value) => {
-      const time = el("time", value);
-      time.setAttribute("datetime", value);
-      return time;
-    };
     const { firstEvaluatedAt, totalCount } = advisory.logStats;
     const log = group("details", "advisory-log",
       el("summary", `Recent shadow log · ${number(totalCount)} rows recorded`),
       firstEvaluatedAt
-        ? group("p", "muted", el("span", "First evaluated "), timestamp(firstEvaluatedAt))
+        ? group("p", "muted", el("span", "First evaluated "), timeElement(firstEvaluatedAt))
         : el("p", "No shadow evaluations recorded yet.", "muted"),
       ...(advisory.recentLog.length ? [group("ul", "", ...advisory.recentLog.map((item) =>
-        group("li", "", timestamp(item.evaluatedAt), el("span", ` · ${item.ruleId} · `), badge(item.action),
+        group("li", "", timeElement(item.evaluatedAt), el("span", ` · ${item.ruleId} · `), badge(item.action),
           el("span", ` · ${confirmation(item)}`))))] : []));
     log.open = logOpen;
     return analyticsCard("Advisory Rules (R1–R6 · Shadow Only)",
@@ -4975,8 +5028,7 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
     const rate = (value) => value == null ? missing : percent(value);
     const timing = (median, p90) => median == null && p90 == null ? missing
       : `${units(median, "m")} median · ${units(p90, "m")} p90`;
-    const snapshot = el("time", health.generatedAt);
-    snapshot.setAttribute("datetime", health.generatedAt);
+    const snapshot = timeElement(health.generatedAt);
     return group("section", "system-health analytics-body",
       analyticsCard(systemHealthTitle,
         note("Shadow mode · Read-only · No actuation"),
@@ -5111,6 +5163,7 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
     });
     let data;
     let lastTodaySpend;
+    let lastSpendStaleness;
     let comparable = false;
     function toggleCompare() {
       state.compare = !state.compare;
@@ -5316,7 +5369,18 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
     }, (result) => {
       const [factory, summary, dashboard, adoption, semonResult] = result;
       const todaySpend = todayMetered(factory);
-      if (data && lastTodaySpend === todaySpend && sameData(data[0], factory) && sameData(data[1], summary)
+      const now = Date.now();
+      const liveSpend = semonResult.data?.spend;
+      const staleness = [
+        staleSpend(todaySpendObservation(factory.spend), factory.spend?.todayObservedAt, now),
+        staleSpend(factory.spend, factory.spend?.observedAt, now),
+        staleSpend(liveSpend, liveSpend?.generatedAt, now),
+        staleSpend(dashboard.spend, summary.cost.digest?.generatedAtUtc, now),
+        staleSpend(dashboard.spend, dashboard.spend?.planSpend?.observedAt, now),
+        ...(dashboard.spend?.windows ?? []).map((window) => staleSpend(window, window.observedAt ?? dashboard.spend.observedAt, now)),
+      ];
+      if (data && lastTodaySpend === todaySpend && sameData(lastSpendStaleness, staleness)
+        && sameData(data[0], factory) && sameData(data[1], summary)
         && sameData(data[2].spend, dashboard.spend) && sameData(data[2].sourceFreshness, dashboard.sourceFreshness)
         && data[2].hasSemonDigest === dashboard.hasSemonDigest
         && sameData(data[2].hostMetrics?.semonMaterializeDaemon, dashboard.hostMetrics?.semonMaterializeDaemon)
@@ -5326,6 +5390,7 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
       }
       data = result;
       lastTodaySpend = todaySpend;
+      lastSpendStaleness = staleness;
       showFactoryFreshness(analyticsFreshness[0], factory.sourceFreshness);
       const estimateAt = spendEstimateAt(dashboard.spend);
       showCardFreshness(analyticsFreshness[1], "Semon", estimateAt ?? summary.cost.digest?.generatedAtUtc);
@@ -5346,7 +5411,7 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
     target.append(range, diagnostics);
     rangeArea(range, entry);
     load(diagnostics, () => Promise.all([
-      read("/v1/health/summary"), read("/v1/friction?status=open"),
+      read(viewerPath("/v1/health/summary")), read("/v1/friction?status=open"),
       ...spendPeriods.map(([period]) => read(spendSummaryPath(period))),
     ]), ([health, friction, ...rollups]) => {
       const budgets = health.budgets.map((budget) => spendRow(
@@ -5354,7 +5419,7 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
         budget.spend));
       const totals = group("div", "stat-row", ...spendPeriods.map(([, label], index) => {
         const rollup = rollups[index];
-        return kpi(label, spendMoney(spendAmount(rollup)), spendObservationLabel(rollup));
+        return kpi(label, spendMoney(spendAmount(rollup)), spendObservation(rollup));
       }));
       const stalledIds = new Set(health.stalledRuns.map(({ id }) => id));
       const recent = new Map();
@@ -5445,12 +5510,11 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
   }
   function decisionTimes({ createdAt, expiresAt }) {
     const opened = age(createdAt, "Opened ");
-    const exact = (iso) => Number.isFinite(Date.parse(iso)) ? timestamp(new Date(iso).toISOString()) : "time unknown";
-    const due = expiresAt ? el("time", `Due ${exact(expiresAt)}`) : null;
-    if (due) due.setAttribute("datetime", expiresAt);
+    const exact = (iso) => isoTime(iso) ? timestamp(iso) : "time unknown";
+    const due = expiresAt ? timeElement(expiresAt, `Due ${exact(expiresAt)}`) : null;
     const summary = group("summary", "", opened, ...(due ? [el("span", "·"), due] : []));
     return group("details", "requested-time", summary,
-      note(`Opened ${exact(createdAt)}`));
+      note(timeElement(createdAt, `Opened ${exact(createdAt)}`)));
   }
   function metadata(fields) {
     return group("dl", "metadata", ...fields.flatMap(([label, content]) => [el("dt", label), group("dd", "", content)]));
@@ -5466,7 +5530,7 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
     }
     if (decision.authority && decision.authority !== "owner") fields.push(["Authority", detailValue(words(decision.authority))]);
     fields.push(["Category", detailValue(words(decision.category))], ["Options", decisionOptions(decision.options)]);
-    if (decision.decidedAt) fields.push(["Actor", detailValue(decision.decidedBy)], ["Updated", detailValue(timestamp(decision.decidedAt))]);
+    if (decision.decidedAt) fields.push(["Actor", detailValue(decision.decidedBy)], ["Updated", timeElement(decision.decidedAt)]);
     if (decision.answer != null) fields.push(["Answer", detailValue(decision.answer)]);
     if (decision.rationale != null) fields.push(["Rationale", detailValue(decision.rationale)]);
     if (decision.supersededById != null) fields.push(["Superseded by", detailValue(decision.supersededById)]);
@@ -5743,7 +5807,7 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
       const laneName = lanes.find(({ id }) => id === active.laneId)?.name ?? active.laneId;
       if (reminderTab) {
         pane.append(drillTarget(el("h2", active.summary), `decision:${active.id}`),
-          metadata([["Created", detailValue(timestamp(active.createdAt))],
+          metadata([["Created", timeElement(active.createdAt)],
           ["Lane", detailValue(laneName)], ["Details", detailValue(active.detail)]]));
       } else {
         // Actions sit under the recommendation they act on; the record details follow.
@@ -5768,7 +5832,7 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
     renderInbox();
     list.dataset.skeleton = "inbox";
     load(list, () => Promise.all([read("/v1/lanes"), read("/v1/reminders"), read(decisionsPath),
-      read("/v1/health/summary").catch((error) => { if (error.sessionEnded) throw error; })]), (data) => {
+      read(viewerPath("/v1/health/summary")).catch((error) => { if (error.sessionEnded) throw error; })]), (data) => {
       if (decisionConfirmationOpen(pane)) return;
       const health = data[3];
       [lanes, reminders, decisions] = data;
@@ -5834,7 +5898,8 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
     }
     const { next, blocker } = laneSteps(goal, decisions, alerts);
     const due = goalDue(goal);
-    if (due) nodes.push(note(`Due ${due}`));
+    if (due) nodes.push(note(/^\d{4}-\d{2}-\d{2}T/.test(due) && isoTime(due)
+      ? timeElement(due, `Due ${timestamp(due)}`) : `Due ${due}`));
     if (next) nodes.push(note(`Next: ${next}`));
     if (blocker) nodes.push(note(`Blocker: ${blocker}`));
     return nodes;
@@ -5848,7 +5913,7 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
   }
   function goalDue(goal) {
     const due = planFor(goal)?.due ?? planFor(goal)?.targetDate;
-    return typeof due === "string" && due.trim() ? due.slice(0, 10) : undefined;
+    return typeof due === "string" && due.trim() ? due : undefined;
   }
   async function readLaneDirectory() {
     const [lanes, goals, health, linkedPrs, decisions] = await Promise.all([
@@ -6308,8 +6373,7 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
         || agent.externalRef && requestedBy === agentThread(agent)));
       const from = requester && laneByAgent.get(requester.id);
       if (from && from.id !== to.id) {
-        dependencies.push({ from, to, summary: `${sessionLabel(requester)} requested a decision`,
-          detail: `${category ? `${words(category)} · ` : ""}${timestamp(createdAt)}` });
+        dependencies.push({ from, to, summary: `${sessionLabel(requester)} requested a decision`, category, createdAt });
       }
     }
     return dependencies;
@@ -6337,9 +6401,10 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
     }
     const roots = (children.get(undefined) ?? []).map(branch);
     for (const session of sessions) if (!shown.has(session.agent.id)) roots.push(branch(session));
-    const waits = dependencies.filter(({ from, to }) => lane.id === from.id || lane.id === to.id).map(({ from, to, summary, detail }) => {
+    const waits = dependencies.filter(({ from, to }) => lane.id === from.id || lane.id === to.id).map(({ from, to, summary, category, createdAt }) => {
       const other = lane.id === from.id ? to : from;
-      return group("div", "fleet-wait", el("p", summary), ...(detail ? [el("p", detail, "fleet-meta")] : []),
+      return group("div", "fleet-wait", el("p", summary),
+        ...(createdAt ? [el("p", inlineDetails(category ? words(category) : "", timeElement(createdAt)), "fleet-meta")] : []),
         link(other.name, topologyHref(other), "fleet-text-link"));
     });
     return group("div", "fleet-summary",
@@ -6444,7 +6509,7 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
         : label === "Running" ? "Run starting" : "No active run";
     const recent = finishedRun(latest) ? `${words(latest.status)} · ${timestamp(latest.completedAt)}` : "No recent result recorded.";
     const field = (heading, content) => group("section", "inspector-run", el("h3", heading), content);
-    const result = el("p", recent);
+    const result = el("p", finishedRun(latest) ? timeElement(latest.completedAt, recent) : recent);
     const openItems = group("div", "inspector-run", el("p", `${number(active.length)} active ${active.length === 1 ? "run" : "runs"}`));
     const laneName = lane ? clean(lane.name) : "";
     const sessionTitle = agent ? clean(sessionLabel(agent)) : "";
@@ -6455,7 +6520,8 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
     inspectorData.replaceChildren(
       el("p", subtitle, "muted"),
       field("Status", pill(label, status === "blocked" || status === "waiting" ? "warn" : status === "running" ? "good" : "")),
-      field("Doing now", el("p", question && status === "waiting" ? `${doing} · ${clean(question)}` : doing)),
+      field("Doing now", el("p", question && status === "waiting" ? `${doing} · ${clean(question)}`
+        : running?.startedAt ? timeElement(running.startedAt, doing) : doing)),
       field("Last result", result),
       field("Open items", openItems));
     inspectorNavigation.hidden = !lane;
@@ -6464,7 +6530,7 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
     inspectorTopology.href = topologyHref(lane);
     const prCount = el("p", "Loading open PRs…", "muted");
     openItems.append(prCount);
-    void read(`/v1/lanes/${encodeURIComponent(lane.slug)}/detail`).then(({ prs, timeline }) => {
+    void read(viewerPath(`/v1/lanes/${encodeURIComponent(lane.slug)}/detail`)).then(({ prs, timeline }) => {
       if (inspected !== selection || !inspector.open) return;
       const merged = timeline.find(({ kind }) => kind === "pr_merged");
       if (merged) result.textContent = clean(merged.summary);
@@ -6801,7 +6867,7 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
         ...otherRuntimes.map(([name]) => capabilityCard(name, "Observe planned", "Control requires approval"))));
     const content = el("div", "", "fleet fleet-view orchestration");
     target.append(content);
-    load(content, () => Promise.all([read("/v1/health/summary"), read("/v1/lanes"),
+    load(content, () => Promise.all([read(viewerPath("/v1/health/summary")), read("/v1/lanes"),
       read("/v1/m4/hosts").catch((error) => { if (error.sessionEnded) throw error; return null; })]),
     ([nextHealth, lanes, pairing]) => {
       health = nextHealth;
@@ -6873,27 +6939,27 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
       el("span", " · live update unavailable"));
   }
 
-  const semonAnalyticsPath = "/v1/semon/analytics";
-  function savedSemonAnalytics(unavailable) {
-    const hit = cachedSnapshot(semonAnalyticsPath);
+  function savedSemonAnalytics(path, unavailable) {
+    const hit = cachedSnapshot(path);
     return { data: hit?.data ?? null, unavailable, observedAt: hit?.cachedAt ?? null, missing: !unavailable && hit?.data === null };
   }
   async function readSemonAnalytics() {
+    const path = viewerPath("/v1/semon/analytics");
     if (cacheOnly) {
       optimisticFeedRead = !cacheOffline;
-      return savedSemonAnalytics(cacheOffline);
+      return savedSemonAnalytics(path, cacheOffline);
     }
     try {
-      const data = await readLive(semonAnalyticsPath);
+      const data = await readLive(path);
       return { data, unavailable: false, observedAt: null, missing: false };
     } catch (error) {
       if (error.sessionEnded) throw error;
       if (error.status === 404) {
-        remember(semonAnalyticsPath, null);
+        remember(path, null);
         return { data: null, unavailable: false, observedAt: null, missing: true };
       }
       await hydrated;
-      return savedSemonAnalytics(true);
+      return savedSemonAnalytics(path, true);
     }
   }
 
@@ -7199,7 +7265,7 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
         bulletin.remove();
       }
       renderTasks(semon, result.health);
-    }, "Loading…", () => renderTasks(savedSemonAnalytics(true)));
+    }, "Loading…", () => renderTasks(savedSemonAnalytics(path, true)));
   }
   function isOwnerAlert({ ruleCode, detail }) {
     return !["goal_stale", "pr_green_ci", "digest_reminder"].includes(ruleCode)
@@ -7242,7 +7308,7 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
     target.append(header, body);
 
     const request = () => Promise.all([
-      read(`/v1/lanes/${encodeURIComponent(slug)}/detail`).catch((error) => {
+      read(viewerPath(`/v1/lanes/${encodeURIComponent(slug)}/detail`)).catch((error) => {
         if (error.status === 404) return null;
         throw error;
       }),
@@ -7282,7 +7348,7 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
           ...(health.mergedPrsToday ?? []).filter(({ repository }) => repositoryLane(repository, lanes, health.displayConfig?.repoAliases)?.id === lane.id),
           ...scopedPrs.filter(({ mergedAt, mergedCheckedAt }) => {
             const at = Date.parse(mergedAt ?? mergedCheckedAt);
-            return at <= now && zoneDay(at, viewerTimeZone) === zoneDay(now, viewerTimeZone);
+            return at <= now && zoneDay(at, activeTimeZone()) === zoneDay(now, activeTimeZone());
           }),
         ].map(githubPrKey)) },
         health.laneAgentCounts?.find(({ laneId }) => laneId === lane.id),
@@ -7322,9 +7388,9 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
           opsBand("Session History", [fleetOpener(fleetHistoryLabel(laneRuns), () => openFleetSheet(laneRuns, "history",
             (_entry, session, _trigger, _blocker, fromSheet) => inspect(session, fromSheet)), "fleet-action")]),
         ],
-        activity: () => [note(["This week", spendMoney(spendAmount(spend)),
-          spend?.status === "available" ? spend.coverage : "", spendObservationLabel(spend)].filter(Boolean).join(" · ")),
-          rows(["Activity", "Kind", "Time"], timeline.map((event) => dataRow(event.summary, words(event.kind), timestamp(event.at))), "No recent activity.")],
+        activity: () => [note(inlineDetails("This week", spendMoney(spendAmount(spend)),
+          spend?.status === "available" ? spend.coverage : "", spendObservation(spend))),
+          rows(["Activity", "Kind", "Time"], timeline.map((event) => dataRow(event.summary, words(event.kind), timeElement(event.at))), "No recent activity.")],
       };
       const checkpointKey = feedRenderKey(checkpoints);
       if (!checkpointCard || !sameData(lastCheckpoints, checkpointKey)) {
@@ -7353,9 +7419,7 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
     const { timestamp, relative } = observedAge(capturedAt, now);
     if (timestamp === null) return el("span", "Update time unavailable", "muted");
     const stale = now - timestamp > freshnessThresholdMs;
-    const time = el("time", `${stale ? "Stale · " : ""}Updated ${relative}`, stale ? "age late" : "muted");
-    time.setAttribute("datetime", new Date(timestamp).toISOString());
-    return time;
+    return timeElement(timestamp, `${stale ? "Stale · " : ""}Updated ${relative}`, stale ? "age late" : "muted");
   }
   function adoptionName(kind, record) {
     if (kind === "product") return record.name;
@@ -7385,13 +7449,7 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
     head.setAttribute("aria-hidden", "true");
     return [head, ...publications.map(({ title, channel, campaignSlug, postedAt, postedUrl, targetUrl, capturedAt }) => {
       const target = publicationLink("Target URL", targetUrl);
-      const date = Date.parse(postedAt);
-      let time = el("span", "—", "publication-time");
-      if (Number.isFinite(date)) {
-        const iso = new Date(date).toISOString();
-        time = el("time", timestamp(iso), "publication-time");
-        time.setAttribute("datetime", iso);
-      }
+      const time = timeElement(postedAt, timestamp(postedAt), "publication-time");
       return group("article", "publication-row",
         group("div", "publication-name",
           group("h2", "publication-title", publicationLink(title, postedUrl) ?? el("span", title)),
@@ -7454,11 +7512,13 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
         : kind === "page" ? [["Views (7d)", "pageviews7d"], ["Visitors (7d)", "visitors7d"], ["Daily views", "pageviewsDay"]]
           : [["Likes", "likeCount"], ["Reposts", "repostCount"], ["Replies", "replyCount"]];
       const stats = group("div", "stat-row", ...labels.map(([label, field]) => kpi(label, number(latest[field]))));
-      const day = Date.parse(latest.snapshotDate);
+      const snapshotDay = (record) => isoTime(record.capturedAt) ? zoneDay(Date.parse(record.capturedAt)) : record.snapshotDate;
+      const recordDay = (record) => kind === "page" ? record.windowDay ?? record.snapshotDate : record.day ?? snapshotDay(record);
+      const day = Date.parse(kind === "product" ? latest.snapshotDate : recordDay(latest));
       const end = kind === "product" ? day - dayMs : day;
       const records = kind === "product" ? dailyTraffic : snapshots;
       const field = kind === "product" ? "views" : kind === "page" ? "pageviewsDay" : "likeCount";
-      const recorded = new Map(records.map((record) => [record.day ?? record.snapshotDate, record[field]]));
+      const recorded = new Map(records.map((record) => [recordDay(record), record[field]]));
       const trend = Array.from({ length: 7 }, (_, index) => {
         const date = utcDay(end - (6 - index) * dayMs);
         return { label: date.slice(5), tooltipLabel: date, count: recorded.get(date) ?? null };
@@ -7467,7 +7527,8 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
       const series = [{ field: "count", label: metric, color: "var(--series-blue)", shape: "bar" }];
       const description = kind === "product" ? latest.repository : kind === "page" ? latest.projectName : latest.postText;
       panel.replaceChildren(...(description && description !== title ? [note(description)] : []), adoptionAge(latest.capturedAt), stats,
-        band("7-Day Trend", note(`${metric} · UTC`),
+        band("7-Day Trend", note(`${metric} · ${kind === "product" ? "UTC (GitHub Traffic API)"
+          : kind === "page" ? "UTC (Vercel Analytics)" : activeTimeZone()}`),
           ...(trend.every(({ count }) => count === null) ? [note("No observations in these seven days.")] : []),
           chart(trend, series, `${metric} by snapshot date`)));
     });
@@ -7518,7 +7579,7 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
   function controlHostStatus(host) {
     const outbound = isOutbound(host);
     const expiry = expiryBadge(host);
-    if (host.tokenExpiresAt) expiry.title = timestamp(host.tokenExpiresAt);
+    if (host.tokenExpiresAt) expiry.title = isoTime(host.tokenExpiresAt) ?? "";
     const badges = group("div", "lineup", pill(outbound ? "Connector" : "OAuth"),
       ...(outbound ? [pill(host.connectorConnected ? "Online" : "Offline", host.connectorConnected ? "good" : "warn")] : []),
       expiry);
@@ -8033,8 +8094,8 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
         days.min = String(minDays);
         days.max = String(maxDays);
         cap.textContent = `Current cap · ${credentialTtlDays} days`;
-        capAudit.textContent = updatedBy ? `Updated by ${updatedBy} · ${timestamp(updatedAt)}`
-          : `Default setting · Initialized ${timestamp(updatedAt)}`;
+        capAudit.replaceChildren(el("span", updatedBy ? `Updated by ${updatedBy} · ` : "Default setting · Initialized "),
+          timeElement(updatedAt));
         if (settings.children[0] !== capForm) settings.replaceChildren(capForm);
       }
       loadOwnerCard(settings, controlSettingsPath, renderSettings, () => { currentCap = undefined; });
@@ -8139,7 +8200,7 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
           return group("article", "control-audit-row",
             group("div", "lineup", el("strong", words(entry.action)), pill(entry.outcome,
               ({ intent: "warn", succeeded: "good", blocked: "warn", failed: "err", denied: "err" })[entry.outcome])),
-            note(timestamp(entry.occurredAt)),
+            note(timeElement(entry.occurredAt)),
             group("dl", "control-audit-detail", ...fields.flatMap(([key, value]) => [el("dt", key, "muted"), el("dd", value || "—")])));
         }));
         if (!entries.length) audit.append(note("No operator actions recorded."));
@@ -8149,7 +8210,6 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
 
   let pairingCallback = takePairingCallback();
 
-  const releaseDate = new Intl.DateTimeFormat("en-US", { month: "short", day: "numeric", timeZone: "UTC" });
   const uptimePercent = new Intl.NumberFormat("en-US", { maximumFractionDigits: 2 });
   const uptimeLabel = (pct) => Number.isFinite(pct) ? `${uptimePercent.format(pct)}%` : "—";
   function settingsReadouts(target, { availability, build }) {
@@ -8169,12 +8229,49 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
       el("h2", "Availability (SLO)", "section-heading"),
       group("div", "lineup", el("strong", readout), el("span", `${targetPct} target`, "muted")),
       breakdown, ...(latest ? [note(`Probe ${latest.ok ? "passed" : "failed"} · ${latest.latencyMs} ms`), metadata] : []));
-    const committedAt = Date.parse(build?.committedAt);
     const version = build?.shortSha ? el("code", build.shortSha) : el("span", "Version unavailable", "muted");
     if (build?.sha) version.title = build.sha;
     const versionCard = group("section", "band", el("h2", "Version", "section-heading"),
-      group("div", "lineup", version, ...(Number.isFinite(committedAt) ? [note(`· ${releaseDate.format(committedAt)}`)] : [])));
+      group("div", "lineup", version, ...(isoTime(build?.committedAt)
+        ? [note(timeElement(build.committedAt, spendDay(Date.parse(build.committedAt))))] : [])));
     target.replaceChildren(availabilityCard, versionCard);
+  }
+
+  function timeZoneSetting() {
+    const input = el("input", "", "reply-input");
+    input.id = "settings-time-zone";
+    input.value = timeZoneOverride ?? "";
+    input.placeholder = browserTimeZone;
+    input.setAttribute("aria-describedby", "settings-time-zone-error");
+    input.setAttribute("autocomplete", "off");
+    input.setAttribute("spellcheck", "false");
+    const status = el("p", "", "description time-zone-error");
+    status.id = "settings-time-zone-error";
+    status.setAttribute("role", "alert");
+    const setOverride = (value) => {
+      timeZoneOverride = value;
+      if (value) savePreference(timeZonePreference, value);
+      else {
+        try { localStorage.removeItem(timeZonePreference); } catch { /* Auto still applies for this visit. */ }
+      }
+      renderPage();
+      byId(input.id)?.focus();
+    };
+    const save = () => {
+      const value = validTimeZone(input.value.trim());
+      if (value) setOverride(value);
+      else {
+        input.setAttribute("aria-invalid", "true");
+        status.textContent = "Enter a valid IANA time zone.";
+      }
+    };
+    const label = el("label", el("strong", "Time zone"));
+    label.setAttribute("for", input.id);
+    const form = group("form", "settings-field", label, el("span", timeZoneOverride ?? `Auto (${browserTimeZone})`),
+      input, group("div", "lineup", button("Save time zone", save, "btn-primary"),
+        button("Reset to Auto", () => setOverride(null), "btn-ghost")), status);
+    form.addEventListener("submit", (event) => { event.preventDefault(); save(); });
+    return form;
   }
 
   function settingsView(target, { section, entry } = {}) {
@@ -8246,8 +8343,7 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
             byId("app").classList.contains("collapsed") ? "collapsed" : "expanded", (value) => toggleRail(value === "collapsed")),
           setting("compare", "Compare prior period", "", [["on", "On"], ["off", "Off"]],
             preference("ostrom-analytics-compare") === "off" ? "off" : "on", (value) => savePreference("ostrom-analytics-compare", value)),
-          group("div", "settings-field", el("strong", "Time zone"), el("span", viewerTimeZone),
-            el("span", "Used for Home and Analytics daily buckets", "description"))));
+          timeZoneSetting()));
       } else if (active === "health") {
         pane.append(...(mobile ? [] : [el("h2", settingsSections.health, "section-heading")]), readouts,
           group("div", "card list", pageRow("system", systemHint)));
@@ -8263,12 +8359,12 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
     }
     if (!token && !proxyAuth) return;
     if (active === "health" && (!mobile || section)) {
-      load(readouts, () => read("/v1/health/summary"), (summary) => {
+      load(readouts, () => read(viewerPath("/v1/health/summary")), (summary) => {
         settingsReadouts(readouts, summary);
         healthHint.textContent = summary.availability?.latest?.ok === true ? "Healthy" : "Check status";
       }, "Loading…", () => { healthHint.textContent = "Unavailable"; });
     } else {
-      load(readouts, () => read("/v1/health/summary"), (summary) => {
+      load(readouts, () => read(viewerPath("/v1/health/summary")), (summary) => {
         healthHint.textContent = summary.availability?.latest?.ok === true ? "Healthy" : "Check status";
       }, "Loading…", () => { healthHint.textContent = "Unavailable"; });
     }
@@ -8407,11 +8503,7 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
     return fallback;
   }
   function ownerLogTimestamp(value) {
-    const match = /^(\d{4}-\d{2}-\d{2})T(\d{2}:\d{2}:\d{2}(?:\.\d+)?)Z$/.exec(value ?? "");
-    if (!match) return el("span", "Unknown time", "muted");
-    const node = group("time", "", el("span", match[1] + " "), el("span", match[2] + " UTC"));
-    node.setAttribute("datetime", value);
-    return node;
+    return isoTime(value) ? timeElement(value) : el("span", "Unknown time", "muted");
   }
   function ownerLogBadges(item) {
     const kind = ownerLogKinds.find(([value]) => value === item.kind)?.[2] ?? "Entry";
