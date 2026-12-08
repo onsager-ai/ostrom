@@ -679,16 +679,16 @@ test("Semon sync stays on the private socket and reports configuration and upstr
   await assert.rejects(client.request("POST", route, config), {
     status: 502, message: "Semon /api/analytics/owner-interactions?days=35: upstream HTTP 503",
   });
-  assert.deepEqual(await client.request("GET", "/v1/semon/analytics"), {
-    snapshots: [], completeness: null, checkpoints: null, pilotAttempts: null, tasks: null, spend: null, parity: [],
-  });
+  const partial = await client.request<{ snapshots: { endpoint: string }[]; parity: { kind: string }[] }>("GET", "/v1/semon/analytics");
+  assert.deepEqual(partial.snapshots.map(({ endpoint }) => endpoint), ["checkpoints", "communication", "completeness", "spend", "tasks"]);
+  assert.deepEqual(partial.parity.map(({ kind }) => kind), ["spend"]);
 
-  await client.request("POST", route, { ...config, endpoints: "spend,completeness,pilot-attempts,checkpoints" });
+  await client.request("POST", route, { ...config, endpoints: "pilot-attempts" });
   const analytics = await client.request<{
     snapshots: Record<string, unknown>[]; completeness: typeof complete; checkpoints: typeof checkpoints;
     pilotAttempts: { byCohort: unknown[]; totals: typeof pilot.totals }; parity: unknown[];
   }>("GET", "/v1/semon/analytics");
-  assert.equal(analytics.snapshots.length, 4);
+  assert.equal(analytics.snapshots.length, 6);
   assert(analytics.snapshots.every((snapshot) => !("payloadJson" in snapshot)));
   assert.equal(analytics.completeness.sources.codex.last_ingest_utc, complete.sources.codex.last_ingest_utc);
   assert.equal(analytics.checkpoints.sources.length, 100);

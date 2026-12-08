@@ -350,20 +350,71 @@ test("poll reads each endpoint response before starting the next request", async
   assert.deepEqual(requested, ["/api/analytics/spend", "/api/analytics/checkpoints"]);
 });
 
-test("failed endpoints leave existing snapshots and parity untouched", async (t) => {
+test("an upstream failure still saves healthy snapshots and both parity samples", async (t) => {
+  const { store, options } = fixture(t);
+  const healthy = new Map<string, unknown>([
+    ["/api/analytics/spend", semonSpendFixture()],
+    ["/api/analytics/owner-interactions", semonOwnerFixture()],
+    ["/api/analytics/completeness", semonCompletenessFixture()],
+    ["/api/analytics/communication", semonCommunicationFixture()],
+  ]);
+  await assert.rejects(syncSemonAnalytics(store, { ...options, endpoints: "spend,tasks,owner-interactions,completeness,communication" }, {
+    fetcher: async (url) => {
+      const path = new URL(String(url)).pathname;
+      return path === "/api/analytics/tasks" ? new Response(null, { status: 503 }) : Response.json(healthy.get(path));
+    },
+    now: () => new Date(semonFixtureTime),
+  }), (error) => error instanceof SemonApiUpstreamError && error.endpoint === "tasks" &&
+    error.message === "Semon /api/analytics/tasks: upstream HTTP 503");
+  const snapshots = store.listSemonAnalyticsSnapshots();
+  assert.deepEqual(snapshots.map(({ endpoint }) => endpoint), ["communication", "completeness", "owner-interactions", "spend"]);
+  for (const { endpoint, payloadJson, fetchedAt } of snapshots) {
+    assert.deepEqual(JSON.parse(payloadJson), healthy.get(`/api/analytics/${endpoint}`));
+    assert.equal(fetchedAt, semonFixtureTime);
+  }
+  assert.deepEqual(store.listSemonParitySamples().map(({ kind, recordedAt }) => [kind, recordedAt]), [
+    ["owner_interactions", semonFixtureTime], ["spend", semonFixtureTime],
+  ]);
+});
+
+test("poll reports both upstream failures and saves the successful snapshot", async (t) => {
+  const { store, options } = fixture(t);
+  const complete = semonCompletenessFixture();
+  await assert.rejects(syncSemonAnalytics(store, { ...options, endpoints: "tasks,completeness,communication" }, {
+    fetcher: async (url) => {
+      const path = new URL(String(url)).pathname;
+      if (path.endsWith("/completeness")) return Response.json(complete);
+      return new Response(null, { status: path.endsWith("/tasks") ? 503 : 500 });
+    },
+  }), (error) => error instanceof SemonApiUpstreamError &&
+    error.message === "Semon /api/analytics/tasks: upstream HTTP 503; Semon /api/analytics/communication: upstream HTTP 500");
+  assert.deepEqual(store.listSemonAnalyticsSnapshots().map(({ endpoint, payloadJson }) => [endpoint, JSON.parse(payloadJson)]),
+    [["completeness", complete]]);
+});
+
+test("poll writes no snapshots or parity when all requested endpoints fail", async (t) => {
+  const { store, options } = fixture(t);
+  await assert.rejects(syncSemonAnalytics(store, { ...options, endpoints: "spend,owner-interactions" }, {
+    fetcher: async () => new Response(null, { status: 503 }),
+  }), (error) => error instanceof SemonApiUpstreamError &&
+    error.message === "Semon /api/analytics/spend: upstream HTTP 503; Semon /api/analytics/owner-interactions?days=35: upstream HTTP 503");
+  assert.deepEqual(store.listSemonAnalyticsSnapshots(), []);
+  assert.deepEqual(store.listSemonParitySamples(), []);
+});
+
+test("invalid responses leave existing snapshots and parity untouched", async (t) => {
   const { store, options } = fixture(t);
   const endpoints = "spend,completeness";
   const fetcher: typeof fetch = async () => Response.json(semonCompletenessFixture());
   await syncSemonAnalytics(store, { ...options, endpoints: "completeness" }, { fetcher });
   const previous = store.listSemonAnalyticsSnapshots();
-  for (const [response, errorType, message] of [
-    [() => new Response("invalid JSON"), SemonApiValidationError, "invalid JSON"],
-    [() => Response.json(semonPilotFixture()), SemonApiValidationError, "invalid schema"],
-    [() => new Response(null, { status: 503 }), SemonApiUpstreamError, "upstream HTTP 503"],
+  for (const [response, message] of [
+    [() => new Response("invalid JSON"), "invalid JSON"],
+    [() => Response.json(semonPilotFixture()), "invalid schema"],
   ] as const) {
     await assert.rejects(syncSemonAnalytics(store, { ...options, endpoints }, {
       fetcher: async (url) => String(url).endsWith("/completeness") ? response() : Response.json(semonSpendFixture()),
-    }), (error) => error instanceof errorType && error.endpoint === "completeness" && error.message.endsWith(message));
+    }), (error) => error instanceof SemonApiValidationError && error.endpoint === "completeness" && error.message.endsWith(message));
     assert.deepEqual(store.listSemonAnalyticsSnapshots(), previous);
     assert.equal(store.listSemonParitySamples().length, 0);
   }
