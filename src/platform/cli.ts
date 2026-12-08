@@ -992,7 +992,7 @@ async function collectLocalOwnerInteractions(store: PlatformStore, { t3StateDb, 
     }
     signal.throwIfAborted();
     const { coverageStartAt, latestInteractionAt } = store.upsertOwnerInteractionRollup(rollup, fromDay);
-    return { coverageStartAt, latestInteractionAt };
+    return { coverageStartAt: coverageStartAt ?? null, latestInteractionAt: latestInteractionAt ?? null };
   } catch (error) {
     if (!signal.aborted && (error as NodeJS.ErrnoException).code !== "ENOENT") log("Native T3 owner interaction collection failed");
     return previous;
