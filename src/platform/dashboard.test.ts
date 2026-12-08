@@ -3746,6 +3746,34 @@ test("cold semantic degraded Cost has no stale marker, then recovers and becomes
   assert.equal(marker.textContent, "Stale · live refresh failed");
 });
 
+test("cold degraded Cost stays unmarked when Semon analytics is unavailable, then recovers", async (t) => {
+  const fixture = analyticsFixture(t);
+  let degraded = true;
+  const browser = await previewFunctions(true, (path) => {
+    const response = fixture.responseFor(path);
+    if (path.startsWith("/v1/factory?")) {
+      const { spend, ...factory } = response as FactoryResponse;
+      return { ...factory, spend: { ...spend, pricedUsd: degraded ? null : 24,
+        stale: false, missingReason: degraded ? "Unavailable" : undefined } };
+    }
+    return response;
+  }, { hash: "#analytics/cost", globals: fixture.globals, trackConnections: true,
+    respond: (path) => degraded && path === "/v1/semon/analytics" ? { ok: false, status: 503 } : undefined });
+  await browserTurn();
+
+  const cost = mountedPanels(browser.element("view")).get("cost")!;
+  const marker = cost.querySelector(".panel-updating")!;
+  assert.match(previewText(cost), /Unavailable/);
+  assert.doesNotMatch(previewText(cost), /Stale · live refresh failed/);
+  assert.equal(marker.textContent, "");
+
+  degraded = false;
+  browser.element("refresh-view").events.get("click")?.();
+  await browserTurn();
+  assert.doesNotMatch(previewText(cost), /Unavailable|Stale · live refresh failed/);
+  assert.equal(marker.textContent, "");
+});
+
 test("Analytics shows saved Semon checkpoints and spend during an isolated outage and clears the notices on recovery", async (t) => {
   const { capturedAt, responses } = await v32Recording();
   const fixture = analyticsFixture(t, capturedAt);
@@ -5399,7 +5427,7 @@ test("Lane Detail paints only the panel whose projection changed while a fleet d
       assert.doesNotMatch(previewText(view), /Digest warning|Candidate shipped/);
       dialog.close();
       dialog.events.get("close")?.();
-      for (const id of ["weekly-goal", "policy-alerts", "checkpoints"]) expected[id] = expected[id]! + 1;
+      for (const id of ["weekly-goal", "policy-alerts", "checkpoints", "friction", "prs"]) expected[id] = expected[id]! + 1;
       assert.deepEqual(panelCounts(panels), expected);
       assert.match(previewText(view), /Digest warning.*Missing CI signal.*Route swap.*Candidate shipped/);
       assert.equal(browser.focused, opener);
