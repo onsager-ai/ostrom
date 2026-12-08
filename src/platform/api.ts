@@ -1024,7 +1024,8 @@ async function dispatch(
     }
     const input = await body<UpdateLaneInput & { callerThread?: string }>();
     const thread = input.group === undefined ? undefined : callerThread(input, identity);
-    const caller = thread === undefined ? undefined : { thread };
+    if (thread !== undefined) identity.actor = thread;
+    const caller = thread === undefined ? undefined : { thread, environmentId: identity.environment };
     if (action === "roster") return ok(store.setLaneRoster(slug, input, undefined, caller));
     if (action === "status") {
       if (input.status === undefined) throw new PlatformValidationError("status is required");
