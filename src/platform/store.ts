@@ -8,6 +8,7 @@ import { isDeepStrictEqual } from "node:util";
 import type { T3ThreadListItem } from "../connectors/t3/index.ts";
 import type { DispatchFields, FailureReason, HandbackFields } from "../pilot/wire.ts";
 import { adoptionCaptureTime, isAdoptionCount, isAdoptionDay, isAdoptionPublicationUrl, offsetDay } from "./adoption.ts";
+import { getDecision as readDecision, listDecisions as readDecisions } from "./decisions-store.ts";
 import { isAdoptionPackage, isAdoptionRepository, isAdoptionRequestPath, isAdoptionSlug, isBlueskyActor, isBlueskyHandle, isBlueskyPostUri, isTrackedRepository, loadPlatformDisplayConfig, type PlatformDisplayConfig } from "./config.ts";
 import { CONNECTOR_DAY_MS, CONNECTOR_MAX_TTL_DAYS, CONNECTOR_MIN_TTL_DAYS, sha256Hex } from "./connector-protocol.ts";
 import { controlModelRules } from "./control-model-rules.ts";
@@ -305,11 +306,8 @@ type GoalLaneReference = { laneId?: string; laneSlug?: string };
 
 export type CreateDecisionInput = Pick<Decision, "authority" | "category" | "urgency" | "title" | "recommendation" | "requestedBy">
   & Partial<Pick<Decision, "id" | "laneId" | "evidence" | "options" | "expiresAt" | "followUpGoalId">>;
-export type DecisionFilter = Partial<Pick<Decision, "authority" | "urgency" | "laneId">> & {
-  status?: DecisionStatus | "all";
-  ids?: readonly string[];
-  limit?: number | undefined;
-};
+export type { DecisionFilter } from "./decisions-store.ts";
+import type { DecisionFilter } from "./decisions-store.ts";
 export interface OwnerDecisionRecordOptions {
   source?: "dashboard_v2" | "hayek";
   actorLabel?: string;
@@ -617,11 +615,6 @@ const goalColumns = `id, lane_id AS laneId, statement, metric_name AS metricName
   completed_at AS completedAt, updated_at AS updatedAt`;
 const goalAuditColumns = `id, lane_id AS laneId, goal_id AS goalId, action, caller_thread AS callerThread,
   detail_json AS detail, created_at AS createdAt`;
-const decisionColumns = `id, lane_id AS laneId, authority, category, urgency, title,
-  evidence_json AS evidence, recommendation, options_json AS options, status, requested_by AS requestedBy,
-  decided_by AS decidedBy, answer_json AS answer, rationale, superseded_by_id AS supersededById,
-  created_at AS createdAt, decided_at AS decidedAt, expires_at AS expiresAt,
-  follow_up_goal_id AS followUpGoalId, follow_up_goal_status AS followUpGoalStatus`;
 const policyEventColumns = `id, rule_code AS ruleCode, lane_id AS laneId, summary,
   detail_json AS detail, created_at AS createdAt`;
 const frictionColumns = `id, kind, summary, status, lane_id AS laneId, rule_code AS ruleCode,
@@ -665,8 +658,6 @@ function comparePolicyRunOrder(a: PolicyRunOrder, b: PolicyRunOrder): number {
 }
 
 type JsonColumns<T, K extends keyof T> = Omit<T, K> & Record<K, string>;
-type DecisionRow = JsonColumns<Omit<Decision, "expiresAt" | "ownerDeliveryStatus" | "chosenOption">, "evidence" | "options" | "answer">
-  & { expiresAt: string | null; ownerDeliveryStatus?: DecisionDeliveryStatus | null };
 type GoalRow = JsonColumns<Goal, "weeklyPlan">;
 type GoalAuditRow = JsonColumns<GoalAuditEvent, "detail">;
 type DecisionEventRow = JsonColumns<DecisionEvent, "detail">;
@@ -975,20 +966,6 @@ function encode(value: JsonValue, field: string): string {
 
 function decode(value: string): JsonValue {
   return JSON.parse(value) as JsonValue;
-}
-
-function decisionFromRow(row: DecisionRow): Decision {
-  const answer = decode(row.answer);
-  return {
-    id: row.id, laneId: row.laneId, authority: row.authority, category: row.category, urgency: row.urgency,
-    title: row.title, evidence: decode(row.evidence), recommendation: row.recommendation, options: decode(row.options),
-    status: row.status, requestedBy: row.requestedBy, decidedBy: row.decidedBy, answer,
-    rationale: row.rationale, supersededById: row.supersededById, createdAt: row.createdAt, decidedAt: row.decidedAt,
-    followUpGoalId: row.followUpGoalId, followUpGoalStatus: row.followUpGoalStatus,
-    chosenOption: typeof answer === "string" && answer.trim() !== "" ? answer : null,
-    ...(row.expiresAt === null ? {} : { expiresAt: row.expiresAt }),
-    ...(row.ownerDeliveryStatus == null ? {} : { ownerDeliveryStatus: row.ownerDeliveryStatus }),
-  };
 }
 
 function decisionDigest({ title, recommendation, options }: Decision): string {
@@ -2743,8 +2720,7 @@ export class PlatformStore {
 
   getDecision(id: string): Decision | null {
     pathIdentifier(id, "decision ID");
-    const row = this.get<DecisionRow>(`SELECT ${decisionColumns}, delivery_status AS ownerDeliveryStatus FROM decision_read WHERE id = ?`, id);
-    return row === null ? null : decisionFromRow(row);
+    return readDecision({ get: this.get.bind(this) }, id);
   }
 
   listOwnerLogLinksForEntries(entryIds: string[]): OwnerLogDecisionLink[] {
@@ -2811,16 +2787,7 @@ export class PlatformStore {
       if (ids.length === 0) return [];
       for (const id of ids) pathIdentifier(id, "decision ID");
     }
-    const uniqueIds = [...new Set(ids)];
-    const idFilter = uniqueIds.length === 0 ? "" : `AND id IN (${uniqueIds.map(() => "?").join(", ")})`;
-    const statement = this.db.prepare(`SELECT ${decisionColumns}, delivery_status AS ownerDeliveryStatus FROM decision_read
-      WHERE status = coalesce(?, status) AND authority = coalesce(?, authority)
-        AND urgency = coalesce(?, urgency) AND (? = 0 OR lane_id IS ?)
-        ${idFilter}
-      ORDER BY created_at DESC, id LIMIT ?`);
-    return statement.all(status === "all" ? null : status ?? null, authority ?? null, urgency ?? null,
-      laneId === undefined ? 0 : 1, laneId ?? null, ...uniqueIds, limit ?? -1)
-      .map((row) => decisionFromRow(row as unknown as DecisionRow));
+    return readDecisions({ all: this.all.bind(this) }, filter);
   }
 
   listDecisionEvents(decisionId: string): DecisionEvent[] {
