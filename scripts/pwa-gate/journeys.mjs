@@ -4,7 +4,9 @@ import { pathToFileURL } from "node:url";
 
 const MAX_POLLING_PAYLOAD_BYTES = 500_000;
 const internalTitle = "Approve the mobile release";
-const alertName = /Repeated failures on release #42/;
+const alertName = /^Repeated failures(?: ·|$)/;
+const costJargon = /\b(?:exact[\s\p{Pd}]*priced|source[\s\p{Pd}]*reported|coverage|metered|digest[\s\p{Pd}]*tokens)\b/iu;
+const decisionTabs = (page) => page.getByRole("group", { name: "Decision folders", exact: true });
 const pendingRows = ".inbox-list .inbox-item";
 const view = (page, key) => page.locator(`#view[data-view-ready="${key}"]`);
 const heading = (scope, name) => scope.getByRole("heading", { name, exact: typeof name === "string" });
@@ -103,9 +105,7 @@ async function pendingDecision(page, kind, { phone }) {
     await link(desktopNav, "Decisions").click();
   }
   await at(page, "#decisions");
-  const folder = page.getByRole("group", { name: "Decision folders" });
-  const pending = phone ? button(page, "Decision folders").filter({ hasText: "Pending" })
-    : folder.getByRole("button", { name: "Pending", exact: true, pressed: true });
+  const pending = decisionTabs(page).getByRole("button", { name: "Pending", exact: true, pressed: true });
   await pending.waitFor();
   const row = page.locator(pendingRows).filter({ has: page.getByText(internalTitle, { exact: true }) });
   await openDetail(page, row, internalTitle);
@@ -200,11 +200,12 @@ async function ownerDecisionExpiry(page, { now, timeZone }) {
   const expiresAt = new Date(now.getTime() + 10 * 60_000).toISOString();
   const confirmationToken = "fixture-expired";
   const decisionsUrl = new URL(decisionsPath, page.url()).href;
+  const allDecisionsUrl = new URL("/v1/decisions?status=all", page.url()).href;
   const pendingDecisionsUrl = new URL("/v1/decisions?status=pending&authority=owner", page.url()).href;
   const confirmationsUrl = new URL("/v1/m4/confirmations", page.url()).href;
   const resolveUrl = new URL(`/v1/m4/decisions/${encodeURIComponent(original.id)}/resolve`, page.url()).href;
   const expiresAtDecisions = decisions.map((decision) => decision.id === original.id ? { ...decision, expiresAt } : decision);
-  await page.route((url) => url.href === decisionsUrl || url.href === pendingDecisionsUrl, (route) => {
+  await page.route((url) => [decisionsUrl, allDecisionsUrl, pendingDecisionsUrl].includes(url.href), (route) => {
     const list = new URL(route.request().url()).href === pendingDecisionsUrl
       ? expiresAtDecisions.filter(({ status }) => status === "pending")
       : expiresAtDecisions;
@@ -349,37 +350,16 @@ async function costFromHome(page, { phone }) {
   await spend.click();
   await view(page, "analytics").waitFor();
   await requireTodayRange(page, phone);
-  const today = kpi(page, "cost", "Today's spend");
-  assert.match(amount, /^\$[\d,.]+$/, "Fixture should have metered spend today");
+  const panel = page.locator("#analytics-cost");
+  const today = panel.locator('[data-drill-target="spend"]');
+  assert.match(amount, /^\$[\d,.]+$/, "Fixture should have spend recorded today");
   assert.equal(await today.locator(".kpi-val").innerText(), amount);
-  const todayScope = await today.locator(".kpi-foot").innerText();
-  assert.match(todayScope, /exact[- ]priced only.*\d{4}-\d{2}-\d{2} \S+ so far/i);
-  const coverage = kpi(page, "cost", "Pricing Coverage");
-  const coverageValue = await coverage.locator(".kpi-val").innerText();
-  const coverageScope = await coverage.locator(".kpi-foot").innerText();
-  assert.match(coverageValue, /^\d+(?:\.\d+)?%$/);
-  assert.match(coverageScope, /digest tokens priced by any method|recorded steps priced/i);
-  const exactShare = coverageScope.match(/(\d+(?:\.\d+)?)% exact-priced/i);
-  if (exactShare) {
-    assert(Number(exactShare[1]) <= Number.parseFloat(coverageValue) + 0.5,
-      "Exact-priced coverage should fit within all priced coverage from the digest");
-  }
-  const chart = page.locator('#analytics-cost [data-metric="pricedUsd"]');
-  await heading(chart, /(?:Hourly|Daily) Metered Spend/).waitFor();
+  assert.equal(await panel.locator('.kpi-cell:has(.kpi-lbl:is(:text-is("Today\'s spend"), :text-is("Spend")))').count(), 1);
+  const chart = panel.locator('[data-metric="pricedUsd"]');
+  await heading(chart, /(?:Hourly|Daily) spend/).waitFor();
   await chart.locator(".analytics-plot").waitFor();
-  const clockScope = /(?:hours|days|rollups?).*(?:UTC|GMT|\/)/i;
-  if (phone) {
-    const info = button(page.locator("#analytics-topbar-view"), "About this tab");
-    await info.click();
-    await page.locator(".analytics-info-popover").getByText(clockScope).waitFor();
-    await info.click();
-  } else {
-    await page.locator("#analytics-cost .analytics-meta-note").filter({ hasText: clockScope }).waitFor();
-  }
-  const byLane = page.locator("#analytics-cost .band, #analytics-cost .analytics-card").filter({
-    has: heading(page, "Spend by Lane"),
-  });
-  await byLane.getByText(/as of \d{4}-\d{2}-\d{2} \d{2}:\d{2} UTC.*daily averages over the prior 7 UTC days/).waitFor();
+  await assertCostCopy(page);
+  await heading(panel, "Spend by Lane").waitFor();
   await pressBack(page, "browser");
   await at(page, "#home");
 }
@@ -781,8 +761,7 @@ async function v32Surfaces(page, { phone }) {
   await layout("#analytics-quality");
 
   await analyticsTab("Cost");
-  const spend = heading(page, "Live Semon Spend & Pricing Coverage").locator("..");
-  await spend.getByText("3.6% unpriced (360 of 10,360 steps unpriced; below 5% alert cap)", { exact: true }).waitFor();
+  await assertCostCopy(page);
   await layout("#analytics-cost");
 
   if (phone) {
@@ -792,6 +771,10 @@ async function v32Surfaces(page, { phone }) {
     await link(page, "System & Health").click();
   }
   await at(page, "#system");
+  await systemSection(page, "Data Health", phone);
+  const spend = heading(page.locator("#system-data-health"), "Live Semon Spend & Pricing Coverage").locator("..");
+  await spend.getByText("3.6% unpriced (360 of 10,360 steps unpriced; below 5% alert cap)", { exact: true }).waitFor();
+  await systemSection(page, "Hosts", phone);
   const fallback = page.locator(".system-host").filter({ has: page.getByText("Metrics not connected yet.", { exact: true }) });
   await fallback.getByText(/^Connected in T3, but Prometheus host telemetry/).waitFor();
   const metered = page.locator(".system-host").filter({ has: page.getByText("host-alpha", { exact: true }) });
@@ -1020,9 +1003,9 @@ async function mobileControls(page, { phone }) {
   await button(sheet, "Close lane sessions").click();
 
   await enter("#decisions");
-  await pick(page, "Decision folders", "Deferred");
-  assert.match(await button(page, "Decision folders").innerText(), /Deferred/);
-  await pick(page, "Decision folders", "Pending");
+  await button(decisionTabs(page), "Recent").click();
+  await decisionTabs(page).getByRole("button", { name: "Recent", exact: true, pressed: true }).waitFor();
+  await button(decisionTabs(page), "Pending").click();
   await layout();
 
   await enter("#orchestration");
@@ -1129,7 +1112,6 @@ async function filterPersistence(page, { phone }) {
   };
   const cases = [
     ["lanes", "Lane filter", "Blocked", "Active", "filter", "blocked", () => lanes.click()],
-    ["decisions", "Decision folders", "Deferred", "Pending", "status", "deferred", openDecisions],
   ];
   for (const [surface, label, option, defaultOption, param, value, enter] of cases) {
     const storageKey = `ostrom-filter-v1:${surface}`;
@@ -1165,6 +1147,21 @@ async function filterPersistence(page, { phone }) {
     assert.equal(await saved(), null);
     await clear.waitFor({ state: "hidden" });
   }
+
+  await openDecisions();
+  await at(page, "#decisions");
+  await button(decisionTabs(page), "Recent").click();
+  await at(page, "#decisions?status=recent", "decisions");
+  await page.reload();
+  await at(page, "#decisions?status=recent", "decisions");
+  await decisionTabs(page).getByRole("button", { name: "Recent", exact: true, pressed: true }).waitFor();
+  await home.click();
+  await at(page, "#home");
+  await openDecisions();
+  await at(page, "#decisions?status=recent", "decisions");
+  await button(decisionTabs(page), "Pending").click();
+  await page.waitForURL((url) => url.hash === "#decisions");
+  assert.equal(await page.evaluate(() => localStorage.getItem("ostrom-filter-v1:decisions")), null);
 
   if (!phone || page.viewportSize().width !== 390) return;
   const clearRange = page.locator("#analytics-mobile-ranges").getByRole("menuitem", { name: "Clear", exact: true });
@@ -1536,6 +1533,174 @@ async function ownerStatusIcon(page) {
   }
 }
 
+async function systemSection(page, name, phone) {
+  if (phone) {
+    await page.locator("#analytics-topbar-view .analytics-picker-btn").click();
+    await page.locator("#system-mobile-sections").getByRole("menuitem", { name: new RegExp(`^${name}\\b`) }).click();
+  } else await page.getByRole("tab", { name, exact: true }).click();
+}
+
+async function assertCostCopy(page) {
+  const panel = page.locator("#analytics-cost");
+  assert.doesNotMatch(await panel.innerText(), costJargon);
+  assert.equal(await panel.locator(".data-health, .live-semon-spend").count(), 0);
+  const metadata = panel.locator(".panel-body :is(.kpi-foot, .analytics-meta-note, .band > .muted, .analytics-detail-row > .muted)");
+  assert.doesNotMatch((await metadata.allInnerTexts()).join(" "), /\b(?:UTC|GMT|Asia\/\w+|Today|7d|Last 7 days|As of|Updated|Synced)\b/);
+}
+
+async function costEmptyAndUnavailable(page, { phone }) {
+  const factory = (url) => url.pathname === "/v1/factory";
+  const emptyUnits = async (route) => {
+    const response = await route.fetch();
+    const json = await response.json();
+    const withoutUnitCosts = (row) => ({ ...row, completedGoals: 0, mergedPrs: 0, costPerGoalDone: null, costPerMergedPr: null });
+    json.series = json.series.map(withoutUnitCosts);
+    if (json.spendSeries) json.spendSeries = json.spendSeries.map(withoutUnitCosts);
+    json.spend = { ...json.spend, costPerGoalDone: null, costPerMergedPr: null };
+    json.ownerInteractionsPerUnit = { ...json.ownerInteractionsPerUnit, completedGoals: 0, mergedPrs: 0 };
+    await route.fulfill({ response, json });
+  };
+  await page.route(factory, emptyUnits);
+  await page.reload();
+  await page.locator("#analytics-cost .cost-unit-note").getByText(/unavailable — no goals completed or merged PRs/).waitFor();
+  assert.equal(await page.locator('#analytics-cost [data-metric="costPerGoalDone"]').count(), 0);
+  await assertCostCopy(page);
+  if (phone) {
+    await button(page, "About this tab").click();
+    const info = page.locator("#analytics-mobile-info");
+    await info.waitFor();
+    assert.doesNotMatch(await info.innerText(), costJargon);
+  }
+  await page.unroute(factory, emptyUnits);
+  await page.route(factory, (route) => route.fulfill({ status: 503, json: { error: "Spend source unavailable" } }));
+  await page.goto("about:blank");
+  await page.goto("/#analytics/cost?range=today");
+  const error = page.locator("#analytics-cost .panel-body .load-error");
+  await error.waitFor();
+  assert.equal(await error.count(), 1);
+  assert.match(await error.innerText(), /Spend (?:unavailable|is out of date)/);
+  assert.equal(await page.locator("#snapshot-banner:visible").count(), 0);
+  await assertCostCopy(page);
+}
+
+async function decisionsHistory(page, { now, phone }) {
+  const pending = await fixtureDecisions(page);
+  const original = pending.find(({ title }) => title === internalTitle);
+  fixture(original, "Preview needs one owner decision");
+  const records = ["approved", "rejected"].map((status, index) => ({
+    ...original, status, id: `outcome-${index}`, title: index === 0 ? "Approve the release" : "Review the backlog",
+    authority: index === 0 ? "owner" : "chief_pm", decidedBy: index === 0 ? "owner" : "chief_pm",
+    decidedAt: new Date(now.getTime() - index * 60_000).toISOString(),
+  }));
+  let all = records;
+  const path = (url) => url.pathname === "/v1/decisions";
+  await page.route(path, (route) => route.fulfill({
+    json: new URL(route.request().url()).searchParams.get("status") === "all" ? all : [],
+  }));
+  await page.reload();
+  const tabs = decisionTabs(page);
+  await tabs.waitFor();
+  const layout = await tabs.evaluate((node) => {
+    const buttons = [...node.querySelectorAll("button")];
+    const bounds = buttons.map((button) => button.getBoundingClientRect());
+    return {
+      labels: buttons.map((button) => button.innerText),
+      compact: node.scrollWidth <= node.clientWidth && bounds.every(({ top, width, height }) =>
+        Math.abs(top - bounds[0].top) <= 1 && width >= 44 && height >= 44 && height <= 64),
+    };
+  });
+  assert.deepEqual(layout, { labels: ["Pending", "Recent", "All"], compact: true });
+  const scope = page.locator("#view");
+  const bar = scope.getByText("Nothing waiting for you", { exact: true });
+  await bar.waitFor();
+  assert.equal(await bar.evaluate((node) => {
+    const range = document.createRange();
+    range.selectNodeContents(node);
+    return [...range.getClientRects()].filter(({ width }) => width > 0).length;
+  }), 1);
+  await heading(scope, "Recently decided").waitFor();
+  const rows = scope.locator(".inbox-list a.inbox-item");
+  for (const [index, record] of records.entries()) {
+    const row = rows.nth(index);
+    assert.equal(await row.getAttribute("href"), `#decisions/decision/${record.id}`);
+    await row.getByText(record.title, { exact: true }).waitFor();
+    assert.equal((await row.locator(".pill").innerText()).toLowerCase(), record.status);
+    await row.locator("time[datetime]").waitFor();
+  }
+  if (phone) {
+    const [nav, end] = await Promise.all([page.locator("#mobile-nav").boundingBox(), rows.last().boundingBox()]);
+    assert(end.y + end.height >= nav.y / 2, "Recent decisions should fill at least half the viewport above the navigation");
+  }
+  await button(tabs, "Recent").click();
+  assert.equal(await rows.count(), 2);
+  assert.equal(await heading(scope, "Recently decided").count(), 0);
+  all = [original, ...records];
+  await button(tabs, "All").click();
+  await button(page, "Refresh dashboard").click();
+  await rows.first().getByText(original.title, { exact: true }).waitFor();
+  assert.equal(await rows.count(), 3);
+  all = [];
+  await button(tabs, "Pending").click();
+  await page.reload();
+  await bar.waitFor();
+  assert.equal(await heading(scope, "Recently decided").count(), 0);
+  assert.equal(await rows.count(), 0);
+}
+
+async function alertsAndClearance(page, { now, phone }) {
+  const samples = [];
+  async function clearance(locator) {
+    await locator.waitFor();
+    return locator.evaluate((node) => node.getBoundingClientRect().top - document.querySelector("#view").getBoundingClientRect().top);
+  }
+  samples.push(await clearance(page.locator(".pulse-hero")));
+  await page.goto("/#analytics/cost?range=today");
+  samples.push(await clearance(page.locator('#analytics-cost [data-drill-target="spend"]')));
+  await page.goto("/#decisions");
+  samples.push(await clearance(page.locator(".inbox-head")));
+  const dueDates = [-1, 7, 8].map((days) => new Date(now.getTime() + days * 86_400_000).toISOString());
+  const dueAlerts = dueDates.map((dueAt, index) => ({
+    id: `reminder-${index}`, ruleCode: "digest_reminder", createdAt: now.toISOString(),
+    summary: "Record 62f90b29-9974-4a03-a9c2-228a79896df8 at 2026-12-04T09:00:00Z (3.2/4.1)",
+    detail: { dueAt },
+  }));
+  await page.route((url) => ["/v1/health/summary", "/v1/digest"].includes(url.pathname), async (route) => {
+    const response = await route.fetch();
+    const json = await response.json();
+    (json.sections ?? json).policyAlerts = dueAlerts;
+    await route.fulfill({ response, json });
+  });
+  await page.goto("/#system?tab=alerts");
+  const alerts = page.locator("#system-alerts");
+  const rows = alerts.locator(".alert-row[data-due-at]");
+  await rows.first().waitFor();
+  samples.push(await clearance(alerts.locator('[data-panel-id="alerts-policy"] .panel-body')));
+  if (phone) {
+    assert(Math.max(...samples) - Math.min(...samples) <= 8, `First card clearance differed: ${samples.join(", ")}px`);
+    const header = page.getByRole("button", { name: "Alerts", exact: true });
+    await header.waitFor();
+    assert.match(await header.innerText(), /Alerts\s+\d+\s+▾/);
+  } else await heading(page.locator(".topbar"), "Alerts").waitFor({ state: "attached" });
+  assert.equal(await page.locator(".system-critical").count(), 0);
+  assert.doesNotMatch(await page.locator(".topbar").innerText(), /Updated just now/);
+  for (const [index, severity] of ["Critical", "Warning", "Info"].entries()) {
+    const row = rows.nth(index);
+    assert.equal(await row.getAttribute("data-severity"), severity);
+    assert.equal(await row.getAttribute("data-due-at"), dueDates[index]);
+    const summary = row.locator("summary");
+    assert.equal(await summary.innerText(), "Digest reminder");
+    assert((await summary.boundingBox()).height >= 44);
+    assert(await summary.locator(".alert-title").evaluate((title) => {
+      const style = getComputedStyle(title);
+      return style.textOverflow !== "ellipsis" && title.scrollWidth <= title.clientWidth && title.scrollHeight <= title.clientHeight;
+    }));
+    assert.doesNotMatch(await row.innerText(), /62f90b29|3\.2\/4\.1|2026-12-04T/);
+    await summary.click();
+    await row.getByText(/Record 62f90b29/).waitFor();
+    await summary.click();
+  }
+}
+
 const sharedOwnerJourneys = [
   ["ui-25-freshness-home", "#home", ownerTopbarFreshness],
   ["ui-25-freshness-lanes", "#lanes", ownerTopbarFreshness],
@@ -1570,6 +1735,9 @@ const journeys = [
   ["alert-back", "#home", (page) => alertSheet(page, "back")],
   ["delivery-today", "#home", deliveryToday],
   ["cost-from-home", "#home", costFromHome],
+  ["cost-empty-and-unavailable", "#analytics?tab=cost", costEmptyAndUnavailable, { serviceWorkers: "block" }],
+  ["decisions-history", "#decisions", decisionsHistory, { serviceWorkers: "block" }],
+  ["alerts-clearance", "#home", alertsAndClearance, { serviceWorkers: "block" }],
   ["lanes-workers", "#lanes", lanesAndWorkers],
   ["wave-3-feeds", "#home", wave3Feeds],
   ["v32-surfaces", "#home", v32Surfaces],

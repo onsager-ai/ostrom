@@ -188,7 +188,7 @@ html[data-input-modality="keyboard"] .page-title:focus { outline: none }
 .panel-controls { flex-basis: 100%; min-width: 0 }
 .filter-header { position: relative; display: grid; gap: 8px; min-width: 0 }
 @media (max-width: 720px) {
-  .desktop-only, #fleet-sheet-tabs, .inbox-head, .control-tabs, .adoption-tabs { display: none !important }
+  .desktop-only, #fleet-sheet-tabs, .control-tabs, .adoption-tabs { display: none !important }
   .phone-only { display: block }
   .inline-header { position: relative; justify-content: space-between; flex-wrap: nowrap }
   .inline-header.panel-header { flex-wrap: wrap }
@@ -248,6 +248,8 @@ html[data-input-modality="keyboard"] .page-title:focus { outline: none }
 #snapshot-age[data-state="stale"], .freshness-source[data-state="stale"] .freshness-status { color: var(--amber) }
 .freshness-source[data-state="error"] .freshness-status { color: var(--risk) }
 .load-error { color: var(--risk) }
+#snapshot-banner:has(~ #view #analytics-cost:not([hidden])),
+#analytics-cost:has(.load-error:not(:empty)) .card-freshness { display: none }
 .pill {
   display: inline-flex; align-items: center; gap: 5px; padding: 0 8px; border-radius: var(--pill); line-height: 20px;
   font-size: 13px; font-weight: 500; color: var(--muted); background: none; box-shadow: inset 0 0 0 1px var(--line); white-space: nowrap;
@@ -419,9 +421,21 @@ summary { display: flex; align-items: center; min-height: 44px; cursor: pointer;
 .btn-ghost { background-color: var(--raised); color: var(--ink) }
 .btn-danger { color: var(--risk) }
 .toolbar { display: grid; gap: 10px }
-.inbox-head { padding: 4px 20px 12px }
-.inbox-lane-filter:has(> button:not([hidden])) { padding: 0 14px 8px }
-.inbox { display: grid; grid-template-columns: minmax(240px, 32%) minmax(0, 1fr); align-items: start; gap: 16px; padding: 0 20px 24px }
+.view[data-page="decisions"] { gap: 8px }
+.inbox-head .seg { width: min(100%, 320px) }
+.inbox-head .seg > button { flex: 1 1 0; font-size: 15px }
+.inbox-lane-filter:not(:has(> button:not([hidden]))) { display: none }
+.inbox { display: grid; grid-template-columns: minmax(240px, 32%) minmax(0, 1fr); align-items: start; gap: 16px; min-width: 0 }
+.inbox:has(.inbox-waiting) { grid-template-columns: minmax(0, 1fr) }
+.inbox:has(.inbox-waiting) .inbox-pane:empty { display: none }
+.inbox-waiting { display: flex; align-items: center; gap: 10px; min-height: 52px; padding: 0 14px; white-space: nowrap; font-size: 16px }
+.inbox-waiting > :first-child { color: var(--ok) }
+.inbox-recent-heading { font-size: 17px; padding: 12px 14px 4px; border-top: 1px solid var(--line) }
+.inbox-item.inbox-outcome { min-height: 80px; align-content: center }
+.inbox-list:has(.inbox-waiting) .inbox-outcome { min-height: 112px; gap: 5px }
+.inbox-outcome .meta { font-size: 15px }
+.inbox-list:has(.inbox-waiting) .inbox-outcome time { flex-basis: 100% }
+.inbox-list:has(.inbox-waiting) .inbox-outcome time::before { content: none }
 .inbox-list { display: grid; align-content: start; background: var(--surface); border: 1px solid var(--card-border); border-radius: var(--card-radius) }
 .inbox-list > p { padding: 14px }
 .inbox-item { position: relative; display: grid; min-height: 44px; gap: 2px; padding: 10px 14px; text-align: left; min-width: 0 }
@@ -433,7 +447,7 @@ summary { display: flex; align-items: center; min-height: 44px; cursor: pointer;
 @media (width >= 1024px) {
   .inbox-item[aria-current="true"] { background-color: var(--raised) }
 }
-.inbox-item .t1 { white-space: normal; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden }
+.inbox-item .t1 { font-size: 16px; white-space: normal; overflow-wrap: anywhere }
 .meta { display: flex; flex-wrap: wrap; align-items: center; gap: 0 6px; font-size: 13px; color: var(--muted) }
 .meta > * + *::before { content: "·"; margin-right: 6px; color: var(--muted) }
 .inbox-pane { display: grid; align-content: start; gap: 12px; min-width: 0 }
@@ -762,7 +776,7 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
   display: grid; gap: 12px; min-width: 0; width: min(100%, 860px); justify-self: center; font-size: 15px;
 }
 .pulse [data-tone="all-clear"] { --pulse-tone: var(--pulse-green) }
-.pulse [data-tone="watch"] { --pulse-tone: var(--pulse-amber) }
+.pulse :is([data-tone="watch"], [data-tone="warn"]) { --pulse-tone: var(--pulse-amber) }
 .pulse [data-tone="critical"] { --pulse-tone: var(--pulse-red) }
 .pulse-hero, .pulse-problems-wrap, .pulse-tile {
   background: var(--surface); border: 1px solid var(--card-border); border-radius: var(--card-radius); min-width: 0;
@@ -948,7 +962,19 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
 .system-meter .bar-fill { background: var(--ok) }
 .system-meter[data-tone="warn"] .bar-fill { background: var(--amber) }
 .system-meter[data-tone="err"] .bar-fill { background: var(--risk) }
-.system-critical { min-height: 44px; padding-inline: 10px; white-space: nowrap; color: var(--risk); background: var(--risk-wash) }
+.system-alert-count { margin-inline-start: 4px; color: var(--muted); font-size: 15px; font-weight: 500; white-space: nowrap }
+.system-picker[data-section="alerts"] .analytics-picker-btn > span:first-child { overflow: visible; text-overflow: clip }
+.alert-row { min-width: 0; padding-block: 4px }
+.alert-row + .alert-row { border-top: 1px solid var(--line) }
+.alert-row summary { min-height: 44px; display: flex; align-items: center; gap: 8px; min-width: 0 }
+.alert-row summary::after { content: "›"; margin-inline-start: auto; color: var(--muted) }
+.alert-row details[open] summary::after { transform: rotate(90deg) }
+.alert-row summary::-webkit-details-marker { display: none }
+.alert-title { font-size: 16px; white-space: normal; overflow-wrap: anywhere }
+.alert-row-meta { display: flex; align-items: center; gap: 4px 10px; flex-wrap: wrap; color: var(--muted); font-size: 15px }
+.alert-row-meta a { display: inline-flex; align-items: center; min-width: 44px; min-height: 44px; color: var(--muted); text-decoration: underline }
+.alert-row details > .muted { overflow-wrap: anywhere }
+.ops-row.alert-row:first-child { padding-top: 4px }
 .system-menu-hint { color: var(--muted); white-space: nowrap }
 @media (min-width: 680px) {
   .system-hosts { grid-template-columns: repeat(2, minmax(0, 1fr)) }
@@ -960,6 +986,10 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
   .topbar .phone-inline-controls .analytics-range-btn { max-width: 100%; white-space: normal }
   .topbar .phone-inline-controls .analytics-range-btn > span:first-child { min-width: 0; overflow-wrap: anywhere }
   .system-switch { display: none }
+  #analytics-cost > .analytics-panel-head:not(:has(.panel-updating:not(:empty), .custom-bar:not([hidden]))) { display: none }
+  .topbar:has(.analytics-page-picker) .analytics-topbar-controls { max-width: 45%; flex: 0 1 auto }
+  .topbar:has(.analytics-page-picker) .analytics-range-btn { white-space: normal; text-align: start }
+  .topbar:has(.analytics-page-picker) .analytics-range-btn > span:first-child { overflow-wrap: anywhere }
   #system-mobile-sections { min-width: 255px }
   #system-mobile-sections button { justify-content: space-between }
   .analytics-switch-sticky, .analytics-intro, .analytics-range,
@@ -983,7 +1013,6 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
   }
   .topbar .analytics-picker-btn { font-size: 18px; font-weight: 700; min-width: 0; max-width: 100%; overflow: hidden }
   .topbar .system-picker .analytics-picker-btn { font-size: 16px; padding-inline: 3px }
-  .topbar .system-critical { padding-inline: 3px }
   .topbar .analytics-picker-btn > span:first-child { min-width: 0; overflow: hidden; text-overflow: ellipsis }
   .analytics-range-btn, .analytics-info-btn { color: var(--muted) }
   .analytics-info-btn { display: grid; place-items: center; flex: none; width: 44px; height: 44px }
@@ -1181,8 +1210,7 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
     scroll-padding-bottom: calc(var(--tabbar) + var(--tabbar-inset) + 24px);
   }
   .snapshot-banner { margin-inline: 14px }
-  .inbox-head { padding-inline: 14px }
-  .inbox { grid-template-columns: minmax(0, 1fr); padding-inline: 14px }
+  .inbox { grid-template-columns: minmax(0, 1fr) }
   .inbox:not(.reading) .inbox-pane, .inbox.reading .inbox-list, .inbox-head:has(+ .inbox.reading) { display: none }
   .toast { left: 16px; right: 16px; margin: 0 auto; width: fit-content; bottom: calc(var(--tabbar) + var(--tabbar-inset) + 12px) }
 }
@@ -1202,7 +1230,6 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
   .seg.wide button, .subtabs a, .subtabs button { padding-inline: 8px }
   .trend-card { gap: 8px }
   .trend-plot { max-height: 215px }
-  .inbox-head .seg.wide button { flex: 1 1 auto; padding-inline: 4px }
   .metadata { grid-template-columns: minmax(88px, 1fr) minmax(0, 2.4fr) }
   .chart-plot { height: 128px; margin-left: 32px }
   .chart-scale { left: -32px }
@@ -1237,7 +1264,7 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
   .app > div:has(> #view[data-lane-detail]) #page-title {
     font-size: 18px; line-height: 1.15; font-weight: 600;
   }
-  .topbar :is(.analytics-range-btn, .analytics-info-btn, .system-critical, #back-btn) {
+  .topbar :is(.analytics-range-btn, .analytics-info-btn, #back-btn) {
     white-space: nowrap; min-height: 44px;
   }
   .topbar #back-btn:not([hidden]) { display: inline-flex; gap: 2px; align-items: center; justify-content: center; width: auto; min-width: 44px }
@@ -2162,7 +2189,7 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
     header = group("header", "inline-header", ...(title ? [sectionHeading(title, "band-title")] : [])),
     body = el("div", "", "band panel-body"), render, project = (value) => value,
     loading = () => note("Loading…"), failure = () => loadError("Unavailable right now."), degraded = () => false,
-    onStatus = () => {} }) {
+    onStatus = () => {}, staleMessage = "Stale · live refresh failed" }) {
     const snapshot = mountingView;
     const state = { id, seq: 0, controller: undefined, queryKey: undefined, lastGood: undefined, deferred: undefined,
       renderedProjection: undefined, status: "loading", stale: false, updating: false, error: undefined, renderCount: 0 };
@@ -2181,7 +2208,7 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
       state.error = error;
       state.stale = value === "stale";
       state.updating = value === "updating";
-      const text = state.stale ? "Stale · live refresh failed" : state.updating ? "Updating…" : "";
+      const text = state.stale ? staleMessage : state.updating ? "Updating…" : "";
       if (marker.textContent !== text) marker.textContent = text;
       onStatus(value, error);
     }
@@ -2273,8 +2300,9 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
     }
   }
 
-  function registerPanelLoad(panel, key, fetcher, { target = panel.body, partial = () => false } = {}) {
+  function registerPanelLoad(panel, key, fetcher, { target = panel.body, partial = () => false, enabled = () => true } = {}) {
     const request = (reads, seed) => {
+      if (!enabled()) return Promise.resolve(undefined);
       const queryKey = key();
       if (cacheOnly) return fetcher(reads).then((value) => {
         panel.restore(queryKey, value);
@@ -3562,8 +3590,8 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
   const section = (title, more, body, ...metadata) => group("section", "band-group",
     group("div", "sh", el("h2", title, "section-heading"), ...(more ? [more] : [])), ...metadata, body);
 
-  const pulseStatus = { "all-clear": "Good", watch: "Watch", critical: "Critical" };
-  const pulseRank = { "all-clear": 0, watch: 1, critical: 2 };
+  const pulseStatus = { "all-clear": "Good", info: "Info", watch: "Watch", critical: "Critical" };
+  const pulseRank = { "all-clear": 0, info: 1, watch: 2, critical: 3 };
   const pulseWorse = (a, b) => pulseRank[a] >= pulseRank[b] ? a : b;
   function drillTarget(node, id) {
     node.dataset.drillTarget = id;
@@ -3572,7 +3600,7 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
   const drillHref = (path, target, filters = {}) => withParams(path, new URLSearchParams({ ...filters, target }));
 
   function pulseIcon(tone) {
-    const node = icon({ "all-clear": "pulse-good", watch: "risk", critical: "pulse-critical" }[tone], "pulse-status");
+    const node = icon({ "all-clear": "pulse-good", info: "info", watch: "risk", critical: "pulse-critical" }[tone], "pulse-status");
     node.dataset.tone = tone;
     return node;
   }
@@ -3614,9 +3642,9 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
     showSheet();
   }
   function showPulseAlert(problem, row, disclosure) {
-    const { tone, label, href, summary, owner, eta, etaAt, at, timeLabel, context, pr } = problem;
+    const { tone, label, href, summary, owner, eta, etaAt, at, timeLabel, context, pr, severity } = problem;
     byId("pulse-alert-heading").textContent = label;
-    byId("pulse-alert-status").replaceChildren(pill(pulseStatus[tone], tone === "critical" ? "err" : "warn"));
+    byId("pulse-alert-status").replaceChildren(pill(severity ?? pulseStatus[tone], alertPillTone[tone === "watch" ? "warn" : tone]));
     const { timestamp: instant, relative } = observedAge(at);
     const since = instant === null ? null : timeElement(instant);
     const facts = group("dl", "pulse-alert-facts",
@@ -3655,12 +3683,13 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
   }
   function pulseRow(problem, disclosure) {
     const { tone, label, owner, eta, readout } = problem;
-    const detail = readout ?? [owner, eta].filter(Boolean).join(" · ");
+    const detail = problem.severity ? owner : readout ?? [owner, eta].filter(Boolean).join(" · ");
     const row = button("", () => openPulseAlert(problem, row, disclosure), "pulse-row");
     row.setAttribute("aria-haspopup", "dialog");
     row.setAttribute("aria-controls", "pulse-alert-sheet");
-    row.dataset.tone = tone;
-    row.setAttribute("aria-label", [label, detail, pulseStatus[tone]].filter(Boolean).join(" · "));
+    const alertTone = tone === "watch" ? "warn" : tone;
+    markAlert(row, alertTone, problem.dueAt);
+    row.setAttribute("aria-label", [label, detail, alertSeverity[alertTone]].filter(Boolean).join(" · "));
     row.append(pulseIcon(tone), group("span", "pulse-alert-copy", el("strong", label),
       ...(detail ? [el("span", detail, "muted")] : [])), pulseChevron());
     return row;
@@ -3829,7 +3858,7 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
     };
 
     pulseHostProblems(dashboard, add);
-    const policy = policyAlerts(dashboard.policyAlerts ?? dashboard.alerts ?? [], dashboard.githubPrs ?? []);
+    const policy = policyAlerts(dashboard.policyAlerts ?? dashboard.alerts ?? [], dashboard.githubPrs ?? [], now);
     const quiet = active.filter(({ blocker, goal, lane }) => !blocker && now - Date.parse(goal?.updatedAt ?? lane.createdAt) > dayMs);
     const staleLanes = new Set([...quiet, ...blocked].map(({ lane }) => lane.id));
     const lanes = entries.map(({ lane }) => lane);
@@ -3868,18 +3897,12 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
       });
     }
 
-    const policyLabels = {
-      authority_routing: "Decision routed to the wrong approver", two_failure_stop: "Repeated failures", pr_green_ci: "CI checks failing",
-      goal_stale: "Goal update overdue", goal_drift: "Goal progress off track", goal_exceeded_unclosed: "Exceeded goal still open",
-      goal_duplicate_open: "Duplicate open goals", quiet_lane: "Lane quiet", digest_reminder: "Digest reminder due",
-      decision_delivery_failed: "Decision delivery failed", host_limits: "Host limit reached",
-      registered_automation_only: "Unregistered automation",
-    };
     const budgets = new Set();
     for (const alert of policy) {
       const { ruleCode, detail, summary, createdAt } = alert;
       if (detail?.ownerPage === false) continue;
-      const tone = policySeverity(alert) === "err" ? "critical" : "watch";
+      const severity = policySeverity(alert, now);
+      const tone = severity === "warn" ? "watch" : severity;
       const isBudget = ruleCode === "budget_cap" || ruleCode === "budget_warning";
       if (isBudget) {
         const key = detail?.budgetId ?? "budget";
@@ -3889,13 +3912,14 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
       const lane = alertLane(alert, lanes, dashboard.displayConfig?.repoAliases);
       const prUrl = githubPr(`https://github.com/${detail?.repository}/pull/${detail?.number}`);
       const pr = prUrl ? { href: prUrl, number: detail.number } : undefined;
-      const label = isBudget ? tone === "critical" ? "Budget cap reached" : "Spend near budget cap" : policyLabels[ruleCode] ?? pulseAlertName(ruleCode);
+      const label = policyAlertTitle(ruleCode, severity);
       const owner = ruleCode === "host_limits" ? dashboard.displayConfig?.hostAlertOwner || ""
         : lane?.name ?? (dashboard.displayConfig?.defaultPolicyOwner || "");
       const context = detail?.consecutiveFailures > 0
         ? `${number(detail.consecutiveFailures)} consecutive failed heads`
         : detail?.failureCount > 0 ? `${number(detail.failureCount)} consecutive failures` : "";
-      add(tone, pr ? `${label} on ${detail.repository.split("/").at(-1)} #${pr.number}` : label, {
+      add(tone, label, {
+        severity: alertSeverity[severity], dueAt: alertDueAt(alert), readout: "",
         href: ruleCode === "pr_green_ci" && pr
           ? drillHref("#analytics/quality", `pr:${detail.repository.toLowerCase()}-${pr.number}`, { filter: "failing" })
           : lane ? drillHref(`#lane/${lane.slug}`, `alert:${alert.id}`)
@@ -4111,7 +4135,7 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
       hero.dataset.tone = tone;
       if (problems.length) {
         const first = problems[0];
-        const preview = first.readout ?? first.owner;
+        const preview = first.readout || first.owner;
         const more = problems.length > 1 ? `+${number(problems.length - 1)}` : "";
         const count = `${number(problems.length)} ${problems.length === 1 ? "alert" : "alerts"}`;
         problemsButton.setAttribute("aria-label", `${count}: ${[first.label, preview].filter(Boolean).join(" · ")}`);
@@ -4256,10 +4280,18 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
     cards.push(...[...metrics].map(([hostId, metric]) => hostCard({ hostId }, metric)));
     return cards.length ? group("div", "system-hosts", ...cards) : note("No hosts tracked.");
   }
-  function hostAlertRows(alerts) {
-    return alerts.map(({ name, host, severity, summary, startsAt }) => opsRow(`${host ? `${host} · ` : ""}${name}`,
-      summary, pill(severity, severity === "critical" ? "err" : severity === "warning" ? "warn" : ""),
-      ...(startsAt ? [age(startsAt)] : [])));
+  function hostAlertRows({ alerts, hosts }) {
+    return [
+      ...hosts.filter(({ connectionState }) => ["disconnected", "auth_expired"].includes(connectionState))
+        .map(({ label, hostId, connectionState, lastError, lastEventAt }) => {
+          const title = connectionState === "auth_expired" ? "Host sign-in expired" : "Host disconnected";
+          return alertRow(title, "critical", { summary: lastError, createdAt: lastEventAt },
+            link(label || "View host", drillHref("#system", `host:${hostId}`, { tab: "hosts" })));
+        }),
+      ...alerts.map(({ name, host, severity, summary, startsAt, detail }) =>
+        alertRow(pulseAlertName(name), severity === "critical" ? "critical" : severity === "warning" ? "warn" : "info",
+          { summary, createdAt: startsAt, detail }, host ? el("span", host) : undefined)),
+    ];
   }
   const staleWaitMs = dayMs;
   const waitDisclosureOpen = new Map();
@@ -4366,27 +4398,68 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
     }
     return items;
   }
-  function policySeverity({ ruleCode, detail }) {
-    return ruleCode === "pr_green_ci" || ruleCode === "goal_stale" || ruleCode === "budget_warning"
-      || (ruleCode === "budget_cap" && detail?.level === "warning") ? "warn" : "err";
+  const alertSeverity = { critical: "Critical", warn: "Warning", info: "Info" };
+  const alertPillTone = { critical: "err", warn: "warn" };
+  const alertRank = { critical: 2, warn: 1, info: 0 };
+  const policyLabels = {
+    authority_routing: "Decision routed to the wrong approver", two_failure_stop: "Repeated failures", pr_green_ci: "CI checks failing",
+    goal_stale: "Goal update overdue", goal_drift: "Goal progress off track", goal_exceeded_unclosed: "Exceeded goal still open",
+    goal_duplicate_open: "Duplicate open goals", quiet_lane: "Lane quiet", digest_reminder: "Digest reminder",
+    decision_delivery_failed: "Decision delivery failed", host_limits: "Host limit reached",
+    registered_automation_only: "Unregistered automation", host_disconnected: "Host disconnected",
+    host_auth_expired: "Host sign-in expired",
+  };
+  const alertDueAt = ({ dueAt, detail }) => isoTime(dueAt ?? detail?.dueAt);
+  function policySeverity(alert, now = Date.now()) {
+    const { ruleCode, detail } = alert;
+    if (ruleCode === "digest_reminder") {
+      const due = Date.parse(alertDueAt(alert));
+      return due < now ? "critical" : due <= now + 7 * dayMs ? "warn" : "info";
+    }
+    if (ruleCode === "budget_cap" && detail?.level === "cap" ||
+        ["decision_delivery_failed", "host_limits", "host_disconnected", "host_auth_expired"].includes(ruleCode)) return "critical";
+    return "warn";
   }
-  function policyAlerts(alerts, prs) {
+  function policyAlertTitle(ruleCode, tone) {
+    if (ruleCode === "budget_cap" || ruleCode === "budget_warning") return tone === "critical" ? "Budget cap reached" : "Spend near budget cap";
+    return policyLabels[ruleCode] ?? pulseAlertName(ruleCode);
+  }
+  function policyAlerts(alerts, prs, now = Date.now()) {
     const draftByPr = new Map(prs.map((pr) => [githubPrKey(pr), pr.isDraft]));
     return alerts.filter(({ ruleCode, detail }) => {
       if (ruleCode !== "pr_green_ci" && ruleCode !== "two_failure_stop") return true;
       const draft = typeof detail?.repository === "string" && Number.isInteger(detail.number)
         ? draftByPr.get(githubPrKey(detail)) : undefined;
       return !(draft ?? detail?.isDraft);
-    }).sort((a, b) => Number(policySeverity(a) === "warn") - Number(policySeverity(b) === "warn") || newestFirst(a, b));
+    }).sort((a, b) => alertRank[policySeverity(b, now)] - alertRank[policySeverity(a, now)] || newestFirst(a, b));
+  }
+  function markAlert(row, tone, dueAt) {
+    row.dataset.tone = tone;
+    row.dataset.severity = alertSeverity[tone];
+    if (dueAt) row.dataset.dueAt = dueAt;
+    return row;
+  }
+  function alertRow(title, tone, alert, lane) {
+    const dueAt = alertDueAt(alert);
+    const { repository, number: prNumber } = alert.detail ?? {};
+    const pr = githubPr(`https://github.com/${repository}/pull/${prNumber}`);
+    const detail = group("details", "", group("summary", "", el("strong", title, "alert-title")),
+      note(alert.summary || title), ...(alert.createdAt ? [note(timeElement(alert.createdAt))] : []),
+      ...(pr ? [link(`Open PR #${prNumber}`, pr)] : []));
+    if (alert.detail && Object.keys(alert.detail).length) {
+      detail.append(note(detailValue(alert.detail)));
+    }
+    return markAlert(group("div", "ops-row alert-row", detail, group("div", "alert-row-meta",
+      pill(alertSeverity[tone], alertPillTone[tone]), ...(lane ? [lane] : []),
+      ...(dueAt ? [timeElement(dueAt, `Due ${new Intl.DateTimeFormat("en-US", { month: "short", day: "numeric", timeZone: activeTimeZone() }).format(new Date(dueAt))}`)] : []))), tone, dueAt);
   }
   function alertRows(alerts, lanes, aliases) {
+    const now = Date.now();
     return alerts.map((alert) => {
-      const severity = policySeverity(alert);
+      const tone = policySeverity(alert, now);
       const lane = lanes && alertLane(alert, lanes, aliases);
-      const { repository, number: prNumber } = alert.detail ?? {};
-      const href = lanes && githubPr(`https://github.com/${repository}/pull/${prNumber}`);
-      return drillTarget(opsRow(alert.summary, "", pill(severity === "err" ? "Critical" : "Warning", severity), age(alert.createdAt),
-        ...(href ? [link(`Open PR #${prNumber}`, href)] : []), ...(lane ? [link(lane.name, laneHref(lane))] : [])), `alert:${alert.id}`);
+      return drillTarget(alertRow(policyAlertTitle(alert.ruleCode, tone), tone, alert,
+        lane ? link(lane.name, laneHref(lane)) : undefined), `alert:${alert.id}`);
     });
   }
   function repositoryLane(repository, lanes, aliases = {}) {
@@ -4463,12 +4536,16 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
   }
 
   function systemView(target, { entry }) {
-    const sections = [["hosts", "Hosts"], ["alerts", "Alerts & Friction"], ["activity", "Activity"], ["digest", "Digest"]];
+    const sections = [["hosts", "Hosts"], ["alerts", "Alerts"], ["activity", "Activity"], ["digest", "Digest"], ["data-health", "Data Health"]];
     const output = el("div");
     const tabs = el("div", "", "seg");
     tabs.setAttribute("role", "tablist");
     tabs.setAttribute("aria-label", routes.system);
     const hints = sections.map(() => el("span", "", "system-menu-hint"));
+    const alertCount = el("span", "", "system-alert-count");
+    alertCount.hidden = true;
+    alertCount.setAttribute("aria-label", "Active alerts");
+    let activeSection;
     const items = sections.map(([key, label], index) => [key, label, hints[index]]);
     const picker = analyticsMenu("system-mobile-sections", `${routes.system} section`, "analytics-picker-btn", items, select,
       undefined, routes.system);
@@ -4495,8 +4572,19 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
       return panel;
     });
     function select(key, persist = true) {
+      activeSection = key;
       if (persist) updateFilters(entry, { tab: key });
       picker.select(key);
+      picker.control.dataset.section = key;
+      phoneCount.hidden = key !== "alerts";
+      alertCount.hidden = key !== "alerts";
+      if (key === "alerts") {
+        picker.trigger.querySelector("span").textContent = "Alerts";
+        picker.trigger.setAttribute("aria-label", "Alerts");
+      }
+      setTitle(key === "alerts" ? "Alerts" : routes.system);
+      if (key === "alerts") crumbCurrent.append(alertCount);
+      if (persist && key === "data-health") void reloadDataHealth();
       sections.forEach(([id], index) => {
         const selected = id === key;
         panels[index].hidden = !selected;
@@ -4505,26 +4593,19 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
         tab.tabIndex = selected ? 0 : -1;
       });
     }
-    const jump = () => {
-      const trigger = button("", () => {
-        select("alerts");
-        panels[1].focus();
-      }, "system-critical");
-      trigger.hidden = true;
-      return trigger;
-    };
-    const desktopJump = jump();
-    const phoneJump = jump();
     const info = button("", () => openFreshnessSheet(info), "analytics-info-btn");
     info.append(icon("info"));
     info.setAttribute("aria-label", "Source freshness");
     info.setAttribute("aria-haspopup", "dialog");
     info.setAttribute("aria-controls", "freshness-sheet");
+    const phoneCount = el("span", "", "system-alert-count");
+    phoneCount.setAttribute("aria-hidden", "true");
+    const [sectionLabel, sectionChevron] = Array.from(picker.trigger.children);
+    picker.trigger.replaceChildren(sectionLabel, phoneCount, sectionChevron);
     analyticsTopbarView.append(picker.control, info);
-    analyticsTopbarControls.append(phoneJump);
     syncTopbarHeight();
     analyticsTopbar = { trigger: picker.trigger, close: () => picker.close(false) };
-    const systemSwitch = group("div", "system-switch", tabs, desktopJump);
+    const systemSwitch = group("div", "system-switch", tabs);
     attachFilterClear(entry, { keys: ["tab"], picker, desktop: systemSwitch, label: "System section", reset: () => select("hosts") });
     target.append(systemSwitch, output);
     const targetId = hashParams(entry.hash).get("target");
@@ -4555,20 +4636,15 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
       render: (sources) => sources.length ? [group("ul", "freshness-sources", ...sources.map((source) =>
         freshnessRow(freshnessAge(source, Date.now()), source.source, targetId === `source:${source.key}`)))] : [note("Source freshness unavailable.")],
     });
-    const policy = createPanel("alerts-policy", { title: "Policy Alerts", project: ({ model }) => model,
-      render: ({ alerts, lanes, aliases, hostAlerts }) => {
-        const critical = alerts.filter((alert) => policySeverity(alert) === "err").length
-          + hostAlerts.filter(({ severity }) => severity === "critical").length;
-        for (const trigger of [desktopJump, phoneJump]) {
-          trigger.hidden = !critical;
-          trigger.textContent = critical ? `${number(critical)} critical ›` : "";
-        }
-        syncTopbarHeight();
-        const count = alerts.length + hostAlerts.length;
+    const policy = createPanel("alerts-policy", { project: ({ model }) => model,
+      render: ({ alerts, lanes, aliases, hostAlerts, disconnected }) => {
+        const count = alerts.length + hostAlerts.length + disconnected;
+        alertCount.textContent = phoneCount.textContent = number(count);
         hints[1].textContent = count ? `${number(count)} ${count === 1 ? "alert" : "alerts"}` : "";
         return panelRows(alertRows(alerts, lanes, aliases), "No active policy alerts.");
       },
     });
+    tabs.children[1].setAttribute("aria-label", "Alerts");
     const hostAlerts = createPanel("host-alerts", { title: "Host Alerts", container: drillTarget(el("section", "", "band"), "host-alerts"),
       render: hostAlertRows,
     });
@@ -4643,13 +4719,23 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
     panels[1].append(policy.container, hostAlerts.container, friction.container);
     panels[2].append(stalled.container, waits.container, active.container, linkedPrs.container);
     panels[3].append(digestPanel.container);
+    const dataHealth = createPanel("data-health", { title: "Data Health",
+      project: ({ dashboard, semon }) => ({ dashboard, semon }),
+      render: ({ dashboard, semon }, body) => {
+        const details = dashboard.spend?.windows && analyticsSpendHealth(dashboard.spend, dashboard.sourceFreshness ?? []);
+        if (details) details.open = body.querySelector(".data-health")?.open ?? false;
+        return [liveSemonSpend(semon, semonNotConnected(dashboard, semon)), ...(details ? [details] : [])];
+      },
+    });
+    panels[4].append(dataHealth.container);
     output.append(...panels);
 
     function policyProjection(health, digest, linked) {
       const alerts = policyAlerts(digest?.sections.policyAlerts ?? health.policyAlerts ?? [], githubPrs(health.githubPrs, linked ?? []));
       const lanes = (digest?.sections.lanes ?? []).map(({ id, slug, name, ownerAgentId }) => ({ id, slug, name, ownerAgentId }));
       const aliases = health.displayConfig?.repoAliases;
-      return { digest, linked, model: { alerts, lanes, aliases, hostAlerts: health.hostMetrics?.alerts ?? [] } };
+      const disconnected = health.hosts.filter(({ connectionState }) => ["disconnected", "auth_expired"].includes(connectionState)).length;
+      return { digest, linked, model: { alerts, lanes, aliases, hostAlerts: health.hostMetrics?.alerts ?? [], disconnected } };
     }
     const waitProjection = (health, digest) => ({ digest, model: {
       waits: health.waits, lanes: (digest?.sections.lanes ?? []).map(({ id, name, ownerAgentId }) => ({ id, name, ownerAgentId })),
@@ -4660,8 +4746,9 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
     mountingView.loads.push({ request: primary, render(health) {
       const alerts = [...(health.hostMetrics?.alerts ?? [])].sort((a, b) =>
         Number(b.severity === "critical") - Number(a.severity === "critical"));
-      hostAlerts.container.hidden = !alerts.length;
-      hostAlerts.update(alerts);
+      hostAlerts.container.hidden = !alerts.length && !health.hosts.some(({ connectionState }) =>
+        ["disconnected", "auth_expired"].includes(connectionState));
+      hostAlerts.update({ alerts, hosts: health.hosts });
       const stalledIds = new Set(health.stalledRuns.map(({ id }) => id));
       const runs = health.activeRuns.filter(({ id }) => !stalledIds.has(id));
       const count = runs.length + health.stalledRuns.length;
@@ -4693,6 +4780,13 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
       const [health, linked] = await Promise.all([primary(reads, signal), allPrs(reads, signal)]);
       return prProjection(health, linked);
     }, { target: null });
+    const reloadDataHealth = registerPanelLoad(dataHealth, () => "data-health", async (reads, signal) => {
+      const [dashboard, semon] = await Promise.all([
+        panelRead(reads, viewerPath("/v1/dashboard"), signal),
+        panelRead(reads, semonAnalyticsPath(), signal, (signal) => readSemonAnalytics(false, signal)),
+      ]);
+      return { dashboard, semon };
+    }, { target: null, enabled: () => activeSection === "data-health" });
     const reloadDigest = registerPanelLoad(digestPanel, () => digestWindow ?? defaultDigestWindow(), digest);
     if (sourceDrill) registerPanelLoad(freshness, key, async (reads, signal) => {
       const sources = await Promise.allSettled([primary(reads, signal), digest(reads, signal),
@@ -4761,9 +4855,6 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
     if (key === "today") return `Today (${first}, partial)`;
     return `${key} (${first}–${spendDay(Date.parse(until) - (rolling ? 0 : 1))})`;
   }
-  const costAttributionPending = "No goals done in this range · not measured yet: Ostrom measuring by 2026-12-08";
-  const costPerGoalMissingReason = (spend) => spend?.pricedUsd === null
-    ? spendRollupMissing(spend.observedAt) : (spend?.missingReason ?? costAttributionPending);
   const analyticsTabs = [
     ["Delivery", "How much are we shipping, and how little does it interrupt me?"],
     ["Cost", "What are we spending, what drives it, and is cost per goal done falling?"],
@@ -4781,7 +4872,7 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
     { key: "decisionPrompts", label: "Decision Prompts", color: "--trend-prompts" },
   ];
   const costSeries = [
-    { key: "pricedUsd", label: "Daily Metered Spend", color: "--trend-spend", bars: true, format: money },
+    { key: "pricedUsd", label: "Daily spend", color: "--trend-spend", bars: true, format: money },
     { key: "costPerGoalDone", label: "Cost per goal done", color: "--trend-unit", format: money },
   ];
   const trafficSeries = [
@@ -4793,9 +4884,6 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
     "Interactions / merged PR": "No merged PRs or owner interactions in this range",
     "Decision Prompts": "Owner interaction feed has not synced in this range",
     "Weekly Goals Hit": "No goals due in this range",
-    "Today's spend": "Unavailable",
-    "Metered Spend": "Unavailable",
-    "Pricing Coverage": "No pricing data in this range",
     "CI-Verified Merges": "No CI-verified merges in this range",
     "CI Failure Rate": "No PR checks in this range",
     "Worker Acceptance": "No worker attempts logged in this range",
@@ -4897,9 +4985,8 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
       }
     });
   }
-  function analyticsChart({ key, label, color, bars, format = number, coverageText }, rows, prior, select, baseline, timeZone, defaultIndex, baselineLabel) {
+  function analyticsChart({ key, label, color, bars, format = number }, rows, prior, select, baseline, timeZone, defaultIndex, baselineLabel) {
     const card = group("section", "band analytics-multiple", el("h2", label));
-    if (coverageText) card.append(note(coverageText));
     card.dataset.metric = key;
     if (!rows.length) {
       card.append(note("No buckets recorded."));
@@ -4977,20 +5064,18 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
       const partial = row.partial || prior[index]?.partial;
       const badge = partial ? pill("partial") : analyticsDelta(values[index], previous[index], { neutral: true });
       const date = bucketDisplay(row, timeZone).slice(0, 10);
-      const observedAt = (key === "pricedUsd" || key === "costPerGoalDone") && Number.isFinite(values[index]) ? row.spendObservedAt : null;
-      const synced = isoTime(observedAt) ? timeElement(observedAt, `synced ${timestamp(observedAt)}`) : null;
-      const status = row.partial && key === "pricedUsd" ? inlineDetails("in progress", synced ?? "excluded from delta") : row.partial
+      const status = row.partial && key === "pricedUsd" ? "In progress · excluded from comparison" : row.partial
         ? row.bucket.length === 13 ? "Partial hour · excluded from delta"
           : date === zoneDay(Date.now(), timeZone) ? "Today (partial · excluded from delta)" : "Partial bucket · excluded from delta"
         : prior[index]?.partial ? "Prior bucket partial · excluded from delta" : "";
       readout.replaceChildren(el("strong", `${chartBucketLabel(row, timeZone)} · ${format(values[index])}`),
-        ...(prior[index] ? [el("span", `vs ${format(previous[index])}`, "muted")] : []),
-        ...(badge ? [badge] : []), ...(status ? [note(status)] : []),
-        ...(synced && !(row.partial && key === "pricedUsd") ? [note(synced)] : []));
+        ...(prior[index] && (format !== spendMoney || !partial && Number.isFinite(previous[index]))
+          ? [el("span", `vs ${format(previous[index])}`, "muted")] : []),
+        ...(badge ? [badge] : []), ...(status ? [note(status)] : []));
     }
     return { card, inspect };
   }
-  function analyticsMultiples(definitions, rows, prior, selection, { timeZone = activeTimeZone(), timeZoneOffset, baseline, s5BaselineLabel } = {}) {
+  function analyticsMultiples(definitions, rows, prior, selection, { timeZone = activeTimeZone(), timeZoneOffset, baseline, s5BaselineLabel, showZone = true } = {}) {
     if (!rows.length) return analyticsGrid(...definitions.map((metric) => analyticsChart(metric, rows, prior).card));
     let index = rows.findIndex(({ bucket }) => bucket === selection.bucket);
     if (index < 0) index = latestCompleteIndex(rows);
@@ -5011,9 +5096,9 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
       const priorBucket = prior[index];
       const current = bucketDisplay(row, timeZone);
       const compared = priorBucket ? bucketDisplay(priorBucket, timeZone) : "";
-      full.textContent = `Inspecting ${current}${compared ? ` vs ${compared}` : ""} · ${bucketZone(row, timeZone, timeZoneOffset)}`;
+      full.textContent = `Inspecting ${current}${compared ? ` vs ${compared}` : ""}${showZone ? ` · ${bucketZone(row, timeZone, timeZoneOffset)}` : ""}`;
       short.textContent = `${day(current)}${current.length > 10 ? `, ${current.slice(11)}` : ""}${compared ? ` vs ${day(compared)}` : ""}`;
-      short.title = row.bucket.length === 13
+      short.title = showZone && row.bucket.length === 13
         ? `${full.textContent} · UTC ${[row, priorBucket].filter(Boolean).map(({ bucket }) => isoTime(bucketTime(bucket))).join(" · ")}`
         : full.textContent;
       previous.disabled = index === 0;
@@ -5105,7 +5190,6 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
     const at = Date.parse(observedAt);
     return Number.isFinite(at) ? at : undefined;
   };
-  const spendRollupMissing = (at) => `Unavailable${at ? ` · last rollup ${timestamp(at)}` : ""}`;
   function todayMetered(factory, now = Date.now()) {
     const spendZone = todaySpendZone(factory);
     const today = zoneDay(now, spendZone);
@@ -5125,10 +5209,6 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
   function todaySpendZone(factory) {
     return factory.todayTimeZone ?? (factory.spendSeries ? "UTC" : factory.timeZone ?? activeTimeZone());
   }
-  function todaySpendScope(factory, now = Date.now()) {
-    const zone = todaySpendZone(factory);
-    return `Exact-priced only · ${factory.todaySpendDate ?? zoneDay(now, zone)} ${zone} so far`;
-  }
   function todaySpendBadge(comparison, zone) {
     if (!Number.isFinite(comparison?.priorUsd)) return null;
     const sameTime = comparison.mode === "same_time_yesterday";
@@ -5138,12 +5218,6 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
     badge.classList.add("comparison-badge");
     badge.title = sameTime ? `Compared with the same elapsed time yesterday in ${zone}` : `Compared with yesterday’s full daily rollup in ${zone}`;
     return badge;
-  }
-  function coverageBadge(current, prior, suffix) {
-    if (!Number.isFinite(current) || !Number.isFinite(prior)) return pill("No prior coverage");
-    const change = Math.round((current - prior) * 10) / 10;
-    if (change === 0) return null;
-    return pill(`${change > 0 ? "+" : ""}${number(change)} pp${suffix}`, change > 0 ? "good" : change < 0 ? "warn" : "");
   }
   function semonNotConnected(dashboard, result, digest) {
     const data = result.data;
@@ -5155,7 +5229,8 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
     if (notConnected) return analyticsCard("Semon · Not connected (optional)");
     const title = "Live Semon Spend & Pricing Coverage";
     const spend = semonResult.data?.spend;
-    if (!spend) return analyticsCard(title, note("Unavailable"));
+    if (!spend) return analyticsCard(title, note(semonResult.unavailable
+      ? "Unavailable — the latest spend report couldn’t be loaded." : "Unavailable — no spend report has arrived."));
     const coverageToday = spend.pricingCoverage.today;
     const window = spend.window?.range === "today" ? spend.window : null;
     const local = window?.current;
@@ -5183,102 +5258,78 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
           kpi("Today", spendMoney(today), `Metered exact USD since midnight ${window?.tz ?? "UTC"}`)),
         coverage, note(`${number(unpriced)}% unpriced (${cause}; ${cap} 5% alert cap)`)));
   }
-  function analyticsCost(factory, { cost, delivery }, dashboard, rows, prior, selection, comparing, semonResult) {
-    const { spend: estimate, sourceFreshness } = dashboard;
-    const { spend } = factory;
+  const spendLabel = (label) => label
+    .replace(/\bexact[\s\p{Pd}]*priced\b/giu, "recorded")
+    .replace(/\bsource[\s\p{Pd}]*reported\b/giu, "reported")
+    .replace(/\bcoverage\b/giu, "data")
+    .replace(/\bmetered\b/giu, "usage-based")
+    .replace(/\bdigest[\s\p{Pd}]*tokens\b/giu, "usage");
+  function analyticsCost(factory, { cost, delivery }, estimate, rows, prior, selection, comparing) {
+    const { spend, range, granularity, spendTimeZone } = factory;
     const { digest } = cost;
-    const notConnected = semonNotConnected(dashboard, semonResult, digest);
-    const exactCoverage = digest?.pricingCoverage?.exactPct;
-    const exactShare = Number.isFinite(exactCoverage) ? `${number(exactCoverage)}% exact-priced` : null;
-    const spendZone = factory.spendTimeZone ?? factory.timeZone ?? activeTimeZone();
-    const rangeLabel = factory.range === "today" ? "Today" : factory.range === "custom" ? "selected range" : factory.range;
-    const now = Date.now();
-    const todayObservation = () => spendObservation({ ...spend, stale: spend.todayStale ?? spend.stale }, spend.todayObservedAt ?? null, now);
-    const rangeObservation = () => spendObservation(spend, spend.observedAt, now);
-    const rangeScope = (label) => inlineDetails(label, rangeLabel, spendZone, rangeObservation());
-    const digestLabel = () => digest && spendObservation(estimate, digest.generatedAtUtc ?? null, now);
-    const digestScope = (average) => inlineDetails("List-price estimate including proxy, range and subscription pricing",
-      digestLabel(), average);
-    const priorAverage = "Values in parentheses are daily averages over the prior 7 UTC days.";
-    const delta = cost.completeDelta === undefined && prior.length ? delivery.completeDelta : null;
-    const reportedCostDelta = cost.completeDelta ?? delta;
-    const comparableCost = reportedCostDelta?.comparisonBasis === "same_time_yesterday" || reportedCostDelta?.completeDays > 0;
-    const costDelta = comparing && comparableCost ? reportedCostDelta : null;
-    const coverage = digest?.pricingCoverage?.pricedPct;
-    const pricedShare = Number.isFinite(coverage) ? coverage / 100 : Number.isFinite(spend.unpricedShare) ? 1 - spend.unpricedShare : null;
+    const today = range === "today";
+    const todaySpend = todayMetered(factory);
+    const rangeSpend = spend.pricedUsd;
+    const total = today ? todaySpend ?? rangeSpend : rangeSpend;
+    const spendRows = factory.spendSeries ?? rows;
+    const delta = cost.completeDelta === undefined && prior.length ? delivery.completeDelta : cost.completeDelta;
+    const costDelta = comparing && (delta?.comparisonBasis === "same_time_yesterday" || delta?.completeDays > 0) ? delta : null;
     const periodBadge = (value, key, priorKey) =>
-      Number.isFinite(value) && costDelta && spend.pricedUsd === costDelta.pricedUsd && value === costDelta[key]
+      Number.isFinite(value) && value === costDelta?.[key] && rangeSpend === costDelta.pricedUsd
         ? completeDayBadge(costDelta, key, priorKey, true) : null;
-    const pricingBadge = !comparing ? null : Number.isFinite(coverage)
-      ? coverageBadge(coverage, digest.pricingCoverage.prev7dPricedPct, " (7d)")
-      : costDelta && pricedShare === costDelta.pricedShare && Number.isFinite(costDelta.priorPricedShare)
-        ? coverageBadge(pricedShare * 100, costDelta.priorPricedShare * 100,
-          costDelta.comparisonBasis === "same_time_yesterday" ? " vs same time yesterday" : ` vs prior ${costDelta.completeDays}d`) : null;
-    const comparisonZone = factory.spendTimeZone === "UTC" || delivery.priorRange?.spendTimeZone === "UTC"
-      ? "UTC" : zoneLabel(factory.timeZone, factory.timeZoneOffset);
+    const todayBadge = comparing && Number.isFinite(todaySpend) && todaySpend === cost.todayCompare?.currentUsd
+      ? todaySpendBadge(cost.todayCompare, todaySpendZone(factory)) : null;
+    const spendReason = spend.rollupPaused ? "Spend updates are paused" : "Spend data hasn’t arrived";
+    const unpriced = today ? estimate?.windows?.find(({ key }) => key === "today")?.unpricedPct
+      ?? digest?.pricingCoverage?.unpricedPct : null;
+    const someUnpriced = unpriced > 5 || spend.unpricedShare > 0.05;
+    const explainSpend = (value) => !Number.isFinite(value) ? spendReason : someUnpriced ? "Some usage not yet priced" : "";
+    const missingUnits = [];
+    const unitCosts = [];
+    for (const [label, key, priorKey, product, target] of [
+      ["Cost per goal done", "costPerGoalDone", "priorCostPerGoalDone", "goals completed", "cost-per-goal"],
+      ["Cost per merged PR", "costPerMergedPr", "priorCostPerMergedPr", "merged PRs"],
+    ]) {
+      const value = spend[key];
+      if (Number.isFinite(value)) unitCosts.push(kpi(label, spendMoney(value), "", { target, badge: periodBadge(value, key, priorKey) }));
+      else missingUnits.push({ label, product });
+    }
+    const unitNote = missingUnits.length ? el("p",
+      `${missingUnits.map(({ label }) => label).join(" and ")} unavailable — ${!Number.isFinite(rangeSpend)
+        ? spendReason.toLowerCase() : `no ${missingUnits.map(({ product }) => product).join(" or ")} in this period`}`, "muted cost-unit-note") : null;
+    const costCharts = costSeries.filter(({ key }) => key === "pricedUsd" || spendRows.some((row) => Number.isFinite(row[key])))
+      .map((metric) => ({ ...metric, format: spendMoney,
+        label: metric.key === "pricedUsd" ? granularity === "hour" ? "Hourly spend" : "Daily spend" : metric.label }));
     const drivers = (entries, name) => (entries ?? []).map((entry) => {
       const { todayUsd, prev7dDailyAvgUsd: average } = entry;
-      return analyticsRow(name(entry), average == null ? spendMoney(todayUsd) : `${spendMoney(todayUsd)} (${money(average)})`,
+      return analyticsRow(spendLabel(name(entry)), average == null ? spendMoney(todayUsd) : `${spendMoney(todayUsd)} (${money(average)})`,
         analyticsDelta(todayUsd, average, { lowerIsBetter: true }));
     });
-    const unavailable = digest === null ? "Spend digest unavailable." : "No spend reported.";
-    const breakdown = (title, rows, scope) => analyticsCard(title,
-      ...(rows.length ? [note(scope), ...rows] : [note(unavailable)]));
+    const unavailable = digest === null ? "Spend breakdown hasn’t arrived." : "No recorded spending in this breakdown.";
+    const breakdown = (title, rows, scope) => analyticsCard(title, ...(rows.length ? [...(scope ? [note(scope)] : []), ...rows] : [note(unavailable)]));
+    const priorAverage = "Current day estimates, with previous daily averages in parentheses.";
     const quota = digest?.antigravityQuota;
-    const plan = digest || estimate.planSpend?.observedAt ? estimate.planSpend : null;
-    const planObservation = plan ? spendObservation(estimate, plan.observedAt ?? digest?.generatedAtUtc ?? null) : undefined;
-    const todaySpend = todayMetered(factory, now);
-    const rangeSpend = spend.pricedUsd;
-    const spendRows = factory.spendSeries ?? rows;
-    const compareToday = comparing && todaySpend !== null
-      ? factory.range === "today" && rangeSpend !== null && spendZone === todaySpendZone(factory) && todaySpend === costDelta?.pricedUsd
-        ? completeDayBadge(costDelta, "pricedUsd", "priorPricedUsd", true)
-        : todaySpend === cost.todayCompare?.currentUsd
-          ? todaySpendBadge(cost.todayCompare, todaySpendZone(factory)) : null
-      : null;
-    const unitCost = (label, key, priorKey, missingReason, options = {}) => {
-      const amount = rangeSpend === null ? null : spend[key];
-      const detail = amount == null ? inlineDetails(rangeSpend === null ? "" : missingReason, rangeObservation())
-        : rangeScope("Exact-priced spend");
-      return kpi(label, spendMoney(amount), detail, { ...options, badge: periodBadge(amount, key, priorKey) });
-    };
+    const plan = digest || estimate?.planSpend?.observedAt ? estimate?.planSpend : null;
+    const spendBadge = periodBadge(total, "pricedUsd", "priorPricedUsd") ?? (today ? todayBadge : null);
     return [
       analyticsKpis(
-        kpi("Today's spend", spendMoney(todaySpend),
-          inlineDetails(todaySpend === null ? "" : todaySpendScope(factory, now), todayObservation()), { target: "spend", badge: compareToday }),
-        kpi("Metered Spend", spendMoney(rangeSpend), rangeScope(rangeSpend === null ? "" : "Exact-priced only"),
-          { badge: periodBadge(rangeSpend, "pricedUsd", "priorPricedUsd") }),
-        unitCost("Cost per goal done", "costPerGoalDone", "priorCostPerGoalDone",
-          costPerGoalMissingReason(spend), { target: "cost-per-goal" }),
-        unitCost("Cost per merged PR", "costPerMergedPr", "priorCostPerMergedPr", "No merged PRs in this range"),
-        kpi("Pricing Coverage", pricedShare === null ? "Unavailable" : percent(pricedShare), Number.isFinite(coverage)
-          ? inlineDetails("Of all digest tokens priced by any method", exactShare, digestLabel())
-          : pricedShare === null ? "" : rangeScope("Of all recorded steps priced"), { badge: pricedShare === null ? null : pricingBadge })),
-      ...(notConnected || semonResult.unavailable || (!semonResult.missing && semonResult.data)
-        ? [liveSemonSpend(semonResult, notConnected)] : []),
-      analyticsMetaNote(factory.granularity === "day" && factory.timeZone !== "UTC" && factory.spendTimeZone === "UTC"
-        ? dailySpendUtcNote : bucketZoneLabel(factory)),
-      ...(costDelta?.comparisonBasis === "same_time_yesterday"
-        ? [analyticsMetaNote(`Partial day · ${costDelta.completeHours} complete hours so far (vs same time yesterday) · ${comparisonZone}`)]
-        : costDelta ? [analyticsComparisonNote(factory, costDelta, comparisonZone)]
-          : factory.range === "today" ? [analyticsComparisonNote(factory, { completeHours: rows.filter(({ partial }) => !partial).length })] : []),
-      analyticsMultiples(costSeries.map((metric) => metric.key === "pricedUsd" ? {
-        ...metric, label: factory.granularity === "hour" ? "Hourly Metered Spend" : "Daily Metered Spend",
-        format: spendMoney,
-        coverageText: [`${spendRows.some(({ pricedUsd }) => Number.isFinite(pricedUsd)) ? "Exact-priced only" : "Unavailable"} · ${spendZone}`,
-          spend.rollupPaused ? "rollup paused" : ""].filter(Boolean).join(" · "),
-      } : { ...metric, format: spendMoney, coverageText: inlineDetails(rangeSpend === null ? "Unavailable" : "", rangeObservation()) }), spendRows, prior, selection, factory.spendSeries ? { timeZone: spendZone } : factory),
+        kpi(today ? "Today's spend" : "Spend", spendMoney(total), explainSpend(total), { target: "spend", badge: spendBadge }),
+        ...(!today && Number.isFinite(todaySpend) && todaySpend !== total
+          ? [kpi("Today's spend", spendMoney(todaySpend), explainSpend(todaySpend), { badge: todayBadge })] : []),
+        ...unitCosts),
+      ...(unitNote ? [unitNote] : []),
+      ...(spendRows.some(({ pricedUsd }) => Number.isFinite(pricedUsd))
+        ? [analyticsMultiples(costCharts, spendRows, prior, selection, { ...factory, timeZone: spendTimeZone, showZone: false })] : []),
       analyticsGrid(
-        breakdown("Spend by Lane", drivers(digest?.byLane, ({ lane }) => lane), digestScope(priorAverage)),
-        breakdown("Top Models", drivers(digest?.byModel, ({ model, harness }) => `${model} · ${harness}`), digestScope(priorAverage)),
+        breakdown("Spend by Lane", drivers(digest?.byLane, ({ lane }) => lane), priorAverage),
+        breakdown("Top Models", drivers(digest?.byModel, ({ model, harness }) => `${model} · ${harness}`), priorAverage),
         breakdown("By Route & Access", (digest?.byRoute ?? []).map(({ route, access, calls, todayUsd }) => analyticsRow(
-          `${route} · ${words(access)}`, spendMoney(todayUsd), pill(`${number(calls)} ${calls === 1 ? "call" : "calls"}`))), digestScope()),
-        analyticsCard(plan?.planName ? `${plan.planName} · plan allocation` : "Plan allocation",
-          note(plan ? inlineDetails(`${money(plan.monthlyUsd).replace(/\.00$/, "")}/mo · ${money(plan.dailyUsd)}/day · ${spendMoney(plan.todayUsd)} today`, planObservation)
-            : "Plan allocation unavailable."),
+          spendLabel(`${route} · ${words(access)}`), spendMoney(todayUsd), pill(`${number(calls)} ${calls === 1 ? "call" : "calls"}`)))),
+        analyticsCard(plan?.planName ? `${spendLabel(plan.planName)} · plan allocation` : "Plan allocation",
+          note(plan ? `${money(plan.monthlyUsd).replace(/\.00$/, "")}/mo · ${money(plan.dailyUsd)}/day · ${spendMoney(plan.todayUsd)} used`
+            : "No plan allocation reported."),
           ...(quota && Number.isFinite(quota.quotaPct) ? [note(`${number(quota.quotaPct)}% weekly quota used`)] : []),
           ...(quota && Number.isFinite(quota.limitHits24h) ? [note(`${number(quota.limitHits24h)} limit hits in 24h`)] : []))),
-      analyticsSpendHealth(estimate, sourceFreshness ?? []),
     ];
   }
   function datedQualityAudit({ title, asOf, windowLabel, summary, metrics, breakdown, notes }) {
@@ -5732,6 +5783,8 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
       compare: (hashParams(entry.hash).get("compare") ?? preference("ostrom-analytics-compare")) !== "off" };
     const deliverySelection = {};
     const costSelection = {};
+    const costZone = el("span", activeTimeZone(), "muted cost-zone desktop-only");
+    let spendTimeZone = activeTimeZone();
     const adoptionSelection = {};
     const analyticsFreshness = analyticsTabs.map(() => cardFreshness());
     const content = analyticsTabs.map(() => group("div", "panel-body analytics-body"));
@@ -5801,6 +5854,8 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
       compare.hidden = rangeCompare.hidden = !(state.active === 1 || state.active === 0 && deliveryPanel.state.lastGood?.comparable);
       compare.setAttribute("aria-pressed", String(state.compare));
       rangeCompare.setAttribute("aria-checked", String(state.compare));
+      rangeMenu.trigger.querySelector("span").textContent = analyticsRanges.find(([key]) => key === state.range)[1];
+      if (state.active === 1) rangeMenu.trigger.querySelector("span").textContent += ` · ${spendTimeZone}`;
       if (rangeCompare.hidden) rangeMenu.trigger.removeAttribute("aria-label");
       else {
         const label = analyticsRanges.find(([key]) => key === state.range)[1];
@@ -5899,7 +5954,7 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
     controls.append(desktopRange, custom);
     function panel(index, render, options = {}) {
       const header = group("header", "analytics-panel-head",
-        el("p", analyticsTabs[index][1], "muted analytics-intro"), analyticsFreshness[index],
+        ...(index === 1 ? [costZone] : [el("p", analyticsTabs[index][1], "muted analytics-intro"), analyticsFreshness[index]]),
         ...(index < 3 ? [slots[index]] : []), ...(index === 2 ? [qualityControls] : []));
       return createPanel(tabKeys[index], { container: containers[index], header, body: content[index], render, ...options,
         loading: options.loading ?? (() => skeleton("factory", "Loading Analytics…")) });
@@ -5911,19 +5966,32 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
       project: ({ panelFreshness, ...projection }) => ({ ...projection, compare: state.compare }),
       onStatus: (status) => { if (status === "ready") updateCompare(); },
     });
-    const costPanel = panel(1, ({ factory, cost, delivery, dashboard, rows, prior, semonResult }, body) => {
-      showCardFreshness(analyticsFreshness[1], containers[1], spendFreshness(dashboard,
-        factory.spend.todayObservedAt ?? dashboard.spend?.observedAt ?? cost.digest?.generatedAtUtc));
-      const opened = body.querySelector(".data-health")?.open ?? false;
-      const cards = analyticsCost(factory, { cost, delivery }, dashboard, rows, state.compare ? prior : [], costSelection, state.compare, semonResult);
-      cards.at(-1).open = opened;
-      return cards;
+    const costError = loadError("");
+    costError.setAttribute("role", "status");
+    const costPanel = panel(1, ({ factory, cost, delivery, dashboard, rows, prior }) => {
+      spendTimeZone = costZone.textContent = factory.spendTimeZone ?? factory.timeZone ?? activeTimeZone();
+      updateCompare();
+      const source = spendFreshness(dashboard, factory.spend.observedAt ?? dashboard.spend?.observedAt);
+      const cards = analyticsCost(factory, { cost, delivery }, dashboard.spend, rows, state.compare ? prior : [], costSelection, state.compare);
+      cards[0].children[0].append(analyticsFreshness[1]);
+      showCardFreshness(analyticsFreshness[1], containers[1], { ...source, error: null, cause: null });
+      return costError.parentElement === content[1] ? [costError, ...cards] : cards;
     }, {
       project: ({ panelFreshness, summarySpend, ...projection }) => ({ ...projection, compare: state.compare }),
-      degraded: ({ factory: { spend }, summarySpend, semonResult }, lastGood) =>
-        semonResult.unavailable || spend.stale === true || summarySpend?.stale === true
+      failure: () => costError,
+      staleMessage: "",
+      degraded: ({ factory: { spend }, summarySpend }, lastGood) =>
+        spend.stale === true || summarySpend?.stale === true
         || (Number.isFinite(lastGood?.factory.spend.pricedUsd)
           && [spend, summarySpend].some((value) => value?.pricedUsd === null && value.missingReason === "Unavailable")),
+      onStatus(status) {
+        if (status === "ready" || status === "loading") costError.remove();
+        if (status !== "stale" && status !== "error") return;
+        costError.textContent = content[1].querySelector(".kpi-val")?.textContent?.startsWith("$")
+          ? "Spend is out of date — the latest data couldn’t be loaded."
+          : "Spend unavailable — the latest data couldn’t be loaded.";
+        content[1].prepend(costError);
+      },
     });
     const qualityPanel = panel(2, ({ factory, quality, dashboard, semonResult, failing, filter }) => {
       if (factory) showFactoryFreshness(analyticsFreshness[2], containers[2], factory.sourceFreshness, true);
@@ -6024,24 +6092,19 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
       };
     });
     const reloadCost = registerPanelLoad(costPanel, rangeKey, async (reads, signal) => {
-      const [factory, summary, dashboard, semon] = await Promise.all([
-        factoryRead(reads, signal), summaryRead(reads, signal), dashboardRead(reads, signal), semonRead(reads, signal),
+      const [factory, summary, dashboard] = await Promise.all([
+        factoryRead(reads, signal), summaryRead(reads, signal), dashboardRead(reads, signal),
       ]);
       const { spend, spendTimeZone, todayTimeZone, todaySpendDate, spendSeries } = factory;
       const { priorRange, completeDelta } = summary.delivery;
-      const { pricedUsd, priorPricedUsd, costPerGoalDone, priorCostPerGoalDone, costPerMergedPr, priorCostPerMergedPr,
-        completeDays, completeHours, comparisonBasis, pricedShare, priorPricedShare } = completeDelta ?? {};
       const rows = costBuckets(analyticsBuckets(factory, dashboard.generatedAt));
       return { panelFreshness: [dashboard], summarySpend: summary.spend,
         factory: { ...rangeFields(factory), spend, spendTimeZone, todayTimeZone, todaySpendDate, todayPricedUsd: todayMetered(factory),
           ...(spendSeries ? { spendSeries: costBuckets(spendSeries) } : {}), series: rows },
-        cost: summary.cost, delivery: { completeDelta: completeDelta && { pricedUsd, priorPricedUsd, costPerGoalDone,
-          priorCostPerGoalDone, costPerMergedPr, priorCostPerMergedPr, completeDays, completeHours, comparisonBasis, pricedShare, priorPricedShare },
-          priorRange: priorRange && { spendTimeZone: priorRange.spendTimeZone } },
-        dashboard: { spend: dashboard.spend, sourceFreshness: dashboard.sourceFreshness, hasSemonDigest: dashboard.hasSemonDigest },
+        cost: summary.cost, delivery: { completeDelta },
+        dashboard: { spend: dashboard.spend, sourceFreshness: dashboard.sourceFreshness },
         rows, prior: !spendSeries && comparison(factory, summary)
           && (!priorRange.spendTimeZone || priorRange.spendTimeZone === spendTimeZone) ? costBuckets(priorRange.series) : [],
-        semonResult: semonFields(semon, "spend"),
       };
     });
     const reloadQuality = registerPanelLoad(qualityPanel, () => `${rangeKey()}:${qualityFilter()}`, async (reads, signal) => {
@@ -6361,16 +6424,20 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
   }
   // Below 1024px an open decision or reminder is a nested screen with a header back button.
   const historyPageSize = 20;
+  const decisionUpdatedAt = (record) => record.decidedAt ?? record.updatedAt ?? record.createdAt;
   const historyNewestFirst = (a, b) =>
-    (b.decidedAt ?? b.createdAt).localeCompare(a.decidedAt ?? a.createdAt) || newestFirst(a, b) || a.id.localeCompare(b.id);
+    decisionUpdatedAt(b).localeCompare(decisionUpdatedAt(a)) || newestFirst(a, b) || a.id.localeCompare(b.id);
+  const isDecided = ({ status }) => status !== "pending" && status !== "deferred";
   function decisionsView(target, { itemId, itemKind, entry } = {}) {
-    target.classList.add("flush");
     const list = el("div", "", "inbox-list");
     const pane = el("section", "", "inbox-pane");
     const inbox = group("div", "inbox", list, pane);
     const reading = itemId !== undefined;
-    const statuses = ["pending", "deferred", "resolved", "reminders", "all"];
-    let tab = itemKind === "reminder" ? "reminders" : selection(entry, "status", statuses) ?? "pending";
+    const folders = [["pending", "Pending"], ["recent", "Recent"], ["all", "All"]];
+    const savedTab = selection(entry, "status");
+    let tab = itemKind === "reminder" || savedTab === "reminders" ? "reminders"
+      : savedTab === "resolved" ? "recent" : savedTab === "deferred" ? "all"
+        : folders.some(([value]) => value === savedTab) ? savedTab : "pending";
     let laneFilter = selection(entry, "lane");
     let selected = itemId;
     let historyPage = entry?.historyPage ?? 0;
@@ -6378,9 +6445,8 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
     let reminders;
     let lanes = [];
     let decisionDeliveryTarget;
-    const folders = [["pending", "Pending"], ["deferred", "Deferred"], ["resolved", "History"], ["reminders", "Reminders"], ["all", "All decisions"]];
-    const folderControls = responsiveSegments("decision-folders-menu", "Decision folders", folders, tab, (value) => {
-      if (reading) {
+    const folderControls = segments(folders, tab, (value) => {
+      if (reading || tab === "reminders") {
         openRoute(`#decisions?status=${value}`);
         return;
       }
@@ -6388,12 +6454,12 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
       tab = value;
       selected = undefined;
       renderInbox();
-    }, "seg wide");
-    const header = group("div", "inbox-head", folderControls.desktop);
+    }, "Decision folders");
+    function selectFolder() {
+      folders.forEach(([value], index) => folderControls.children[index].setAttribute("aria-pressed", String(value === tab)));
+    }
+    const header = group("div", "inbox-head", folderControls);
     if (!reading && entry) {
-      folderControls.picker.trigger.className = "analytics-picker-btn";
-      topbarMenu(folderControls.picker, true);
-      attachSegmentClear(entry, "status", folderControls);
       const laneReset = group("div", "lineup inbox-lane-filter");
       attachFilterClear(entry, { keys: ["lane"], desktop: laneReset, label: "Decision lane", reset: () => {
         laneFilter = "";
@@ -6421,12 +6487,14 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
     function renderInbox(focusPane = false) {
       const reminderTab = tab === "reminders";
       const source = reminderTab ? reminders : decisions;
-      // Pending matches the Home and badge count exactly; deferred decisions wait in their own folder.
       const laneId = lanes.find(({ slug, id }) => slug === laneFilter || id === laneFilter)?.id;
-      const entries = source?.filter(({ status, laneId: id }) => (!laneFilter || id === laneId)
-        && (reminderTab || tab === "all" || (tab === "resolved" ? status !== "pending" && status !== "deferred" : status === tab)));
-      if (tab === "resolved" && entries?.length) {
-        entries.sort(historyNewestFirst);
+      const scoped = source?.filter(({ laneId: id }) => !laneFilter || id === laneId);
+      const decided = reminderTab ? [] : scoped?.filter(isDecided).sort(historyNewestFirst);
+      const pending = reminderTab ? [] : scoped?.filter(({ status, authority }) => status === "pending" && authority !== "chief_pm");
+      const waiting = tab === "pending" && pending?.length === 0;
+      const entries = reminderTab ? scoped : tab === "pending" ? pending : tab === "recent" ? decided
+        : scoped && [...scoped.filter((record) => !isDecided(record)), ...decided];
+      if (tab === "recent" && entries?.length) {
         if (reading || focusPane) {
           const index = entries.findIndex(({ id }) => id === selected);
           if (index >= 0) historyPage = Math.floor(index / historyPageSize);
@@ -6434,26 +6502,40 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
         historyPage = Math.min(historyPage, Math.ceil(entries.length / historyPageSize) - 1);
         if (entry) entry.historyPage = historyPage;
       }
-      const start = tab === "resolved" ? historyPage * historyPageSize : 0;
-      const page = tab === "resolved" ? entries?.slice(start, start + historyPageSize) : entries;
-      const active = reading ? source?.find(({ id }) => id === itemId) : page?.find(({ id }) => id === selected) ?? page?.[0];
+      const start = tab === "recent" ? historyPage * historyPageSize : 0;
+      const page = waiting ? decided.slice(0, historyPageSize)
+        : tab === "recent" ? entries?.slice(start, start + historyPageSize) : entries;
+      const active = reading ? source?.find(({ id }) => id === itemId)
+        : page?.find(({ id }) => id === selected) ?? (waiting ? undefined : page?.[0]);
       selected = active?.id;
       list.replaceChildren();
-      if (!entries?.length) list.append(drillTarget(note(entries ? `No ${tab === "resolved" ? "decided" : tab} items.` : "Loading…"), "decisions"));
+      if (waiting) {
+        const check = el("span", "✓");
+        check.setAttribute("aria-hidden", "true");
+        const empty = group("div", "inbox-waiting", check, el("span", "Nothing waiting for you"));
+        empty.setAttribute("role", "status");
+        list.append(drillTarget(empty, "decisions"));
+        if (page.length) list.append(el("h2", "Recently decided", "inbox-recent-heading"));
+      } else if (!entries?.length) {
+        list.append(drillTarget(note(entries ? reminderTab ? "No reminders." : "No decisions." : "Loading…"), "decisions"));
+      }
       for (const record of page ?? []) {
         const item = link("", decisionHref(reminderTab ? "reminder" : "decision", record.id), "inbox-item");
         if (!reading) drillTarget(item, `decision:${record.id}`);
         item.setAttribute("aria-current", String(record.id === selected));
-        // Pending and Deferred already name the status; History shows each outcome.
+        const outcome = !reminderTab && isDecided(record);
         const entryLane = lanes.find(({ id }) => id === record.laneId)?.name;
+        const actor = record.decidedBy === "owner" ? "Owner" : record.decidedBy === "chief_pm" ? "Chief of Staff" : record.decidedBy;
+        item.classList.toggle("inbox-outcome", outcome);
         item.append(el("strong", record.title ?? record.summary, "t1"), group("span", "meta",
-          ...(tab === "resolved" ? [pill(words(record.status))] : []), age(record.createdAt, "opened "),
-          ...(record.status === "deferred" && record.decidedAt ? [age(record.decidedAt, "deferred ")] : []),
-          ...(entryLane ? [el("span", entryLane)] : [])));
-        if (!reading && !list.children.length) drillTarget(item.firstElementChild ?? item.children[0], "decisions");
+          ...(!reminderTab && tab !== "pending" || outcome ? [pill(pulseAlertName(record.status))] : []),
+          ...(outcome ? [...(actor ? [el("span", actor)] : []), age(decisionUpdatedAt(record))]
+            : [age(record.createdAt, "opened "), ...(record.status === "deferred" && record.decidedAt ? [age(record.decidedAt, "deferred ")] : []),
+              ...(entryLane ? [el("span", entryLane)] : [])])));
+        if (!reading && !list.children.length) drillTarget(item.children[0], "decisions");
         list.append(item);
       }
-      if (tab === "resolved" && entries?.length > historyPageSize) {
+      if (tab === "recent" && entries?.length > historyPageSize) {
         showing.textContent = `Showing ${start + 1}–${start + page.length} of ${entries.length}`;
         newer.disabled = start === 0;
         older.disabled = start + page.length === entries.length;
@@ -6476,9 +6558,9 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
         const controls = decisionControls(active, (record) => {
           decisions = decisions.map((item) => item.id === record.id ? record : item);
           updateBadge(decisions);
-          tab = record.status === "deferred" ? "deferred" : "resolved";
+          tab = record.status === "deferred" ? "all" : "recent";
           if (!reading && entry) updateFilters(entry, { status: tab });
-          folderControls.select(tab);
+          selectFolder();
           selected = record.id;
           renderInbox(true);
         }, decisionDeliveryTarget);
@@ -6492,7 +6574,8 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
     }
     renderInbox();
     list.dataset.skeleton = "inbox";
-    load(list, () => Promise.all([read("/v1/lanes"), read("/v1/reminders"), read(decisionsPath),
+    load(list, () => Promise.all([read("/v1/lanes"), tab === "reminders" ? read("/v1/reminders") : [],
+      read("/v1/decisions?status=all"),
       read(viewerPath("/v1/health/summary")).catch((error) => { if (error.sessionEnded) throw error; })]), (data) => {
       if (decisionConfirmationOpen(pane)) return;
       const health = data[3];
@@ -6500,8 +6583,8 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
       decisionDeliveryTarget = health?.displayConfig?.decisionDeliveryTarget;
       if (itemKind === "decision") {
         const active = decisions.find(({ id }) => id === itemId);
-        if (active) tab = active.status === "pending" || active.status === "deferred" ? active.status : "resolved";
-        folderControls.select(tab);
+        if (active) tab = isDecided(active) ? "recent" : active.status === "pending" && active.authority !== "chief_pm" ? "pending" : "all";
+        selectFolder();
       }
       renderInbox();
     });

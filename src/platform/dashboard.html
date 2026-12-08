@@ -362,12 +362,20 @@
   const newestFirst = (a, b) => b.createdAt.localeCompare(a.createdAt);
   const sortOwnerDecisions = (decisions) => [...decisions].sort((a, b) =>
     urgencyRank[a.urgency] - urgencyRank[b.urgency] || newestFirst(a, b));
-  function policySeverity({ ruleCode, detail }) {
-    return ruleCode === "pr_green_ci" || ruleCode === "goal_stale" || ruleCode === "budget_warning"
-      || (ruleCode === "budget_cap" && detail?.level === "warning") ? "warn" : "err";
+  const alertRank = { err: 2, warn: 1, info: 0 };
+  function policySeverity({ ruleCode, detail, dueAt }, now) {
+    if (ruleCode === "digest_reminder") {
+      const due = Date.parse(dueAt ?? detail?.dueAt);
+      return due < now ? "err" : due <= now + 7 * 86_400_000 ? "warn" : "info";
+    }
+    if (ruleCode === "budget_cap" && detail?.level === "cap" ||
+        ["decision_delivery_failed", "host_limits", "host_disconnected", "host_auth_expired"].includes(ruleCode)) return "err";
+    return "warn";
   }
-  const sortAlerts = (alerts) => [...alerts].sort((a, b) =>
-    Number(policySeverity(a) === "warn") - Number(policySeverity(b) === "warn") || newestFirst(a, b));
+  function sortAlerts(alerts) {
+    const now = Date.now();
+    return [...alerts].sort((a, b) => alertRank[policySeverity(b, now)] - alertRank[policySeverity(a, now)] || newestFirst(a, b));
+  }
   function decisionRow(decision, ctx, compact) {
     const tags = [pill(urgencyLabel[decision.urgency], { incident: "err", blocking_today: "warn" }[decision.urgency])];
     const lane = ctx.lanesById.get(decision.laneId);
@@ -376,8 +384,8 @@
     return row(decision.title, decision.recommendation, compact ? { tags, compact, href } : { tags, actions: [t3Link(href)] });
   }
   function alertRow(alert, ctx, compact) {
-    const severity = policySeverity(alert);
-    const tags = [pill(severity === "err" ? "Critical" : "Warning", severity), timestamp(alert.createdAt)];
+    const severity = policySeverity(alert, Date.now());
+    const tags = [pill({ err: "Critical", warn: "Warning", info: "Info" }[severity], severity), timestamp(alert.createdAt)];
     const href = alertThreadUrl(alert, ctx);
     return row(alert.summary, "", compact ? { tags, href } : { tags, actions: [t3Link(href)] });
   }

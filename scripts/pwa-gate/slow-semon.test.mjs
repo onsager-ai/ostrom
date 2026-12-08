@@ -103,7 +103,7 @@ test("Chromium keeps Home and Analytics Cost responsive through cold and expired
       });
       return {
         page,
-        async load(phase, expectedValue, observation) {
+        async load(phase, expectedValue) {
           statuses.length = 0;
           const start = performance.now();
           const document = phase === "cold" ? await page.goto(origin + hash, { waitUntil: "domcontentloaded" })
@@ -112,10 +112,7 @@ test("Chromium keeps Home and Analytics Cost responsive through cold and expired
             window.document.querySelector(selector)?.textContent?.includes(expectedValue), { selector, expectedValue });
           const elapsed = performance.now() - start;
           const label = await page.locator(selector).first().innerText();
-          const observationLabel = observation && `as of ${stamp(observation)}`;
-          if (hash === "#home") assert.doesNotMatch(label, /as of|Exact-priced only/);
-          else if (observationLabel) assert(label.includes(observationLabel), label);
-          else assert.doesNotMatch(label, /as of|\$/);
+          assert.doesNotMatch(label, /as of|exact.priced|metered/i);
           assert.doesNotMatch(await page.locator("#view").innerText(), /rollup paused/);
           assert.equal(document.status(), 200);
           assert(statuses.length > 0 && statuses.every((status) => status === 200), JSON.stringify(statuses));
@@ -126,15 +123,34 @@ test("Chromium keeps Home and Analytics Cost responsive through cold and expired
     }
     const home = await pageFor("#home", 390, ".pulse-spend-row");
     const cost = await pageFor("#analytics/cost?range=7d", 728, "#analytics-cost .kpi-cell:first-child");
-    const loadBoth = (phase, value, observation) => Promise.all([
-      home.load(phase, value === "Unavailable" ? "spend unavailable" : value, observation), cost.load(phase, value, observation),
+    const loadBoth = (phase, today, range) => Promise.all([
+      home.load(phase, today), cost.load(phase, range),
     ]);
-    await loadBoth("cold", "Unavailable");
+    await loadBoth("cold", "spend unavailable", "Unavailable");
     const ranges = ["today", "7d", "30d"];
     for (const range of ranges) assert.equal(started.get(range), 1);
     while (finished.size < ranges.length) await delay(50);
-    await loadBoth("warm", "$0.00", planTime);
-    const health = cost.page.locator("#analytics-cost details.data-health");
+    await loadBoth("warm", "$0.00", "$4.00");
+    assert.equal(await cost.page.locator("#analytics-cost .data-health").count(), 0);
+    await home.page.locator('[data-freshness-source="semon:spend"][data-freshness-state="stale"] .stale-dot-btn').waitFor();
+    const plan = await cost.page.locator("#analytics-cost .band").filter({ hasText: "Google AI Ultra · plan allocation" }).last().innerText();
+    assert.doesNotMatch(plan, /as of|stale/i);
+    const chart = cost.page.locator('#analytics-cost [data-metric="pricedUsd"]');
+    const inspection = chart.locator(".analytics-readout");
+    const hits = chart.locator(".analytics-hit");
+    await hits.nth(await hits.count() - 2).dispatchEvent("click");
+    const priced = await inspection.innerText();
+    assert.match(priced, /\$4\.00/);
+    assert.doesNotMatch(priced, /synced|as of/i);
+    await hits.last().dispatchEvent("click");
+    const unpriced = await inspection.innerText();
+    assert.match(unpriced, /Unavailable.*In progress/s);
+    assert.doesNotMatch(unpriced, /synced/);
+    t.diagnostic(`Priced bucket ${priced.replace(/\s+/g, " ")}. Unpriced bucket ${unpriced.replace(/\s+/g, " ")}.`);
+    const healthPage = await browser.newPage({ viewport: { width: 728, height: 900 }, timezoneId: "UTC", serviceWorkers: "block" });
+    await healthPage.clock.setFixedTime(wallClock);
+    await healthPage.goto(origin + "/#system?tab=data-health");
+    const health = healthPage.locator("#system-data-health details.data-health");
     await health.locator("summary").click();
     for (const [range, heading] of [["today", /^Today \(/], ["7d", /^7d \(/], ["30d", /^30d \(/]]) {
       const row = health.locator(".rollup-window").filter({ hasText: heading });
@@ -145,28 +161,13 @@ test("Chromium keeps Home and Analytics Cost responsive through cold and expired
         assert.equal(label.includes(observationLabel), range === otherRange, label);
       }
     }
-    await home.page.locator('[data-freshness-source="semon:spend"][data-freshness-state="stale"] .stale-dot-btn').waitFor();
-    assert.match(await cost.page.locator("#analytics-cost .kpi-cell").first().innerText(), /· stale/);
-    const plan = await cost.page.locator("#analytics-cost .band").filter({ hasText: "Google AI Ultra · plan allocation" }).last().innerText();
-    assert(plan.includes(`as of ${stamp(planTime)} · stale`), plan);
-    const chart = cost.page.locator('#analytics-cost [data-metric="pricedUsd"]');
-    const inspection = chart.locator(".analytics-readout");
-    const hits = chart.locator(".analytics-hit");
-    await hits.nth(await hits.count() - 2).dispatchEvent("click");
-    const priced = await inspection.innerText();
-    assert.match(priced, /\$4\.00/);
-    assert(priced.includes(`synced ${stamp(originalTime)}`), priced);
-    await hits.last().dispatchEvent("click");
-    const unpriced = await inspection.innerText();
-    assert.match(unpriced, /Unavailable.*in progress/s);
-    assert.doesNotMatch(unpriced, /synced/);
-    t.diagnostic(`Priced bucket ${priced.replace(/\s+/g, " ")}. Unpriced bucket ${unpriced.replace(/\s+/g, " ")}.`);
+    await healthPage.close();
     cacheOffset = 60_001;
     upstreamDelay = 4000;
-    await loadBoth("expired", "$0.00", planTime);
+    await loadBoth("expired", "$0.00", "$4.00");
     for (const range of ranges) assert.equal(started.get(range), 2);
     while (ranges.some((range) => finished.get(range) !== 2)) await delay(50);
-    await loadBoth("refreshed", "$42.00", nextTime);
+    await loadBoth("refreshed", "$42.00", "$4.00");
     assert.deepEqual(errors, []);
   } finally {
     await browser?.close();

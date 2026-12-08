@@ -3122,6 +3122,34 @@ test("Today cost ratios and repository counts use the clipped prior local day", 
   });
 });
 
+test("Today projects exact prior hourly spend from the live report and keeps unpriced usage unavailable", (t) => {
+  const now = "2026-12-03T03:30:00Z";
+  const store = memory(t, () => now);
+  const base = semonSpendV2Fixture(now, { range: "today", granularity: "hour" });
+  const amount = base.window.current;
+  const hours = [
+    { bucket: "2026-12-02T00", ...amount, exact_usd: 2, total_tokens: 10 },
+    { bucket: "2026-12-02T01", ...amount, exact_usd: 0, total_tokens: 0, priced_steps: 0, unpriced_steps: 0 },
+    { bucket: "2026-12-02T02", ...amount, exact_usd: 0, total_tokens: 8, priced_steps: 0, unpriced_steps: 2 },
+    { bucket: "2026-12-02T03", ...amount, exact_usd: 3, total_tokens: 10 },
+  ];
+  const report = parseSemonSpendV2({ ...base, buckets: { ...base.buckets, hourly_48h: hours },
+    window: { ...base.window, buckets: [{ ...base.window.buckets[0]!, bucket: "2026-12-03T00:00Z" }] } });
+  const emptyHistory = { ...report, buckets: { ...report.buckets, hourly_48h: [] } };
+  for (const bundle of [{ requested: report, today: emptyHistory }, { requested: emptyHistory, today: report }]) {
+    const { series, delivery, cost } = store.readAnalyticsSummary({ range: "today" }, now, bundle);
+    assert.deepEqual(delivery.priorRange?.series.map(({ pricedUsd }) => pricedUsd), [2, 0, null, 3]);
+    assert.equal(delivery.priorRange?.series.at(-1)?.partial, true);
+    const current = series?.[0]?.pricedUsd;
+    const previous = delivery.priorRange?.series[0]?.pricedUsd;
+    assert.equal(current, 4);
+    assert.equal(previous, 2);
+    assert.equal(current! / previous! - 1, 1);
+    assert.equal(cost.completeDelta?.comparisonBasis, "same_time_yesterday");
+    assert.equal(cost.completeDelta?.priorPricedUsd, 3);
+  }
+});
+
 test("a host synced at 07:56 keeps the 08 hour out of hourly owner totals", (t) => {
   let now = "2026-12-04T07:56:00.000Z";
   const store = memory(t, () => now);

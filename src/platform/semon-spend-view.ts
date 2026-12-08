@@ -139,6 +139,27 @@ function spendBucketTime(bucket: string) {
   return Date.parse(`${bucket.slice(0, 13)}:00:00${offset}`);
 }
 
+const hasExactSpend = (bucket: { exact_usd: number; total_tokens: number }, pricedSteps = 0, unpricedSteps?: number) =>
+  bucket.exact_usd > 0 || bucket.total_tokens === 0 || pricedSteps > 0 || unpricedSteps === 0;
+
+export function projectPriorHourlySpend(prior: FactoryRangeMetrics, { requested, today }: WindowedSpend): FactorySeriesBucket[] {
+  // History contains whole UTC hours. A local window starting mid-hour has different bucket boundaries.
+  if (Date.parse(prior.from) % hourMs !== 0) return prior.series;
+  const report = requested?.buckets.hourly_48h.length ? requested : today;
+  if (!report) return prior.series;
+  const hours = new Map(report.buckets.hourly_48h.map((row) => [row.bucket, row]));
+  return prior.series.map((row) => {
+    const measured = hours.get(row.bucket);
+    if (!measured) return row;
+    const pricedUsd = hasExactSpend(measured, measured.priced_steps, measured.unpriced_steps) ? measured.exact_usd : null;
+    return { ...row, pricedUsd, spendObservedAt: pricedUsd === null ? null : report.generated_at_utc,
+      pricedSteps: measured.priced_steps, unpricedSteps: measured.unpriced_steps,
+      costPerGoalDone: pricedUsd === null ? null : ratio(pricedUsd, row.completedGoals),
+      costPerMergedPr: pricedUsd === null ? null : ratio(pricedUsd, row.mergedPrs),
+    };
+  });
+}
+
 function partialCustomSpendWindow({ range, from, to, timeZone }: FactoryRangeMetrics) {
   if (range !== "custom") return null;
   const zone = calendarZone(timeZone);
@@ -169,8 +190,7 @@ export function projectFactorySpend(metrics: FactoryRangeMetrics, { requested: r
     const aligned = !hourly || (measured !== undefined && spendBucketTime(measured.bucket) % hourMs === 0);
     const steps = aligned && utc?.total_tokens === measured?.total_tokens ? utc : undefined;
     // Semon emits zero for both empty buckets and buckets with usage but no exact price.
-    const pricedUsd = measured && (measured.exact_usd > 0 || measured.total_tokens === 0
-      || (steps?.priced_steps ?? 0) > 0 || window?.current.unpriced_steps === 0)
+    const pricedUsd = measured && hasExactSpend(measured, steps?.priced_steps, steps?.unpriced_steps ?? window?.current.unpriced_steps)
       ? measured.exact_usd : null;
     return {
       ...row, partial: row.partial || measured?.partial === true,
@@ -242,11 +262,13 @@ export function liveAnalyticsCost(
   store: PlatformStore, { requested: report, today }: WindowedSpend, metrics: FactoryRangeMetrics,
   priorSeries: FactorySeriesBucket[] | undefined,
 ): AnalyticsSummary["cost"] {
-  const window = report?.window;
+  const window = (report ?? (metrics.range === "today" ? today : null))?.window;
+  const comparableUsd = (bucket: SemonSpendV2["window"]["current"] | undefined) =>
+    bucket && hasExactSpend(bucket, bucket.priced_steps, bucket.unpriced_steps) ? bucket.exact_usd : null;
   const todayCost = {
     digest: today && liveAnalyticsSpendDigest(today, createScopeLaneMapper(store).mapScopeToLane),
-    todayCompare: { currentUsd: today?.window?.current.exact_usd ?? today?.totals.today.metered_exact_usd ?? null,
-      priorUsd: today?.window?.prior_comparable.exact_usd ?? today?.totals.same_time_yesterday?.metered_exact_usd ?? null,
+    todayCompare: { currentUsd: comparableUsd(today?.window?.current ?? today?.totals.today),
+      priorUsd: comparableUsd(today?.window?.prior_comparable ?? today?.totals.same_time_yesterday),
       mode: "same_time_yesterday" as const },
   };
   if (!window || metrics.range === "24h" || partialCustomSpendWindow(metrics)) return { ...todayCost, completeDelta: null };
@@ -259,10 +281,10 @@ export function liveAnalyticsCost(
       comparisonBasis: metrics.range === "today" ? "same_time_yesterday" : "semon_window",
       completeDays: (Date.parse(to_date) - Date.parse(from_date)) / dayMs + 1,
       ...(granularity === "hour" && { completeHours: buckets.filter(({ partial }) => !partial).length }),
-      pricedUsd: current.exact_usd, priorPricedUsd: prior.exact_usd,
+      pricedUsd: comparableUsd(current), priorPricedUsd: comparableUsd(prior),
       costPerGoalDone: metrics.spend.costPerGoalDone, costPerMergedPr: metrics.spend.costPerMergedPr,
-      priorCostPerGoalDone: ratio(prior.exact_usd, priorCount("completedGoals")),
-      priorCostPerMergedPr: ratio(prior.exact_usd, priorCount("mergedPrs")),
+      priorCostPerGoalDone: comparableUsd(prior) === null ? null : ratio(prior.exact_usd, priorCount("completedGoals")),
+      priorCostPerMergedPr: comparableUsd(prior) === null ? null : ratio(prior.exact_usd, priorCount("mergedPrs")),
       pricedShare: ratio(current.priced_steps, current.priced_steps + current.unpriced_steps),
       priorPricedShare: ratio(prior.priced_steps, prior.priced_steps + prior.unpriced_steps),
     },
