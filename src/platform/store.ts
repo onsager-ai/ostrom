@@ -552,11 +552,12 @@ const t3HostColumns = `host_id AS hostId, label, mcp_url AS mcpUrl, web_url AS w
 type T3HostRow = Omit<T3HostState, "partialCoverage"> & { partialCoverage: number };
 const t3WaitColumns = `host_id AS hostId, thread_id AS threadId, request_id AS requestId, kind,
   questions_json AS questions, occurred_at AS occurredAt, resolved_at AS resolvedAt, resolution`;
-const t3PrColumns = `host_id AS hostId, thread_id AS threadId, pr_host AS prHost, repository, number,
-  url, source, state, watching, title, head_branch AS headBranch, base_branch AS baseBranch, is_draft AS isDraft,
-  last_wake_outcome AS lastWakeOutcome, last_wake_summary AS lastWakeSummary, last_wake_at AS lastWakeAt,
-  merged_at AS mergedAt`;
-const t3PrOrder = "last_wake_at DESC, host_id, thread_id, pr_host, repository, number";
+const t3PrColumns = (state = "pr.state") => `pr.host_id AS hostId, pr.thread_id AS threadId, pr.pr_host AS prHost,
+  pr.repository, pr.number, pr.url, pr.source, ${state} AS state, pr.watching, pr.title,
+  pr.head_branch AS headBranch, pr.base_branch AS baseBranch, pr.is_draft AS isDraft,
+  pr.last_wake_outcome AS lastWakeOutcome, pr.last_wake_summary AS lastWakeSummary, pr.last_wake_at AS lastWakeAt,
+  pr.merged_at AS mergedAt`;
+const t3PrOrder = "pr.last_wake_at DESC, pr.host_id, pr.thread_id, pr.pr_host, pr.repository, pr.number";
 type T3PrRow = Omit<T3ThreadPr, "watching" | "isDraft"> & { watching: number; isDraft: number | null };
 function t3PrFromRow(row: T3PrRow): T3ThreadPr {
   return { ...row, watching: row.watching === 1, isDraft: row.isDraft === null ? null : row.isDraft === 1 };
@@ -5263,26 +5264,34 @@ export class PlatformStore {
     { state, lane, limit, offset = 0, openOrSince }: PrReadFilter & { offset?: number; openOrSince?: string } = {},
   ): T3ThreadPr[] {
     const since = openOrSince === undefined ? null : isoTimestamp(openOrSince, "openOrSince");
-    return this.all<T3PrRow>(`SELECT ${t3PrColumns} FROM t3_thread_pr AS pr
-      WHERE host_id = coalesce(?, host_id) AND thread_id = coalesce(?, thread_id)
-        AND (? IS NULL OR state = ?)
-        AND (? IS NULL OR state = 'open' OR last_wake_at >= ? OR merged_at >= ?)
+    const effectiveState = `CASE
+      WHEN pr.state IN ('closed', 'merged') THEN pr.state
+      WHEN ci.merged_checked_at IS NOT NULL THEN 'merged'
+      WHEN ci.rollup_state = 'closed' THEN 'closed'
+      ELSE pr.state END`;
+    return this.all<T3PrRow>(`SELECT ${t3PrColumns(effectiveState)} FROM t3_thread_pr AS pr
+      LEFT JOIN github_pr_check AS ci ON lower(pr.pr_host) = 'github.com'
+        AND ci.repository = lower(pr.repository) AND ci.number = pr.number
+      WHERE pr.host_id = coalesce(?, pr.host_id) AND pr.thread_id = coalesce(?, pr.thread_id)
+        AND (? IS NULL OR ${effectiveState} = ?)
+        AND (? IS NULL OR ${effectiveState} = 'open' OR pr.last_wake_at >= ? OR pr.merged_at >= ? OR ci.merged_checked_at >= ?)
         AND (? IS NULL OR ${lanePrThreadSql})
-      ORDER BY ${since === null ? "" : "(state = 'open') IS TRUE DESC, coalesce(max(last_wake_at, merged_at), last_wake_at, merged_at) DESC, "}
+      ORDER BY ${since === null ? "" : `(${effectiveState} = 'open') IS TRUE DESC,
+        coalesce(max(pr.last_wake_at, pr.merged_at), pr.last_wake_at, pr.merged_at) DESC, `}
         ${t3PrOrder} LIMIT ? OFFSET ?`,
-    hostId ?? null, threadId ?? null, state ?? null, state ?? null, since, since, since,
+    hostId ?? null, threadId ?? null, state ?? null, state ?? null, since, since, since, since,
     lane?.id ?? null, ...lanePrThreadParams(lane), limit ?? -1, offset)
       .map(t3PrFromRow);
   }
 
   listGitHubThreadPrMappings(numbers: readonly number[]): Pick<T3ThreadPr, "hostId" | "threadId" | "prHost" | "repository" | "number">[] {
     return this.all(`SELECT host_id AS hostId, thread_id AS threadId, pr_host AS prHost, repository, number
-      FROM t3_thread_pr WHERE lower(pr_host) = 'github.com' AND number IN (SELECT value FROM json_each(?))
+      FROM t3_thread_pr AS pr WHERE lower(pr_host) = 'github.com' AND number IN (SELECT value FROM json_each(?))
       ORDER BY ${t3PrOrder}`, JSON.stringify(numbers));
   }
 
   listLaneGitHubThreadPrs(lane: Lane, repositories: readonly string[]): T3ThreadPr[] {
-    return this.all<T3PrRow>(`SELECT ${t3PrColumns} FROM t3_thread_pr
+    return this.all<T3PrRow>(`SELECT ${t3PrColumns()} FROM t3_thread_pr AS pr
       WHERE lower(pr_host) = 'github.com' AND (
         lower(substr(repository, instr(repository, '/') + 1)) IN (SELECT value FROM json_each(?))
         OR (host_id, thread_id) IN (

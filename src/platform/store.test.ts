@@ -1678,30 +1678,41 @@ test("metric source updates preserve omitted bindings and require approval for c
   assert.equal(store.setGoal({ ...base, metricCurrent: 1, approvedDecisionId: decision.id }).metricSource, approved.metricSource);
 });
 
-test("health PR checks apply the recent closed limit even with stale open or unknown links", (t) => {
+test("linked PR reads resolve stale state beyond the health checks limit", (t) => {
   const { store, db } = disk(t);
   const repository = "example/project";
   const old = "2026-11-01T00:00:00.000Z";
   const recent = "2026-12-02T00:00:00.000Z";
   const closed = { headSha: null, isDraft: false, rollupState: "closed" as const, totalChecks: 0, failedChecks: 0 };
   const success = { headSha: "a", isDraft: false, rollupState: "success" as const, totalChecks: 1, failedChecks: 0 };
-  for (const number of [1, 2, 3, 4]) store.recordGitHubPrCheck(repository, number, closed);
-  for (const number of [5, 7]) store.recordGitHubPrCheck(repository, number, { ...success, mergedChecked: true });
+  for (const number of [1, 2, 4, 507]) store.recordGitHubPrCheck(repository, number, closed);
+  for (const number of [7, 508]) store.recordGitHubPrCheck(repository, number, { ...success, mergedChecked: true });
   for (const number of [6, 8]) store.recordGitHubPrCheck(repository, number, { ...success, rollupState: "pending" });
   db.prepare("UPDATE github_pr_check SET updated_at = ?").run(old);
   db.prepare("UPDATE github_pr_check SET updated_at = ? WHERE number = 4").run(recent);
-  db.prepare("UPDATE github_pr_check SET updated_at = ? WHERE number = 7").run("2026-12-01T12:00:00.000Z");
+  const recentMerge = "2026-12-01T12:00:00.000Z";
+  db.prepare("UPDATE github_pr_check SET updated_at = ?, merged_checked_at = ? WHERE number = 7").run(recentMerge, recentMerge);
+  db.prepare("UPDATE github_pr_check SET merged_checked_at = ? WHERE number = 508").run(old);
 
   reconcileFactoryPr(store, "east", "historical-merged", 1, old, { repository, state: "merged" });
   reconcileFactoryPr(store, "east", "historical-closed", 2, old, { repository, state: "closed" });
-  reconcileFactoryPr(store, "east", "stale-open-closed", 3, old, { repository, state: "open" });
-  reconcileFactoryPr(store, "east", "stale-open-merged", 5, old, { repository, state: "open" });
+  reconcileFactoryPr(store, "east", "stale-open-closed", 507, old, {
+    prHost: "GitHub.com", repository: "Example/Project", state: "open",
+  });
+  reconcileFactoryPr(store, "east", "stale-open-merged", 508, old, { repository, state: "open" });
   reconcileFactoryPr(store, "east", "unknown-merged", 7, old, { repository, state: null });
   reconcileFactoryPr(store, "east", "still-open", 8, old, { repository, state: "open" });
 
   const since = "2026-12-01T00:00:00.000Z";
   assert.deepEqual(store.listHealthGitHubPrChecks(since, 1).map(({ number }) => number), [4, 6, 8]);
   assert.deepEqual(store.listHealthGitHubPrChecks(since, 2).map(({ number }) => number), [4, 6, 7, 8]);
+  assert.deepEqual(store.listT3ThreadPrs(undefined, undefined, { state: "open" }).map(({ number }) => number), [8]);
+  assert.deepEqual(store.listT3ThreadPrs(undefined, undefined, { openOrSince: since }).map(({ number, state }) => [number, state]),
+    [[8, "open"], [7, "merged"]]);
+  const links = new Map(store.listT3ThreadPrs().map(({ number, state }) => [number, state]));
+  assert.equal(links.get(1), "merged");
+  assert.equal(links.get(507), "closed");
+  assert.equal(links.get(508), "merged");
 });
 
 test("migration 18 clears T3 observation times and never counts a legacy PR wake as a merge", (t) => {

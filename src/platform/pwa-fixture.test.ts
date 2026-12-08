@@ -64,6 +64,10 @@ test("the recording replays bounded open and recent PRs", () => {
   const recent = path + "?openOrSince=2026-11-27T14%3A00%3A00.000Z";
   assert.deepEqual(recordedResponse(replay, recent + "&limit=200"), [open, closed]);
   assert.deepEqual(recordedResponse(replay, recent + "&offset=1&limit=1"), [closed]);
+  const firstPage = Array.from({ length: 200 }, (_, index) => ({ ...open, number: index + 101 }));
+  const paged = { ...fixture, responses: { ...fixture.responses, [path]: [closed, merged, ...firstPage] } };
+  assert.deepEqual(recordedResponse(paged, recent + "&limit=200"), firstPage);
+  assert.deepEqual(recordedResponse(paged, recent + "&limit=200&offset=200"), [closed]);
 });
 
 test("Semon analytics replays task pricing, spend and checkpoint summaries", () => {

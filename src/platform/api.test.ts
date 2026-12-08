@@ -1785,7 +1785,9 @@ test("the Unix API writes budgets and exposes spend and GitHub PR observations",
 });
 
 test("linked PR reads paginate and include open or recently updated PRs", async (t) => {
-  const { store, client } = await fixture(t, undefined, {});
+  const old = "2026-11-30T00:00:00.000Z";
+  const since = "2026-12-01T00:00:00.000Z";
+  const { store, client } = await fixture(t, () => old, {});
   const lane = store.createLane({ slug: "release", name: "Release" });
   const host = { hostId: "example", label: "Example", mcpUrl: "https://example.test/mcp", originNamespace: null,
     connectionState: "connected" } as const;
@@ -1799,11 +1801,10 @@ test("linked PR reads paginate and include open or recently updated PRs", async 
     agent: { id: threadId, role: "worker", connectorKind: "t3", hostId: host.hostId, externalRef: `env/${threadId}`,
       laneId, label: "Worker", status: "idle" },
   });
-  const since = "2026-12-01T00:00:00.000Z";
   store.reconcileT3Host(host, [
     snapshot("release-thread", lane.id, [
       ...Array.from({ length: 202 }, (_, index) => pr(index + 1, "open")),
-      pr(203, "closed"), pr(204, "merged"), pr(205, "closed"), pr(206, "merged"),
+      pr(203, "closed"), pr(204, "merged"), pr(205, "closed"), pr(206, "merged"), pr(507, "open"), pr(508, "open"),
     ]),
     snapshot("other-thread", null, [pr(207, "open", "other-thread")]),
   ], { observedAt: since });
@@ -1811,21 +1812,29 @@ test("linked PR reads paginate and include open or recently updated PRs", async 
     hostId: host.hostId, threadId: "release-thread", prHost: "github.com", repository: "example/project", number,
     outcome: "completed", summary: "Checks passed", occurredAt, watchEnded: true,
   });
-  const old = "2026-11-30T00:00:00.000Z";
   wake(203, since);
   wake(205, old);
   wake(206, old);
   store.setThreadPrMergedAt("github.com", "example/project", 204, since);
   store.setThreadPrMergedAt("github.com", "example/project", 206, since);
+  wake(507, old);
+  wake(508, old);
+  const check = { headSha: null, isDraft: false, totalChecks: 0, failedChecks: 0 };
+  store.recordGitHubPrCheck("example/project", 507, { ...check, rollupState: "closed" });
+  store.recordGitHubPrCheck("example/project", 508, { ...check, rollupState: "success", mergedChecked: true });
 
   const list = (query = "") => client.request<T3ThreadPr[]>("GET", "/v1/prs" + query);
   const all = await list("?limit=500");
-  assert.equal(all.length, 207);
-  assert.deepEqual(await list(), all.slice(0, 200));
+  assert.equal(all.length, 209);
+  const firstPage = await list();
+  assert.deepEqual(firstPage, all.slice(0, 200));
+  assert.deepEqual(firstPage.filter(({ number }) => number >= 507).map(({ number, state }) => [number, state]),
+    [[507, "closed"], [508, "merged"]]);
   assert.deepEqual(await list("?offset=200"), all.slice(200));
   assert.deepEqual(await list("?offset=2&limit=2"), all.slice(2, 4));
   assert.deepEqual(await list("?state=open&lane=release&limit=500"), all.filter(({ state, number }) => state === "open" && number < 207));
-  assert.deepEqual((await list("?state=merged")).map(({ number }) => number), [206, 204]);
+  assert((await list("?state=open")).every(({ number }) => number < 507));
+  assert.deepEqual((await list("?state=merged")).map(({ number }) => number), [206, 508, 204]);
   const recent = `openOrSince=${encodeURIComponent(since)}`;
   const rows = await list(`?state=all&${recent}&limit=500`);
   assert.equal(rows.length, 206);

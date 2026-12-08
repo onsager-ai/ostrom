@@ -433,7 +433,9 @@ test("public dashboard enforces proxy headers and keeps the bearer token out of 
   assert(script);
   const windowSelect: { value: string; onchange?: () => void } = { value: "13:00Z" };
   const calls: string[] = [];
-  const authorizationError = runInNewContext(`${script}\nread("/v1/hosts");`, {
+  const prsPath = "/v1/prs?openOrSince=2026-12-01T00%3A00%3A00.000Z&limit=200";
+  const authorizationError = runInNewContext(`Date.now = () => Date.parse("2026-12-08T00:00:00.000Z");
+    ${script}\nread("/v1/hosts");`, {
     location: { hash: "#system", pathname: "/legacy", search: "" },
     history: { replaceState() { assert.fail("proxy navigation hash must survive startup"); } },
     localStorage: { getItem: () => null },
@@ -451,11 +453,11 @@ test("public dashboard enforces proxy headers and keeps the bearer token out of 
     },
   });
   await assert.rejects(authorizationError, { message: "Dashboard authorization failed." });
-  assert.deepEqual(calls, ["/v1/digest?window=13%3A00Z", "/v1/health/summary", "/v1/friction?status=open", "/v1/prs", "/v1/hosts"]);
+  assert.deepEqual(calls, ["/v1/digest?window=13%3A00Z", "/v1/health/summary", "/v1/friction?status=open", prsPath, "/v1/hosts"]);
   assert(windowSelect.onchange);
   windowSelect.value = "weekly";
   windowSelect.onchange();
-  assert.deepEqual(calls.slice(5), ["/v1/digest?window=weekly", "/v1/health/summary", "/v1/friction?status=open", "/v1/prs"]);
+  assert.deepEqual(calls.slice(5), ["/v1/digest?window=weekly", "/v1/health/summary", "/v1/friction?status=open", prsPath]);
 });
 
 test("dashboard decision writes enforce same-origin JSON, the body limit, and owner authentication", async (t) => {
@@ -591,6 +593,25 @@ async function dashboardScript(file = "./dashboard.html"): Promise<string> {
   assert(script);
   return script;
 }
+
+test("legacy dashboard reads linked PRs beyond the first page", async () => {
+  const script = await dashboardScript();
+  const prs = Array.from({ length: 201 }, (_, index) => ({ number: index + 1 }));
+  const calls: string[] = [];
+  const rows = await runInNewContext(`Date.now = () => Date.parse("2026-12-08T00:00:00.000Z");
+    ${script}\nreadLinkedPrs();`, {
+    location: { hash: "" }, localStorage: { getItem: () => null },
+    document: { documentElement: { dataset: {} }, querySelectorAll: () => [], getElementById: () => ({}) },
+    window: { addEventListener() {} }, AbortSignal,
+    async fetch(path: string) {
+      calls.push(path);
+      return { ok: true, json: () => path.endsWith("&offset=200") ? prs.slice(200) : prs.slice(0, 200) };
+    },
+  });
+  const first = "/v1/prs?openOrSince=2026-12-01T00%3A00%3A00.000Z&limit=200";
+  assert.deepEqual(calls, [first, `${first}&offset=200`]);
+  assert.deepEqual(Array.from(rows), prs);
+});
 
 test("Lane Board caps exceptions, keeps lane summaries current, and preserves drill-down state", async () => {
   const script = await dashboardScript();
@@ -4914,6 +4935,46 @@ test("Operations reads the next PR page for open and recent closed or merged lin
   assert.equal(view.dataset.viewReady, "lanes");
   assert.deepEqual(browser.calls.map(({ path }) => path).filter((path) => path.startsWith("/v1/prs?state=open")),
     ["/v1/prs?state=open&limit=200", "/v1/prs?state=open&limit=200&offset=200"]);
+});
+
+test("Activity excludes stale open links for old closed or merged GitHub PRs", async (t) => {
+  const old = "2026-11-30T00:00:00.000Z";
+  const now = "2026-12-08T00:00:00.000Z";
+  class FixedDate extends Date {
+    static override now() { return Date.parse(now); }
+  }
+  const store = PlatformStore.open(":memory:", { now: () => old });
+  t.after(() => store.close());
+  const hostId = "example";
+  const threadId = "release-thread";
+  const repository = "example/widgets";
+  const prs = [506, 507, 508].map((number) => ({ hostId, threadId, repository, number, prHost: "github.com",
+    url: `https://github.com/${repository}/pull/${number}`, source: "manual", state: "open" as const,
+    watching: false, title: null, headBranch: null, baseBranch: null, isDraft: false }));
+  store.reconcileT3Host({ hostId, label: "Example", mcpUrl: "https://example.test/mcp", originNamespace: null,
+    connectionState: "connected" }, [{ threadId, prs, runs: [], agent: { id: threadId, hostId, role: "worker",
+    connectorKind: "t3", externalRef: `env/${threadId}`, label: "Worker", status: "idle" } }], { observedAt: old });
+  for (const pr of prs) store.recordT3PrWake({ ...pr, outcome: "completed", summary: "Checks passed",
+    occurredAt: old, watchEnded: true });
+  const check = { headSha: null, isDraft: false, totalChecks: 0, failedChecks: 0 };
+  store.recordGitHubPrCheck(repository, 507, { ...check, rollupState: "closed" });
+  store.recordGitHubPrCheck(repository, 508, { ...check, rollupState: "success", mergedChecked: true });
+  const githubPrs = store.listHealthGitHubPrChecks("2026-12-01T00:00:00.000Z");
+  assert.deepEqual(githubPrs, []);
+
+  const { responseFor, health } = operationsFixture();
+  const browser = await previewFunctions(true, (path) => {
+    if (path === "/v1/health/summary") return { ...health, githubPrs };
+    if (path.startsWith("/v1/prs?")) return dispatchPlatformRequest(store, "GET", path, async () => undefined)
+      .then(({ status, body }) => { assert.equal(status, 200); return body; });
+    return responseFor(path);
+  }, { hash: "#system?tab=activity", globals: { Date: FixedDate } });
+  await browserTurn();
+
+  const activity = browser.element("view").querySelectorAll(".system-panel")[2];
+  assert(activity && !activity.hidden);
+  assert.match(previewText(activity), /example\/widgets #506.*unchecked/);
+  assert.doesNotMatch(previewText(activity), /example\/widgets #50[78]/);
 });
 
 test("Activity and Lane Detail stay usable when friction fails, and System retries it", async () => {
