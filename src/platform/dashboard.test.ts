@@ -1771,6 +1771,7 @@ test("Duhem #9 preview pins opaque mobile chrome and reserves the iOS safe areas
   const header = html.match(/<header class="topbar">([\s\S]*?)<\/header>/)?.[1] ?? "";
   assert.match(header, /class="topbar-title-group"[^]*?id="page-title"[^]*?id="snapshot-age"[^>]+href="#system\?tab=hosts&target=freshness"/);
   assert.match(css, /\.topbar-title-group \{[^}]*flex-direction: row;[^}]*gap: 8px/);
+  assert.match(css, /\.topbar:has\(\.system-picker\) #snapshot-age \{ flex: 0 0 auto \}[^]*?\.topbar:has\(\.system-picker\) \.analytics-topbar-controls:not\(:has\(> :not\(\[hidden\]\)\)\) \{ display: none \}/);
   assert.match(header, /class="snapshot-actions"[^]*?id="rail-toggle"[^]*?id="refresh-view"[^]*?id="hosts"[^]*?id="cmd-open"/);
   assert.match(header, /id="sync-line"[^>]+ hidden>/);
   assert.doesNotMatch(html, /class="snapshot-tools"/);

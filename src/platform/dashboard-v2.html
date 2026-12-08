@@ -1216,6 +1216,11 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
   .topbar .phone-inline-controls .analytics-range-btn > span:first-child { overflow-wrap: normal }
   .topbar .analytics-picker-btn { font-size: 16px }
   .topbar :is(.system-picker, .analytics-page-picker) .analytics-picker-btn { padding-inline-start: 0; text-align: start }
+  .topbar:has(.system-picker) { flex-wrap: wrap; row-gap: 4px }
+  .topbar:has(.system-picker) .topbar-left { flex: 1 1 100% }
+  .topbar:has(.system-picker) .topbar-heading { flex: 1 1 auto }
+  .topbar:has(.system-picker) #snapshot-age { flex: 0 0 auto }
+  .topbar:has(.system-picker) .analytics-topbar-controls:not(:has(> :not([hidden]))) { display: none }
   .topbar #back-btn { flex-shrink: 0 }
   .topbar #back-btn::before { display: none }
   .lane-detail-head .fleet-action { min-width: 44px; min-height: 44px }
@@ -4361,6 +4366,7 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
           trigger.hidden = !critical;
           trigger.textContent = critical ? `${number(critical)} critical ›` : "";
         }
+        syncTopbarHeight();
         const count = alerts.length + hostAlerts.length;
         hints[1].textContent = count ? `${number(count)} ${count === 1 ? "alert" : "alerts"}` : "";
         return panelRows(alertRows(alerts, lanes, aliases), "No active policy alerts.");
