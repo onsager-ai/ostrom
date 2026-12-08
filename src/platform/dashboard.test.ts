@@ -3419,9 +3419,8 @@ function operationsFixture() {
     if (path === "/v1/adoption") return { products: [], publishedPosts: { posts: [] }, pageViews: [], publications: [] };
     if (path.startsWith("/v1/decisions?")) return [decision];
     if (path === "/v1/health/summary") return health;
-    if (path === "/v1/dashboard") return {
-      generatedAt: new Date().toISOString(), spend: { windows: [], planSpend: null }, waits: [], sourceFreshness,
-      agents: health.agents, activeRuns: health.activeRuns, stalledRuns: health.stalledRuns, githubPrs: [],
+    if (path === "/v1/dashboard" || path.startsWith("/v1/dashboard?")) return {
+      ...health, generatedAt: new Date().toISOString(), spend: { windows: [], planSpend: null }, waits: [], policyAlerts: [],
     };
     if (path === "/v1/prs?state=open&limit=200") return linked.filter(({ state }) => state === "open");
     if (path.startsWith("/v1/prs?openOrSince=")) return linked;
@@ -3594,6 +3593,124 @@ test("Analytics Quality shows feedback, checkpoint health, daemon alerts and aud
   assert.match(previewText(liveSpend), /Semon API snapshot 2643 · as of 2026-12-04 14:16Z.*\$74\.12.*\$52\.65.*96\.4%.*3\.6% unpriced \(360 of 10,360 steps unpriced; below 5% alert cap\)/);
 });
 
+test("Analytics panels load independently and Cost retains only the current query's last good spend", async (t) => {
+  const now = "2026-12-03T09:00:00.000Z";
+  const fixture = analyticsFixture(t, now);
+  const factoryGate = Promise.withResolvers<void>();
+  const semonGate = Promise.withResolvers<void>();
+  const oldRange = Promise.withResolvers<void>();
+  const newRange = Promise.withResolvers<void>();
+  let initial = true;
+  let holdRanges = false;
+  let mode: "priced" | "degraded" | "no goals" = "priced";
+  let failSemon = false;
+  let factoryAmount = 24;
+  const browser = await previewFunctions(true, (path) => {
+    const response = fixture.responseFor(path);
+    if (path === "/v1/semon/analytics" && initial) return semonGate.promise.then(() => response);
+    if (path.startsWith("/v1/factory?")) {
+      const { spend, ownerInteractionsPerUnit, ...factory } = response as FactoryResponse;
+      const pricedUsd = mode === "degraded" ? null : factoryAmount;
+      const result = { ...factory, todayPricedUsd: 8, todayTimeZone: "UTC", todaySpendDate: now.slice(0, 10),
+        ownerInteractionsPerUnit: { ...ownerInteractionsPerUnit, completedGoals: mode === "no goals" ? 0 : ownerInteractionsPerUnit.completedGoals },
+        spend: { ...spend, todayObservedAt: now, observedAt: now, pricedUsd,
+          costPerGoalDone: mode === "priced" ? factoryAmount / 2 : null, costPerMergedPr: pricedUsd === null ? null : pricedUsd / 4,
+          missingReason: mode === "degraded" ? "Unavailable" : mode === "no goals" ? "No goals done in this range" : undefined },
+      };
+      if (initial) return factoryGate.promise.then(() => result);
+      if (holdRanges) return (path.includes("range=30d") ? newRange : oldRange).promise.then(() => result);
+      return result;
+    }
+    if (path.startsWith("/v1/analytics/summary") && mode === "degraded") {
+      const summary = response as AnalyticsSummary;
+      return { ...summary, spend: { ...summary.spend, pricedUsd: null, missingReason: "Unavailable" } };
+    }
+    return response;
+  }, { hash: "#analytics/cost?range=custom", globals: fixture.globals, trackConnections: true,
+    respond: (path) => failSemon && path === "/v1/semon/analytics" ? { ok: false, status: 503 } : undefined });
+  await browserTurn();
+
+  const view = browser.element("view");
+  const panels = mountedPanels(view);
+  assert.deepEqual([...panels.keys()], ["delivery", "cost", "quality", "adoption", "health"]);
+  const cost = panels.get("cost")!;
+  const body = cost.querySelector(".panel-body")!;
+  const date = cost.querySelector(".custom-bar")!.querySelector("input")!;
+  const values = () => body.querySelectorAll(".kpi-cell").slice(0, 4).map((cell) => cell.querySelector(".kpi-val")?.textContent);
+  const refresh = () => browser.element("refresh-view").events.get("click")?.();
+  date.focus();
+  editField(date, "2026-11-24");
+  assert.equal(panelCounts(panels).adoption, 1);
+  assert.equal(panelCounts(panels).delivery, 0);
+  assert.equal(hasSkeleton(body), true);
+
+  factoryGate.resolve();
+  await browserTurn();
+  assert.equal(panelCounts(panels).delivery, 1);
+  assert.equal(panelCounts(panels).cost, 0);
+  assert.equal(panelCounts(panels).quality, 0);
+  semonGate.resolve();
+  await browserTurn();
+  initial = false;
+  assert.deepEqual(values(), ["$8.00", "$24.00", "$12.00", "$6.00"]);
+  assert.equal(browser.focused, date);
+  assert.equal(date.value, "2026-11-24");
+  assert.equal(date.isConnected, true);
+  const good = panelCounts(panels);
+  const goodKpis = body.querySelector(".kpi-grid");
+
+  mode = "degraded";
+  browser.timers.get(30_000)?.();
+  assert.match(previewText(cost), /Updating…/);
+  await browserTurn();
+  assert.equal(body.querySelector(".kpi-grid"), goodKpis);
+  assert.deepEqual(values(), ["$8.00", "$24.00", "$12.00", "$6.00"]);
+  assert.match(previewText(cost), /Stale · live refresh failed/);
+  assert.deepEqual(panelCounts(panels), good);
+
+  mode = "priced";
+  failSemon = true;
+  refresh();
+  await browserTurn();
+  assert.equal(body.querySelector(".kpi-grid"), goodKpis);
+  assert.match(previewText(cost), /Stale · live refresh failed/);
+  assert.equal(panelCounts(panels).cost, good.cost);
+  assert.equal(browser.focused, date);
+  assert.equal(date.value, "2026-11-24");
+
+  failSemon = false;
+  mode = "no goals";
+  refresh();
+  await browserTurn();
+  assert.deepEqual(values(), ["$8.00", "$24.00", "—", "$6.00"]);
+  assert.match(previewText(body), /No goals done in this range/);
+  assert.doesNotMatch(previewText(cost), /Stale · live refresh failed/);
+  assert.equal(panelCounts(panels).cost, good.cost! + 1);
+
+  mode = "priced";
+  holdRanges = true;
+  factoryAmount = 48;
+  refresh();
+  const older = browser.calls.filter(({ path }) => path === "/v1/factory?range=7d").at(-1)!;
+  factoryAmount = 36;
+  controlTestButton(cost, "30d").events.get("click")?.();
+  assert.equal(older.options.signal?.aborted, true);
+  assert.equal(mountedPanels(view).get("cost"), cost);
+  assert.equal(cost.querySelector(".panel-body"), body);
+  assert.equal(cost.querySelector(".custom-bar")?.querySelector("input"), date);
+  assert.equal(hasSkeleton(body), true);
+  assert.deepEqual(values(), []);
+
+  newRange.resolve();
+  await browserTurn();
+  assert.deepEqual(values(), ["$8.00", "$36.00", "$18.00", "$9.00"]);
+  const settled = panelCounts(panels);
+  oldRange.resolve();
+  await browserTurn();
+  assert.deepEqual(panelCounts(panels), settled);
+  assert.deepEqual(values(), ["$8.00", "$36.00", "$18.00", "$9.00"]);
+});
+
 test("Analytics shows saved Semon checkpoints and spend during an isolated outage and clears the notices on recovery", async (t) => {
   const { capturedAt, responses } = await v32Recording();
   const fixture = analyticsFixture(t, capturedAt);
@@ -3625,12 +3742,12 @@ test("Analytics shows saved Semon checkpoints and spend during an isolated outag
   assert.match(previewText(checkpoints()), /4\/4 active healthy/);
   unavailable = true;
   await refresh();
-  assert.match(spend(), /Semon API snapshot 2643 · as of .* Showing saved Semon spend · Updated\s+just now\s+· live update unavailable/);
+  assert.match(spend(), /Stale · live refresh failed.*Semon API snapshot 2643 · as of/);
   assert.match(previewText(checkpoints()), /4\/4 active healthy.*Showing saved Semon checkpoints · Updated\s+just now\s+· live update unavailable/);
   assert.equal(checkpoints().querySelector(".pill")?.className, "pill warn");
   now += 61_000;
   browser.timers.get(1000)?.();
-  assert.match(spend(), /Showing saved Semon spend · Updated\s+1m ago/);
+  assert.match(spend(), /Stale · live refresh failed.*Semon API snapshot 2643/);
   assert.match(previewText(checkpoints()), /Showing saved Semon checkpoints · Updated\s+1m ago/);
 
   unavailable = false;
@@ -3640,7 +3757,7 @@ test("Analytics shows saved Semon checkpoints and spend during an isolated outag
   } };
   await refresh();
   assert.match(spend(), /Semon API snapshot 2644/);
-  assert.doesNotMatch(spend(), /Showing saved Semon spend/);
+  assert.doesNotMatch(spend(), /Stale · live refresh failed/);
   assert.equal(checkpoints().querySelector(".pill")?.className.trim(), "pill");
   assert.match(previewText(checkpoints()), /Quiet · 1 source All 1 checkpoint source is quiet \(no recent activity\)/);
   assert.doesNotMatch(previewText(checkpoints()), /Showing saved Semon checkpoints/);
@@ -3834,7 +3951,7 @@ test("failed feeds show an unavailable message while Home, Lanes and Lane Detail
   browser.navigate("#lane/platform");
   await browserTurn();
   assert.equal(view.dataset.viewReady, "lane-detail");
-  assert.match(previewText(view), /Checkpoints Checkpoints unavailable right now\./);
+  assert.match(previewText(view), /Checkpoints.*Checkpoints unavailable right now\./);
   assert.doesNotMatch(previewText(view), /No checkpoints logged yet\./);
 
   unavailable = false;
@@ -5113,90 +5230,128 @@ test("fresh Lane Detail renders before friction and checkpoints settle and retri
   assert.equal(browser.element("snapshot-banner").hidden, true);
 });
 
-test("Lane Detail paints settled panels when its fleet dialogs close", async (t) => {
-  for (const scenario of ["close inspector", "close both dialogs", "navigate before the close event"]) {
-    await t.test(scenario, async () => {
-      const { responseFor, goal, lane, occurredAt } = operationsFixture();
-      const secondaryPaths = ["/v1/friction?status=open", "/v1/prs?openOrSince=", "/v1/digest?", "/v1/checkpoints?lane=platform"];
-      const pending = Promise.withResolvers<void>();
-      let goalStatement = goal.statement;
-      let frictionUnavailable = false;
+function mountedPanels(view: PreviewTestElement) {
+  return new Map(previewNodes(view).flatMap((node) => node.dataset.panelId ? [[node.dataset.panelId, node] as const] : []));
+}
+
+function panelCounts(panels: ReturnType<typeof mountedPanels>) {
+  return Object.fromEntries([...panels].map(([id, node]) => [id, Number(node.dataset.renderCount)]));
+}
+
+test("Lane Detail paints only the panel whose projection changed while a fleet dialog is open", async (t) => {
+  const sources = {
+    checkpoints: "/v1/checkpoints?lane=platform",
+    digest: "/v1/digest?",
+    prs: "/v1/prs?openOrSince=",
+    friction: "/v1/friction?status=open",
+  };
+  const permutations = [
+    ["checkpoints", "digest", "prs", "friction"],
+    ["friction", "prs", "digest", "checkpoints"],
+  ] as const;
+  for (const [index, order] of permutations.entries()) {
+    await t.test(order.join(", "), async () => {
+      const { responseFor, goal, lane, occurredAt, health } = operationsFixture();
+      const pending = Object.fromEntries(order.map((key) => [key, Promise.withResolvers<void>()]));
+      let urgency = "blocking_today";
       const browser = await previewFunctions(true, (path) => {
-        if (path === "/v1/lanes/platform/detail") return { ...Object(responseFor(path)), goal: { ...goal, statement: goalStatement } };
-        if (!secondaryPaths.some((prefix) => path.startsWith(prefix))) return responseFor(path);
-        return pending.promise.then(() => {
-          if (path.startsWith("/v1/checkpoints?")) return [{ kind: "shipped", summary: "Candidate shipped", createdAt: occurredAt }];
-          if (path.startsWith("/v1/digest?")) return { sections: {
-            lanes: [lane, { id: "library-id", slug: "library", name: "Library" }],
+        if (path === "/v1/lanes/platform/detail") {
+          return { ...Object(responseFor(path)), decisions: [{ ...health.pendingOwnerDecisions[0], urgency }] };
+        }
+        const source = order.find((key) => path.startsWith(sources[key]));
+        if (!source) return responseFor(path);
+        return pending[source]!.promise.then(() => {
+          if (source === "checkpoints") return [{ kind: "shipped", summary: "Candidate shipped", createdAt: occurredAt }];
+          if (source === "digest") return { sections: {
+            lanes: [{ ...lane, goal }],
             policyAlerts: [{ laneId: lane.id, ruleCode: "budget_warning", summary: "Digest warning", createdAt: occurredAt }],
           } };
           return responseFor(path);
         });
-      }, {
-        hash: "#lane/platform?tab=prs", mobile: true, trackConnections: true,
-        respond: (path) => frictionUnavailable && path === secondaryPaths[0] ? { ok: false, status: 503 } : undefined,
-      });
+      }, { hash: "#lane/platform?tab=workers", mobile: true, trackConnections: true });
       await browserTurn();
 
       const view = browser.element("view");
-      const laneBody = view.children[1]!;
-      const before = previewText(laneBody);
-      for (const prefix of secondaryPaths) assert(browser.calls.some(({ path }) => path.startsWith(prefix)), prefix);
-      assert(before.includes(goal.statement));
-      assert.match(before, /Loading friction….*Loading linked PRs….*Loading checkpoints…/);
-      const trigger = controlTestButton(view, "Inspect session");
-      const inspector = browser.element("session-inspector");
-      const fleetSheet = browser.element("fleet-lane-sheet");
-      if (scenario === "close both dialogs") fleetSheet.showModal();
-      trigger.focus();
-      trigger.events.get("click")?.();
-      assert.equal(inspector.open, true);
-
-      pending.resolve();
-      await browserTurn();
-      assert.equal(inspector.open, true);
-      assert.equal(previewText(laneBody), before);
-      assert.equal(controlTestButton(view, "Inspect session"), trigger);
-
-      if (scenario === "navigate before the close event") {
-        browser.navigate("#lane/missing");
-        assert.equal(inspector.open, false);
-        inspector.events.get("close")?.();
+      const panels = mountedPanels(view);
+      const ids = ["weekly-goal", "decisions", "policy-alerts", "prs", "friction", "assigned-agents", "active-runs",
+        "live-workers", "session-history", "checkpoints", "activity-spend"];
+      assert.deepEqual([...panels.keys()].sort(), ids.sort());
+      const inspect = controlTestButton(view, "Inspect session");
+      const historyPanel = panels.get("session-history")!;
+      const history = historyPanel.querySelector("button")!;
+      assert.equal(history.getAttribute("aria-haspopup"), "dialog");
+      assert.equal(history.disabled, false);
+      const opener = index === 0 ? history : inspect;
+      const dialog = browser.element(index === 0 ? "fleet-lane-sheet" : "session-inspector");
+      opener.focus();
+      opener.events.get("click")?.();
+      assert.equal(dialog.open, true);
+      const dialogFocus = browser.focused;
+      const expected = panelCounts(panels);
+      for (const source of order) {
+        pending[source]!.resolve();
         await browserTurn();
-        assert.equal(laneBody.isConnected, false);
-        assert.equal(previewText(laneBody), before);
-        assert.match(previewText(view), /This lane could not be found/);
-      } else {
-        inspector.close();
-        inspector.events.get("close")?.();
-        if (scenario === "close both dialogs") {
-          assert.equal(previewText(laneBody), before);
-          fleetSheet.close();
-          fleetSheet.events.get("close")?.();
-        }
-        assert.match(previewText(laneBody), /Digest warning.*Missing CI signal.*Route swap.*Candidate shipped/);
-        assert.doesNotMatch(previewText(laneBody), /Loading (?:friction|linked PRs|checkpoints)…/);
-        assert.equal(controlTestButton(view, "Inspect session"), trigger);
-        assert.equal(browser.focused, trigger);
-
-        if (scenario === "close inspector") {
-          const settled = previewText(laneBody);
-          trigger.events.get("click")?.();
-          goalStatement = "Publish the release";
-          frictionUnavailable = true;
-          browser.element("refresh-view").events.get("click")?.();
-          await browserTurn();
-          assert.equal(inspector.open, true);
-          assert.equal(previewText(laneBody), settled);
-          inspector.close();
-          inspector.events.get("close")?.();
-          assert.match(previewText(laneBody), /Publish the release.*Friction unavailable right now/);
-          assert.equal(controlTestButton(view, "Inspect session"), trigger);
-        }
+        for (const id of source === "digest" ? ["weekly-goal", "policy-alerts"] : [source]) expected[id]!++;
+        assert.deepEqual(panelCounts(panels), expected, source);
+        assert.deepEqual(mountedPanels(view), panels);
+        assert.equal(dialog.open, true);
+        assert.equal(browser.focused, dialogFocus);
+        assert.equal(controlTestButton(view, "Inspect session"), inspect);
+        assert.equal(historyPanel.querySelector("button"), history);
       }
+      assert.match(previewText(view), /Digest warning.*Missing CI signal.*Route swap.*Candidate shipped/);
+      dialog.close();
+      dialog.events.get("close")?.();
+      assert.equal(browser.focused, opener);
+      assert.equal(opener.isConnected, true);
+
+      const checkpointFilter = panels.get("checkpoints")!.querySelector(".analytics-range-btn")!;
+      checkpointFilter.focus();
+      browser.timers.get(30_000)?.();
+      await browserTurn();
+      assert.deepEqual(panelCounts(panels), expected, "unchanged primary data");
+      assert.equal(browser.focused, checkpointFilter);
+      assert.equal(checkpointFilter.isConnected, true);
+
+      urgency = "digest";
+      browser.element("refresh-view").events.get("click")?.();
+      await browserTurn();
+      assert.deepEqual(panelCounts(panels), { ...expected, decisions: expected.decisions! + 1 });
+      assert.equal(browser.focused, checkpointFilter);
+      assert.equal(historyPanel.querySelector("button"), history);
     });
   }
 });
+
+test("Lane Detail drops an older checkpoint response after the filter changes", async () => {
+  const { responseFor, occurredAt } = operationsFixture();
+  const older = Promise.withResolvers<unknown>();
+  let hold = false;
+  const path = "/v1/checkpoints?lane=platform&limit=20";
+  const browser = await previewFunctions(true, (requested) => {
+    if (requested !== path) return responseFor(requested);
+    return hold ? older.promise : [{ kind: "shipped", summary: "Current checkpoint", createdAt: occurredAt }];
+  }, { hash: "#lane/platform", mobile: true, trackConnections: true });
+  await browserTurn();
+  const panels = mountedPanels(browser.element("view"));
+  const checkpoints = panels.get("checkpoints")!;
+  hold = true;
+  browser.element("refresh-view").events.get("click")?.();
+  const olderRequest = browser.calls.filter((call) => call.path === path).at(-1)!;
+  hold = false;
+  const filter = pickPhoneMenu(checkpoints, "Checkpoint filter", "Shipped");
+  await browserTurn();
+  assert.equal(olderRequest.options.signal?.aborted, true);
+  assert.match(previewText(checkpoints), /Current checkpoint/);
+  const expected = panelCounts(panels);
+  older.resolve([{ kind: "shipped", summary: "Old checkpoint", createdAt: occurredAt }]);
+  await browserTurn();
+  assert.deepEqual(panelCounts(panels), expected);
+  assert.doesNotMatch(previewText(checkpoints), /Old checkpoint/);
+  assert.equal(browser.focused, filter);
+  assert.equal(filter.isConnected, true);
+});
+
 
 test("Factory reports monthly cap, all budgets, and spend coverage", async () => {
   const { responseFor } = operationsFixture();
@@ -5227,7 +5382,7 @@ test("Lanes counts tracked and linked PR merges on the viewer's local day", asyn
     "2026-12-03T17:00:00Z", "2026-12-03T18:00:00.001Z"]
     .map((mergedAt, index) => ({ prHost: "github.com", repository, number: index + 1, state: "merged", mergedAt }));
   const browser = await previewFunctions(true, (path) => {
-    if (path === healthPath) return { ...health, mergedPrsToday: [{ repository, number: 3 }, { repository, number: 6 }] };
+    if (path === healthPath || path === "/v1/dashboard?tz=Asia%2FShanghai") return { ...health, mergedPrsToday: [{ repository, number: 3 }, { repository, number: 6 }] };
     if (path.startsWith("/v1/prs?openOrSince=")) return linked;
     return responseFor(path);
   }, { hash: "#lanes", timeZone: "Asia/Shanghai", globals: { Date: FixedDate } });
@@ -5385,7 +5540,7 @@ test("Duhem #8 Lanes and Lane detail display readable metric units and key resul
         timeline: [], spend: fixture.health.spend };
     }
     if (path.startsWith("/v1/decisions?")) return [];
-    if (path === "/v1/dashboard") return { generatedAt: checked, waits, sourceFreshness: [] };
+    if (path === "/v1/dashboard") return { ...fixture.health, generatedAt: checked, agents, waits, activeRuns, stalledRuns: [], sourceFreshness: [] };
     if (path === "/v1/health/summary") return { ...fixture.health, agents, waits, activeRuns, stalledRuns: [] };
     return fixture.responseFor(path);
   }, { hash: "#lanes", globals: { Date: FixedDate } });
@@ -5492,7 +5647,7 @@ test("Populated Hayek Lane Detail separates navigation, lane waits, and complete
     const browser = await previewFunctions(true, (path) => {
       if (path === "/v1/lanes/hayek/detail") return { lane, goal: latestGoal, currentWeekGoal, prs: [pr], decisions: [],
         timeline: [{ at: completedAt, summary: "Completed the weekly goal", kind: "goal_completed" }], spend: health.spend };
-      if (path === "/v1/health/summary") return health;
+      if (path === "/v1/dashboard") return health;
       if (path.startsWith("/v1/prs?openOrSince=")) return [pr];
       if (path.startsWith("/v1/decisions?")) return [];
       if (path.startsWith("/v1/digest?")) return { sections: { lanes: [lane], policyAlerts: [] } };
@@ -5791,7 +5946,7 @@ test("Fleet keeps finished and stale sessions out of the overview and pages thei
   const quiet = { id: "quiet", slug: "quiet", name: "Quiet lane", status: "active" };
   const activeRun = { agentId: worker.id, status: "running", startedAt: today, model: "gpt-6.2-sol" };
   const respond = (path: string) => {
-    if (path === "/v1/health/summary") return { ...health, agents: [worker, stale, ...finished], activeRuns: [activeRun], stalledRuns: [],
+    if (path === "/v1/health/summary" || path === "/v1/dashboard") return { ...health, agents: [worker, stale, ...finished], activeRuns: [activeRun], stalledRuns: [],
       laneAgentCounts: [{ laneId: lane.id, finished: 402, stale: 1 }],
       latestRuns: [activeRun, ...finished.map(({ id, lastSeenAt }) => ({ agentId: id, status: "completed", completedAt: lastSeenAt }))],
       waits: [{ hostId: stale.hostId, threadId: "stale", kind: "approval", occurredAt: old }],
@@ -6116,9 +6271,9 @@ test("refresh backs off through 2, 5, 10 and 30 seconds, keeps stale data, and r
   for (const [current, next] of [[30, 2], [2, 5], [5, 10], [10, 30], [30, 30]] as const) {
     tick(current * 1000);
     await browserTurn();
-    assert.equal(previewText(view), before);
+    assert.equal(previewText(view).replaceAll("Stale · live refresh failed ", ""), before);
     assert.equal(banner.hidden, false);
-    assert.match(banner.textContent, new RegExp(`^Offline · data from \\d{2}:\\d{2} · retrying in ${next}s\\.$`));
+    assert.equal(banner.textContent, `Some panels are unavailable · retrying in ${next}s.`);
   }
 
   const older = Promise.withResolvers<unknown>();
