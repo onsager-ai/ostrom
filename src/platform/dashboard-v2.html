@@ -228,7 +228,7 @@ html[data-input-modality="keyboard"] .page-title:focus { outline: none }
 .chip.err .dot { color: var(--risk) }
 #snapshot-age:empty { display: none }
 #snapshot-age {
-  display: block; width: fit-content; max-width: 100%; min-height: 0;
+  display: block; width: fit-content; max-width: 100%; min-height: 24px; align-content: center;
   font-size: 13px; line-height: 1.2; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
 }
 #snapshot-age[data-state="stale"], .freshness-source[data-state="stale"] .freshness-status { color: var(--amber) }
@@ -4394,8 +4394,9 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
       const compared = priorBucket ? bucketDisplay(priorBucket, timeZone) : "";
       full.textContent = `Inspecting ${current}${compared ? ` vs ${compared}` : ""} · ${bucketZone(row, timeZone, timeZoneOffset)}`;
       short.textContent = `${day(current)}${current.length > 10 ? `, ${current.slice(11)}` : ""}${compared ? ` vs ${day(compared)}` : ""}`;
-      short.title = row.bucket.length === 13 ? [row, priorBucket].filter(Boolean)
-        .map(({ bucket }) => isoTime(bucketTime(bucket))).join(" · ") : full.textContent;
+      short.title = row.bucket.length === 13
+        ? `${full.textContent} · UTC ${[row, priorBucket].filter(Boolean).map(({ bucket }) => isoTime(bucketTime(bucket))).join(" · ")}`
+        : full.textContent;
       previous.disabled = index === 0;
       next.disabled = index === rows.length - 1;
       for (const chart of cards) chart.inspect(index);

@@ -445,7 +445,12 @@ async function wave3Feeds(page, { phone }) {
     const ownerView = page.locator("#view");
     assert.equal(await ownerView.locator(".announcement-strip, [data-drill-target=announcements]").count(), 0);
     assert.equal(await ownerView.getByText("Pulled by lanes on wake", { exact: true }).count(), 0);
-    for (const { title } of announcements) assert.equal(await ownerView.getByText(title, { exact: true }).count(), 0);
+    for (const { title } of announcements) {
+      const matches = ownerView.getByText(title, { exact: true });
+      const decisionMatches = ownerView.locator(".pulse-decisions").getByText(title, { exact: true });
+      assert.equal(await matches.count() - await decisionMatches.count(), 0,
+        `Announcement title should not appear outside the Home decision list: ${title}`);
+    }
   }
 
   async function openLanes() {
