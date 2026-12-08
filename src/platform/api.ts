@@ -21,6 +21,8 @@ import { defaultLocalT3Url, readPrivateConnectorFile } from "./connector-state.t
 import { readControlModelHealth, recordControlModelEvaluation } from "./control-model-health.ts";
 import { controlModelWindowMs } from "./control-model-rules.ts";
 import { startDecisionOutbox } from "./decision-outbox.ts";
+import { startLaneInboxRouter } from "./lane-inbox-router.ts";
+import type { LaneInboxStatus } from "./lane-inbox.ts";
 import { generateOwnerDigest, isDigestWindow } from "./digest.ts";
 import { GoalDriftConfigError, GoalDriftJudgeError, runGoalDriftAudit } from "./goal-drift.ts";
 import {
@@ -30,6 +32,7 @@ import {
 } from "./hayek-routes.ts";
 import { alertSource, laneAlerts, hostMetricsReader } from "./host-metrics.ts";
 import { loopbackAccess } from "./http-routes.ts";
+import { GroupMessagePolicyError } from "./group-policy.ts";
 import { authenticateHttpToken, loadHttpTokens, parseHttpApiUrl, parseHttpListen, readHttpClientToken } from "./http-tokens.ts";
 import { createIdentityShadowVerifier } from "./identity-shadow.ts";
 import { readLaneDetail } from "./lane-detail.ts";
@@ -113,7 +116,7 @@ export class PlatformApiError extends Error {
 }
 
 export function platformCallerHeaders(surface: "cli" | "mcp", env: NodeJS.ProcessEnv): Record<string, string> {
-  const thread = env["T3CODE_THREAD_ID"]?.trim();
+  const thread = env["T3CODE_THREAD_ID"]?.trim() || env["T3_THREAD_ID"]?.trim();
   const environment = env["T3CODE_ENVIRONMENT_ID"]?.trim();
   return {
     "x-ostrom-interface": surface,
@@ -463,6 +466,33 @@ async function dispatch(
   const ok = (body: unknown) => ({ status: 200, body });
   const created = (body: unknown) => ({ status: 201, body });
   const body = async <T extends object>() => objectBody<T>(await readBody());
+  if (get && route === "/v1/messages") {
+    const limit = query.has("limit") ? readLimit(query) : 50;
+    const status = query.get("status") ?? undefined;
+    const validStatus: LaneInboxStatus | undefined = status === "queued" || status === "leased" || status === "acked" || status === "dead" ? status : undefined;
+    if (status !== undefined && validStatus === undefined) throw new PlatformValidationError("invalid message status");
+    return ok(store.listLaneInboxMessages({ inbox: querySwitch(query, "inbox"), unread: querySwitch(query, "unread"), lane: query.get("lane") ?? undefined, status: validStatus, limit, callerEnvironment: identity.environment, callerThread: identity.thread }));
+  }
+  if (post && route === "/v1/messages/send") {
+    const input = await body<Record<string, unknown>>();
+    const forbidden = ["sender", "senderLane", "senderLaneSlug", "from", "callerThread", "callerEnvironment"];
+    if (forbidden.some((key) => Object.hasOwn(input, key))) throw new PlatformApiError(403, "caller identity fields are supplied by the authenticated session", "caller_identity_forbidden");
+    if (!identity.thread || !identity.environment) throw new PlatformApiError(403, "authenticated caller environment and thread are required", "caller_identity_required");
+    if (typeof input.to !== "string" || typeof input.kind !== "string" || typeof input.body !== "string") throw new PlatformValidationError("to, kind, and body are required");
+    if ((input.reId !== undefined && typeof input.reId !== "string") || (input.eta !== undefined && typeof input.eta !== "string")
+      || (input.clientRequestId !== undefined && typeof input.clientRequestId !== "string")) throw new PlatformValidationError("reId, eta, and clientRequestId must be strings");
+    const result = store.enqueueLaneInboxMessage({ callerEnvironment: identity.environment, callerThread: identity.thread, to: input.to, kind: input.kind, body: input.body,
+      ...(typeof input.reId === "string" ? { reId: input.reId } : {}), ...(typeof input.eta === "string" ? { eta: input.eta } : {}), ...(typeof input.clientRequestId === "string" ? { clientRequestId: input.clientRequestId } : {}) });
+    return created(result);
+  }
+  const inboxAck = post ? /^\/v1\/messages\/([^/]+)\/ack$/.exec(route)?.[1] : undefined;
+  if (inboxAck !== undefined) {
+    const payload = await readBody(true);
+    const input = payload === undefined ? {} : objectBody<Record<string, unknown>>(payload);
+    if (["sender", "senderLane", "senderLaneSlug", "from", "callerThread", "callerEnvironment"].some((key) => Object.hasOwn(input, key))) throw new PlatformApiError(403, "caller identity fields are supplied by the authenticated session", "caller_identity_forbidden");
+    if (!identity.thread || !identity.environment) throw new PlatformApiError(403, "authenticated caller environment and thread are required", "caller_identity_required");
+    return ok(store.ackLaneInboxMessage(decodeRouteParam(inboxAck), identity.environment, identity.thread));
+  }
 
   if (get && route === "/v1/health") return ok({ ok: true });
   if (get && route === "/v1/roster/snapshot") {
@@ -1155,8 +1185,9 @@ async function requestBody(
   }
   const bytes = Buffer.concat(chunks, size);
   observe?.(bytes);
-  if (allowEmpty && size === 0) return undefined;
-  return JSON.parse(bytes.toString("utf8")) as unknown;
+  const text = bytes.toString("utf8");
+  if (allowEmpty && text.trim() === "") return undefined;
+  return JSON.parse(text) as unknown;
 }
 
 function reply(response: ServerResponse, status: number, body: unknown, headers?: Record<string, string>): void {
@@ -1186,6 +1217,7 @@ function sqliteStatus(error: Error): number | undefined {
 }
 
 export function apiError(error: unknown): PlatformApiError {
+  if (error instanceof GroupMessagePolicyError) return new PlatformApiError(403, error.message, error.reason, "Change the target or message kind to match lane messaging policy.");
   if (error instanceof PlatformApiError) return error;
   if (error instanceof ConnectorError) return new PlatformApiError(error.status, error.message, error.code);
   if (error instanceof M4WritePolicyError) return new PlatformApiError(403, error.message, error.code);
@@ -1376,12 +1408,21 @@ export async function startPlatformApiServer({
     binding: (id, includeInactive) => store.getOrchestratorHostBinding(id, includeInactive),
   }), policy, hub);
   let decisionOutbox: ReturnType<typeof startDecisionOutbox> | undefined;
+  let laneInboxRouter: ReturnType<typeof startLaneInboxRouter> | undefined;
   function startOutbox() {
     if (decisionOutbox === undefined && externalInboxTrialOwner === undefined
       && policy.ownerSub && policy.chiefPmSessionId && policy.chiefPmEnvironmentId) {
       decisionOutbox = startDecisionOutbox(store, {
         threadId: env["OSTROM_M4_CHIEF_PM_SESSION_ID"]!.trim(),
         environmentId: env["OSTROM_M4_CHIEF_PM_ENVIRONMENT_ID"]!.trim(),
+        t3Url: env["OSTROM_T3_URL"] ?? defaultLocalT3Url,
+        tokenPath: env["OSTROM_T3_TOKEN_PATH"] ?? defaultConnectorT3TokenPath(env),
+      });
+    }
+  }
+  function startInboxRouter() {
+    if (laneInboxRouter === undefined && externalInboxTrialOwner === undefined && env["OSTROM_INBOX_ROUTER_ENABLED"] === "1") {
+      laneInboxRouter = startLaneInboxRouter(store, {
         t3Url: env["OSTROM_T3_URL"] ?? defaultLocalT3Url,
         tokenPath: env["OSTROM_T3_TOKEN_PATH"] ?? defaultConnectorT3TokenPath(env),
       });
@@ -1557,6 +1598,7 @@ export async function startPlatformApiServer({
         }, readouts, { headers: request.headersDistinct, env, semonFetch, semonSpendClient, now,
           instanceId: identityAudience(instanceId, env), observeIdentity: shadow.observeIdentity },
       );
+      if (request.method === "POST" && pathname === "/v1/messages/send") laneInboxRouter?.wake();
       reply(response, result.status, result.body, result.headers);
     } catch (error) {
       if (error instanceof DecisionReplayError) {
@@ -1656,6 +1698,7 @@ export async function startPlatformApiServer({
     const connector = listener === undefined || hub === undefined ? undefined
       : await startConnectorEdgeServer({ ...listener, store, hub, allowedHosts: connectorHost?.split(",") ?? [] });
     startOutbox();
+    startInboxRouter();
     let pendingEvaluation: Promise<void> | undefined;
     const advisoryTimer = controlModelIntervalMs > 0 ? setInterval(() => {
       if (pendingEvaluation !== undefined) return;
@@ -1672,11 +1715,13 @@ export async function startPlatformApiServer({
         await Promise.all([connector?.close(), telegram?.close(), closeLoopback(), close()]);
         await pendingEvaluation;
         await decisionOutbox?.close();
+        await laneInboxRouter?.close();
       },
     };
   } catch (error) {
     await Promise.all([telegram?.close(), closeLoopback(), close()]);
     await decisionOutbox?.close();
+    await laneInboxRouter?.close();
     throw error;
   }
 }

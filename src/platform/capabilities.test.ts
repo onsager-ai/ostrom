@@ -25,8 +25,8 @@ const publicTools = mcpToolDefinitions("public_status");
 
 test("all capability IDs, schemas, exceptions, and interfaces trace to the registry", async () => {
   assert.deepEqual(capabilities.map(({ id }) => id),
-    Array.from({ length: 110 }, (_, index) => `CAP-${String(index + 1).padStart(2, "0")}`));
-  assert.equal(new Set(capabilities.map(({ name }) => name)).size, 110);
+    Array.from({ length: 113 }, (_, index) => `CAP-${String(index + 1).padStart(2, "0")}`));
+  assert.equal(new Set(capabilities.map(({ name }) => name)).size, 113);
   assert.deepEqual(Object.keys(scopedExceptions), Array.from({ length: 23 }, (_, index) =>
     `E${String(index + 1).padStart(2, "0")}`));
 
@@ -68,8 +68,8 @@ test("all capability IDs, schemas, exceptions, and interfaces trace to the regis
     }
   }
 
-  assert.equal(operatorTools.length, 59);
-  assert.equal(new Set(operatorTools.map(({ name }) => name)).size, 59);
+  assert.equal(operatorTools.length, 62);
+  assert.equal(new Set(operatorTools.map(({ name }) => name)).size, 62);
   assert.deepEqual(publicTools.map(({ name }) => name),
     ["status_summary", "list_lanes", "list_open_decisions", "decision_verify", "read_latest_digest"]);
   assert(operatorTools.every(({ name }) => !name.startsWith("control_model_")));
@@ -258,7 +258,7 @@ test("operator MCP shares API data, lane checks, and audited writes", async (t) 
   const lane = store.createLane({ slug: "platform", name: "Platform", ownerAgentId: actor.id });
   const ownerThread = env.T3CODE_THREAD_ID;
   const handle = createOperatorMcpHandler({ socketPath, env });
-  assert.equal(((await handle(rpc("tools/list")) as { result: { tools: unknown[] } }).result.tools).length, 59);
+  assert.equal(((await handle(rpc("tools/list")) as { result: { tools: unknown[] } }).result.tools).length, 62);
   const { call, error } = toolClient(handle);
   const template = { title: "Check parity", authority: "chief_pm", category: "routine", urgency: "digest", recommendation: "Proceed" } as const;
 

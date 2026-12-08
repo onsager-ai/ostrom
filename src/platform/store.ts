@@ -7,8 +7,13 @@ import { isDeepStrictEqual } from "node:util";
 
 import type { T3ThreadListItem } from "../connectors/t3/index.ts";
 import type { DispatchFields, FailureReason, HandbackFields } from "../pilot/wire.ts";
+import { PlatformConflictError, PlatformForbiddenError, PlatformNotFoundError, PlatformValidationError } from "./errors.ts";
+export { PlatformConflictError, PlatformForbiddenError, PlatformNotFoundError, PlatformValidationError } from "./errors.ts";
 import { adoptionCaptureTime, isAdoptionCount, isAdoptionDay, isAdoptionPublicationUrl, offsetDay } from "./adoption.ts";
 import { getDecision as readDecision, listDecisions as readDecisions } from "./decisions-store.ts";
+import { assertGroupMessageAllowed, evaluateStoreGroupMessagePolicy, isDelegatedWorkerThread } from "./group-policy.ts";
+import { ackLaneInboxMessage as ackInboxRow, enqueueLaneInboxMessage as enqueueInboxRow, enqueueSystemDecisionNotice as enqueueSystemNoticeRow, leaseNextLaneInboxMessage as leaseInboxRow, listLaneInboxMessages as listInboxRows, pruneExpiredLaneInboxBodies as pruneInboxBodies, recordLaneInboxQueuedReceipt as recordInboxReceipt, releaseLaneInboxLease as releaseInboxLease } from "./lane-inbox.ts";
+import type { EnqueueLaneInboxInput, EnqueueLaneInboxResult, EnqueueSystemDecisionNoticeInput, LaneInboxLeaseKey, LaneInboxMessage, LeaseLaneInboxInput, ListLaneInboxFilter } from "./lane-inbox.ts";
 import { isAdoptionPackage, isAdoptionRepository, isAdoptionRequestPath, isAdoptionSlug, isBlueskyActor, isBlueskyHandle, isBlueskyPostUri, isTrackedRepository, loadPlatformDisplayConfig, type PlatformDisplayConfig } from "./config.ts";
 import { CONNECTOR_DAY_MS, CONNECTOR_MAX_TTL_DAYS, CONNECTOR_MIN_TTL_DAYS, sha256Hex } from "./connector-protocol.ts";
 import { controlModelRules } from "./control-model-rules.ts";
@@ -88,7 +93,6 @@ function advisoryFromRow({ bypassConfirmation, missingInputsJson, evidenceJson, 
     missingInputs: JSON.parse(missingInputsJson), evidence: JSON.parse(evidenceJson) };
 }
 
-export class PlatformValidationError extends Error {}
 export function decodeRouteParam(encoded: string): string {
   try { return decodeURIComponent(encoded); }
   catch (error) {
@@ -96,9 +100,6 @@ export function decodeRouteParam(encoded: string): string {
     throw error;
   }
 }
-export class PlatformNotFoundError extends Error {}
-export class PlatformForbiddenError extends Error {}
-export class PlatformConflictError extends Error {}
 export class M4AuditWriteError extends Error {
   constructor(cause: unknown) {
     super("The success audit could not be written", { cause });
@@ -1560,6 +1561,58 @@ export class PlatformStore {
 
   close(): void {
     this.db.close();
+  }
+
+  private laneInboxReader() {
+    return {
+      get: <T>(sql: string, ...args: SQLInputValue[]) => this.get<T>(sql, ...args),
+      all: <T>(sql: string, ...args: SQLInputValue[]) => this.all<T>(sql, ...args),
+      run: (sql: string, ...args: SQLInputValue[]) => this.db.prepare(sql).run(...args),
+      exec: (sql: string) => this.db.exec(sql),
+    };
+  }
+
+  enqueueLaneInboxMessage(input: EnqueueLaneInboxInput): EnqueueLaneInboxResult {
+    const nowIso = input.nowMs === undefined ? this.now() : new Date(input.nowMs).toISOString();
+    if (isDelegatedWorkerThread(input.callerThread)) throw new PlatformForbiddenError("Delegated workers cannot send lane inbox messages");
+    assertGroupMessageAllowed(evaluateStoreGroupMessagePolicy(this, {
+      channel: "ostrom_message_send", sender: { env: input.callerEnvironment, thread: input.callerThread }, target: { laneSlug: input.to },
+      kind: input.kind, reId: input.reId, eta: input.eta, allowCorrelatedChiefStatusEta: true,
+      nowMs: input.nowMs ?? Date.parse(nowIso),
+    }));
+    return enqueueInboxRow(this.laneInboxReader(), input, nowIso);
+  }
+
+  enqueueSystemDecisionNotice(input: EnqueueSystemDecisionNoticeInput): EnqueueLaneInboxResult {
+    const nowIso = input.nowMs === undefined ? this.now() : new Date(input.nowMs).toISOString();
+    assertGroupMessageAllowed(evaluateStoreGroupMessagePolicy(this, {
+      channel: "router_queue_send", systemOrigin: "owner_decision_outbox", sender: {}, target: { laneSlug: input.targetLaneSlug },
+      kind: "decision", reId: input.reId, nowMs: input.nowMs ?? Date.parse(nowIso),
+    }));
+    return enqueueSystemNoticeRow(this.laneInboxReader(), input, nowIso);
+  }
+
+  ackLaneInboxMessage(id: string, callerEnvironment: string, callerThread: string): LaneInboxMessage {
+    if (isDelegatedWorkerThread(callerThread)) throw new PlatformForbiddenError("Delegated workers cannot acknowledge lane inbox messages");
+    const lane = this.db.prepare("SELECT id FROM lane WHERE status='active' AND owner_env_id=? AND owner_thread_id=?").get(callerEnvironment, callerThread) as { id: string } | undefined;
+    if (!lane) throw new PlatformForbiddenError("Caller is not an enrolled lane owner");
+    return ackInboxRow(this.laneInboxReader(), id, lane.id, this.now());
+  }
+
+  listLaneInboxMessages(filter: ListLaneInboxFilter): LaneInboxMessage[] {
+    return listInboxRows(this.laneInboxReader(), filter);
+  }
+
+  pruneExpiredLaneInboxBodies(nowIso: string): number {
+    return pruneInboxBodies(this.laneInboxReader(), nowIso);
+  }
+
+  leaseNextLaneInboxMessage(input: LeaseLaneInboxInput): LaneInboxMessage | null { return leaseInboxRow(this.laneInboxReader(), input); }
+  recordLaneInboxQueuedReceipt(input: LaneInboxLeaseKey): void {
+    recordInboxReceipt(this.laneInboxReader(), input, this.now());
+  }
+  releaseLaneInboxLease(input: LaneInboxLeaseKey): void {
+    releaseInboxLease(this.laneInboxReader(), input, this.now());
   }
 
   recordCapabilityWriteAudit(input: RecordCapabilityWriteAuditInput): CapabilityWriteAuditEntry {
