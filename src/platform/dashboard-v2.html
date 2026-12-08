@@ -2248,6 +2248,13 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
       let lostSession = false;
       const delay = retryDelays[retryIndex];
       const current = () => generation === refreshGeneration && !sessionEnded && !lostSession;
+      function markPartial() {
+        partialFailure = true;
+        if (!contentRefreshed) return;
+        banner.textContent = "Some panels are unavailable.";
+        banner.classList.add("calm");
+        banner.hidden = false;
+      }
       function failLoad(load, error, isRenderError) {
         failures.push({ load, error, isRenderError });
         const offline = !isRenderError &&
@@ -2271,7 +2278,7 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
         if (!current()) return;
         const focused = document.activeElement;
         try {
-          load.render(value, () => { partialFailure = true; });
+          load.render(value, markPartial);
         } catch (error) {
           failLoad(load, error, true);
           return;
@@ -3952,22 +3959,57 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
     }
     return rows;
   }
-  async function readOperations(healthPath = "/v1/health/summary") {
+  function readOperationPrs() {
     const hour = 3_600_000;
     const openOrSince = new Date(Math.floor(Date.now() / hour) * hour - 7 * dayMs).toISOString();
-    const errors = {};
-    const optional = (source, request, fallback) => request.catch((error) => {
-      if (error?.sessionEnded) throw error;
-      errors[source] = error;
-      return fallback;
-    });
-    const [health, digest, friction, linkedPrs] = await Promise.all([
-      read(healthPath), optional("digest", readDigest(), null),
-      optional("friction", read("/v1/friction?status=open"), []), optional("prs", readPrPages({ openOrSince }), []),
-    ]);
-    const prs = githubPrs(health.githubPrs, linkedPrs);
-    const alerts = policyAlerts(digest?.sections.policyAlerts ?? health.policyAlerts ?? [], prs);
-    return { health, digest, friction, prs, alerts, errors, stalledIds: new Set(health.stalledRuns.map(({ id }) => id)) };
+    return readPrPages({ openOrSince });
+  }
+  function loadOperations(target, request, render, fail, canRender) {
+    const { loads } = mountingView;
+    load(target, (reads) => {
+      const primary = request();
+      reads.set(target, primary);
+      return primary;
+    }, render, "Loading…", fail);
+    return (readSource, renderSource) => {
+      loads.push({
+        request: (reads) => Promise.all([
+          reads.get(target).then(Boolean, () => false),
+          // Start each read in the cache-only window, before waiting for the primary render.
+          readSource().then((data) => [data], (error) => {
+            if (error?.sessionEnded) throw error;
+            return [undefined, error];
+          }),
+        ]),
+        render([primaryReady, [data, error]], markPartial) {
+          if (!primaryReady || !target.isConnected) return;
+          if (error) markPartial?.();
+          if (!canRender || canRender()) renderSource(data, error, markPartial);
+        },
+      });
+    };
+  }
+  function renderOpsRows(panel, items, empty) {
+    panel.children[1].replaceChildren(...(items.length ? items : [note(empty)]));
+  }
+  const readFriction = () => read("/v1/friction?status=open");
+  function openFrictionPanel() {
+    const panel = band("Open Friction", note("Loading friction…"));
+    const unavailable = group("div", "lineup", loadError("Friction unavailable right now."),
+      button("Retry", refreshView, "btn-secondary"));
+    let shown = false;
+    function render(entries, error) {
+      if (error) {
+        if (!panel.children[1].contains(unavailable)) {
+          if (shown) panel.children[1].append(unavailable);
+          else renderOpsRows(panel, [unavailable]);
+        }
+        return;
+      }
+      renderOpsRows(panel, frictionRows(entries), "No open friction.");
+      shown = true;
+    }
+    return { panel, render };
   }
   function systemView(target, { entry }) {
     const sections = [["hosts", "Hosts"], ["alerts", "Alerts & Friction"], ["activity", "Activity"], ["digest", "Digest"]];
@@ -4039,8 +4081,17 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
     digestWindowExplicit = hashParams(entry.hash).has("window") && digestWindow !== defaultDigestWindow();
     const markdown = el("pre", "", "digest-markdown");
     let renderedWindow;
-    let frictionPanel;
-    let linkedPrPanel;
+    let health;
+    let digest;
+    let dashboard;
+    let factory;
+    let linkedPrs;
+    let prsError;
+    const friction = openFrictionPanel();
+    const linkedPrPanel = band("Open PRs");
+    const policyPanel = band("Policy Alerts");
+    const waitPanel = band("Open Waits");
+    const freshnessPanel = drillTarget(band("Source Freshness"), "freshness");
     let copying = false;
     let copyTimer;
     const digestStatus = el("span", "Loading digest…", "muted");
@@ -4083,7 +4134,7 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
         if (changed || renderedWindow !== value) {
           digestStatus.textContent = "Loading digest…";
           setCopyButtons(true);
-          void reload();
+          void refreshView();
         }
       });
     attachSegmentClear(entry, "window", windows);
@@ -4099,64 +4150,99 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
         : `Showing the ${renderedWindow} digest; ${digestWindow} is unavailable.`;
       setCopyButtons(copying || renderedWindow === undefined);
     }
-    const reload = load(output, () => Promise.all([readOperations(), ...(sourceDrill ? [
-      read(viewerPath("/v1/dashboard")), read(factoryPath({ range: "7d" })),
-    ] : [])]), ([{ health, digest, friction, prs, alerts, errors, stalledIds }, dashboard, factory], markPartial) => {
-      if (Object.keys(errors).length) markPartial?.();
-      const lanes = digest?.sections.lanes ?? [];
-      const hostAlerts = [...(health.hostMetrics?.alerts ?? [])].sort((a, b) =>
-        Number(b.severity === "critical") - Number(a.severity === "critical"));
+    const digestLanes = () => digest?.sections.lanes ?? [];
+    const operationPrs = () => githubPrs(health.githubPrs, linkedPrs ?? []);
+    function renderPolicy(prs) {
+      const alerts = policyAlerts(digest?.sections.policyAlerts ?? health.policyAlerts ?? [], prs);
+      const hostAlerts = health.hostMetrics?.alerts ?? [];
       const critical = alerts.filter((alert) => policySeverity(alert) === "err").length
         + hostAlerts.filter(({ severity }) => severity === "critical").length;
       for (const trigger of [desktopJump, phoneJump]) {
         trigger.hidden = !critical;
         trigger.textContent = critical ? `${number(critical)} critical ›` : "";
       }
-      const connected = health.hosts.filter(({ connectionState }) => connectionState === "connected").length;
-      hints[0].textContent = `${number(connected)}/${number(health.hosts.length)} up`;
       const alertCount = alerts.length + hostAlerts.length;
       hints[1].textContent = alertCount ? `${number(alertCount)} ${alertCount === 1 ? "alert" : "alerts"}` : "";
+      renderOpsRows(policyPanel, alertRows(alerts, digestLanes(), health.displayConfig?.repoAliases), "No active policy alerts.");
+    }
+    function renderPrs(prs) {
+      const items = prRows(prs, "system");
+      if (!linkedPrs) items.push(prsError ? loadError("Linked PRs unavailable right now.") : note("Loading linked PRs…"));
+      renderOpsRows(linkedPrPanel, items, "No GitHub PRs.");
+    }
+    function renderFreshness() {
+      const sources = [...extractFreshness([dashboard, health, digest, factory]).values()];
+      const now = Date.now();
+      renderOpsRows(freshnessPanel, sources.length ? [group("ul", "freshness-sources",
+        ...sources.map((entry) => freshnessRow(freshnessAge(entry, now), entry.source, targetId === `source:${entry.key}`)))] : [],
+        "Source freshness unavailable.");
+    }
+    const loadSource = loadOperations(output, () => read("/v1/health/summary"), (summary) => {
+      health = summary;
+      const hostAlerts = [...(health.hostMetrics?.alerts ?? [])].sort((a, b) =>
+        Number(b.severity === "critical") - Number(a.severity === "critical"));
+      const connected = health.hosts.filter(({ connectionState }) => connectionState === "connected").length;
+      hints[0].textContent = `${number(connected)}/${number(health.hosts.length)} up`;
+      const stalledIds = new Set(health.stalledRuns.map(({ id }) => id));
       const runs = health.activeRuns.filter(({ id }) => !stalledIds.has(id));
       const runCount = runs.length + health.stalledRuns.length;
       hints[2].textContent = `${number(runCount)} ${runCount === 1 ? "run" : "runs"}`;
-      hints[3].textContent = digest?.window ?? renderedWindow ?? "";
       const availability = health.availability;
       const uptime = availability?.window24h?.uptimePct;
-      const sources = [...extractFreshness([dashboard, health, digest, factory]).values()];
-      const now = Date.now();
       panels[0].replaceChildren(group("section", "band-group", el("h2", "Hosts", "band-title"), systemHostCards(health)),
         drillTarget(band("Ostrom Availability", note(Number.isFinite(uptime)
           ? `${uptimeLabel(uptime)} over 24h · ${uptimeLabel(availability.targetPct)} target` : "Uptime data unavailable.")), "uptime"),
-        drillTarget(band("Source Freshness", sources.length ? group("ul", "freshness-sources",
-          ...sources.map((entry) => freshnessRow(freshnessAge(entry, now), entry.source, targetId === `source:${entry.key}`)))
-          : note("Source freshness unavailable.")), "freshness"));
-      if (!errors.friction || !frictionPanel) {
-        frictionPanel = opsBand("Open Friction", errors.friction ? [loadError("Friction unavailable right now.")] : frictionRows(friction), "No open friction.");
-      }
-      if (!errors.prs || !linkedPrPanel) {
-        linkedPrPanel = opsBand("Open PRs", [...prRows(prs, "system"), ...(errors.prs ? [loadError("Linked PRs unavailable right now.")] : [])], "No GitHub PRs.");
-      }
-      panels[1].replaceChildren(opsBand("Policy Alerts", alertRows(alerts, lanes, health.displayConfig?.repoAliases), "No active policy alerts."),
-        ...(hostAlerts.length ? [drillTarget(opsBand("Host Alerts", hostAlertRows(hostAlerts)), "host-alerts")] : []), frictionPanel);
+        freshnessPanel);
+      panels[1].replaceChildren(policyPanel,
+        ...(hostAlerts.length ? [drillTarget(opsBand("Host Alerts", hostAlertRows(hostAlerts)), "host-alerts")] : []), friction.panel);
       panels[2].replaceChildren(opsBand("Stalled Runs", runRows(health.stalledRuns, health.agents, stalledIds), "No stalled runs."),
-        opsBand("Open Waits", waitRows(health, lanes), "No open waits."),
+        waitPanel,
         opsBand("Active Runs", runRows(runs, health.agents, stalledIds), "No active runs."), linkedPrPanel);
+      const prs = operationPrs();
+      renderPolicy(prs);
+      renderPrs(prs);
+      renderOpsRows(waitPanel, waitRows(health, digestLanes()), "No open waits.");
+      renderFreshness();
       if (output.children[0] !== panels[0]) output.replaceChildren(...panels);
-      if (!digest) {
-        if (renderedWindow === undefined) digestUnavailable();
+    }, (_error, _unavailable, shown) => {
+      if (!shown && renderedWindow === undefined) digestUnavailable();
+    });
+    loadSource(readFriction, friction.render);
+    loadSource(readOperationPrs, (entries, error) => {
+      if (error && linkedPrs) return;
+      linkedPrs = entries;
+      prsError = error;
+      const prs = operationPrs();
+      renderPrs(prs);
+      renderPolicy(prs);
+    });
+    loadSource(readDigest, (result) => {
+      if (!result) {
+        if (renderedWindow !== digestWindow) digestUnavailable();
         return;
       }
+      digest = result;
       markdown.textContent = digest.markdown;
       preview.replaceChildren(el("span", `${digest.window === "weekly" ? "Weekly" : digest.window} digest · `),
         ...(digest.generatedAt ? [age(digest.generatedAt, "generated "), el("span", " · ")] : []),
         el("span", digest.summary || "Summary unavailable"));
       renderedWindow = digest.window;
+      hints[3].textContent = renderedWindow;
       windows.select(digestWindow);
       digestStatus.textContent = "";
       setCopyButtons(copying);
-    }, "Loading…", (_error, _unavailable, shown) => {
-      if (!shown && renderedWindow === undefined) digestUnavailable();
+      renderPolicy(operationPrs());
+      renderOpsRows(waitPanel, waitRows(health, digestLanes()), "No open waits.");
+      renderFreshness();
     });
+    if (sourceDrill) {
+      loadSource(() => read(viewerPath("/v1/dashboard")), (data, error) => {
+        if (!error) { dashboard = data; renderFreshness(); }
+      });
+      loadSource(() => read(factoryPath({ range: "7d" })), (data, error) => {
+        if (!error) { factory = data; renderFreshness(); }
+      });
+    }
   }
 
   const spendStaleAfterMs = 6 * 60 * 60 * 1000;
@@ -7374,12 +7460,23 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
     const body = el("section", "", "stack");
     body.dataset.skeleton = "bands";
     const panel = el("div", "", "stack");
+    const goalPanel = drillTarget(group("section", "band weekly-goal"), `lane:${slug}`);
+    const decisionsPanel = band("Open Decisions");
+    const policyPanel = band("Policy Alerts");
+    const friction = openFrictionPanel();
+    const prPanel = band("GitHub PRs");
+    const checkpointPanel = group("div", "stack", band("Checkpoints", note("Loading checkpoints…")));
     const openGoals = new Set();
     let tab = selection(entry, "tab", ["prs", "workers", "activity"]);
     let focusSession = Boolean(session);
     let checkpointFilter = selection(entry, "checkpoint", ["all", "shipped", "status", "blocked"]) ?? "all";
-    let checkpointCard;
     let lastCheckpoints;
+    let detail;
+    let health;
+    let digest;
+    let linkedPrs;
+    let prsError;
+    let renderRelatedPanels;
     let panels;
     const tabs = responsiveSegments("lane-detail-menu", "Lane detail",
       [["prs", "PRs & Merges"], ["workers", "Workers & Runs"], ["activity", "Activity & Spend"]], tab, (value) => {
@@ -7391,51 +7488,29 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
     const tabArea = group("section", "band stack", group("div", "lane-detail-tabs", tabs.picker.control, tabs.desktop), panel);
     target.append(header, body);
 
-    const request = () => Promise.all([
-      read(`/v1/lanes/${encodeURIComponent(slug)}/detail`).catch((error) => {
-        if (error.status === 404) return null;
-        throw error;
-      }),
-      readOperations(viewerPath("/v1/health/summary")),
-      readFeed(`/v1/checkpoints?lane=${encodeURIComponent(slug)}&limit=20`),
-    ]);
-    load(body, request, ([detail, { health, digest, alerts, friction, prs, errors, stalledIds }, checkpoints], markPartial) => {
-      if (!detail) {
-        header.replaceChildren();
-        setTitle("Lane unavailable");
-        body.replaceChildren(note("This lane could not be found."));
-        return;
-      }
-      if (Object.keys(errors).length) markPartial?.();
-      // Keep the open dialogs' triggers connected so native dismissal can return focus.
-      if (fleetSheet.open || inspector.open) return;
+    const laneScope = () => (digest?.sections.lanes ?? []).filter(({ id }) => id !== detail.lane.id)
+      .map(({ id, slug, name, ownerAgentId }) => ({ id, slug, name, ownerAgentId }));
+    function renderLane(primary = false) {
       const { lane, goal: latestGoal, currentWeekGoal, timeline, spend } = detail;
-      const lanes = [...(digest?.sections.lanes ?? []).filter(({ id }) => id !== lane.id), lane];
-      const goal = latestGoal && !latestGoal.completedAt && currentWeekGoal?.completedAt && latestGoal.weekStart > currentWeekGoal.weekStart
-        ? latestGoal : currentWeekGoal ?? latestGoal ?? digest?.sections.lanes.find(({ id }) => id === lane.id)?.goal;
+      const lanes = [...laneScope(), lane];
+      const aliases = health.displayConfig?.repoAliases;
+      const detailGoal = latestGoal && !latestGoal.completedAt && currentWeekGoal?.completedAt && latestGoal.weekStart > currentWeekGoal.weekStart
+        ? latestGoal : currentWeekGoal ?? latestGoal;
       const decisions = openDecisions([...new Map([...health.pendingOwnerDecisions, ...detail.decisions].map((item) => [item.id, item])).values()], lane);
-      const scopedAlerts = laneAlerts(lane, lanes, alerts, health.displayConfig?.repoAliases);
       const { laneByAgent } = fleetScope(lanes, health.agents);
       const agents = health.agents.filter(({ id, laneId }) => id === lane.ownerAgentId || laneId === lane.id || laneByAgent.get(id)?.id === lane.id)
         .sort((a, b) => Number(b.id === lane.ownerAgentId) - Number(a.id === lane.ownerAgentId) || a.label.localeCompare(b.label));
       const assigned = new Set(agents.map(({ id }) => id));
+      const stalledIds = new Set(health.stalledRuns.map(({ id }) => id));
       const stalledAgents = new Set(health.stalledRuns.map(({ agentId }) => agentId));
       const runs = health.activeRuns.filter(({ agentId, laneId }) => laneId === lane.id || assigned.has(agentId));
       const labels = hostLabels(health);
       const linked = new Set(detail.prs.map(githubPrKey));
-      const scopedPrs = prs.filter((pr) => linked.has(githubPrKey(pr)) || repositoryLane(pr.repository, lanes, health.displayConfig?.repoAliases)?.id === lane.id);
       const now = Date.now();
       const { sessions, unmatched } = trackFleetSessions(health, now);
       const tracked = sessions.filter(({ agent }) => assigned.has(agent.id));
       const wait = unmatched.find((item) => waitOwner(item, health, lanes).laneId === lane.id);
-      const laneRuns = fleetLaneSessions({ lane, goal, sessions: tracked, decisions,
-        merged: new Set([
-          ...(health.mergedPrsToday ?? []).filter(({ repository }) => repositoryLane(repository, lanes, health.displayConfig?.repoAliases)?.id === lane.id),
-          ...scopedPrs.filter(({ mergedAt, mergedCheckedAt }) => {
-            const at = Date.parse(mergedAt ?? mergedCheckedAt);
-            return at <= now && zoneDay(at, viewerTimeZone) === zoneDay(now, viewerTimeZone);
-          }),
-        ].map(githubPrKey)) },
+      const laneRuns = fleetLaneSessions({ lane, sessions: tracked, decisions },
         health.laneAgentCounts?.find(({ laneId }) => laneId === lane.id),
         now, health.stalledRuns.find((run) => run.laneId === lane.id && !assigned.has(run.agentId)), wait);
       const waiting = laneWaiting(decisions, laneRuns.manager, tracked, wait);
@@ -7443,10 +7518,36 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
       const parked = lane.status === "paused" || lane.status === "archived";
       const laneStatus = parked ? (lane.status === "paused" ? "Paused" : "Archived") : waiting?.label ?? (running ? "Running" : "Idle");
       const laneTone = parked ? "" : waiting ? "warn" : running ? "good" : "";
-      const status = goalStatus(goal, scopedAlerts);
-      const goalBadge = goal?.completedAt ? goalAge(goal) : pill(status.label, status.tone);
+      let renderedAlerts;
+      let renderedGoal;
+      renderRelatedPanels = () => {
+        const prs = githubPrs(health.githubPrs, linkedPrs ?? []);
+        const scopedPrs = prs.filter((pr) => linked.has(githubPrKey(pr)) || repositoryLane(pr.repository, lanes, aliases)?.id === lane.id);
+        laneRuns.merged = new Set([
+          ...(health.mergedPrsToday ?? []).filter(({ repository }) => repositoryLane(repository, lanes, aliases)?.id === lane.id),
+          ...scopedPrs.filter(({ mergedAt, mergedCheckedAt }) => {
+            const at = Date.parse(mergedAt ?? mergedCheckedAt);
+            return at <= now && zoneDay(at, viewerTimeZone) === zoneDay(now, viewerTimeZone);
+          }),
+        ].map(githubPrKey));
+        const items = prRows(scopedPrs, `lane:${slug}`);
+        if (!linkedPrs) items.push(prsError ? loadError("Linked PRs unavailable right now.") : note("Loading linked PRs…"));
+        renderOpsRows(prPanel, items, "No linked PRs or merges.");
+        const alerts = policyAlerts(digest?.sections.policyAlerts ?? health.policyAlerts ?? [], prs);
+        const scoped = laneAlerts(lane, lanes, alerts, aliases);
+        const goal = detailGoal ?? digest?.sections.lanes.find(({ id }) => id === lane.id)?.goal;
+        laneRuns.goal = goal;
+        if (sameData(renderedAlerts, scoped) && sameData(renderedGoal, goal)) return;
+        renderedAlerts = scoped;
+        renderedGoal = goal;
+        const status = goalStatus(goal, scoped);
+        const goalBadge = goal?.completedAt ? goalAge(goal) : pill(status.label, status.tone);
+        goalPanel.replaceChildren(group("div", "inline-header", sectionHeading("Weekly Goal"), goalBadge),
+          goalProgress(goal), ...goalDetails(goal, lane, openGoals, decisions, scoped));
+        renderOpsRows(policyPanel, alertRows(scoped), "No active alerts.");
+      };
 
-      setTitle(lane.name);
+      if (primary) setTitle(lane.name);
       const inspect = (session, fromSheet) => showSessionInspector(lane, session, health, fromSheet);
       const inspectCurrent = () => inspect(laneRuns.blocker?.session ?? fleetCurrent(laneRuns));
       header.replaceChildren(group("div", "lane-detail-meta",
@@ -7455,8 +7556,7 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
         fleetOpener("Inspect session", inspectCurrent, "fleet-action"));
       let selectedAgentRow;
       panels = {
-        prs: () => [opsBand("GitHub PRs", [...prRows(scopedPrs, `lane:${slug}`),
-          ...(errors.prs ? [loadError("Linked PRs unavailable right now.")] : [])], "No linked PRs or merges.")],
+        prs: () => [prPanel],
         workers: () => [
           opsBand("Assigned Agents", agents.map((agent) => {
             const row = opsRow(sessionLabel(agent), labels.get(agent.hostId) ?? agent.hostId,
@@ -7478,26 +7578,61 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
           spend?.status === "available" ? spend.coverage : "", spendObservationLabel(spend)].filter(Boolean).join(" · ")),
           rows(["Activity", "Kind", "Time"], timeline.map((event) => dataRow(event.summary, words(event.kind), timestamp(event.at))), "No recent activity.")],
       };
-      const checkpointKey = feedRenderKey(checkpoints);
-      if (!checkpointCard || !sameData(lastCheckpoints, checkpointKey)) {
-        checkpointCard = checkpointsCard(checkpoints, entry, checkpointFilter, (kind) => { checkpointFilter = kind; });
-        lastCheckpoints = checkpointKey;
-      }
-      body.replaceChildren(drillTarget(group("section", "band weekly-goal",
-        group("div", "inline-header", sectionHeading("Weekly Goal"), goalBadge), goalProgress(goal),
-        ...goalDetails(goal, lane, openGoals, decisions, scopedAlerts)), `lane:${slug}`),
-        opsBand("Open Decisions", decisions.map((decision) => opsRow(decision.title, decision.recommendation,
-          pill(words(decision.urgency)), pill(words(decision.status), "warn"), age(decision.createdAt))), "No open decisions."),
-        opsBand("Policy Alerts", alertRows(scopedAlerts), "No active alerts."),
-        opsBand("Open Friction", errors.friction ? [loadError("Friction unavailable right now.")]
-          : frictionRows(friction.filter(({ laneId }) => laneId === lane.id)), "No open friction."),
-        tabArea, checkpointCard);
-      panel.replaceChildren(...panels[tab]());
-      if (focusSession && selectedAgentRow) {
+      renderRelatedPanels();
+      if (primary) renderOpsRows(decisionsPanel, decisions.map((decision) => opsRow(decision.title, decision.recommendation,
+        pill(words(decision.urgency)), pill(words(decision.status), "warn"), age(decision.createdAt))), "No open decisions.");
+      if (body.children[0] !== goalPanel) body.replaceChildren(goalPanel, decisionsPanel, policyPanel, friction.panel, tabArea, checkpointPanel);
+      const keepSessionFocus = document.activeElement?.classList.contains("fleet-focused");
+      if (primary || tab === "workers") panel.replaceChildren(...panels[tab]());
+      if ((focusSession || keepSessionFocus) && selectedAgentRow) {
         selectedAgentRow.focus();
         selectedAgentRow.scrollIntoView?.({ block: "nearest" });
         focusSession = false;
       }
+    }
+    // Keep the open dialogs' triggers connected so native dismissal can return focus.
+    const canRender = () => !fleetSheet.open && !inspector.open;
+    const loadSource = loadOperations(body, async () => {
+      const [detail, health] = await Promise.all([
+        read(`/v1/lanes/${encodeURIComponent(slug)}/detail`).catch((error) => {
+          if (error.status === 404) return null;
+          throw error;
+        }),
+        read(viewerPath("/v1/health/summary")),
+      ]);
+      return detail && [detail, health];
+    }, (data) => {
+      if (!canRender()) return;
+      if (!data) {
+        header.replaceChildren();
+        setTitle("Lane unavailable");
+        body.replaceChildren(note("This lane could not be found."));
+        return;
+      }
+      [detail, health] = data;
+      renderLane(true);
+    }, undefined, canRender);
+    loadSource(readFriction, (entries, error) =>
+      friction.render(entries?.filter(({ laneId }) => laneId === detail.lane.id), error));
+    loadSource(readOperationPrs, (entries, error) => {
+      if (error && linkedPrs) return;
+      linkedPrs = entries;
+      prsError = error;
+      renderRelatedPanels();
+    });
+    loadSource(readDigest, (result) => {
+      if (!result || sameData(digest?.sections, result.sections)) return;
+      const previousScope = laneScope();
+      digest = result;
+      if (sameData(previousScope, laneScope())) renderRelatedPanels();
+      else renderLane();
+    });
+    loadSource(() => readFeed(`/v1/checkpoints?lane=${encodeURIComponent(slug)}&limit=20`), (checkpoints, _error, markPartial) => {
+      if (checkpoints.unavailable) markPartial?.();
+      const key = feedRenderKey(checkpoints);
+      if (sameData(lastCheckpoints, key)) return;
+      lastCheckpoints = key;
+      checkpointPanel.replaceChildren(checkpointsCard(checkpoints, entry, checkpointFilter, (kind) => { checkpointFilter = kind; }));
     });
   }
 

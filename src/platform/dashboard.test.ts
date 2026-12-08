@@ -5015,6 +5015,104 @@ test("Activity and Lane Detail stay usable when friction fails, and System retri
   assert.match(previewText(view), /Active Runs Z Manager/);
 });
 
+test("fresh System Activity renders before friction settles and retries the failed panel", async () => {
+  const { responseFor } = operationsFixture();
+  const frictionPath = "/v1/friction?status=open";
+  const failed = Promise.withResolvers<{ ok: false; status: number }>();
+  const digest = Promise.withResolvers<void>();
+  const prs = Promise.withResolvers<void>();
+  let pending = true;
+  const browser = await previewFunctions(true, (path) => {
+    if (path.startsWith("/v1/digest?")) return digest.promise.then(() => responseFor(path));
+    if (path.startsWith("/v1/prs?")) return prs.promise.then(() => responseFor(path));
+    return responseFor(path);
+  }, {
+    hash: "#system?tab=activity", mobile: true, trackConnections: true,
+    respond: (path) => pending && path === frictionPath ? failed.promise : undefined,
+  });
+  await browserTurn();
+
+  const view = browser.element("view");
+  const [hosts, alerts, activity] = view.querySelectorAll(".system-panel");
+  assert(hosts && alerts && activity && !activity.hidden);
+  assert(browser.calls.some(({ path }) => path === frictionPath));
+  assert.equal(view.dataset.viewReady, "system");
+  assert.match(previewText(activity), /Stalled Runs Z Manager.*Ship it\?.*Active Runs external-run/);
+  assert.match(previewText(activity), /Loading linked PRs…/);
+  assert.match(previewText(hosts), /West/);
+  assert.match(previewText(alerts), /Real failure stop.*Loading friction…/);
+  assert.equal(alerts.querySelector(".load-error"), undefined);
+
+  failed.resolve({ ok: false, status: 503 });
+  pending = false;
+  await browserTurn();
+  assert.equal(activity.hidden, false);
+  assert.match(previewText(activity), /Active Runs external-run/);
+  assert.equal(activity.querySelector(".load-error"), undefined);
+  controlTestButton(view, "Alerts & Friction").events.get("click")?.();
+  assert.equal(alerts.hidden, false);
+  assert.match(previewText(alerts), /Real failure stop.*Friction unavailable right now\./);
+  assert.match(browser.element("snapshot-banner").textContent, /Some panels are unavailable/);
+  controlTestButton(alerts, "Retry").events.get("click")?.();
+  await browserTurn();
+  assert.match(previewText(alerts), /Real failure stop.*Missing CI signal/);
+  assert.equal(alerts.querySelector(".load-error"), undefined);
+  assert.match(previewText(activity), /Loading linked PRs…/);
+
+  prs.resolve();
+  await browserTurn();
+  assert.match(previewText(activity), /Route swap/);
+  assert.match(previewText(view), /Loading digest…/);
+  digest.resolve();
+  await browserTurn();
+  assert.match(previewText(view), /digest · +Summary unavailable/);
+  assert.equal(browser.element("snapshot-banner").hidden, true);
+});
+
+test("fresh Lane Detail renders before friction and checkpoints settle and retries friction", async () => {
+  const { responseFor, goal, occurredAt } = operationsFixture();
+  const frictionPath = "/v1/friction?status=open";
+  const checkpointPath = "/v1/checkpoints?lane=platform&limit=20";
+  const failed = Promise.withResolvers<{ ok: false; status: number }>();
+  const checkpoints = Promise.withResolvers<unknown>();
+  let pending = true;
+  const browser = await previewFunctions(true, (path) => {
+    if (path === "/v1/lanes/platform/detail") return { ...Object(responseFor(path)), goal };
+    if (path === checkpointPath) return checkpoints.promise;
+    return responseFor(path);
+  }, {
+    hash: "#lane/platform?tab=workers", mobile: true, trackConnections: true,
+    respond: (path) => pending && path === frictionPath ? failed.promise : undefined,
+  });
+  await browserTurn();
+
+  const view = browser.element("view");
+  assert(browser.calls.some(({ path }) => path === frictionPath));
+  assert(browser.calls.some(({ path }) => path === checkpointPath));
+  assert.equal(view.dataset.viewReady, "lane-detail");
+  assert.equal(browser.element("page-title").textContent, "Platform");
+  assert.match(previewText(view), /Weekly Goal.*Approve cutover.*Loading friction….*Assigned Agents.*Active Runs Z Manager.*Loading checkpoints…/);
+  const goalPanel = view.querySelector(".weekly-goal");
+  assert(goalPanel);
+  assert(previewText(goalPanel).includes(goal.statement));
+
+  failed.resolve({ ok: false, status: 503 });
+  pending = false;
+  await browserTurn();
+  assert.match(previewText(view), /Friction unavailable right now\..*Active Runs Z Manager.*Loading checkpoints…/);
+  assert.equal(view.querySelector(".weekly-goal"), goalPanel);
+  assert.match(browser.element("snapshot-banner").textContent, /Some panels are unavailable/);
+  controlTestButton(view, "Retry").events.get("click")?.();
+  await browserTurn();
+  assert.match(previewText(view), /Missing CI signal.*Active Runs Z Manager.*Loading checkpoints…/);
+  assert.equal(view.querySelector(".load-error"), undefined);
+
+  checkpoints.resolve([{ kind: "shipped", summary: "Candidate shipped", createdAt: occurredAt }]);
+  await browserTurn();
+  assert.match(previewText(view), /Missing CI signal.*Active Runs Z Manager.*Candidate shipped/);
+  assert.equal(browser.element("snapshot-banner").hidden, true);
+});
+
 test("Factory reports monthly cap, all budgets, and spend coverage", async () => {
   const { responseFor } = operationsFixture();
   const browser = await previewFunctions(true, responseFor, { hash: "#factory" });
