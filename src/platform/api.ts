@@ -354,6 +354,8 @@ interface PlatformRequestOptions {
   now?: () => number;
   instanceId?: string;
   observeIdentity?: () => IdentityShadowAttribution;
+  laneInboxRouter?: Pick<ReturnType<typeof startLaneInboxRouter>,
+    "pauseLane" | "resumeLane" | "waitForLaneSettled" | "pausedLanes"> | undefined;
 }
 
 function laneWriteRoute(method: string | undefined, route: string) {
@@ -501,6 +503,22 @@ async function dispatch(
   const ok = (body: unknown) => ({ status: 200, body });
   const created = (body: unknown) => ({ status: 201, body });
   const body = async <T extends object>() => objectBody<T>(await readBody());
+  const managerControl = post ? /^\/v1\/managers\/([^/]+)\/(pause|resume)$/.exec(route) : null;
+  if (managerControl) {
+    const slug = decodeRouteParam(managerControl[1]!);
+    const lane = store.getLaneBySlug(slug);
+    if (lane === null) throw new PlatformNotFoundError(`lane ${slug} not found`);
+    identity.targetLaneId = () => lane.id;
+    const router = options.laneInboxRouter;
+    if (router === undefined) throw new PlatformApiError(409, "The lane inbox router is inactive", "lane_inbox_router_inactive");
+    if (managerControl[2] === "pause") {
+      router.pauseLane(slug);
+      await router.waitForLaneSettled(slug);
+      return ok({ slug, paused: true, settled: true, pausedSlugs: router.pausedLanes() });
+    }
+    router.resumeLane(slug);
+    return ok({ slug, paused: false, pausedSlugs: router.pausedLanes() });
+  }
   if (get && route === "/v1/messages") {
     const limit = query.has("limit") ? readLimit(query) : 50;
     const status = query.get("status") ?? undefined;
@@ -1639,7 +1657,7 @@ export async function startPlatformApiServer({
               ? { email: claims.email, ...(claims.sub === undefined ? {} : { sub: claims.sub }) } : undefined;
           },
           headers: request.headersDistinct, decisionRecorded: () => decisionOutbox?.wake(),
-        }, readouts, { headers: request.headersDistinct, env, semonFetch, semonSpendClient, now,
+        }, readouts, { headers: request.headersDistinct, env, semonFetch, semonSpendClient, now, laneInboxRouter,
           instanceId: identityAudience(instanceId, env), observeIdentity: shadow.observeIdentity },
       );
       if (request.method === "POST" && pathname === "/v1/messages/send") laneInboxRouter?.wake();

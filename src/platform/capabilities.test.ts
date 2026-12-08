@@ -25,9 +25,9 @@ const publicTools = mcpToolDefinitions("public_status");
 
 test("all capability IDs, schemas, exceptions, and interfaces trace to the registry", async () => {
   assert.deepEqual(capabilities.map(({ id }) => id),
-    Array.from({ length: 113 }, (_, index) => `CAP-${String(index + 1).padStart(2, "0")}`));
-  assert.equal(new Set(capabilities.map(({ name }) => name)).size, 113);
-  assert.deepEqual(Object.keys(scopedExceptions), Array.from({ length: 23 }, (_, index) =>
+    Array.from({ length: 115 }, (_, index) => `CAP-${String(index + 1).padStart(2, "0")}`));
+  assert.equal(new Set(capabilities.map(({ name }) => name)).size, 115);
+  assert.deepEqual(Object.keys(scopedExceptions), Array.from({ length: 24 }, (_, index) =>
     `E${String(index + 1).padStart(2, "0")}`));
 
   const { commands, aliases, remoteCommands, renderUsage } = buildCliRegistry();
@@ -148,7 +148,7 @@ test("every registered platform route has explicit loopback access and authority
     assert.equal(loopbackAccess(method, samplePath(path)), access);
     if (access === "read") assert.equal(method, "GET", path);
     if (access === "lane-write") assert.notEqual(method, "GET", path);
-    if (/^\/v1\/(?:owner-log|m4|hayek)(?:\/|$)/.test(path)
+    if (/^\/v1\/(?:owner-log|m4|hayek|managers)(?:\/|$)/.test(path)
       || (method !== "GET" && (path.startsWith("/v1/decisions/") && path !== "/v1/decisions/self/create"))
       || (method !== "GET" && /^\/v1\/lanes(?:\/[^/]+(?:\/roster)?)?$/.test(path))
       || path === "/v1/control-model/evaluate") {

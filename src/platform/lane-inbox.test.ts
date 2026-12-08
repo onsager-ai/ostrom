@@ -168,29 +168,75 @@ test("router retries after a lane move with stable message identity and does not
   } finally { await router.close(); store.close(); }
 });
 
-test("pause waits for one leased delivery and leaves the next queued row readable", async () => {
-  const { store, chief } = fixture(); let calls = 0; let release!: (value: { receiptId: string }) => void; let started!: () => void;
-  const startedPromise = new Promise<void>((resolve) => { started = resolve; });
-  const gate = new Promise<{ receiptId: string }>((resolve) => { release = resolve; });
-  const m1 = store.enqueueLaneInboxMessage({ callerEnvironment: "env", callerThread: "alpha-thread", to: "beta", kind: "work_request", body: "one", clientRequestId: "one", nowMs: start }).message;
-  const m2 = store.enqueueLaneInboxMessage({ callerEnvironment: "env", callerThread: "alpha-thread", to: "beta", kind: "work_request", body: "two", clientRequestId: "two", nowMs: start + 1_000 }).message;
-  const router = startLaneInboxRouter(store, { tokenPath: "unused", autoStart: false, now: () => start,
-    clientFactory: () => ({ sendQueuedMessage: async () => { calls++; started(); return await gate; } }) });
-  try {
-    const draining = router.drainOnce(); await startedPromise;
-    router.pauseLane("beta"); const settled = router.waitForLaneSettled("beta"); release({ receiptId: "receipt-one" });
-    await Promise.all([draining, settled]);
-    assert.equal(store.listLaneInboxMessages({ lane: "beta" }).find(({ id }) => id === m1.id)?.queuedAtT3, new Date(start).toISOString());
-    assert.equal(store.listLaneInboxMessages({ lane: "beta" }).find(({ id }) => id === m2.id)?.status, "queued");
-    store.updateLane("beta", { group: "foreground" }, undefined, { thread: chief.ownerThreadId!, environmentId: "env" });
-    router.resumeLane("beta"); await router.drainOnce(); await router.close();
-    const remaining = store.listLaneInboxMessages({ inbox: true, unread: true, callerEnvironment: "env", callerThread: "beta-thread" });
-    const second = remaining.find(({ id }) => id === m2.id)!;
-    assert.equal(calls, 1); assert.equal(second.status, "queued"); assert.equal(second.attempts, 0);
-    assert.equal(second.queuedAtT3, null); assert.equal(second.lastError, "target_not_inbox_eligible");
-    assert.deepEqual(new Set(remaining.map(({ id }) => id)), new Set([m1.id, m2.id]));
-  } finally { await router.close(); store.close(); }
-});
+for (const group of ["foreground", "background"] as const) {
+  test(`pause settles the leased delivery and resume respects the ${group} group`, async () => {
+    const { store, chief } = fixture();
+    const started = Promise.withResolvers<void>();
+    const firstReceipt = Promise.withResolvers<{ receiptId: string }>();
+    const first = send(store, "alpha-thread", "beta", "one", { clientRequestId: "one" }).message;
+    const second = send(store, "alpha-thread", "beta", "two", { clientRequestId: "two" }).message;
+    const sent: string[] = [];
+    const router = startLaneInboxRouter(store, { tokenPath: "unused", autoStart: false, now: () => start,
+      clientFactory: () => ({
+        sendQueuedMessage: async (_args, { inboxId }) => {
+          sent.push(inboxId);
+          if (inboxId === first.id) {
+            started.resolve();
+            return firstReceipt.promise;
+          }
+          return { receiptId: "receipt-two" };
+        },
+      }),
+    });
+    const read = (id: string) => store.listLaneInboxMessages({ lane: "beta" }).find((row) => row.id === id)!;
+    try {
+      router.wake();
+      await started.promise;
+      assert.equal(read(first.id).status, "leased");
+      router.pauseLane("beta");
+      let settled = false;
+      const pause = router.waitForLaneSettled("beta").then(() => { settled = true; });
+      await new Promise<void>((resolve) => setImmediate(resolve));
+      assert.equal(settled, false);
+      assert.deepEqual(router.pausedLanes(), ["beta"]);
+      assert.equal(read(second.id).status, "queued");
+      assert.equal(read(second.id).attempts, 0);
+
+      firstReceipt.resolve({ receiptId: "receipt-one" });
+      await pause;
+      assert.equal(read(first.id).queuedAtT3, new Date(start).toISOString());
+      assert.equal(read(second.id).status, "queued");
+      assert.equal(read(second.id).attempts, 0);
+      assert.deepEqual(sent, [first.id]);
+
+      if (group === "foreground") {
+        store.updateLane("beta", { group }, undefined, { thread: chief.ownerThreadId!, environmentId: "env" });
+      }
+      router.resumeLane("beta");
+      // The fixture client does no I/O, so the drain triggered by resume runs before the next event loop turn.
+      await new Promise<void>((resolve) => setImmediate(resolve));
+      assert.deepEqual(router.pausedLanes(), []);
+      if (group === "foreground") {
+        const remaining = store.listLaneInboxMessages({ inbox: true, unread: true, callerEnvironment: "env", callerThread: "beta-thread" });
+        const unread = remaining.find(({ id }) => id === second.id)!;
+        assert.deepEqual(sent, [first.id]);
+        assert.equal(unread.status, "queued");
+        assert.equal(unread.attempts, 0);
+        assert.equal(unread.queuedAtT3, null);
+        assert.equal(unread.lastError, "target_not_inbox_eligible");
+        assert.deepEqual(new Set(remaining.map(({ id }) => id)), new Set([first.id, second.id]));
+      } else {
+        assert.deepEqual(sent, [first.id, second.id]);
+        assert.equal(read(second.id).t3ReceiptId, "receipt-two");
+        assert.equal(read(second.id).queuedAtT3, new Date(start).toISOString());
+      }
+    } finally {
+      firstReceipt.resolve({ receiptId: "receipt-one" });
+      await router.close();
+      store.close();
+    }
+  });
+}
 
 test("acknowledgment is target-owned and reply references auto-ack in the same transaction", () => {
   const { store } = fixture();

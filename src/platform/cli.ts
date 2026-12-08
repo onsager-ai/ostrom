@@ -631,6 +631,12 @@ async function execute(call: Call, command: string, operand: string, flags: Map<
         evidence: parseJson(optional("evidence"), "evidence"), options: parseJson(optional("options"), "options"),
         laneId: await laneId(), expiresAt: optional("expires-at"),
       }) };
+    case "manager pause":
+    case "manager resume": {
+      const paused = command === "manager pause";
+      const data = await call("POST", `/v1/managers/${encodeURIComponent(operand)}/${paused ? "pause" : "resume"}`);
+      return { data, text: paused ? `Paused inbox routing for ${operand}. In-flight sends settled.` : `Resumed inbox routing for ${operand}.` };
+    }
     case "message send": {
       const callerThread = env["T3CODE_THREAD_ID"]?.trim() || env["T3_THREAD_ID"]?.trim();
       if (!callerThread) throw new UsageError("T3CODE_THREAD_ID is required for message send");
@@ -1350,8 +1356,11 @@ async function runCli(argv: readonly string[], program: "ostrom" | "ostrom-platf
 
     if (db !== undefined && socket !== undefined) throw new UsageError("choose --db or --socket");
     if (apiUrl !== undefined && (db !== undefined || socket !== undefined)) throw new UsageError("API URL cannot be combined with --db or --socket");
+    const managerControl = command === "manager pause" || command === "manager resume";
+    if (managerControl && (db !== undefined || apiUrl !== undefined)) throw new UsageError(`${command} requires the platform daemon's Unix socket`);
     const socketPath = socket ?? defaultPlatformSocketPath(env);
-    const remoteHttp = unified && apiUrl === undefined && db === undefined && socket === undefined ? remoteHttpTransport(socketPath, env) : undefined;
+    const remoteHttp = unified && !managerControl && apiUrl === undefined && db === undefined && socket === undefined
+      ? remoteHttpTransport(socketPath, env) : undefined;
     const transport = remoteHttp === undefined ? { apiUrl, tokenFile } : { ...remoteHttp };
     if (command === "mcp") {
       const store = db === undefined ? undefined : PlatformStore.open(db, loadPlatformDisplayConfig(env));
