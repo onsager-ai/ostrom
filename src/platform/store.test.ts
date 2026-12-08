@@ -870,11 +870,11 @@ test("lane owner fields are capped and same-thread moves do not add history", (t
   }
   const lane = store.createLane({ slug: "same", name: "Same", ownerHost: "host", ownerEnvId: "env", ownerThreadId: "thread-same", ownerHarness: "codex" });
   const generation = store.readRosterSnapshot().etag;
-  assert.throws(() => store.moveLane(lane.slug, { to: "t3:host/env/thread", harness: "codex" }, owner),
+  assert.throws(() => store.moveLane(lane.slug, { to: "t3:host/env/thread-same", harness: "codex" }, owner),
     (err: unknown) => err instanceof PlatformValidationError && err.message === "lane already owns this thread");
   assert.equal(store.readRosterSnapshot().etag, generation);
   assert.equal(db.prepare("SELECT COUNT(*) AS count FROM lane_owner_history").get()?.["count"], 0);
-  store.moveLane(lane.slug, { to: "t3:host/env/thread", harness: "claude" }, owner);
+  store.moveLane(lane.slug, { to: "t3:host/env/thread-same", harness: "claude" }, owner);
   assert.equal(store.getLaneBySlug(lane.slug)?.ownerHarness, "claude");
   assert.equal(db.prepare("SELECT COUNT(*) AS count FROM lane_owner_history").get()?.["count"], 0);
   assert.equal(JSON.parse(store.readRosterSnapshot().body.toString()).lanes.find((item: { id: string }) => item.id === "same").previous_threads.length, 0);
