@@ -35,12 +35,12 @@ export class SemonApiValidationError extends Error {
 }
 
 export class SemonApiUpstreamError extends Error {
-  readonly endpoint: SemonEndpoint;
+  readonly endpoint: SemonEndpoint | undefined;
 
-  constructor(endpoint: SemonEndpoint, detail: string) {
-    super(`Semon ${endpointPaths[endpoint]}: ${detail}`);
+  constructor(...args: [message: string] | [endpoint: SemonEndpoint, detail: string]) {
+    super(args.length === 1 ? args[0] : `Semon ${endpointPaths[args[0]]}: ${args[1]}`);
     this.name = "SemonApiUpstreamError";
-    this.endpoint = endpoint;
+    this.endpoint = args.length === 2 ? args[0] : undefined;
   }
 }
 
@@ -642,25 +642,38 @@ export async function syncSemonAnalytics(
 ) {
   const { url, endpoints, token } = await syncConfig(input, fetcher);
   const reports: Awaited<ReturnType<typeof fetchReport>>[] = [];
+  const failures: SemonApiUpstreamError[] = [];
   // Parallel analytics requests can exceed Semon's in-flight DuckDB limit.
   for (const endpoint of endpoints) {
-    reports.push(await fetchReport(endpoint, url, token, fetcher));
-  }
-  const fetchedAt = now().toISOString();
-  const snapshots = reports.map(({ endpoint, report, payloadJson }): SemonAnalyticsSnapshot => ({
-    endpoint, schemaVersion: report.schema, payloadJson, fetchedAt,
-    asiSnapshot: "snapshot" in report ? report.snapshot : report.asiSnapshot,
-    generatedAt: "generated_at_utc" in report ? report.generated_at_utc
-      : "observedAt" in report ? report.observedAt : report.generatedAt,
-  }));
-  const parity = reports.flatMap(({ report }) => {
-    switch (report.schema) {
-      case "semon-analytics-spend/v1":
-      case "semon-analytics-spend/v2": return [spendParity(store, report, fetchedAt)];
-      case "semon-owner-interactions/v1": return [ownerInteractionParity(store, report, fetchedAt)];
-      default: return [];
+    try {
+      reports.push(await fetchReport(endpoint, url, token, fetcher));
+    } catch (error) {
+      if (!(error instanceof SemonApiUpstreamError)) throw error;
+      failures.push(error);
     }
-  });
-  const saved = store.recordSemonAnalyticsSync(snapshots, parity, fetchedAt);
-  return { snapshots: saved.map(metadata), paritySamples: parity.length };
+  }
+  let saved: SemonAnalyticsSnapshot[] = [];
+  let paritySamples = 0;
+  if (reports.length > 0) {
+    const fetchedAt = now().toISOString();
+    const snapshots = reports.map(({ endpoint, report, payloadJson }): SemonAnalyticsSnapshot => ({
+      endpoint, schemaVersion: report.schema, payloadJson, fetchedAt,
+      asiSnapshot: "snapshot" in report ? report.snapshot : report.asiSnapshot,
+      generatedAt: "generated_at_utc" in report ? report.generated_at_utc
+        : "observedAt" in report ? report.observedAt : report.generatedAt,
+    }));
+    const parity = reports.flatMap(({ report }) => {
+      switch (report.schema) {
+        case "semon-analytics-spend/v1":
+        case "semon-analytics-spend/v2": return [spendParity(store, report, fetchedAt)];
+        case "semon-owner-interactions/v1": return [ownerInteractionParity(store, report, fetchedAt)];
+        default: return [];
+      }
+    });
+    saved = store.recordSemonAnalyticsSync(snapshots, parity, fetchedAt);
+    paritySamples = parity.length;
+  }
+  if (failures.length === 1) throw failures[0]!;
+  if (failures.length > 1) throw new SemonApiUpstreamError(failures.map((error) => error.message).join("; "));
+  return { snapshots: saved.map(metadata), paritySamples };
 }
