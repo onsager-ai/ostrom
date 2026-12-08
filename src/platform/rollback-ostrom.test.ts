@@ -30,7 +30,7 @@ function writeDatabase(path: string, value: string) {
   }
 }
 
-function fixture(t: TestContext) {
+function fixture(t: TestContext, { schemaChange = false } = {}) {
   const dir = mkdtempSync(join(tmpdir(), "ostrom-rollback-"));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   const checkout = join(dir, "platform checkout");
@@ -55,13 +55,17 @@ function fixture(t: TestContext) {
   git("config", "user.name", "Fixture");
   git("config", "user.email", "fixture");
   git("remote", "add", "origin", expectedOrigin);
-  writeFileSync(migrations, "export const migration = 'target';\n");
-  git("add", "src/platform/migrations.ts");
+  if (schemaChange) {
+    writeFileSync(migrations, "export const migration = 'target';\n");
+    git("add", "src/platform/migrations.ts");
+  }
   git("commit", "-m", "known-good");
   const head = () => git("rev-parse", "HEAD");
   const target = head();
-  writeFileSync(migrations, "export const migration = 'current';\n");
-  git("add", "src/platform/migrations.ts");
+  if (schemaChange) {
+    writeFileSync(migrations, "export const migration = 'current';\n");
+    git("add", "src/platform/migrations.ts");
+  }
   git("commit", "--allow-empty", "-m", "current-release");
   const current = head();
   git("push", remote, "HEAD:refs/heads/main");
@@ -136,7 +140,7 @@ test("rollback restores a checked backup and preserves previous safety snapshots
 });
 
 test("schema migration rollback requires a backup and preserves post-cutover state in its snapshot", (t) => {
-  const { current, database, dir, head, restarted, run, snapshots, target } = fixture(t);
+  const { current, database, dir, head, restarted, run, snapshots, target } = fixture(t, { schemaChange: true });
   const refused = run();
   assert.equal(refused.status, 1, refused.stderr);
   assert.match(refused.stderr, /Rollback crosses changes in src\/platform\/migrations\.ts; pass --backup/);
