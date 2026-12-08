@@ -860,11 +860,11 @@ test("lane owner fields are capped and same-thread moves do not add history", (t
   const { store, db } = disk(t);
   const owner = rosterOwner();
   for (const [field, length] of [["ownerHost", 65], ["ownerEnvId", 129], ["ownerThreadId", 129]] as const) {
-    assert.throws(() => store.createLane({ slug: `bad-${field}`, name: "Bad", ownerHost: "host", ownerEnvId: "env",
+    assert.throws(() => store.createLane({ slug: `bad-${field.toLowerCase()}`, name: "Bad", ownerHost: "host", ownerEnvId: "env",
       ownerThreadId: `thread-bad-${field}`, [field]: "x".repeat(length) }), PlatformValidationError);
     const part = field === "ownerHost" ? `h${"x".repeat(length - 1)}` : "x".repeat(length);
     const target = field === "ownerHost" ? `t3:${part}/env/thread` : field === "ownerEnvId" ? `t3:host/${part}/thread` : `t3:host/env/${part}`;
-    const lane = store.createLane({ slug: `move-${field}`, name: "Move", ownerHost: "host", ownerEnvId: "env",
+    const lane = store.createLane({ slug: `move-${field.toLowerCase()}`, name: "Move", ownerHost: "host", ownerEnvId: "env",
       ownerThreadId: `thread-move-${field}` });
     assert.throws(() => store.moveLane(lane.slug, { to: target }, owner), PlatformValidationError);
   }
