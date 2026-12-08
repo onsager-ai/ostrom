@@ -12,14 +12,14 @@ type Scope = Parameters<ScopeLaneMapper>[0];
 const facts = (overrides: Partial<Scope> = {}): Scope => ({
   host: null, workspace: null, repo: null, thread_id: null, ...overrides,
 });
-const owner = (ownerHost: string, ownerThreadId: string) => ({ ownerHost, ownerThreadId, ownerEnvId: "env" });
+const owner = (ownerHost: string, ownerThreadId: string, ownerEnvId = "env") => ({ ownerHost, ownerThreadId, ownerEnvId });
 
 test("spend attribution prefers a root or registered thread, then workspace, then owning repository", (t) => {
   const store = PlatformStore.open(":memory:");
   t.after(() => store.close());
   const ostrom = store.createLane({ slug: "ostrom", name: "Ostrom", ...owner("BUILD-A", "root"),
     repositories: ["onsager-ai/ostrom", "onsager-ai/shared"], projectPaths: ["/work"] });
-  store.createLane({ slug: "coase", name: "Coase", ...owner("build-b", "root"),
+  store.createLane({ slug: "coase", name: "Coase", ...owner("build-b", "root", "coase-env"),
     repositories: ["example-org/private-config (review/approval)", "onsager-ai/shared"], projectPaths: ["/work/harness/deeper"] });
   store.createLane({ slug: "harness", name: "Harness", ...owner("build-a", "harness-root"),
     repositories: ["EXAMPLE-ORG/PRIVATE-CONFIG"], projectPaths: ["/work/harness/", "/special"] });
@@ -60,7 +60,7 @@ test("spend attribution prefers a root or registered thread, then workspace, the
 test("live lane spend sums scopes, preserves unassigned spend, and records zero for quiet lanes", (t) => {
   const store = PlatformStore.open(":memory:");
   t.after(() => store.close());
-  const alpha = store.createLane({ slug: "Alpha", name: "Alpha", ...owner("build-a", "alpha-root"), repositories: ["org/alpha"] });
+  const alpha = store.createLane({ slug: "alpha", name: "Alpha", ...owner("build-a", "alpha-root"), repositories: ["org/alpha"] });
   const beta = store.createLane({ slug: "beta", name: "Beta", repositories: ["org/beta"] });
   const quiet = store.createLane({ slug: "quiet", name: "Quiet" });
   const attribution = createScopeLaneMapper(store);
@@ -79,7 +79,7 @@ test("live lane spend sums scopes, preserves unassigned spend, and records zero 
   report.window.current.exact_usd = 24;
   for (const [rows, total] of [[report.by_scope, report.totals.today], [report.window.by_scope, report.window.current]] as const) {
     const byLane = aggregateLaneSpend(rows, attribution.mapScopeToLane);
-    assert.deepEqual([...byLane.keys()], ["Alpha", "beta", "unassigned"]);
+    assert.deepEqual([...byLane.keys()], ["alpha", "beta", "unassigned"]);
     assert.equal([...byLane.values()].reduce((sum, lane) => sum + lane.exact_usd, 0), total.exact_usd);
   }
 
@@ -95,7 +95,7 @@ test("live lane spend sums scopes, preserves unassigned spend, and records zero 
   assert.deepEqual({ status, preferredUsd, pricedSteps, unpricedCount }, { status: "available", preferredUsd: 0, pricedSteps: 0, unpricedCount: 0 });
   assert.equal(spend(alpha.id, "monthly").status, "unavailable");
   assert.deepEqual(liveAnalyticsSpendDigest(report, attribution.mapScopeToLane).byLane, [
-    { lane: "Alpha", todayUsd: 4, prev7dDailyAvgUsd: 3 },
+    { lane: "alpha", todayUsd: 4, prev7dDailyAvgUsd: 3 },
     { lane: "beta", todayUsd: 0, prev7dDailyAvgUsd: null },
     { lane: "unassigned", todayUsd: null, prev7dDailyAvgUsd: null },
   ]);

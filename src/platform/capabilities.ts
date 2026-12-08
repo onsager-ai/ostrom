@@ -2,11 +2,11 @@ import { digestWindows } from "./digest.ts";
 import { hayekDeepRequestsPath } from "./hayek-routes.ts";
 import {
   announcementPriorities, budgetPeriods, budgetScopes, checkpointKinds, controlModelRuleIds, decisionAuthorities, decisionCategories,
-  decisionStatuses, decisionUrgencies, etaWaitReasons, frictionKinds, frictionStatuses, laneRoles, laneStatuses, spendSources,
+  decisionStatuses, decisionUrgencies, etaWaitReasons, frictionKinds, frictionStatuses, laneHarnesses, laneRoles, laneStatuses, spendSources,
 } from "./types.ts";
 
 export const scopedExceptions = {
-  E01: { surface: "Verified-owner M4 operations and Hayek owner routes", reason: "M4 owner controls require verified Access identity and owner-initiated confirmation for writes. The Hayek server proxy verifies the owner before forwarding its limited set of routes." },
+  E01: { surface: "Verified-owner M4 operations and Hayek owner routes", reason: "M4 owner controls require verified Access identity. Session and decision controls also use owner-initiated confirmations. The Hayek server proxy verifies the owner before forwarding its limited set of routes." },
   E02: { surface: "Platform daemon and HTTP token provisioning", reason: "Starts the platform API and pollers, or provisions a local HTTP credential." },
   E03: { surface: "Dashboard process", reason: "Starts the dashboard proxy." },
   E04: { surface: "MCP transports", reason: "Starts the external OAuth status listener or the operator stdio server." },
@@ -28,6 +28,7 @@ export const scopedExceptions = {
   E20: { surface: "Owner-log decision index", reason: "Owner-log routes and pointers are excluded from agent MCP, status MCP, status bundles, and digests. The dashboard verifies Cloudflare Access and the custody check gates private reads and writes." },
   E21: { surface: "Task ETA producer", reason: "Task ETA writes and reports are available through the CLI and HTTP API." },
   E22: { surface: "Shadow identity", reason: "Key administration and shadow reporting use the HTTP API." },
+  E23: { surface: "Roster snapshot transport", reason: "Sync clients use raw HTTP response bytes and conditional reads." },
 } as const;
 
 export const callerIdentityFields = ["callerThread", "caller_thread", "decidedBy", "decided_by", "actor"] as const;
@@ -35,7 +36,7 @@ export const callerIdentityFields = ["callerThread", "caller_thread", "decidedBy
 export type ExceptionId = keyof typeof scopedExceptions;
 interface ScopedException { exception: ExceptionId; reason: string }
 type Digit = 0 | 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9;
-export type CapabilityId = `CAP-0${Exclude<Digit, 0>}` | `CAP-${1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9}${Digit}` | `CAP-10${0 | 1 | 2 | 3 | 4}`;
+export type CapabilityId = `CAP-0${Exclude<Digit, 0>}` | `CAP-${1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9}${Digit}` | `CAP-10${Digit}`;
 export type CapabilityMethod = "GET" | "POST" | "PUT" | "PATCH" | "DELETE";
 type Permission = "public_status" | "authenticated_reader" | "lane_owner" | "lane_writer" | "operator_socket" | "verified_owner" | "hayek_service_token";
 
@@ -90,7 +91,7 @@ interface HttpCapability {
   path: string;
   altPaths?: readonly string[];
   action?: string;
-  writeAudit?: "advisory_log";
+  writeAudit?: "advisory_log" | "audit_log";
 }
 export interface Capability {
   id: CapabilityId;
@@ -116,6 +117,8 @@ const etaProducerOnly: ScopedException = { exception: "E21", reason: scopedExcep
 const etaUi = { status: "not_applicable", ...etaProducerOnly } as const;
 const identityApiOnly: ScopedException = { exception: "E22", reason: scopedExceptions.E22.reason };
 const identityUi = { status: "not_applicable", ...identityApiOnly } as const;
+const snapshotTransport: ScopedException = { exception: "E23", reason: scopedExceptions.E23.reason };
+const snapshotUi = { status: "not_applicable", ...snapshotTransport } as const;
 const plannedUi = { status: "planned_p2", reason: "Dashboard control is outside the initial parity work." } as const;
 
 function cli(command: string, operands: number, flags: string, syntax: string,
@@ -141,6 +144,11 @@ const list = (items: JsonSchema): JsonSchema => ({ type: "array", items });
 const goalOptions = { weekStart: str, metricCurrent: nullable(num) };
 const etaTaskFields = { lane: str, taskId: str };
 const etaEstimateFields = { ...etaTaskFields, estMin: { ...positiveInt, maximum: Number.MAX_SAFE_INTEGER } };
+const laneCreateFields = { id: str, slug: str, name: str, status: choice(laneStatuses), role: choice(laneRoles),
+  priorityRank: integer, ownerAgentId: nullable(str), ownerHost: str, ownerEnvId: str, ownerThreadId: str,
+  ownerHarness: nullable(choice(laneHarnesses)), parkedReason: nullable(str),
+  projectPaths: list(str), repositories: list(str), silentThresholdHours: nullable(positiveNumber) };
+const laneMoveFields = { slug: str, to: str, harness: choice(laneHarnesses) };
 
 function capability(
   id: CapabilityId, name: string, domain: string, mode: Capability["mode"], permission: Permission,
@@ -186,13 +194,16 @@ export const capabilities: readonly Capability[] = [
     cli("lane detail", 1, "limit", "lane detail <slug> [--limit N]", { remote: true }), { method: "GET", path: "/v1/lanes/:slug/detail" }, { surface: "Lane timeline and PRs" },
     schema({ slug: str, limit: { ...positiveInt, maximum: 100 } }, ["slug"])),
   capability("CAP-06", "lane_create", "Lanes", "write", "operator_socket",
-    "Create lane.",
-    cli("lane create", 0, "slug name priority owner-agent", "lane create --slug SLUG --name NAME [--priority N] [--owner-agent ID]"), { method: "POST", path: "/v1/lanes" }, plannedUi,
-    schema({ id: str, slug: str, name: str, status: choice(laneStatuses), priorityRank: integer, ownerAgentId: nullable(str) }, ["slug", "name"])),
+    "Create an ordinary lane.",
+    cli("lane create", 0, "slug name role priority owner-agent", "lane create --slug SLUG --name NAME [--role lane|observer] [--priority N] [--owner-agent ID]"), { method: "POST", path: "/v1/lanes" }, plannedUi,
+    schema(laneCreateFields, ["slug", "name"])),
   capability("CAP-07", "lane_update", "Lanes", "write", "operator_socket",
-    "Update lane.",
-    cli("lane update", 1, "name status owner-agent priority", "lane update <slug> [--name TEXT] [--status active|paused|archived] [--owner-agent ID] [--priority N]"), { method: "PUT", path: "/v1/lanes/:slug" }, plannedUi,
-    schema({ slug: str, name: str, status: choice(laneStatuses), priorityRank: integer, ownerAgentId: nullable(str) }, ["slug"])),
+    "Update lane metadata or change the status of an ordinary lane.",
+    cli("lane update", 1, "name status priority slug owner-agent owner-host owner-env-id owner-thread-id owner-harness",
+      "lane update <slug> [--name TEXT] [--status active|paused|archived] [--priority N]"),
+    { method: "PATCH", path: "/v1/lanes/:slug", altPaths: ["PUT /v1/lanes/:slug", "POST /v1/lanes/:slug/status"] }, plannedUi,
+    schema({ slug: str, name: str, status: choice(laneStatuses), priorityRank: integer, role: choice(laneRoles),
+      parkedReason: nullable(str), projectPaths: list(str), repositories: list(str) }, ["slug"])),
   capability("CAP-08", "list_goals", "Goals", "read", "authenticated_reader",
     "List goals.",
     goalGetCli, { method: "GET", path: "/v1/goals" }, { surface: "Lane directory goals" },
@@ -490,12 +501,12 @@ export const capabilities: readonly Capability[] = [
     cli("decision link-goal", 1, "goal", "decision link-goal <id> --goal <goal-id|none>", { remote: true }), { method: "POST", path: "/v1/decisions/:id/follow-up-goal" }, plannedUi,
     schema({ id: str, goalId: nullable(str) }, ["id", "goalId"]), { destructive: true, idempotent: true }),
   capability("CAP-82", "lane_set", "Lanes", "write", "operator_socket",
-    "Create or update a lane in the organization roster. Path and repository lists use commas.",
-    cli("lane set", 1, "name status role owner-agent owner-host owner-env-id owner-thread-id priority parked-reason project-paths repositories silent-hours",
-      "lane set <slug> [--name TEXT] [--status active|paused|archived] [--role chief_pm|lane|observer]\n         [--owner-agent ID|none] [--owner-host H] [--owner-env-id E] [--owner-thread-id T]\n         [--priority N] [--parked-reason TEXT|none] [--project-paths LIST] [--repositories LIST] [--silent-hours N|default]", { remote: true }),
+    "Create or update a lane in the organization roster. Owner flags apply on creation. Path and repository lists use commas.",
+    cli("lane set", 1, "name status role owner-agent owner-host owner-env-id owner-thread-id owner-harness priority parked-reason project-paths repositories silent-hours",
+      "lane set <slug> [--name TEXT] [--status active|paused|archived] [--role lane|observer]\n         [--owner-agent ID|none] [--owner-host H] [--owner-env-id E] [--owner-thread-id T] [--owner-harness HARNESS]\n         [--priority N] [--parked-reason TEXT|none] [--project-paths LIST] [--repositories LIST] [--silent-hours N|default]", { remote: true }),
     { method: "PUT", path: "/v1/lanes/:slug/roster" }, plannedUi,
     schema({ slug: str, name: str, status: choice(laneStatuses), role: choice(laneRoles), ownerAgentId: nullable(str),
-      ownerHost: str, ownerEnvId: str, ownerThreadId: str, priorityRank: integer, parkedReason: nullable({ type: "string" }),
+      ownerHost: str, ownerEnvId: str, ownerThreadId: str, ownerHarness: nullable(choice(laneHarnesses)), priorityRank: integer, parkedReason: nullable({ type: "string" }),
       projectPaths: list(str), repositories: list(str), silentThresholdHours: nullable(positiveNumber) }, ["slug"])),
   capability("CAP-83", "lane_checkin", "Lanes", "read", "authenticated_reader",
     "Read lane activity, goals, checkpoints, open owner items, and thread context. OSTROM_SILENT_LANE_HOURS defaults to 24.",
@@ -599,6 +610,25 @@ export const capabilities: readonly Capability[] = [
   capability("CAP-104", "identity_shadow_summary", "Shadow Identity", "read", "authenticated_reader",
     "Read ostrom.identity-shadow/v1 attribution counts over 24 hours and seven days.",
     identityApiOnly, { method: "GET", path: "/v1/identity/shadow" }, identityUi, schema({}), identityApiOnly),
+  capability("CAP-105", "lane_move", "Lanes", "write", "lane_owner",
+    "Move an ordinary lane to a T3 thread and record its previous owner.",
+    cli("lane move", 1, "to harness", "lane move <slug> --to t3:<host>/<env>/<thread> [--harness claude|codex|antigravity]", { remote: true }),
+    { method: "POST", path: "/v1/lanes/:slug/move", writeAudit: "audit_log" }, plannedUi,
+    schema(laneMoveFields, ["slug", "to"])),
+  capability("CAP-106", "roster_snapshot", "Lanes", "read", "authenticated_reader",
+    "Read the versioned roster snapshot as raw JSON, with optional ETag revalidation.",
+    cli("roster snapshot", 0, "if-none-match", "roster snapshot [--if-none-match ETAG]", { remote: true }),
+    { method: "GET", path: "/v1/roster/snapshot" }, snapshotUi, schema({}), snapshotTransport),
+  capability("CAP-107", "owner_lane_create", "Lanes", "write", "verified_owner",
+    "Create a lane using a verified Cloudflare Access owner assertion.",
+    ownerOnly, { method: "POST", path: "/v1/m4/lanes" }, plannedUi, schema(laneCreateFields, ["slug", "name"]), ownerOnly),
+  capability("CAP-108", "owner_lane_move", "Lanes", "write", "verified_owner",
+    "Move a lane using a verified Cloudflare Access owner assertion.",
+    ownerOnly, { method: "POST", path: "/v1/m4/lanes/:slug/move" }, plannedUi, schema(laneMoveFields, ["slug", "to"]), ownerOnly),
+  capability("CAP-109", "owner_lane_status", "Lanes", "write", "verified_owner",
+    "Change a lane status using a verified Cloudflare Access owner assertion.",
+    ownerOnly, { method: "POST", path: "/v1/m4/lanes/:slug/status" }, plannedUi,
+    schema({ slug: str, status: choice(laneStatuses) }, ["slug", "status"]), ownerOnly),
 ];
 
 interface LifecycleCommand {
@@ -773,6 +803,9 @@ export function renderCapabilityReferenceMarkdown() {
     "The CLI reports any byte-cap shortening on stderr. An explicit `--limit` requests that many rows without the default byte cap. Use `status --full` for the complete health response.",
     "",
     "The `ostrom.eta/v1` report flags tasks past 1.5 times their initial estimate and lanes with at least three slips among their last five completed tasks. Both use elapsed time, with any recorded wait shown separately. Use `ostrom eta report --json` for the complete payload.",
+    "",
+    "`ostrom roster snapshot` writes the raw `ostrom-roster/v1` JSON from the API. It uses a 5-second timeout and accepts up to 40,960 response bytes. Supply `--if-none-match` to revalidate an ETag. The command exits 0 for a snapshot, 3 for an unchanged snapshot, 2 for invalid usage, and 1 for transport or response errors.",
+    "Lane slugs are immutable. Use `ostrom lane move` to change ownership. Creating, moving, or changing the status of a lane with the `chief-of-staff` or `coordinator` slug or the `chief_pm` or `coordinator` role requires a verified Cloudflare Access owner assertion on an M4 lane route.",
     "",
     "## Shadow identity", "",
     "Register keys on the private socket with `POST /v1/identity/keys`. Supply the lane slug as `lane`, the base64 Ed25519 DER SubjectPublicKeyInfo as `publicKeySpkiB64`, and its lowercase SHA-256 hex digest prefixed with `ed25519-` as `keyId`. The optional `agentId` is reserved for future binding. A lane can have multiple active keys during rotation. Revoke an old key with `POST /v1/identity/keys/:keyId/revoke`. The read endpoint accepts optional `lane` and `status` filters.",

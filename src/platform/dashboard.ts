@@ -134,9 +134,10 @@ export async function startPlatformDashboard({
     body?: string;
     assertion?: string | undefined;
     decisionOrigin?: string | undefined;
+    ifNoneMatch?: string | undefined;
     hayek?: { assertion: string; requestId: string | undefined };
   } = {}) {
-    const { body, assertion, decisionOrigin, hayek } = options;
+    const { body, assertion, decisionOrigin, hayek, ifNoneMatch } = options;
     const started = performance.now();
     const method = body === undefined ? "GET" : "POST";
     const pathname = proxyLogPath(path.split("?", 1)[0]!);
@@ -150,6 +151,7 @@ export async function startPlatformDashboard({
       headers: {
         ...(body === undefined ? {} : { "content-type": "application/json", "content-length": Buffer.byteLength(body) }),
         ...(assertion === undefined ? {} : { "cf-access-jwt-assertion": assertion }),
+        ...(ifNoneMatch === undefined ? {} : { "if-none-match": ifNoneMatch }),
         ...(hayek === undefined ? {} : {
           [hayekAssertionHeader]: hayek.assertion,
           ...(hayek.requestId === undefined ? {} : { [hayekRequestIdHeader]: hayek.requestId }),
@@ -166,7 +168,11 @@ export async function startPlatformDashboard({
       const status = cors && decisionOrigin !== undefined && response.statusCode === 401 ? 403 : response.statusCode ?? 502;
       if (status === 502) logError("Upstream HTTP 502");
       outgoing.setHeader("Vary", cors ? "Origin, Accept-Encoding" : "Accept-Encoding");
-      const compress = gzip && status !== 204 && status !== 304;
+      if (path === "/v1/roster/snapshot") {
+        if (response.headers.etag !== undefined) outgoing.setHeader("ETag", response.headers.etag);
+        if (response.headers["cache-control"] !== undefined) outgoing.setHeader("Cache-Control", response.headers["cache-control"]);
+      }
+      const compress = gzip && status !== 204 && status !== 304 && path !== "/v1/roster/snapshot";
       if (compress) outgoing.setHeader("Content-Encoding", "gzip");
       outgoing.writeHead(status, { "Content-Type": "application/json; charset=utf-8" });
       response.once("error", (error: NodeJS.ErrnoException) => {
@@ -418,8 +424,12 @@ export async function startPlatformDashboard({
     if (publicOrigin === undefined && !authorized(authorization)) {
       return send(outgoing, 401, "Unauthorized");
     }
-    const forwardAccess = pathname === "/v1/dashboard" || pathname === "/v1/health/summary" || pathname.startsWith("/v1/m4/");
-    proxy(outgoing, path, gzip, { assertion: forwardAccess && assertions?.length === 1 ? assertions[0] : undefined });
+    const snapshot = pathname === "/v1/roster/snapshot";
+    const forwardAccess = snapshot || pathname === "/v1/dashboard" || pathname === "/v1/health/summary" || pathname.startsWith("/v1/m4/");
+    proxy(outgoing, snapshot ? pathname : path, gzip, {
+      assertion: forwardAccess && assertions?.length === 1 ? assertions[0] : undefined,
+      ifNoneMatch: snapshot ? incoming.headersDistinct["if-none-match"]?.join(",") : undefined,
+    });
   });
   // Node delivers CONNECT outside the ordinary request handler.
   server.on("connect", (_incoming, socket) => {
@@ -468,7 +478,8 @@ function sendHtml(response: ServerResponse, gzip: boolean, plain: Buffer, compre
 function proxyLogPath(pathname: string): string {
   // Log known route names only. Path parameters and URLs supplied by clients may contain credentials or identities.
   if (pathname.startsWith(hayekPrefix)) return "/v1/hayek/[redacted]";
-  if (pathname === "/v1/lanes/checkin" || pathname === "/v1/lanes/nudges" || pathname === "/v1/roster/peers") return pathname;
+  if (pathname === "/v1/lanes/checkin" || pathname === "/v1/lanes/nudges"
+    || pathname === "/v1/roster/peers" || pathname === "/v1/roster/snapshot") return pathname;
   if (/^\/v1\/(?:health(?:\/summary)?|dashboard|hosts|waits|prs|github\/prs|owner-interactions|pilot-attempts|factory|adoption(?:\/detail)?|spend\/(?:summary|pricing-pilot)|digest|decisions|lanes|goals|policy\/(?:rules|events)|reminders|friction|budgets|agents|runs|m4\/(?:audit|settings|connector-pairings|hosts))$/.test(pathname)) {
     return pathname;
   }

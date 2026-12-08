@@ -70,6 +70,7 @@ const t3ReconcileIndexes = [
 ];
 
 function dropRosterMigration(db: DatabaseSync): void {
+  db.exec("DROP INDEX lane_active_owner_unique; DROP TABLE lane_owner_history; DROP TABLE roster_meta; ALTER TABLE lane DROP COLUMN owner_harness");
   for (const column of ["owner_host", "owner_env_id", "owner_thread_id", "role", "parked_reason",
     "project_paths_json", "repositories_json", "silent_threshold_hours"]) db.exec(`ALTER TABLE lane DROP COLUMN ${column}`);
   db.exec("DROP TABLE control_model_advisories; DELETE FROM platform_schema_version WHERE version >= 48");
@@ -165,7 +166,7 @@ test("migration 48 preserves lane and goal rows and backfills legacy T3 owner co
 
   const migrated = PlatformStore.open(path);
   t.after(() => migrated.close());
-  assert.equal(db.prepare("SELECT max(version) AS version FROM platform_schema_version").get()?.["version"], 52);
+  assert.equal(db.prepare("SELECT max(version) AS version FROM platform_schema_version").get()?.["version"], 53);
   assert.deepEqual(migrated.getLaneBySlug(lane.slug), {
     ...lane, ownerHost: "fixture-host", ownerEnvId: "fixture-env", ownerThreadId: "fixture-thread-1", role: "lane",
     parkedReason: null, projectPaths: [], repositories: [], silentThresholdHours: null,
@@ -175,8 +176,7 @@ test("migration 48 preserves lane and goal rows and backfills legacy T3 owner co
     const expected = { ...malformedLane, ownerAgentId: ownerId, ownerHost: null, ownerEnvId: null, ownerThreadId: null,
       role: "lane", parkedReason: null, projectPaths: [], repositories: [], silentThresholdHours: null };
     assert.deepEqual(migrated.getLaneBySlug(malformedLane.slug), expected);
-    const reapplied = migrated.setLaneRoster(malformedLane.slug, { ownerAgentId: ownerId });
-    assert.deepEqual(reapplied, { ...expected, updatedAt: reapplied.updatedAt });
+    assert.throws(() => migrated.setLaneRoster(malformedLane.slug, { ownerAgentId: ownerId }), /ostrom lane move/);
   }
   const nudgeCandidates = migrated.readLaneNudgeCandidates({ now: new Date(Date.now() + 48 * 3600_000) }).candidates;
   for (const { lane: malformedLane } of malformedLanes) {
@@ -200,7 +200,7 @@ test("migration 47 preserves version 46 decisions, linked goals, and operator au
   t.after(() => migrated.close());
   assert.deepEqual(migrated.getDecision(decision.id), decision);
   assert.deepEqual(migrated.listOperatorAudit(), [audit]);
-  assert.equal(db.prepare("SELECT max(version) AS version FROM platform_schema_version").get()?.["version"], 52);
+  assert.equal(db.prepare("SELECT max(version) AS version FROM platform_schema_version").get()?.["version"], 53);
   const entry = migrated.recordCapabilityWriteAudit({
     capabilityId: "CAP-81", capabilityName: "decision_link_goal", interface: "cli",
     actor: "operator", targetId: decision.id, outcome: "succeeded",
@@ -239,7 +239,7 @@ test("migration 45 adds indexes for T3 reconciliation to an existing platform da
 
   const migrated = PlatformStore.open(path);
   t.after(() => migrated.close());
-  assert.equal(db.prepare("SELECT max(version) AS version FROM platform_schema_version").get()?.["version"], 52);
+  assert.equal(db.prepare("SELECT max(version) AS version FROM platform_schema_version").get()?.["version"], 53);
   const indexes = db.prepare("SELECT name FROM sqlite_schema WHERE type = 'index'").all();
   for (const name of t3ReconcileIndexes) assert(indexes.some((index) => index["name"] === name), name);
 
@@ -267,7 +267,7 @@ test("migration 43 adds empty Semon analytics tables to an existing platform dat
   assert.equal(db.prepare("SELECT max(version) AS version FROM platform_schema_version").get()?.["version"], 42);
   const migrated = PlatformStore.open(path);
   t.after(() => migrated.close());
-  assert.equal(db.prepare("SELECT max(version) AS version FROM platform_schema_version").get()?.["version"], 52);
+  assert.equal(db.prepare("SELECT max(version) AS version FROM platform_schema_version").get()?.["version"], 53);
   assert.deepEqual(migrated.getLaneBySlug(lane.slug), lane);
   assert.deepEqual(migrated.listSemonAnalyticsSnapshots(), []);
   assert.deepEqual(migrated.listSemonParitySamples(), []);
@@ -469,7 +469,7 @@ test("migration 31 adds an empty publication cache and keeps adoption snapshots"
   db.exec("DROP TABLE spend_digest_readout; DROP TABLE adoption_publication_event; DELETE FROM platform_schema_version WHERE version >= 31");
   const upgraded = PlatformStore.open(path);
   t.after(() => upgraded.close());
-  assert.equal(db.prepare("SELECT max(version) AS version FROM platform_schema_version").get()?.["version"], 52);
+  assert.equal(db.prepare("SELECT max(version) AS version FROM platform_schema_version").get()?.["version"], 53);
   assert.equal(db.prepare("SELECT strict FROM pragma_table_list WHERE name = 'adoption_publication_event'").get()?.["strict"], 1);
   const summary = upgraded.readAdoptionSummary();
   assert.deepEqual(summary.products[0]?.latest, { ...snapshot, historyDays: 0 });
@@ -483,7 +483,7 @@ test("migration 32 adds the strict Semon cache and replays do not replace newer 
   let now = "2026-12-02T01:00:00Z";
   const store = PlatformStore.open(path, { now: () => now });
   t.after(() => store.close());
-  assert.equal(db.prepare("SELECT max(version) AS version FROM platform_schema_version").get()?.["version"], 52);
+  assert.equal(db.prepare("SELECT max(version) AS version FROM platform_schema_version").get()?.["version"], 53);
   assert.equal(db.prepare("SELECT strict FROM pragma_table_list WHERE name = 'spend_digest_readout'").get()?.["strict"], 1);
   const asOf = "2026-12-02T13:00:00.000Z";
   assert.equal(store.latestSemonDigestCost(asOf), null);
@@ -824,7 +824,96 @@ function registerLaneOwnerThread(store: PlatformStore, threadId: string, title: 
   return { id, threadId, title, parentThreadId: null, relationshipToParent: null, archived: false, settled: false };
 }
 
-test("a unique T3 title creates one pending proposal and an explicit roster update assigns the owner", (t) => {
+function rosterOwner() {
+  const email = "owner@example.test";
+  return verifyOwnerActor({ email }, createServerWritePolicyConfig({ ownerEmails: [email] }).ownerEmails);
+}
+
+test("a failed move rolls back the old-owner record, all owner fields and roster metadata", (t) => {
+  const { store, db } = disk(t);
+  const lane = store.createLane({ slug: "example", name: "Example", ownerHost: "host-a",
+    ownerEnvId: "env-a", ownerThreadId: "thread-a", ownerHarness: "codex" });
+  const snapshot = store.readRosterSnapshot();
+  const meta = () => db.prepare("SELECT generation, as_of FROM roster_meta WHERE id = 1").get();
+  const before = meta();
+  db.exec(`CREATE TRIGGER reject_lane_move BEFORE UPDATE OF owner_thread_id ON lane
+    WHEN NEW.owner_thread_id = 'thread-b'
+    BEGIN SELECT RAISE(ABORT, 'fixture move failure'); END`);
+  const move = () => store.moveLane(lane.slug, { to: "t3:host-b/env-b/thread-b", harness: "claude" },
+    () => ({ thread: "thread-a", environmentId: "env-a" }));
+  assert.throws(move, /fixture move failure/);
+  assert.deepEqual(store.getLaneBySlug(lane.slug), lane);
+  assert.equal(store.getAgent(t3AgentId("host-b", "env-b", "thread-b")), null);
+  assert.deepEqual(db.prepare("SELECT * FROM lane_owner_history").all(), []);
+  assert.deepEqual(meta(), before);
+  assert.strictEqual(store.readRosterSnapshot(), snapshot);
+  db.exec("DROP TRIGGER reject_lane_move");
+  assert.equal(move().ownerHarness, "claude");
+  const [history] = db.prepare("SELECT lane_id, host, env_id, thread_id, moved_at, moved_by, generation FROM lane_owner_history").all();
+  assert.deepEqual({ ...history }, { lane_id: lane.id, host: "host-a", env_id: "env-a", thread_id: "thread-a",
+    moved_by: "thread-a", moved_at: meta()?.["as_of"], generation: Number(before?.["generation"]) + 1 });
+});
+
+test("roster snapshots cache exact bytes, bound fields and preserve five prior threads without time filtering", (t) => {
+  let now = "2026-01-01T00:00:00Z";
+  const store = memory(t, () => now);
+  const owner = rosterOwner();
+  for (let index = 19; index >= 0; index--) {
+    const slug = `lane-${String(index).padStart(2, "0")}`;
+    store.createLane({ slug, name: `Example lane ${index}`, status: index % 4 === 0 ? "paused" : "active",
+      role: index === 1 ? "coordinator" : "lane", ownerHost: "example-host", ownerEnvId: "example-env",
+      ownerThreadId: `${slug}-thread-0`, ownerHarness: "codex",
+      projectPaths: [`/work/${slug}`, `/work/${slug}/docs`], repositories: [`example/${slug}`] });
+    for (let move = 1; move <= (index === 0 ? 7 : 2); move++) {
+      store.moveLane(slug, { to: `t3:example-host/example-env/${slug}-thread-${move}`, harness: "codex" }, owner);
+    }
+  }
+  now = "2026-03-01T02:03:04Z";
+  store.updateLane("lane-19", { name: "Different name" });
+  const initial = store.readRosterSnapshot();
+  assert(initial.body.length < 15_000);
+  const data = JSON.parse(initial.body.toString("utf8"));
+  assert.equal(data.schema, "ostrom-roster/v1");
+  assert.equal(data.as_of, "2026-03-01T02:03:04.000Z");
+  assert.equal(data.generated_at, data.as_of);
+  assert.equal(initial.etag, `"ostrom-roster-v1-${data.generation}"`);
+  assert.deepEqual(data.lanes.map(({ id }: { id: string }) => id),
+    Array.from({ length: 20 }, (_, index) => `lane-${String(index).padStart(2, "0")}`));
+  assert.deepEqual(data.lanes[0], {
+    id: "lane-00", name: "Example lane 0", state: "parked", role: "lane", host: "example-host",
+    env: "example-env", thread: "lane-00-thread-7", harness: null,
+    previous_threads: [6, 5, 4, 3, 2].map((index) => ({
+      env: "example-env", thread: `lane-00-thread-${index}`, moved_at: "2026-01-01T00:00:00.000Z",
+    })),
+    paths: ["/work/lane-00", "/work/lane-00/docs"], repos: ["example/lane-00"],
+  });
+  assert.equal(data.lanes[1].role, "coordinator");
+  assert.equal(data.lanes[1].harness, "codex");
+  const prepare = t.mock.method(DatabaseSync.prototype, "prepare");
+  const exec = t.mock.method(DatabaseSync.prototype, "exec");
+  assert.strictEqual(store.readRosterSnapshot().body, initial.body);
+  assert.strictEqual(store.readRosterSnapshot(), initial);
+  assert.equal(prepare.mock.callCount(), 0);
+  assert.equal(exec.mock.callCount(), 0);
+  store.updateLane("lane-19", { priorityRank: 50 });
+  assert.strictEqual(store.readRosterSnapshot(), initial);
+  store.updateLane("lane-19", { name: "x".repeat(121), projectPaths: Array(17).fill("p".repeat(257)),
+    repositories: Array(17).fill("r".repeat(129)), parkedReason: "Waiting" });
+  const updated = store.readRosterSnapshot();
+  assert.equal(updated.etag, `"ostrom-roster-v1-${Number(data.generation) + 1}"`);
+  const capped = JSON.parse(updated.body.toString()).lanes[19];
+  assert.equal(capped.name, "x".repeat(120));
+  assert.deepEqual(capped.paths, Array(16).fill("p".repeat(256)));
+  assert.deepEqual(capped.repos, Array(16).fill("r".repeat(128)));
+  store.createLane({ slug: "zz", name: "Last" });
+  assert.equal(store.readRosterSnapshot().etag, `"ostrom-roster-v1-${Number(data.generation) + 2}"`);
+  store.updateLaneStatus(store.getLaneBySlug("zz")!.id, "archived");
+  const parked = store.readRosterSnapshot();
+  assert.equal(parked.etag, `"ostrom-roster-v1-${Number(data.generation) + 3}"`);
+  assert.equal(JSON.parse(parked.body.toString()).lanes.at(-1).state, "parked");
+});
+
+test("a unique T3 title creates one pending proposal and an explicit owner move assigns the owner", (t) => {
   const store = memory(t);
   const lane = store.createLane({ slug: "blog", name: " Blog " });
   const pausedLane = store.createLane({ slug: "paused", name: "Paused", status: "paused" });
@@ -856,7 +945,7 @@ test("a unique T3 title creates one pending proposal and an explicit roster upda
 
   store.answerDecision(decision.id, { status: "approved", decidedBy: "reviewer", answer: "Verified" });
   assert.equal(store.getLaneBySlug("blog")?.ownerAgentId, null);
-  store.updateLane("blog", { ownerAgentId: proposal.nextOwnerAgent });
+  store.moveLane("blog", { to: "t3:east/env-east/candidate" }, rosterOwner());
   assert.equal(store.assertLaneOwnerThread("blog", "env-east/candidate").ownerAgentId, candidate.id);
   assert.deepEqual(sync(), []);
 });
@@ -914,7 +1003,7 @@ test("lane owner sync respects duplicate titles across hosts and preserves an ow
   const store = memory(t);
   const { register, sync } = laneOwnerHosts(store);
   const east = register("east", "one");
-  const west = register("west", "two/manager");
+  const west = register("west", "two-manager");
   store.createLane({ slug: "blog", name: "Blog" });
   assert.deepEqual(sync("east", [east]), []);
   assert.deepEqual(sync("west", [west]), []);
@@ -922,7 +1011,7 @@ test("lane owner sync respects duplicate titles across hosts and preserves an ow
   const proposals = sync("east", [{ ...east, title: "Renamed" }]);
   assert.deepEqual(proposals.map(({ nextOwnerAgent }) => nextOwnerAgent), [west.id]);
   assert.equal(store.getLaneBySlug("blog")?.ownerAgentId, null);
-  store.updateLane("blog", { ownerAgentId: west.id });
+  store.moveLane("blog", { to: "t3:west/env-west/two-manager" }, rosterOwner());
   assert.deepEqual(sync("west", [{ ...west, title: "Renamed" }]), []);
   assert.deepEqual(sync("east", [east]), []);
   assert.equal(store.getLaneBySlug("blog")?.ownerAgentId, west.id);
@@ -963,7 +1052,7 @@ test("migration 44 preserves lanes and makes checkpoints append-only in SQLite",
   assert.equal(db.prepare("SELECT max(version) AS version FROM platform_schema_version").get()?.["version"], 43);
   const migrated = PlatformStore.open(path);
   t.after(() => migrated.close());
-  assert.equal(db.prepare("SELECT max(version) AS version FROM platform_schema_version").get()?.["version"], 52);
+  assert.equal(db.prepare("SELECT max(version) AS version FROM platform_schema_version").get()?.["version"], 53);
   assert.deepEqual(migrated.getLaneBySlug(lane.slug), lane);
   assert.deepEqual(db.prepare(`SELECT strict FROM pragma_table_list
     WHERE name IN ('lane_checkpoints', 'announcements', 'announcement_reads')`).all().map(({ strict }) => strict), [1, 1, 1]);
@@ -1196,13 +1285,21 @@ test("decision IDs and lane slugs reject dot segments, separators, and other uns
   for (const id of [".", "..", "one/two", "one\\two", "one two", "a".repeat(129)]) {
     assert.throws(() => store.createDecision(decisionInput(id)), PlatformValidationError);
     assert.throws(() => store.getDecision(id), PlatformValidationError);
-    assert.throws(() => store.createLane({ slug: id, name: "Product" }), PlatformValidationError);
     assert.throws(() => store.getLaneBySlug(id), PlatformValidationError);
+  }
+  for (const slug of [".", "..", "one/two", "one\\two", "one_two", "Product", "-product", "product-"]) {
+    assert.throws(() => store.createLane({ slug, name: "Product" }), PlatformValidationError);
+  }
+  for (const slug of [".", "..", "one/two", "one\\two", "-product"]) {
+    assert.throws(() => store.getLaneBySlug(slug), PlatformValidationError);
+  }
+  for (const slug of ["one_two", "Product", "product-"]) {
+    assert.equal(store.getLaneBySlug(slug), null);
   }
   const id = "Product.2026_w48-1";
   assert.equal(store.createDecision(decisionInput(id)).id, id);
-  const lane = store.createLane({ slug: id, name: "Product" });
-  assert.deepEqual(store.getLaneBySlug(id), { ...lane });
+  const lane = store.createLane({ slug: "product-2026-w48-1", name: "Product" });
+  assert.deepEqual(store.getLaneBySlug(lane.slug), { ...lane });
   assert.deepEqual(store.listLanes(), [{ ...lane }]);
 });
 
@@ -1537,7 +1634,7 @@ test("migration 40 adds metric sources and seeds goal provenance rules", (t) => 
     DELETE FROM platform_schema_version WHERE version >= 40`);
   const upgraded = PlatformStore.open(path);
   t.after(() => upgraded.close());
-  assert.equal(db.prepare("SELECT max(version) AS version FROM platform_schema_version").get()?.["version"], 52);
+  assert.equal(db.prepare("SELECT max(version) AS version FROM platform_schema_version").get()?.["version"], 53);
   assert.equal(upgraded.getLatestGoal(lane.id)?.id, original.id);
   assert.equal(upgraded.getLatestGoal(lane.id)?.metricSource, null);
   assert.deepEqual(upgraded.listPolicyRules().filter(({ code }) => code.startsWith("goal_"))
@@ -1889,7 +1986,7 @@ test("migrations 22–32 upgrade schema 21 and enforce pairing and audit constra
   assert.equal(db.prepare("SELECT max(version) AS version FROM platform_schema_version").get()?.["version"], 21);
   const store = PlatformStore.open(path);
   t.after(() => store.close());
-  assert.equal(db.prepare("SELECT max(version) AS version FROM platform_schema_version").get()?.["version"], 52);
+  assert.equal(db.prepare("SELECT max(version) AS version FROM platform_schema_version").get()?.["version"], 53);
   for (const table of ["orchestrator_host_pairing", "operator_audit_log"]) {
     assert.equal(db.prepare("SELECT strict FROM pragma_table_list WHERE name = ?").get(table)?.["strict"], 1);
   }
@@ -1939,7 +2036,7 @@ test("migration 23 keeps existing delivery modes and restores append-only audit 
   insert("legacy-invalid");
   const store = PlatformStore.open(path);
   t.after(() => store.close());
-  assert.equal(db.prepare("SELECT max(version) AS version FROM platform_schema_version").get()?.["version"], 52);
+  assert.equal(db.prepare("SELECT max(version) AS version FROM platform_schema_version").get()?.["version"], 53);
   assert.deepEqual(store.listOperatorAudit().map((row) => [row.id, row.deliveryMode]),
     [...modes, null].map((mode, index) => [index + 1, mode]).reverse());
   assert.throws(() => insert("invalid-mode"), /CHECK constraint failed/);
@@ -2014,7 +2111,7 @@ test("migration 26 preserves inbound credentials and decision audit entries and 
       '2026-12-30T00:00:00.000Z', 'owner@example.test', '2026-12-01T00:00:00.000Z', '2026-12-01T00:00:00.000Z')`).run();
   const store = PlatformStore.open(path, { now: () => "2026-12-01T00:00:00.000Z" });
   t.after(() => store.close());
-  assert.equal(db.prepare("SELECT max(version) AS version FROM platform_schema_version").get()?.["version"], 52);
+  assert.equal(db.prepare("SELECT max(version) AS version FROM platform_schema_version").get()?.["version"], 53);
   assert.deepEqual(db.prepare("SELECT * FROM operator_audit_log").get(), before);
   assert.equal(insert.run("connector_pair_approve").lastInsertRowid, Number(existing.lastInsertRowid) + 1);
   assert.throws(() => insert.run("send"), /CHECK constraint failed/);
@@ -2043,7 +2140,7 @@ test("migration 27 retains decision and connector audits and permits connector-f
   assert.throws(() => insert.run("decision_reply", "intent"), /CHECK constraint failed/);
   const store = PlatformStore.open(path);
   t.after(() => store.close());
-  assert.equal(db.prepare("SELECT max(version) AS version FROM platform_schema_version").get()?.["version"], 52);
+  assert.equal(db.prepare("SELECT max(version) AS version FROM platform_schema_version").get()?.["version"], 53);
   assert.deepEqual(db.prepare("SELECT * FROM operator_audit_log ORDER BY id").all(), before);
   assert.equal(insert.run("decision_reply", "intent").lastInsertRowid, actions.length + 1);
   for (const action of actions) insert.run(action, "intent");
@@ -2997,7 +3094,7 @@ test("migration 37 preserves legacy prompt counts and adds spend buckets", (t) =
     DELETE FROM platform_schema_version WHERE version >= 37`);
   const upgraded = PlatformStore.open(path, { now: () => "2026-11-30T00:00:00Z" });
   t.after(() => upgraded.close());
-  assert.equal(db.prepare("SELECT max(version) AS version FROM platform_schema_version").get()?.["version"], 52);
+  assert.equal(db.prepare("SELECT max(version) AS version FROM platform_schema_version").get()?.["version"], 53);
   assert.equal(db.prepare("SELECT card_prompts FROM owner_interaction_rollup").get()?.["card_prompts"], null);
   assert.equal(upgraded.readFactoryMetricsForRange({ from: day, to: "2026-11-30", granularity: "day" }).series[0]?.decisionPrompts, 3);
   assert.equal(db.prepare("SELECT strict FROM pragma_table_list WHERE name = 'spend_bucket_rollup'").get()?.["strict"], 1);
