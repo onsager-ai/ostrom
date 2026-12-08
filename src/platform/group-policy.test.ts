@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { assertGroupMessageAllowed, CHIEF_ALLOWED_MESSAGE_KINDS, checkRosterFreshness, evaluateGroupMessagePolicy, evaluateStoreGroupMessagePolicy, GroupMessagePolicyError, isConfiguredGroup, isDelegatedWorkerThread, parseRosterSnapshot, resolveActiveLaneByIdentity, resolveEffectiveGroup, resolveLaneBySlug } from "./group-policy.ts";
-import type { RosterLaneRecord } from "./group-policy.ts";
+import type { GroupMessagePolicyRequest, RosterLaneRecord } from "./group-policy.ts";
 import { PlatformForbiddenError } from "./store.ts";
 
 const lanes: RosterLaneRecord[] = [
@@ -47,8 +47,9 @@ test("freshness uses fetched time and validates all failure classes", () => {
 });
 
 test("direct channels preserve Chief authority and constrain Managers and Workers", () => {
-  for (const unavailable of [null, "{", roster()]) {
-    const extra = unavailable === roster() ? { fetchedAtMs: now - 400_000 } : { fetchedAtMs: now };
+  const staleRoster = roster();
+  for (const unavailable of [null, "{", staleRoster]) {
+    const extra = unavailable === staleRoster ? { fetchedAtMs: now - 400_000 } : { fetchedAtMs: now };
     reason(evaluateGroupMessagePolicy({ ...req("direct_t3_send"), snapshot: unavailable, ...extra, verifiedChiefDirectAuthority: true }), "chief_direct_allowed");
   }
   reason(evaluateGroupMessagePolicy(req("direct_t3_send", { laneSlug: "chief" }, { laneSlug: "alpha" })), "chief_direct_allowed");
@@ -74,7 +75,7 @@ test("inbox channels apply role, group, kind, and enrollment policy", () => {
   for (const kind of ["plan", "status", "heartbeat", "progress", "result", "eta", "ack", undefined]) reason(evaluateGroupMessagePolicy(req("ostrom_message_send", { laneSlug: "beta" }, { laneSlug: "chief" }, { kind })), "chief_intake_kind_denied");
   reason(evaluateGroupMessagePolicy(req("ostrom_message_send", { laneSlug: "chief" }, { laneSlug: "beta" })), "chief_inbox_allowed");
   reason(evaluateGroupMessagePolicy(req("ostrom_message_send", { laneSlug: "chief" }, { laneSlug: "alpha" })), "target_not_inbox_eligible");
-  reason(evaluateGroupMessagePolicy(req("ostrom_message_send", { laneSlug: "alpha" }, { laneSlug: "alpha" })), "self_send_denied");
+  reason(evaluateGroupMessagePolicy(req("ostrom_message_send", { laneSlug: "beta" }, { laneSlug: "beta" })), "self_send_denied");
   reason(evaluateGroupMessagePolicy(req("ostrom_message_send", { laneSlug: "alpha" }, { laneSlug: "missing" })), "unenrolled_target_denied");
   reason(evaluateGroupMessagePolicy(req("ostrom_message_send", { laneSlug: "alpha" }, { laneSlug: "parked" })), "target_inactive_denied");
   reason(evaluateGroupMessagePolicy(req("ostrom_message_send", { laneSlug: "alpha" }, { laneSlug: "staging" })), "unknown_group_denied");
@@ -88,7 +89,7 @@ test("router rechecks generation, endpoint, enrollment, group and eligibility", 
   reason(evaluateGroupMessagePolicy(req("router_queue_send", { laneSlug: "alpha" }, { laneSlug: "chief" }, { kind: "plan" })), "chief_intake_kind_denied");
   reason(evaluateGroupMessagePolicy(req("router_queue_send", { laneSlug: "beta" }, { laneSlug: "alpha" })), "target_not_inbox_eligible");
   reason(evaluateGroupMessagePolicy(req("router_queue_send", { laneSlug: "alpha" }, { laneSlug: "missing" })), "unenrolled_target_denied");
-  const missingEndpoint = roster(7, [{ ...lanes[2], env: null, thread: null }]);
+  const missingEndpoint = roster(7, [{ ...lanes[2]!, env: null, thread: null }]);
   reason(evaluateGroupMessagePolicy({ ...req("router_queue_send", { laneSlug: "alpha" }, { laneSlug: "beta" }), snapshot: missingEndpoint }), "target_endpoint_missing");
   reason(evaluateGroupMessagePolicy(req("router_queue_send", { laneSlug: "alpha" }, { laneSlug: "parked" })), "target_inactive_denied");
   reason(evaluateGroupMessagePolicy(req("router_queue_send", { laneSlug: "alpha" }, { laneSlug: "staging" })), "unknown_group_denied");
@@ -111,7 +112,7 @@ test("unavailable and malformed rosters fail closed outside verified Chief direc
 
 test("store helper and assertion preserve forbidden error identity", () => {
   const reader = { readRosterSnapshot: () => ({ etag: "tag", body: Buffer.from(JSON.stringify(roster())) }) };
-  const allowed = evaluateStoreGroupMessagePolicy(reader, { ...req("ostrom_message_send", { laneSlug: "alpha" }, { laneSlug: "beta" }), snapshot: undefined, fetchedAtMs: undefined });
+  const allowed = evaluateStoreGroupMessagePolicy(reader, { channel: "ostrom_message_send", nowMs: now, sender: { laneSlug: "alpha" }, target: { laneSlug: "beta" } } satisfies Omit<GroupMessagePolicyRequest, "snapshot" | "fetchedAtMs">);
   assert.equal(allowed.allow, true);
   assert.doesNotThrow(() => assertGroupMessageAllowed(allowed));
   const denied = evaluateGroupMessagePolicy(req("ostrom_message_send", { laneSlug: "beta" }, { laneSlug: "alpha" }));
