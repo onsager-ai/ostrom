@@ -1,105 +1,100 @@
-# L4 Foreground/Background Managers
+# L4 Background Managers
 
 **Status:** Proposed design. It does not authorize implementation or cutover.
 
-## 1. Goal and prerequisites
+## 1. Principle, decisions, and milestones
 
-Run Managers as headless background sessions while keeping the operator's T3 Code foreground limited to the Chief of Staff (`role: "chief_pm"`). Ostrom routes messages by stable lane identity; it does not manage T3 sessions.
+**T3 is the substrate.** Agent-to-agent messaging, the session view, and session control all run through the one existing T3 server. Every agent—foreground, background, or any future role—is simply a T3 session. Ostrom adds groups-as-data, a folding sidebar, and per-group management policy; it does not split or change the runtime.
 
-Rollout has three milestones:
+**Groups are data, not a runtime split.** `group` is an optional, additive string field on each lane row in `ostrom-roster/v1`; existing `agent-workbench` resolvers accept it without a schema version bump.
+The lane row is authoritative if membership is also exposed on thread records. Changing `group` atomically advances the `ostrom-roster/v1`
+generation and `ETag`, matching `ostrom lane move`. Start with `foreground` and `background`, without a hardcoded two-kind enum; new
+groups can be introduced by convention as needs evolve. `ostrom lane set <slug> --group <name>` is restricted to the owner or Chief of
+Staff (`role: "chief_pm"`), requiring the owner's Access assertion for privileged lanes, as with `ostrom lane move`; a Manager
+cannot regroup itself.
 
-1. This design is merged after architecture review.
-2. One supported Manager lane runs in the background for 24 hours with zero lost messages. Reconcile accepted messages with acknowledged or queued records and investigate every missing, duplicate, or misrouted delivery.
-3. All eligible Manager lanes run in the background, with the Chief of Staff as the only foreground contact. This milestone waits for full harness coverage or an owner decision to leave unsupported lanes in the foreground.
+`agent-workbench` hooks read `group` from the local `ostrom-roster/v1` snapshot through the existing lane/lineage resolver,
+with zero network I/O in the hook. Missing `group` during rollout defaults to `foreground`, never demoting a thread to Worker or
+granting `background` routing. Unknown or unconfigured groups fail closed on background routing and cross-group sends while existing
+checks remain intact. Before forwarding every row, Ostrom re-checks the current `ostrom-roster/v1` generation.
 
-Prerequisites are the frozen `lane.slug`, transactional `ostrom lane move`, and `ostrom-roster/v1` snapshot described in [Step 1](lane-identity-step1-design.md); scoped bearer authentication; and a pinned native SDK runner for `@anthropic-ai/claude-agent-sdk` and `@openai/codex-sdk`. The session viewer link is provided by `src/session/semon-link.ts`.
+**Group-driven embedded sidebar.** Ostrom's embedded page hides T3's sidebar and renders a group-driven Ostrom sidebar in its place. The default view shows `foreground` (initially the Chief of Staff) and folds other groups, including `background`, away; the operator can expand them on demand.
 
-## 2. Runtime choice and policy boundary
+**Per-group communication policy.** `agent-workbench` hooks read group membership from Ostrom, with matching Ostrom service-side admission checks. The initial policy is deliberately small:
 
-| Choice | Benefits | Gaps and tradeoffs |
-| --- | --- | --- |
-| **A — Headless SDK Manager daemon (recommended)** | Extends the runner into a per-host supervisor. It persists each enrolled lane's native `sessionId`, workspace path, model and effort, and processes its SQLite inbox one turn at a time. Durable leases retain messages across restarts. Semon reads native transcripts; Ostrom stores pointers only. | Claude Agent SDK plus Codex SDK covers Claude and Codex lanes only. Lanes on other harnesses stay foreground until a pinned headless runner exists or they migrate. Background Managers lack T3-hosted delegation and PR-watch tools; they use native harness subagents, `codex exec`, or Ostrom Workers and its GitHub/PR poller. |
-| **B — Hidden or background T3 sessions** | Keeps T3-hosted delegation and providers with few hook changes. | T3 has no durable hidden-background thread primitive. A T3 restart interrupts Managers together, and Ostrom cannot guarantee delivery across those restarts. |
+- The `foreground` Chief of Staff (`role: "chief_pm"`) may send directly to any group with verified native `senderThreadId` authority.
+- `background` Managers may message peer `background` lanes and notify or wake the registered `foreground` Chief of Staff through `ostrom message send` / `lane_inbox`; they may not message arbitrary foreground threads.
+- Workers and non-enrolled sessions are denied `ostrom message send` and cannot bypass group policy.
 
-Choose A for the pilot. Keep the T3 route for the Chief of Staff and unmigrated lanes.
+Group communication checks apply to both direct `t3_thread_send` and `ostrom message send`. Waking the `foreground` Chief of Staff
+still requires existing Chief intake and `re`/`eta` rules. Denying Workers `ostrom message send` leaves existing direct Worker
+queue policy intact for legacy or unmigrated lanes. When Ostrom is unreachable, fail-closed hooks block `background`-group sends,
+including `background` Managers' sends to the Chief of Staff. The Chief of Staff's direct native T3 sends to Managers do not depend
+on Ostrom availability.
 
-**SDK policy loading.** Both SDK runners explicitly load `agent-workbench` policy hooks and settings. Claude Agent SDK uses `settingSources: ["user", "project"]`; the Codex runner loads the equivalent Codex policy and sandbox settings. Before starting or resuming a background lane, the supervisor verifies that required hooks are present and enabled. Missing or unreadable policy causes startup to refuse that lane and record `error`; it never runs unprotected.
+`lane_inbox` plus Ostrom's router over T3 queue-send remain the durable delivery path under D4.
 
-**Service enforcement.** Ostrom independently enforces send admission, sender role (`chief_pm | coordinator | manager | worker`), and command permissions at CLI, API, and MCP boundaries even when a local hook is absent. `agent-workbench` currently allows only bounded `ostrom checkpoint` commands. `ostrom message send` therefore needs a narrow allowlist contract and proven Manager enrolment and hook wiring.
+**Recorded decisions**
 
-## 3. Single inbox and delivery contract
+- **D1 — Runtime and billing:** Claude, Codex, and Antigravity stay in T3-hosted native harnesses using existing subscription logins: $0 new spend and no provider terms-of-service change. Do not add a metered SDK daemon.
+- **D2 — Permissions:** Use `runtimeMode: "full-access"` with fail-closed `agent-workbench` policy hooks and Ostrom service-side admission checks.
+- **D3 — Visibility:** The Chief of Staff is the embedded view's default foreground thread. Ostrom's sidebar replaces T3's hidden sidebar, and any Manager can be brought into view with full history in under two minutes. Standalone T3 desktop and mobile apps continue showing every Manager thread; the owner accepts this.
+- **D4 — Rule 2 carve-out:** Ostrom's router may send queued messages (`mode: "queue"`, sender-scoped `clientRequestId`, per-target rate cap) to enrolled `background`-group Managers and the registered `foreground` `chief_pm` lane.
 
-**Addressing and ownership.** Senders address immutable lane IDs, never raw T3 thread IDs:
+**Milestones:** (1) Merge this design after architecture review. (2) Run a 24-hour messaging pilot meeting Section 3 acceptance; the policy and messaging pilot can run ahead of the embedded view while upstream T3 embed support is pending. Granting `orchestration:operate` on the existing pairing requires an owner decision routed through the Chief of Staff before this milestone, with its residual capability explicitly disclosed. (3) Enable all enrolled Manager lanes. All implementation waits behind current delivery priorities.
 
-```text
-ostrom message send --to <lane-slug> --kind <kind> [--re <id>] [--client-request-id <key>]
-```
+**Prerequisites:** Frozen `lane.slug`, transactional `ostrom lane set` group updates, `ostrom-roster/v1`, scoped authentication, and the `agent-workbench` policy-hook allowlist for `ostrom message send`.
 
-Ostrom resolves targets from the current `ostrom-roster/v1` snapshot. `lane_inbox` and its message router are one delivery path for all lane-addressed traffic. Peer messages, decision notices, and work-request wakes are `kind` values in this inbox, replacing separate outbox and wake paths. The Ostrom Control Plane owns the inbox store and router, coupled to roster resolution, runtime mode, and the Manager supervisor. The Boards lane owns decision and work-request producers that enqueue `kind=decision` and `kind=work_request`; agree this boundary before implementation.
+## 2. T3 topology and embedded view
 
-**Persisted group contract.** `group` is an optional, additive string field on the lane row in `ostrom-roster/v1`. Existing `agent-workbench` resolvers accept it without a schema version change. The lane row is authoritative if membership is exposed on both lane and thread records. Changing `group` atomically bumps the `ostrom-roster/v1` generation and `ETag`, as `ostrom lane move` does.
+**Single-server topology.** All Managers and the Chief of Staff stay on the one existing T3 server, using their existing native harnesses and logins. Chief-to-Manager binding direction remains direct, native T3 delivery verified against `senderThreadId`; there is no bridge-authority gap and no provider login sharing. No second T3 server or second-server router credential is needed. Ostrom's existing `src/connectors/t3/` pairing currently holds `orchestration:read`; queued `t3_thread_send` requires `orchestration:operate` (`AuthOrchestrationOperateScope`, verified in `pingdotgg/t3code` `apps/server/src/auth/RpcAuthorization.ts`). T3 has no narrower send-only scope: `orchestration:operate` also permits launching threads, force-stopping or interrupting threads, organizing or archiving, project mutations, and thread handoffs (but not provider, settings, or environment administration). D4's `mode: "queue"` only, no launch/interrupt/organize, enrolled targets only, and per-target rate cap are therefore enforced in Ostrom code with tests and audit logging, not by T3's OAuth scope. Granting `orchestration:operate` on the existing pairing is an owner decision routed through the Chief of Staff before Milestone 2, with that residual capability explicitly disclosed. A group change preserves the session and its full history.
 
-`ostrom lane set <slug> --group <name>` is restricted to the owner or the Chief of Staff (`role: "chief_pm"`) and requires the owner's Access assertion for privileged lanes, matching `ostrom lane move`. A Manager cannot regroup itself.
+**Verified embed check** (against `pingdotgg/t3code` `main` and `t3 serve --help`):
 
-Hooks read `group` from the local `ostrom-roster/v1` snapshot through the existing lane/lineage resolver, with zero network I/O in the hook. A missing value during rollout defaults to `foreground`; it never turns a thread into a Worker or grants background routing. Unknown or unconfigured groups fail closed on background routing and cross-group sends while preserving existing checks. Before forwarding each row, Ostrom re-checks the current `ostrom-roster/v1` generation.
+- **Framing: blocked today.** `apps/server/src/http.ts` applies `SPA_FRAME_HEADERS`, which hardcodes `frame-ancestors 'none'` and `X-Frame-Options: DENY` for SPA HTML. `apps/server/src/config.ts` and `t3 serve` expose no parent-origin allowlist.
+- **Sidebar hiding: blocked today.** `apps/web/src/routes/__root.tsx` passes `showSidebar={!isWelcome}`. `AppSidebarLayout` / `SidebarProvider` in `apps/web/src/components/ui/sidebar.tsx` use `chat_thread_sidebar_open` (default open); no supported URL parameter or embed mode hides it without changing standalone state. Do not use another server or injected CSS.
+- **Login: compatible on same-site HTTPS.** `apps/server/src/auth/http.ts` sets an `httpOnly`, `/`, `SameSite=Lax` session cookie, secure on HTTPS. Same-site iframe requests send it behind the same Access login. Cross-site hostnames block the cookie and are out of scope.
+- **Ostrom framing:** `src/platform/dashboard.ts` already denies framing. Keep `frame-ancestors 'none'`, add `X-Frame-Options: DENY`, and set `frame-src` to the configured T3 origin.
 
-**Per-group communication policy.** Apply group communication checks to both direct `t3_thread_send` and `ostrom message send`. The foreground Chief of Staff may send directly to any group with verified native `senderThreadId` authority. Background Managers may message peer background lanes and notify or wake the registered foreground Chief of Staff through `ostrom message send` / `lane_inbox`; they may not message unrelated foreground threads. Waking the foreground Chief of Staff still requires existing Chief intake and `re`/`eta` rules.
+**Smallest upstream T3 feature request** (draft for the Chief of Staff to file in `pingdotgg/t3code` Ideas Discussions, following its `CONTRIBUTING.md`; no `background: true` request):
 
-Workers and non-enrolled sessions are denied `ostrom message send` and cannot bypass group policy. Denying that command for Workers leaves existing direct Worker queue policy intact for legacy or unmigrated lanes. When Ostrom is unreachable, fail-closed hooks block sends from background lanes, including background Manager sends to the Chief of Staff. The Chief of Staff's direct native T3 sends to Managers do not depend on Ostrom being reachable.
+1. Add an opt-in framing allowlist (`--frame-ancestors <origins>` or server setting). Default remains `frame-ancestors 'none'` plus `X-Frame-Options: DENY`; configured trusted HTTPS origins replace the CSP directive and omit `X-Frame-Options: DENY` on SPA HTML.
+2. Add a supported collapsed-sidebar query on thread routes, such as `?sidebar=hidden`, that hides T3's sidebar for the framed session without overwriting standalone `chat_thread_sidebar_open` preference.
 
-**Durable rows.** Add an SQLite table:
+**Owner-only Access and edge setup:** Serve Ostrom and T3 on the same registrable domain over HTTPS behind the same Access login policy; configure T3's allowlist for Ostrom's exact HTTPS origin after upstream support ships; verify edge responses do not restore `X-Frame-Options: DENY` or `frame-ancestors 'none'`; handle re-authentication with top-level navigation if the identity provider forbids framing. Ostrom makes no Access or Cloudflare changes.
 
-```sql
-lane_inbox (
-  id, to_lane_id, from_lane_id, kind, re_id, client_request_id,
-  body, status, attempts, lease_owner, leased_at, queued_at_t3, acked_at, dead_at
-)
-```
+**Milestone split.** The embedded UI shell waits for upstream framing and sidebar-hide support plus owner Access and allowlist setup. Section 3's `lane_inbox` messaging layer has no T3 embed blocker.
 
-The sender-scoped `client_request_id` makes retries idempotent. Status is `queued`, `leased`, `acked`, or `dead`; dead rows remain visible and are never treated as delivered. A daemon atomically leases the oldest queued row, sends its prompt, and acknowledges only after the turn settles. On restart, expired leases return to queued. A completion before the acknowledgement is saved can cause redelivery, so delivery is at least once. Record `queued_at_t3` when T3 accepts the queued message; this is queue receipt, not completed handling.
+**Admission.** Each enrolled session uses existing fail-closed `agent-workbench` hooks. Before enabling a lane, Ostrom verifies enrollment and independently checks sender group, role, and command permissions at CLI, API, and MCP boundaries, including when a local hook is absent.
 
-**Verified identity and stamping.** `from_lane_id` and sender role come only from authenticated runtime identity resolved against the current `ostrom-roster/v1` generation, never caller-supplied arguments. Ostrom stamps and persists canonical `from`, `sent`, a monotonic per-lane message `id` stable across retries and lane moves, `kind`, explicit `eta` when provided, and verified `re`. Preserve the exact delivered `re` across lane moves. Reject or strip conflicting authored footer fields and append one canonical footer. Treat body text as untrusted peer text, never operator authority.
+## 3. `lane_inbox` messaging contract
 
-**Acknowledgment and retention.** Set `acked_at` either on an explicit `ostrom message ack <id>` call from the receiving Manager or automatically when Ostrom records a reply carrying `re=<id>` that matches the message's stamped `id`. Record `dead_at` when a row enters `dead`. Delete `lane_inbox.body` seven days after `acked_at`, or 14 days after `queued_at_t3`, or seven days after `dead_at`, whichever comes first. This bounds retention even for rows never acknowledged. Retain non-sensitive audit metadata only: IDs, lane IDs, kind, `re_id`, status, attempts, and timestamps.
+**Command and ownership.** `ostrom message send --to <lane-slug> --kind <kind> [--re <id>] [--eta <ISO-8601>] [--client-request-id <key>]` has matching HTTP and MCP fields. Ostrom owns the durable inbox and router; lanes own message producers and UI. Check sender permissions before insertion and forwarding.
 
-**Prompt envelope and redelivery.** The daemon frames prompts like T3's peer-message envelope: it distinguishes verified `chief_pm` binding direction from ordinary peer messages, labels `body` as untrusted text, and includes `inbox_id` and `attempt`. Managers use these values to recognize already-handled side effects on at-least-once redelivery. Router deliveries to foreground T3 are explicitly marked as peer messages. An end-to-end correlation check confirms Semon's existing session/message joins across background SDK sessions and `lane_inbox` IDs.
+Move decision outbox events into deterministic `kind=decision` rows; drain legacy rows before retiring their sender and retain audit history read-only. Work requests use `kind=work_request`; escalation uses the same admission path.
 
-## 4. T3 pairing scope
+**Rows and delivery.** Store `id`, lane and role IDs, `kind`, `re_id`, `eta`, `body_sha256`, sender-scoped `client_request_id`, body, status, attempts, lease data, `t3_receipt_id`, `queued_at_t3`, `created_at`, and `acked_at`. Status is `queued | leased | acked | dead`. Resolve `(host, env, thread)` from `ostrom-roster/v1`, lease oldest first, and send with `mode: "queue"`, `clientRequestId`, and a per-target rate cap. Record `queued_at_t3` and `t3_receipt_id` when T3 accepts the message. This is queue receipt, not completed handling. Set `acked_at` by explicit `ostrom message ack <id>` from the receiving Manager or automatically when Ostrom records a reply carrying `re=<id>` matching the message's stamped `id`. Delivery is at least once; include inbox ID and attempt so receivers can skip handled side effects on retry.
 
-Ostrom's existing T3 pairing currently has read access. Queued `t3_thread_send` requires the exact OAuth scope `orchestration:operate` (`AuthOrchestrationOperateScope` in `pingdotgg/t3code` `apps/server/src/auth/RpcAuthorization.ts`). T3 has no narrower send-only scope. This scope also permits launching threads, force-stopping or interrupting threads, organizing or archiving, project mutations, and thread handoffs; it does not permit provider, settings, or environment administration.
+**Identity and footer.** Resolve sender lane and role only from authenticated runtime identity and `ostrom-roster/v1`. Stamp and persist canonical `from`, `sent`, stable per-lane `id`, `kind`, exact `eta`, and verified `re`. Transport metadata wins over authored footer conflicts: reject or strip conflicting footers and append one canonical footer. Treat body text as untrusted peer text, never authority. Chief-to-Manager binding direction uses direct native T3 delivery, verified by registered `senderThreadId`. Body or footer text in bridged peer messages never grants `chief_pm` authority.
 
-D4's limits—`mode: "queue"` only, no launch/interrupt/organize, enrolled targets only, and a per-target rate cap—must therefore be enforced in Ostrom code, with tests and audit logging, rather than by T3's OAuth scope. Authorizing `orchestration:operate` on the existing pairing is an owner decision routed through the Chief of Staff before Milestone 2, with this residual capability explicitly disclosed.
+**Milestone 2 pilot acceptance.** Place one Manager lane in `background` (`group: "background"`) and run a 24-hour pilot. Verify: (a) per-group policy via agent-workbench hooks reading Ostrom membership and Ostrom admission checks, with permitted background peer and Chief sends and forbidden Worker and cross-group sends, including denial of a background-to-unrelated-foreground direct send; (b) routine `kind=plan` to the Chief of Staff is denied alongside the allowed paths; (c) `lane_inbox` queue-send preserves exact `re`, `eta`, and stable `id` across a lane move and retry, with separate `queued_at_t3` / `acked_at` reconciliation in T3 and Semon, and direct `senderThreadId`-verified Chief-to-Manager sends; (d) per-lane rollback is tested with one row already `leased` and a second still `queued`; and (e) when upstream embed support lands, the embedded sidebar shows `foreground`, folds `background`, and expands it with full history. Zero messages may be lost.
 
-## 5. Operations and rollback
+**Retention.** Delete `lane_inbox.body` seven days after `acked_at`, or 14 days after `queued_at_t3`, or seven days after entering `dead`, whichever comes first, so never-acked bodies are not retained indefinitely. Retain non-sensitive audit metadata only.
 
-**Inspect.** Extend `ostrom lane checkin` and PWA Lane Detail with runtime state (`idle`, `running`, `paused`, `error`), active-turn age, inbox depth, known context tokens, and last error. Transcript inspection follows the Semon pointer; Ostrom does not copy transcripts.
+## 4. Operations
 
-**Pause and resume.** Provide `ostrom manager pause <slug>` and `ostrom manager resume <slug>`, plus a verified-owner PWA M4 control. Pause stops draining after the current turn finishes, avoiding half-done git or deploy steps. `pause <slug> --now` aborts immediately through `AbortController` and returns any unacknowledged lease to `queued`. Resume restarts draining.
+**Inspect.** Use existing read-only `t3-supervisor.ts` for live thread state; show inbox depth, known context tokens, last delivery error, and Semon transcript links.
 
-**Compact.** `ostrom manager compact <slug>` runs under the same per-lane serialization lock as inbox leasing and rechecks state when it executes. Drop the request if a turn is active, any inbox message is queued or leased, or a question or approval is pending. Preserve existing freshness and token thresholds, cooldown, and authorized-sender checks. Idle-freshness automation invokes this command for background lanes instead of T3 MCP.
+**Pause and resume.** Keep `ostrom manager pause <slug>` / `resume <slug>` and verified-owner PWA M4 control. Pause stops new inbox drain after the current turn settles; `--now` interrupts only through verified-owner or explicit operator action and leaves unacknowledged rows queued.
 
-**Recover and reset.** Run the supervisor under systemd with `Restart=on-failure`. Startup reloads `sessionId`, reclaims stale leases, verifies policy hooks, then resumes draining. If a session cannot resume or its context is corrupted, `ostrom manager reset <slug>` starts a fresh session seeded with repository instructions, current goal, and recent checkpoints. Keep the prior session pointer for Semon inspection.
+**Compact.** Ostrom's lease lock serializes Ostrom calls only. It cannot prevent direct T3 turns from racing `/compact`; released T3 has no general atomic drop-on-busy send ([upstream discussion](https://github.com/pingdotgg/t3code/discussions/51072)). `lane-freshness` remains the sole `/compact` sender under existing conservative idle checks. Defer stricter background auto-compaction guarantees until T3 provides atomic drop-on-busy. Embedding and messaging pilot proceed independently.
 
-**Decisions required before cutover.** Route these through the Chief of Staff:
+**Pull-back and recovery.** Expand the folded group or change the lane's `group` field to bring any Manager into view in under two minutes with full history immediately; no relinking is needed. `ostrom lane set <slug> --group <name>` only changes grouping, not the T3 session. Inbox rows survive Ostrom restarts.
 
-1. **Credentials and billing:** decide how SDK runners authenticate without API keys in environment variables, using an encrypted store or mode-`0600` config, and approve API billing versus existing plan spend.
-2. **Unattended permissions and sandbox:** choose the exact non-interactive permission mode and filesystem/network sandbox when no operator is present to approve tool calls.
-3. **Milestone 3 visibility:** approve the product direction to remove the operator's direct view of individual Manager threads in T3 Code.
-4. **Rule 2 carve-out:** obtain Chief-of-Staff policy approval; architecture review alone does not authorize a carve-out.
+## 5. Rule changes and rollback
 
-**Rule changes.** Keep the prohibition on background loops pairing, unlinking, launching, interrupting, stopping, or organizing T3 foreground sessions. A narrow staged-rollout exception lets Ostrom queue inbound messages to the registered foreground `chief_pm` and unmigrated lanes through T3 with `mode: "queue"`, sender-scoped `clientRequestId`, and a per-target rate cap; it requires the Rule 2 approval above. Route peer sends through `ostrom message send`. Background Managers use native SDK subagents, `codex exec`, or Ostrom Workers and the Ostrom PR/CI poller.
+**Rule 2 exception (D4).** Keep the prohibition on background loops pairing, unlinking, launching, interrupting, stopping, or organizing T3 sessions. The sole exception is router queued delivery (`mode: "queue"`) with sender-scoped `clientRequestId` and per-target rate cap, to enrolled `background`-group Managers and the registered `foreground` `chief_pm` lane.
 
-**Per-lane rollback.** First pause lease acquisition for `<slug>` and wait for any in-flight `leased` bridge send to settle. Then flip `group` back to `foreground` (`ostrom lane set <slug> --group foreground`). This prevents a leased send from racing the D4 boundary onto a restored foreground non-Chief Manager. Leave unqueued rows for the restored Manager to pull with `ostrom message list --inbox --unread`. Preserve stamped message IDs and sender-scoped `client_request_id`; record T3 queue receipt before marking a row settled. The rollback test must include one row already `leased` and a second still `queued`.
+**Shared instructions.** Route peer messages through `ostrom message send --to <lane-slug>` and include `--eta` when applicable. Chief-of-Staff binding direction remains direct native T3 delivery.
 
-## 6. Milestone 2 pilot acceptance
-
-Place one Manager lane in `background` and run a 24-hour pilot with zero lost messages. Reconcile accepted messages with queued and acknowledged records; investigate every missing, duplicate, or misrouted delivery. Verify:
-
-- Allowed background peer sends and background-to-Chief-of-Staff sends, plus denial of a background-to-unrelated-foreground direct send.
-- Denial of a routine `kind=plan` message to the Chief of Staff, and existing Chief intake plus `re`/`eta` rules for permitted wakeups.
-- Worker denial by `ostrom message send`, while existing direct Worker queue policy remains intact for legacy or unmigrated lanes.
-- Hooks reading the local roster snapshot with no network I/O, fail-closed handling for unknown groups and Ostrom outage, and service-side admission checks on both send paths.
-- Queue-send preserving exact `re`, `eta`, and stable `id` across lane move and retry; separate T3 queue receipt and `acked_at` reconciliation; direct Chief-of-Staff-to-Manager sends verified by `senderThreadId`.
-- Per-lane rollback while one row is `leased` and another is `queued`, with lease settlement before the group flip and the restored Manager pulling unqueued rows.
-
-When upstream embed support lands, separately verify that the embedded view shows `foreground`, folds `background`, and expands it with full history. The messaging pilot does not depend on that view.
+**Per-lane rollback.** First pause lease acquisition for `<slug>` and wait for any in-flight `leased` bridge send to settle. Then flip `group` back to `foreground` (`ostrom lane set <slug> --group foreground`), preventing a leased send from racing the D4 boundary onto a restored foreground non-Chief Manager. This needs zero migration and zero restart, with full history intact. Stay inside D4: do not push queued `lane_inbox` rows from Ostrom to a restored foreground non-Chief Manager. Rows already accepted by T3 (`queued_at_t3`) remain in thread history; the Manager pulls unqueued rows via `ostrom message list --inbox --unread`.
