@@ -1182,7 +1182,7 @@
       },
       {
         "id": "announcement-2", "title": "Review release notes",
-        "body": "The browser checks are ready for review.",
+        "body": "**Private candidate handoff**\n\nSee `notes/mobile-candidate-handoff` before wake.",
         "scopeLanes": [], "priority": "info",
         "authorLaneId": "lane-2", "authorLaneSlug": "documentation", "authorLaneName": "Documentation",
         "evidence": null, "expiresAt": null, "createdAt": "2026-12-04T13:45:00.000Z",
