@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { delimiter, join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
@@ -166,6 +166,45 @@ test("rollback restores a checked backup and preserves previous safety snapshots
   assert(newer);
   assert.equal(statSync(newer).mode & 0o777, 0o600);
   assert.equal(readDatabase(newer), "state before retry");
+});
+
+test("disposable system rollback replaces the database and keeps both copies private", (t) => {
+  const { database, dir, head, restarted, run, snapshots, target } = fixture(t);
+  const backup = join(dir, "pre-release.sqlite");
+  writeDatabase(backup, "pre-release state");
+  chmodSync(backup, 0o644);
+  chmodSync(database, 0o644);
+  const previous = statSync(database);
+
+  const result = run(target, "--service-mode", "system", "--backup", backup);
+  assert.equal(result.status, 0, result.stderr);
+  assert.equal(head(), target);
+  assert(existsSync(restarted));
+  assert.equal(readDatabase(database), "pre-release state");
+  const restored = statSync(database);
+  assert.notEqual(restored.ino, previous.ino);
+  assert.equal(restored.mode & 0o777, 0o600);
+  const [snapshot] = snapshots();
+  assert(snapshot);
+  assert.equal(readDatabase(snapshot), "current state");
+  const safetyCopy = statSync(snapshot);
+  assert.equal(safetyCopy.mode & 0o777, 0o600);
+  assert.deepEqual([safetyCopy.uid, safetyCopy.gid], [restored.uid, restored.gid]);
+  if (previous.uid !== 0) {
+    assert.deepEqual([restored.uid, restored.gid], [previous.uid, previous.gid]);
+  }
+});
+
+test("host restore applies database ownership and mode before atomic replacement", () => {
+  const script = readFileSync(new URL("../../scripts/rollback-ostrom-host.sh", import.meta.url), "utf8");
+  const restore = script.match(/python3 - "\$database" "\$staged_db" "\$service_mode" "\$snapshot" <<'PY'\n([\s\S]*?)\nos\.replace\(staged, database\)/)?.[1];
+  assert(restore);
+  assert.match(restore, /db_stat = database\.stat\(\)\nuid, gid = db_stat\.st_uid, db_stat\.st_gid/);
+  assert.match(restore, /is_root = os\.geteuid\(\) == 0\nif service_mode == "system" and is_root and uid == 0:/);
+  assert.match(restore, /pwd\.getpwnam\("ostrom"\)\n    except KeyError:\n        pass\n    else:\n        uid, gid = account\.pw_uid, account\.pw_gid/);
+  assert.match(restore, /os\.chmod\(staged, 0o600\)/);
+  assert.match(restore, /if is_root or \(uid, gid\) != \(staged_stat\.st_uid, staged_stat\.st_gid\):\n    os\.chown\(staged, uid, gid\)/);
+  assert.match(restore, /if service_mode == "system" and is_root:\n    os\.chown\(snapshot, uid, gid\)/);
 });
 
 test("schema migration rollback requires a backup and preserves post-cutover state in its snapshot", (t) => {

@@ -106,6 +106,7 @@ try:
     prefix = f"{database.name}.pre-rollback-{previous[:12]}"
     with tempfile.NamedTemporaryFile(dir=database.parent, prefix=f".{prefix}.") as temp:
         copy(database, temp.name)
+        os.chmod(temp.name, 0o600)
         snapshot = database.with_name(f"{prefix}.bak")
         try:
             os.link(temp.name, snapshot)
@@ -138,14 +139,34 @@ if [[ -z "$restart_cmd" ]]; then
 fi
 reset_checkout
 if [[ -n "$staged_db" ]]; then
-  python3 - "$database" "$staged_db" <<'PY'
+  python3 - "$database" "$staged_db" "$service_mode" "$snapshot" <<'PY'
 import os
+import pwd
 import sqlite3
 import sys
 from contextlib import closing
 from pathlib import Path
 
-database, staged = map(Path, sys.argv[1:])
+database, staged = map(Path, sys.argv[1:3])
+service_mode, snapshot = sys.argv[3:]
+db_stat = database.stat()
+uid, gid = db_stat.st_uid, db_stat.st_gid
+is_root = os.geteuid() == 0
+if service_mode == "system" and is_root and uid == 0:
+    try:
+        account = pwd.getpwnam("ostrom")
+    except KeyError:
+        pass
+    else:
+        uid, gid = account.pw_uid, account.pw_gid
+
+os.chmod(staged, 0o600)
+staged_stat = staged.stat()
+if is_root or (uid, gid) != (staged_stat.st_uid, staged_stat.st_gid):
+    os.chown(staged, uid, gid)
+if service_mode == "system" and is_root:
+    os.chown(snapshot, uid, gid)
+
 with closing(sqlite3.connect(f"{database.as_uri()}?mode=rw", uri=True)) as live:
     if live.execute("PRAGMA wal_checkpoint(TRUNCATE)").fetchone()[0] != 0:
         raise SystemExit("The platform SQLite database still has an active writer")
