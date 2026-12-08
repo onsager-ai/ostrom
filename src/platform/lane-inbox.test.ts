@@ -186,12 +186,14 @@ test("queued delivery and dead status retain bodies until their own cutoffs", ()
     store.releaseLaneInboxLease({ id: deadLease.id, leaseOwner: "router", maxAttempts: 1, error: "failed" });
     assert.throws(() => store.ackLaneInboxMessage(dead.id, "env", "beta-thread"), PlatformConflictError);
     assert.equal(store.listLaneInboxMessages({ lane: "beta" }).find(({ id }) => id === delivered.id)?.body, "delivered");
-    assert.equal(store.pruneExpiredLaneInboxBodies(new Date(start + 14 * 86_400_000 - 1).toISOString()), 0);
-    assert.equal(store.pruneExpiredLaneInboxBodies(new Date(start + 14 * 86_400_000).toISOString()), 1);
     assert.equal(store.listLaneInboxMessages({ lane: "beta" }).find(({ id }) => id === dead.id)?.status, "dead");
     assert.equal(store.pruneExpiredLaneInboxBodies(new Date(start + 7 * 86_400_000 - 1).toISOString()), 0);
     assert.equal(store.pruneExpiredLaneInboxBodies(new Date(start + 7 * 86_400_000).toISOString()), 1);
     assert.equal(store.listLaneInboxMessages({ lane: "beta" }).find(({ id }) => id === dead.id)?.body, null);
+    assert.equal(store.listLaneInboxMessages({ lane: "beta" }).find(({ id }) => id === delivered.id)?.body, "delivered");
+    assert.equal(store.pruneExpiredLaneInboxBodies(new Date(start + 14 * 86_400_000 - 1).toISOString()), 0);
+    assert.equal(store.pruneExpiredLaneInboxBodies(new Date(start + 14 * 86_400_000).toISOString()), 1);
+    assert.equal(store.listLaneInboxMessages({ lane: "beta" }).find(({ id }) => id === delivered.id)?.body, null);
   } finally { store.close(); }
 });
 
