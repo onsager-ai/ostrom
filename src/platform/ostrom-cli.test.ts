@@ -20,6 +20,21 @@ async function ostrom(argv: string[], io: NonNullable<Parameters<typeof runOstro
   return { code, stdout, stderr };
 }
 
+test("version is local and accepts either JSON flag position", async () => {
+  const first = await ostrom(["--socket", "/no/such/socket", "version", "--json"], { env: {} });
+  const second = await ostrom(["--json", "version"], { env: {} });
+  assert.equal(first.code, 0, first.stderr);
+  assert.equal(second.code, 0, second.stderr);
+  assert.deepEqual(JSON.parse(first.stdout), JSON.parse(second.stdout));
+  assert.deepEqual(Object.keys(JSON.parse(first.stdout) as object).sort(), ["committedAt", "dirty", "sha", "shortSha"]);
+});
+
+test("version rejects unexpected flags and operands", async () => {
+  for (const args of [["version", "--unknown"], ["version", "extra"]]) {
+    assert.notEqual((await ostrom(args, { env: {} })).code, 0);
+  }
+});
+
 test("unified CLI reads goals and checks the calling Manager on the local socket", async (t) => {
   const dir = mkdtempSync(join(tmpdir(), "ostrom-unified-"));
   const dbPath = join(dir, "platform.sqlite");
@@ -50,6 +65,9 @@ test("unified CLI reads goals and checks the calling Manager on the local socket
   const goal = store.getLatestGoal(lane.id);
   assert.equal(goal?.statement, "Ship");
   assert.deepEqual(await read("goal", "get", lane.slug), { ...goal, metricInputStatus: "unconfigured", measuredMetric: null });
+  const versionOperand = await run("goal", "get", "version");
+  assert.equal(versionOperand.code, 1);
+  assert.doesNotMatch(versionOperand.stdout, /"shortSha"/);
   assert.deepEqual(await read("goal", "get"), [{ ...goal, metricInputStatus: "unconfigured", measuredMetric: null }]);
   assert.equal((await run("goal", "get", "missing")).code, 1);
 
