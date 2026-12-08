@@ -91,8 +91,11 @@ const flows = [
     await card.getByText("not scored yet", { exact: true }).waitFor();
     await page.locator(".lane-fleet .fleet-section").first().getByRole("heading", { name: "Blocked lanes", exact: true }).waitFor();
   }],
-  ["analytics", "#analytics", async (page) => {
+  ["analytics", "#analytics", async (page, label) => {
     await page.locator('#view[data-view-ready="analytics"]').waitFor();
+    if (fixture && label === "candidate") {
+      await page.locator('#analytics-delivery[data-freshness-state="stale"] .stale-dot-btn').waitFor();
+    }
   }],
   ["lane-detail", releaseRoute, async (page, label) => {
     await page.getByRole("heading", { name: "Weekly Goal", exact: true }).waitFor();
@@ -486,7 +489,9 @@ async function inspectHomeAlerts(page, state, label, visual) {
   await save("alerts");
   const alerts = page.locator("#pulse-problems-list .pulse-row");
   const alert = fixture && label === "candidate"
-    ? alerts.filter({ hasText: "Codex data 4h behind · Semon · by 23:00" }) : alerts.first();
+    ? alerts.filter({ has: page.locator("strong", { hasText: /^Codex data 4h behind$/ }) })
+      .filter({ has: page.locator(".muted", { hasText: /^Semon · by 23:00$/ }) })
+    : alerts.first();
   await alert.click();
   await page.locator("#pulse-alert-sheet[open]").waitFor();
   if (fixture && label === "candidate") {

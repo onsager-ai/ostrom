@@ -155,7 +155,7 @@ flows:
       - uses: ui/assert-element
         with: { locator: { css: '.analytics-info-popover p:text-is("How much are we shipping, and how little does it interrupt me?")' }, expected: visible }
       - uses: ui/assert-element
-        with: { locator: { css: '.analytics-info-popover .card-freshness' }, expected: visible }
+        with: { locator: { css: '.analytics-info-popover .card-freshness' }, expected: not_exists }
       - uses: ui/assert-element
         with: { locator: { css: '.analytics-info-popover .analytics-meta-note:has-text("Days in")' }, expected: visible }
       - uses: ui/assert-element
