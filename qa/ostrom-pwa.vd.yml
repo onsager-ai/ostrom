@@ -201,6 +201,8 @@ flows:
       - uses: ui/click
         with: { locator: { css: '#analytics-mobile-tabs [role="menuitem"]:text-is("Cost")' } }
       - uses: ui/assert-element
+        with: { locator: { css: '.analytics-range-btn[aria-label^="7d · "][aria-label$=", Compare prior period on"] > span:first-child:text-matches("^7d · ")' }, expected: visible }
+      - uses: ui/assert-element
         with: { locator: { css: '#analytics-cost [data-metric="pricedUsd"] .analytics-plot' }, expected: visible }
       - uses: ui/assert-element
         with: { locator: { css: '#analytics-cost [data-drill-target="spend"] .kpi-val' }, expected: visible }
@@ -262,6 +264,8 @@ flows:
         with: { locator: { css: '#analytics-delivery [data-metric="decisionPrompts"] .analytics-plot' }, expected: visible }
       - uses: ui/click
         with: { locator: { css: '#view [role="tab"]:has(.tab-label:text-is("Cost"))' } }
+      - uses: ui/assert-element
+        with: { locator: { css: '#analytics-cost > .analytics-panel-head .cost-zone' }, expected: visible }
       - uses: ui/assert-element
         with: { locator: { css: '#analytics-cost [data-metric="pricedUsd"] .analytics-plot' }, expected: visible }
       - uses: ui/assert-element

@@ -479,8 +479,10 @@ async function inspectHomeNavigation(page) {
     await page.locator(`#view[data-view-ready="${view}"]`).waitFor();
     await page.getByRole("button", { name: "Back to Home", exact: true }).waitFor();
     if (view === "analytics") {
-      await page.locator(".analytics-range-btn").getByText("Today", { exact: true }).waitFor();
-      if (hash.startsWith("#analytics/cost")) {
+      const cost = hash.startsWith("#analytics/cost");
+      const rangeLabel = cost ? /^Today · \S+$/ : /^Today$/;
+      await page.locator(".analytics-range-btn > span:first-child").filter({ hasText: rangeLabel }).waitFor();
+      if (cost) {
         await page.locator(`#analytics-cost .kpi-lbl:text-is("Today's spend")`).waitFor();
       }
     }

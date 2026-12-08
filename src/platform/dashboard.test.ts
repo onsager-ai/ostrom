@@ -675,7 +675,7 @@ test("Lane Board caps exceptions, keeps lane summaries current, and preserves dr
     const alerts = [
       alert("CI warning", "pr_green_ci", 29), laneAlert,
       { ...alert("Stale Lane goal stale (no progress for 24h+)", "goal_stale", 28), laneId: staleLane.id },
-      alert("Routing exception", "authority_routing", 25), alert("Budget exceeded", "budget_exceeded", 23),
+      alert("Routing exception", "authority_routing", 25), alert("Budget exceeded", "budget_cap", 23, { level: "cap" }),
       alert("Budget warning", "budget_cap", 30, { level: "warning" }),
       alert("Draft CI failed", "pr_green_ci", 29, { repository: "Org/Idle", number: 6, isDraft: false }),
     ];
@@ -705,14 +705,14 @@ test("Lane Board caps exceptions, keeps lane summaries current, and preserves dr
     assert.deepEqual(titles(waiting), ["Incident newest", "Incident older", "Block today"]);
     assert.equal(waiting.children[1].children[3].textContent, "View all 4 waiting on you →");
     assert.equal(waiting.children[1].children[3].href, "#system");
-    assert.deepEqual(titles(flagged), ["Routing exception", "CI failed twice", "Budget exceeded"]);
+    assert.deepEqual(titles(flagged), ["Budget exceeded", "Budget warning", "CI warning"]);
     assert.equal(flagged.children[1].children[3].textContent, "View all 6 alerts →");
     assert.deepEqual(laneNames(lanes), ["Release", "Stale Lane"]);
     assert.match(textIn(lanes), /Release blocked Ship the release Next: Review patch · Blocker: Get test data/);
     assert.match(textIn(lanes), /Stale Lane blocked Blocker: Stale Lane goal stale \(no progress for 24h\+\)/);
     assert.match(textIn(lanes), /Show all lanes \(2 hidden\)/);
     assert.doesNotMatch(textIn(view), /Open in T3|Draft CI failed/);
-    for (const link of [waiting.children[1].children[1], flagged.children[1].children[1], laneRows(lanes)[0].firstChild]) {
+    for (const link of [waiting.children[1].children[1], laneRows(lanes)[0].firstChild]) {
       assert.equal(link.tag, "a");
       assert.match(link.className, /\brow-link\b/);
       assert.equal(link.href, "https://t3.example/threads/env/thread");
@@ -723,6 +723,12 @@ test("Lane Board caps exceptions, keeps lane summaries current, and preserves dr
     location.hash = "#system";
     renderView();
     const systemAlertRows = view.children[3].children[1].children;
+    const alertByTitle = (title) => systemAlertRows.find((node) => node.firstChild?.firstChild?.firstChild?.textContent === title);
+    for (const [title, severity] of [["Budget exceeded", "Critical"], ["Budget warning", "Warning"],
+      ["Routing exception", "Warning"], ["CI failed twice", "Warning"]]) {
+      assert.equal(alertByTitle(title)?.firstChild.firstChild.children[1].textContent, severity);
+    }
+    assert.equal(alertByTitle("CI failed twice").children[1].children[0].href, "https://t3.example/threads/env/thread");
     const goalAlertRow = systemAlertRows.find((node) => textIn(node).includes("Stale Lane goal stale"));
     assert.ok(goalAlertRow);
     const goalAlertLink = goalAlertRow.children[1].children[0];
@@ -2710,6 +2716,8 @@ test("phone Analytics shows a single title and shares range and comparison setti
   assert.equal(tabs.hidden, true);
   assert.equal(cost.hidden, false);
   assert.equal(previewText(picker), "Analytics · Cost ▾");
+  assert.equal(previewText(range), "7d · UTC ▾");
+  assert.equal(range.getAttribute("aria-label"), "7d · UTC, Compare prior period on");
   assert.equal(analyticsTabsOf(view)[1]?.attrs.get("aria-selected"), "true");
   assert.equal(tabItems[1]?.attrs.get("aria-current"), "true");
   assert.equal(compare.attrs.get("aria-checked"), "true");
@@ -2720,24 +2728,26 @@ test("phone Analytics shows a single title and shares range and comparison setti
   assert.equal(browser.focused, compare);
   compare.events.get("click")?.();
   assert.equal(compare.attrs.get("aria-checked"), "false");
-  assert.equal(range.getAttribute("aria-label"), "7d, Compare prior period off");
+  assert.equal(range.getAttribute("aria-label"), "7d · UTC, Compare prior period off");
   assert.equal(cost.querySelector(".analytics-toggle")?.attrs.get("aria-pressed"), "false");
 
   rangeItems[0]?.events.get("click")?.();
   await browserTurn();
   assert.equal(ranges.hidden, true);
-  assert.equal(range.children[0]?.textContent, "Today");
+  assert.equal(range.children[0]?.textContent, "Today · UTC");
+  assert.equal(range.getAttribute("aria-label"), "Today · UTC, Compare prior period off");
   assert(browser.calls.some(({ path }) => path === "/v1/factory?range=today"));
   assert.equal(compare.hidden, false);
-  assert.match(previewText(cost), /Partial day · \d+ complete hours so far \(vs same time yesterday\)/);
+  assert.equal(cost.querySelector(".analytics-compare-note"), undefined);
+  assert.match(previewText(delivery), /Partial day · \d+ complete hours so far \(vs same time yesterday\)/);
   range.events.get("click")?.();
   rangeItems[1]?.events.get("click")?.();
   await browserTurn();
-  assert.equal(range.children[0]?.textContent, "24h");
+  assert.equal(range.children[0]?.textContent, "24h · UTC");
   assert(browser.calls.some(({ path }) => path === "/v1/factory?range=24h"));
   range.events.get("click")?.();
   rangeItems[4]?.events.get("click")?.();
-  assert.equal(range.children[0]?.textContent, "Custom");
+  assert.equal(range.children[0]?.textContent, "Custom · UTC");
   assert.equal(cost.querySelector(".custom-bar")?.hidden, false);
   picker.events.get("click")?.();
   tabItems[2]?.events.get("click")?.();
@@ -2950,7 +2960,8 @@ test("viewer zone flows through Home, Analytics and the IndexedDB snapshot keys"
   assert(delivery && cost && adoption);
   assert.match(previewText(delivery), /Days in Asia\/Shanghai, UTC\+8/);
   assert.match(previewText(delivery), /Inspecting 2026-12-02.* · Asia\/Shanghai, UTC\+8/);
-  assert.match(previewText(cost), /Days in UTC \(daily spend rollups\)/);
+  assert.equal(cost.querySelector(".analytics-panel-head")?.querySelector(".cost-zone")?.textContent, "UTC");
+  assert.doesNotMatch(previewText(cost.querySelector(".panel-body")!), /Days in UTC \(daily spend rollups\)/);
   assert.match(previewText(adoption), /Days in UTC \(GitHub Traffic API\)/);
   for (const path of ["/v1/factory?range=7d&tz=Asia%2FShanghai", "/v1/analytics/summary?tz=Asia%2FShanghai",
     "/v1/dashboard?tz=Asia%2FShanghai"]) {
@@ -2973,9 +2984,8 @@ test("viewer zone flows through Home, Analytics and the IndexedDB snapshot keys"
   }
   ranges?.find(({ textContent }) => textContent === "24h")?.events.get("click")?.();
   await browserTurn();
-  assert.match(previewText(cost), /Hours in Asia\/Shanghai, UTC\+8/);
-  assert.match(previewText(cost), /Inspecting 2026-12-03 16:00 · Asia\/Shanghai, UTC\+8/);
-  assert.equal(cost.querySelector(".analytics-scrub-short")?.textContent, "Dec 3, 16:00");
+  assert.equal(cost.querySelector(".analytics-panel-head")?.querySelector(".cost-zone")?.textContent, timeZone);
+  assert.doesNotMatch(previewText(cost.querySelector(".panel-body")!), /Hours in Asia\/Shanghai/);
 
   const css = (await readFile(new URL("./dashboard-v2.html", import.meta.url), "utf8")).split("<style>")[1]?.split("</style>")[0] ?? "";
   assert.match(css, /\.analytics-panel, \.analytics-body, \.analytics-controls \{[^}]*font-size: 15px/);
@@ -2991,8 +3001,8 @@ test("phone Analytics shortens scrub dates and moves the active tab’s metadata
     timeZone: "Asia/Shanghai", globals: fixture.globals });
   await browserTurn();
   const view = browser.element("view");
-  const [delivery] = analyticsPanelsOf(view);
-  assert(delivery);
+  const [delivery, cost] = analyticsPanelsOf(view);
+  assert(delivery && cost);
   const short = () => delivery.querySelector(".analytics-scrub-short")?.textContent;
   const info = browser.element("analytics-topbar-view").querySelector(".analytics-info-popover");
   const about = browser.element("analytics-topbar-view").querySelector(".analytics-info-btn");
@@ -3018,7 +3028,9 @@ test("phone Analytics shortens scrub dates and moves the active tab’s metadata
   tabs[1]?.events.get("click")?.();
   assert.equal(info.hidden, true);
   about.events.get("click")?.();
-  assert.deepEqual(meta(), ["Days in UTC (daily spend rollups)"]);
+  assert.deepEqual(meta(), []);
+  assert.deepEqual(cost.querySelectorAll(".analytics-meta-note"), []);
+  assert.equal(browser.element("analytics-topbar-controls").querySelector(".analytics-range-btn")?.children[0]?.textContent, "7d · UTC");
   tabs[3]?.events.get("click")?.();
   about.events.get("click")?.();
   assert.deepEqual(meta(), ["Days in UTC (GitHub Traffic API)", "Includes CI clones"]);
@@ -3845,8 +3857,11 @@ test("Analytics Quality preserves cached checkpoints during an isolated feed out
   class FixtureDate extends Date { static override now() { return now; } }
   let data = responses["/v1/semon/analytics"];
   let unavailable = false;
-  const browser = await previewFunctions(true, (path) =>
-    path === "/v1/semon/analytics" ? data : fixture.responseFor(path), {
+  const browser = await previewFunctions(true, (path) => {
+    if (path === "/v1/semon/analytics") return data;
+    if (path === "/v1/dashboard") return { ...Object(fixture.responseFor(path)), sourceFreshness: [] };
+    return fixture.responseFor(path);
+  }, {
     hash: "#analytics/quality", globals: { Date: FixtureDate },
     respond: (path) => unavailable && path === "/v1/semon/analytics" ? { ok: false, status: 502 } : undefined,
   });
@@ -5469,11 +5484,17 @@ test("Decision detail surfaces owner authentication and confirmation expiry inli
 });
 
 test("System renders Classic operations, folds draft and closed PRs, and switches digest windows", async () => {
-  const { responseFor, occurredAt, expiry } = operationsFixture();
+  const { responseFor, occurredAt, expiry, health } = operationsFixture();
+  const policyAlerts = [...health.policyAlerts, { ruleCode: "budget_cap", detail: { level: "cap" },
+    summary: "Monthly limit reached", createdAt: "2026-11-19T09:00:00Z" }];
   class FixtureDate extends Date {
     static override now() { return Date.parse("2026-11-23T12:00:00Z"); }
   }
-  const browser = await previewFunctions(true, responseFor, { hash: "#system", blockedStorage: true, globals: { Date: FixtureDate } });
+  const browser = await previewFunctions(true, (path) => {
+    const response = responseFor(path);
+    if (path.startsWith("/v1/digest?")) return { ...Object(response), sections: { ...Object(response).sections, policyAlerts } };
+    return response;
+  }, { hash: "#system", blockedStorage: true, globals: { Date: FixtureDate } });
   await browserTurn();
   const view = browser.element("view");
   const find = (tag: string, label?: string) => previewNodes(view).find((node) => node.tag === tag && (label === undefined || node.textContent === label));
@@ -5493,8 +5514,15 @@ test("System renders Classic operations, folds draft and closed PRs, and switche
     "Stalled Runs", "Z Manager", "Sol", "Newer failure stop", "Budget warning", "2/5 checks failed", "Missing CI signal"]) {
     assert(system.includes(expected), expected);
   }
-  assert(system.indexOf("Newer failure stop") < system.indexOf("Real failure stop"));
-  assert(system.indexOf("Real failure stop") < system.indexOf("Budget warning"));
+  const policyPanel = mountedPanels(view).get("alerts-policy");
+  assert(policyPanel);
+  const policyRows = policyPanel.querySelectorAll(".alert-row");
+  assert.deepEqual(policyRows.map((row) => [row.querySelector(".alert-title")?.textContent, row.dataset.severity]), [
+    ["Budget cap reached", "Critical"], ["Spend near budget cap", "Warning"],
+    ["Repeated failures", "Warning"], ["Repeated failures", "Warning"],
+  ]);
+  assert.match(previewText(policyRows[2]!), /Newer failure stop/);
+  assert.match(previewText(policyRows[3]!), /Real failure stop/);
   assert.doesNotMatch(system, /Draft CI alert|Draft failure stop|Foreign PR|mcp:launch|delegated-task|%3A|agents/);
   assert.equal(snapshotAge.getAttribute("href"), "#system?tab=hosts&target=freshness");
   browser.element("analytics-topbar-view").querySelector(".analytics-info-btn")?.events.get("click")?.();
@@ -6520,7 +6548,10 @@ test("Home links lane issues to Fleet, which keeps blockers, stale goals, and po
   const view = browser.element("view");
   const problems = view.querySelector(".pulse-problems");
   assert(problems);
-  assert(problems.children.some((row) => previewText(row) === "Spend near budget cap Score lane · no ETA set ›"));
+  const spend = problems.children.find((row) => row.querySelector("strong")?.textContent === "Spend near budget cap");
+  assert(spend);
+  assert.equal(previewText(spend), "Spend near budget cap Score lane ›");
+  assert.equal(spend.dataset.severity, "Warning");
   assert.doesNotMatch(previewText(problems), /Waiting for input|Lane quiet|CI checks failing|Repeated failures/);
   assert.equal(view.querySelector(".pulse-decision-action"), undefined);
   assert.doesNotMatch(previewText(view), /Collect the data|Which review should proceed|Weekly spend reached|Parked thread/);
@@ -7990,7 +8021,8 @@ test("System Data Health keeps rollups and freshness, and Adoption keeps its dri
   assert.match(previewText(health), /Semon · Codex Updated 6m ago/);
   assert.match(previewText(health), /Semon · T3 Quiet · Fixture idle provider Updated 5h ago/);
   const snapshot = browser.element("snapshot-age");
-  assert.equal(snapshot.textContent, "");
+  assert.equal(snapshot.textContent, "2 data sources are delayed");
+  assert.equal(snapshot.dataset.state, "stale");
   assert.equal(snapshot.getAttribute("href"), "#system?tab=hosts&target=freshness");
 
   browser.navigate("#analytics/adoption");
@@ -8283,23 +8315,29 @@ test("Shanghai Cost keeps prior comparisons on their measured windows", async (t
   await browserTurn();
   const cost = analyticsPanelsOf(browser.element("view"))[1];
   assert(cost && !cost.hidden);
-  const badges = () => cost.querySelector(".kpi-grid")!.children.map((cell) => cell.querySelector(".pill"));
-  assert.deepEqual(badges().map((badge) => badge?.textContent), [undefined, undefined, undefined, undefined, undefined]);
-  assert(!badges().some((badge) => badge?.textContent === "0 pp (7d)" || badge?.textContent === "-0 pp (7d)"));
+  const kpis = () => cost.querySelector(".kpi-grid")!.children;
+  const badges = () => kpis().flatMap((cell) => cell.querySelectorAll(".pill"));
+  assert.deepEqual(kpis().map((cell) => cell.querySelector(".kpi-lbl")?.textContent),
+    ["Spend", "Today's spend", "Cost per goal done", "Cost per merged PR"]);
+  assert.deepEqual(badges(), []);
   const topbar = browser.element("analytics-topbar-controls");
   assert.equal(browser.element("snapshot-age").textContent, "2 data sources are delayed");
   assert.equal(browser.element("snapshot-age").dataset.state, "stale");
-  assert.match(cost.querySelector(".analytics-compare-note")?.textContent ?? "", /Comparing 1 complete day vs prior 1 in UTC · today excluded/);
+  assert.equal(topbar.querySelector(".analytics-range-btn")?.children[0]?.textContent, "7d · UTC");
+  const scrub = cost.querySelector(".analytics-scrub-full");
+  assert.match(scrub?.textContent ?? "", /^Inspecting \d{4}-\d{2}-\d{2}$/);
   const compare = topbar.querySelectorAll("button").find((item) => item.getAttribute("role") === "menuitemcheckbox");
   assert(compare);
   compare.events.get("click")?.();
-  assert.deepEqual(badges(), [undefined, undefined, undefined, undefined, undefined]);
+  assert.equal(compare.getAttribute("aria-checked"), "false");
+  assert.deepEqual(badges(), []);
   compare.events.get("click")?.();
+  assert.equal(compare.getAttribute("aria-checked"), "true");
   useDigest = false;
   store.upsertSpendRollup({ ...rollup, buckets: [bucket("2026-11-21", "day", 0, 1, 1)] });
   browser.element("refresh-view").events.get("click")?.();
   await browserTurn();
-  assert(badges().slice(0, 4).every((badge) => badge === undefined));
+  assert.deepEqual(badges(), []);
 });
 
 test("Home alert spacing and the snapshot link support freshness drills and keyboard Back", async () => {

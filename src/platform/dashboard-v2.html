@@ -5854,13 +5854,11 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
       compare.hidden = rangeCompare.hidden = !(state.active === 1 || state.active === 0 && deliveryPanel.state.lastGood?.comparable);
       compare.setAttribute("aria-pressed", String(state.compare));
       rangeCompare.setAttribute("aria-checked", String(state.compare));
-      rangeMenu.trigger.querySelector("span").textContent = analyticsRanges.find(([key]) => key === state.range)[1];
-      if (state.active === 1) rangeMenu.trigger.querySelector("span").textContent += ` · ${spendTimeZone}`;
+      const rangeLabel = analyticsRanges.find(([key]) => key === state.range)[1];
+      const label = state.active === 1 ? `${rangeLabel} · ${spendTimeZone}` : rangeLabel;
+      rangeMenu.trigger.querySelector("span").textContent = label;
       if (rangeCompare.hidden) rangeMenu.trigger.removeAttribute("aria-label");
-      else {
-        const label = analyticsRanges.find(([key]) => key === state.range)[1];
-        rangeMenu.trigger.setAttribute("aria-label", `${label}, ${compareLabel} ${state.compare ? "on" : "off"}`);
-      }
+      else rangeMenu.trigger.setAttribute("aria-label", `${label}, ${compareLabel} ${state.compare ? "on" : "off"}`);
     }
     const custom = factoryRangeForm(setRange);
     custom.hidden = state.range !== "custom";

@@ -11,6 +11,8 @@ const pendingRows = ".inbox-list .inbox-item";
 const view = (page, key) => page.locator(`#view[data-view-ready="${key}"]`);
 const heading = (scope, name) => scope.getByRole("heading", { name, exact: typeof name === "string" });
 const button = (scope, name) => scope.getByRole("button", { name, exact: typeof name === "string" });
+const mobileAnalyticsRange = (page, range) => button(page.locator("#analytics-topbar-controls"),
+  new RegExp(`^${range}(?: · [^,]+)?(?:, Compare prior period (?:on|off))?$`));
 const link = (scope, name) => scope.getByRole("link", { name, exact: typeof name === "string" });
 const moreButton = (page) => button(page.locator("#mobile-nav"), "More");
 const moreDecisions = (page) => page.locator("#more-popover").getByRole("menuitem", { name: /^Decisions\b/ });
@@ -290,7 +292,7 @@ async function alertSheet(page, dismiss) {
 
 async function requireTodayRange(page, phone) {
   if (phone) {
-    await button(page.locator(".analytics-topbar-controls"), /^Today(?:$|,)/).waitFor();
+    await mobileAnalyticsRange(page, "Today").waitFor();
   } else {
     const range = page.getByRole("group", { name: "Analytics time range" });
     await range.getByRole("button", { name: "Today", exact: true, pressed: true }).waitFor();
@@ -1165,7 +1167,7 @@ async function filterPersistence(page, { phone }) {
 
   if (!phone || page.viewportSize().width !== 390) return;
   const clearRange = page.locator("#analytics-mobile-ranges").getByRole("menuitem", { name: "Clear", exact: true });
-  const range = (value) => button(page.locator("#analytics-topbar-controls"), new RegExp(`^${value}(?:$|,)`));
+  const range = (value) => mobileAnalyticsRange(page, value);
   const analyticsTab = async (name) => {
     await page.locator("#analytics-topbar-view .analytics-picker-btn").click();
     await page.locator("#analytics-mobile-tabs").getByRole("menuitem", { name, exact: true }).click();
