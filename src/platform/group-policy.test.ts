@@ -54,29 +54,29 @@ test("Chief intake uses native kinds directly and maps inbox kinds at transport 
   reason(direct(undefined), "chief_intake_kind_denied");
   assert.equal(direct("decision-request").allow, true);
   reason(direct("decision"), "chief_intake_kind_denied");
-  assert.equal(direct("result", { reId: "1111aaaa:42" }).allow, true);
-  assert.equal(direct("result", { reId: "0000bbbb:7" }).allow, true);
+  assert.equal(direct("result", { reId: "1111zzzz:42" }).allow, true);
+  assert.equal(direct("result", { reId: "0000yyyy:7" }).allow, true);
   const expired = { ...lanes[0]!, previous_threads: [{ thread: "thread-chief-9999zzzz", moved_at: "2026-11-07T00:00:00Z" }] };
   reason(evaluateGroupMessagePolicy({ ...req("direct_t3_send", { laneSlug: "alpha" }, { laneSlug: "chief" }, { kind: "result", reId: "9999zzzz:1" }), snapshot: roster(7, [expired, ...lanes.slice(1)]) }), "chief_intake_kind_denied");
-  for (const reId of ["2222cccc:1", "1111aaaa:0", "1111aaaa:-1", "1111aaaa:abc", "short:1", "none", undefined]) reason(direct("result", { reId }), "chief_intake_kind_denied");
-  reason(direct("status", { reId: "1111aaaa:42", eta: "2026-12-09T14:00Z" }), "chief_intake_kind_denied");
-  assert.equal(direct("status", { reId: "1111aaaa:42", eta: "2026-12-09T14:00Z", allowCorrelatedChiefStatusEta: true }).allow, true);
-  for (const eta of [undefined, "", "2026-12-09T14:00+08:00", "2026-02-30T14:00Z", "tomorrow"]) reason(direct("status", { reId: "1111aaaa:42", eta, allowCorrelatedChiefStatusEta: true }), "chief_intake_kind_denied");
-  reason(direct("eta", { reId: "1111aaaa:42", eta: "2026-12-09T14:00Z", allowCorrelatedChiefStatusEta: true }), "chief_intake_kind_denied");
-  reason(direct("plan", { reId: "1111aaaa:42" }), "chief_intake_kind_denied");
+  for (const reId of ["2222wwww:1", "1111zzzz:0", "1111zzzz:-1", "1111zzzz:abc", "short:1", "none", undefined]) reason(direct("result", { reId }), "chief_intake_kind_denied");
+  reason(direct("status", { reId: "1111zzzz:42", eta: "2026-12-09T14:00Z" }), "chief_intake_kind_denied");
+  assert.equal(direct("status", { reId: "1111zzzz:42", eta: "2026-12-09T14:00Z", allowCorrelatedChiefStatusEta: true }).allow, true);
+  for (const eta of [undefined, "", "2026-12-09T14:00+08:00", "2026-02-30T14:00Z", "tomorrow"]) reason(direct("status", { reId: "1111zzzz:42", eta, allowCorrelatedChiefStatusEta: true }), "chief_intake_kind_denied");
+  reason(direct("eta", { reId: "1111zzzz:42", eta: "2026-12-09T14:00Z", allowCorrelatedChiefStatusEta: true }), "chief_intake_kind_denied");
+  reason(direct("plan", { reId: "1111zzzz:42" }), "chief_intake_kind_denied");
   assert.equal(isValidUtcIsoTimestamp("2026-12-09T14:00Z"), true);
   assert.equal(isValidUtcIsoTimestamp("2026-02-30T14:00Z"), false);
   assert.equal(mapInboxKindToNativeKind(" decision "), "decision-request");
   for (const channel of ["ostrom_message_send", "router_queue_send"] as const) {
     const send = (kind: unknown, extra: Record<string, unknown> = {}) => evaluateGroupMessagePolicy(req(channel, { laneSlug: "alpha" }, { laneSlug: "chief" }, { kind, ...extra }));
     for (const kind of ["decision", "work_request", "review_request", "merge_request", "blocked", "alert", "escalation"]) assert.equal(send(kind).allow, true, `${channel}:${String(kind)}`);
-    assert.equal(send("result", { reId: "1111aaaa:42" }).allow, true);
-    assert.equal(send("result", { reId: "2222cccc:1" }).allow, false);
-    assert.equal(send("result", { reId: "0000bbbb:7" }).allow, true);
-    assert.equal(send("status", { reId: "1111aaaa:42", eta: "2026-12-09T14:00Z", allowCorrelatedChiefStatusEta: true }).allow, true);
-    assert.equal(send("status", { reId: "1111aaaa:42", eta: "2026-12-09T14:00Z" }).allow, false);
-    assert.equal(send("eta", { reId: "1111aaaa:42", eta: "2026-12-09T14:00Z", allowCorrelatedChiefStatusEta: true }).allow, false);
-    assert.equal(send("plan", { reId: "1111aaaa:42" }).allow, false);
+    assert.equal(send("result", { reId: "1111zzzz:42" }).allow, true);
+    assert.equal(send("result", { reId: "2222wwww:1" }).allow, false);
+    assert.equal(send("result", { reId: "0000yyyy:7" }).allow, true);
+    assert.equal(send("status", { reId: "1111zzzz:42", eta: "2026-12-09T14:00Z", allowCorrelatedChiefStatusEta: true }).allow, true);
+    assert.equal(send("status", { reId: "1111zzzz:42", eta: "2026-12-09T14:00Z" }).allow, false);
+    assert.equal(send("eta", { reId: "1111zzzz:42", eta: "2026-12-09T14:00Z", allowCorrelatedChiefStatusEta: true }).allow, false);
+    assert.equal(send("plan", { reId: "1111zzzz:42" }).allow, false);
   }
 });
 
