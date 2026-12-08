@@ -4445,6 +4445,46 @@ test("Home shares its reads and keeps decisions and alerts usable when delivery,
   }
 });
 
+test("Home paints on mobile while Factory is pending and keeps those panels if Factory fails", async () => {
+  const fixture = operationsFixture();
+  const { feeds } = populatedFeedFixture();
+  const factory = Promise.withResolvers<{ ok: false; status: number }>();
+  const browser = await previewFunctions(true, (path) => {
+    if (path === "/v1/dashboard") return { ...Object(fixture.responseFor(path)), hosts: fixture.health.hosts };
+    if (path === "/v1/announcements?limit=20") return feeds[path];
+    return fixture.responseFor(path);
+  }, { hash: "#home", mobile: true,
+    respond: (path) => path === "/v1/factory?range=7d" ? factory.promise : undefined });
+  await browserTurn();
+
+  const view = browser.element("view");
+  const hero = view.querySelector(".pulse-hero");
+  const alerts = view.querySelector(".pulse-problems-btn");
+  const lanes = view.querySelectorAll(".pulse-stat-tile").find((tile) => previewText(tile).includes("Active & blocked lanes"));
+  const announcements = view.querySelector(".announcement-strip");
+  const tiles = view.querySelector(".pulse-tiles");
+  assert(hero && alerts && lanes && announcements && tiles);
+  assert.equal(view.dataset.viewReady, "home");
+  assert.match(previewText(hero), /1 thing needs you.*Approve cutover/);
+  assert.match(previewText(alerts), /East sign-in expired/);
+  assert.match(previewText(lanes), /Active & blocked lanes 1/);
+  assert.match(previewText(announcements), /1 active announcement/);
+  assert(hasSkeleton(tiles));
+  assert.equal(browser.element("sync-line").hidden, false);
+  const decision = hero.querySelector(".pulse-decision-title");
+
+  factory.resolve({ ok: false, status: 502 });
+  await browserTurn();
+  assert.deepEqual(view.querySelectorAll(".load-error"), [tiles.querySelector(".load-error")]);
+  assert.match(previewText(tiles), /Unavailable/);
+  assert.equal(hero.querySelector(".pulse-decision-title"), decision);
+  assert.equal(view.querySelector(".pulse-problems-btn"), alerts);
+  assert(view.querySelectorAll(".pulse-stat-tile").includes(lanes));
+  assert.equal(view.querySelector(".announcement-strip"), announcements);
+  assert.match(browser.element("snapshot-banner").textContent, /Some panels are unavailable · retrying in 2s/);
+  assert.equal(browser.element("sync-line").hidden, true);
+});
+
 test("Lanes stays usable during simultaneous announcements and Semon outages", async () => {
   const fixture = operationsFixture();
   const browser = await previewFunctions(true, fixture.responseFor, {
@@ -4839,6 +4879,79 @@ test("System renders Classic operations, folds draft and closed PRs, and switche
   await copy.events.get("click")?.();
   assert.equal(copy.textContent, "Copied");
   assert.deepEqual(browser.clipboard, [find("pre")?.textContent]);
+});
+
+test("Operations reads the next PR page for open and recent closed or merged links", async () => {
+  const { responseFor, health } = operationsFixture();
+  const recent = new Date().toISOString();
+  const pr = (number: number, state = "open") => ({ prHost: "github.com", repository: "example/widgets", number, state,
+    lastWakeAt: recent, ...(state === "merged" ? { mergedAt: recent } : {}) });
+  const fullPage = Array.from({ length: 200 }, (_, index) => pr(index + 1));
+  const secondPage = [pr(205), pr(509, "closed"), pr(510, "merged")];
+  const browser = await previewFunctions(true, (path) => {
+    if (path === "/v1/health/summary") return { ...health, githubPrs: [] };
+    if (path.startsWith("/v1/prs?openOrSince=")) return path.endsWith("&offset=200") ? secondPage : fullPage;
+    if (path.startsWith("/v1/prs?state=open")) return path.endsWith("&offset=200") ? [pr(205)] : fullPage;
+    return responseFor(path);
+  }, { hash: "#system?tab=activity" });
+  await browserTurn();
+
+  const [first, second, ...extra] = browser.calls.map(({ path }) => path).filter((path) => path.startsWith("/v1/prs?"));
+  assert.match(first ?? "", /^\/v1\/prs\?openOrSince=[^&]+&limit=200$/);
+  assert.equal(second, `${first}&offset=200`);
+  assert.deepEqual(extra, []);
+  const view = browser.element("view");
+  const activity = view.querySelectorAll(".system-panel")[2];
+  assert(activity && !activity.hidden);
+  const closed = activity.querySelectorAll("details").find(({ children }) => children[0]?.textContent === "Closed PRs (2)");
+  assert(closed);
+  assert(activity.querySelectorAll("a").some(({ href }) => href === "https://github.com/example/widgets/pull/205"));
+  assert.deepEqual(closed.querySelectorAll("a").map(({ href }) => href),
+    [509, 510].map((number) => `https://github.com/example/widgets/pull/${number}`));
+
+  browser.navigate("#lanes");
+  await browserTurn();
+  assert.equal(view.dataset.viewReady, "lanes");
+  assert.deepEqual(browser.calls.map(({ path }) => path).filter((path) => path.startsWith("/v1/prs?state=open")),
+    ["/v1/prs?state=open&limit=200", "/v1/prs?state=open&limit=200&offset=200"]);
+});
+
+test("Activity and Lane Detail stay usable when friction fails, and System retries it", async () => {
+  const { responseFor } = operationsFixture();
+  let frictionUnavailable = true;
+  const browser = await previewFunctions(true, responseFor, { hash: "#system?tab=activity",
+    respond: (path) => frictionUnavailable && path === "/v1/friction?status=open" ? { ok: false, status: 503 } : undefined });
+  await browserTurn();
+
+  const view = browser.element("view");
+  const [, alerts, activity] = view.querySelectorAll(".system-panel");
+  assert(alerts && activity && !activity.hidden);
+  assert.equal(view.dataset.viewReady, "system");
+  const activityText = previewText(activity);
+  for (const label of ["external-run", "Open Waits", "Ship it?", "Route swap"]) assert(activityText.includes(label), label);
+  assert.equal(activity.querySelector(".load-error"), undefined);
+  controlTestButton(view, "Alerts & Friction").events.get("click")?.();
+  assert.equal(alerts.hidden, false);
+  assert.match(previewText(alerts), /Real failure stop/);
+  assert.match(previewText(alerts), /Friction unavailable right now\./);
+  const banner = browser.element("snapshot-banner");
+  assert.match(banner.textContent, /Some panels are unavailable · retrying in 2s/);
+  const retry = browser.timers.get(2000);
+  assert(retry);
+  frictionUnavailable = false;
+  retry();
+  await browserTurn();
+  assert.match(previewText(alerts), /Missing CI signal/);
+  assert.equal(alerts.querySelector(".load-error"), undefined);
+  assert.equal(banner.hidden, true);
+
+  frictionUnavailable = true;
+  browser.navigate("#lane/platform?tab=prs");
+  await browserTurn();
+  assert.equal(view.dataset.viewReady, "lane-detail");
+  assert.match(previewText(view), /Approve cutover.*Friction unavailable right now\..*Route swap/);
+  controlTestButton(view, "Workers & Runs").events.get("click")?.();
+  assert.match(previewText(view), /Active Runs Z Manager/);
 });
 
 test("Factory reports monthly cap, all budgets, and spend coverage", async () => {
