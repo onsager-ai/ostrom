@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { delimiter, join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
@@ -41,6 +41,9 @@ function fixture(t: TestContext, { schemaChange = false } = {}) {
   const restart = join(bin, "restart service");
   const restarted = join(dir, "restarted");
   const failRestart = join(dir, "fail-restart");
+  const systemCalls = join(dir, "systemctl.log");
+  const healthCalls = join(dir, "curl.log");
+  const systemPaths = join(dir, "system-paths.sh");
   const migrations = join(checkout, "src", "platform", "migrations.ts");
   mkdirSync(checkout);
   mkdirSync(join(checkout, "src", "platform"), { recursive: true });
@@ -81,6 +84,25 @@ if [ "$1" = fetch ]; then
 fi
 exec "$FIXTURE_GIT" "$@"
 `, { mode: 0o700 });
+  writeFileSync(join(bin, "systemctl"), `#!/bin/sh
+printf '%s\\n' "$*" >> "$FIXTURE_SYSTEM_CALLS"
+test "$1" != --user || exit 1
+if [ "$1" = show ]; then printf 'running\\n'; fi
+`, { mode: 0o700 });
+  writeFileSync(join(bin, "curl"), `#!/bin/sh
+printf '%s\\n' "$*" >> "$FIXTURE_HEALTH_CALLS"
+printf '200'
+`, { mode: 0o700 });
+  // Leave the real system paths untouched and fail if the script chooses different defaults.
+  writeFileSync(systemPaths, `
+cd() {
+  [[ "$*" == "-- /opt/ostrom/current" ]] && builtin cd -- "$FIXTURE_CHECKOUT"
+}
+realpath() {
+  [[ "$*" == "-e -- /var/lib/ostrom/platform.sqlite" ]] &&
+    command realpath -e -- "$FIXTURE_DATABASE"
+}
+`);
 
   const env = {
     ...gitEnv, PATH: bin + delimiter + process.env.PATH, FIXTURE_GIT: gitBinary, FIXTURE_REMOTE: remote,
@@ -89,12 +111,19 @@ exec "$FIXTURE_GIT" "$@"
   const run = (sha = target, ...options: string[]) => spawnSync(process.execPath, [
     command, "--sha", sha, "--target-dir", checkout, "--db-path", database, "--restart-cmd", restart, ...options,
   ], { encoding: "utf8", env });
+  const runSystem = (...options: string[]) => spawnSync(process.execPath, [
+    command, "--sha", target, "--service-mode", "system", ...options,
+  ], { encoding: "utf8", env: {
+    ...env, OSTROM_DEPLOY_SSH: undefined, BASH_ENV: systemPaths, FIXTURE_CHECKOUT: checkout, FIXTURE_DATABASE: database,
+    FIXTURE_SYSTEM_CALLS: systemCalls, FIXTURE_HEALTH_CALLS: healthCalls,
+  } });
   const snapshots = () => readdirSync(dir).filter((name) => name.endsWith(".bak")).map((name) => join(dir, name));
   function prepareCli() {
     git("clone", "--branch", "main", remote, cli);
     gitAt(cli, "remote", "set-url", "origin", expectedOrigin);
   }
-  return { dir, checkout, cli, database, restarted, failRestart, target, current, head, git, gitAt, run, snapshots, prepareCli };
+  return { dir, checkout, cli, database, restarted, failRestart, target, current, head, git, gitAt, run, runSystem,
+    systemCalls, healthCalls, snapshots, prepareCli };
 }
 
 test("rollback resets the platform and optional CLI and reports its elapsed time", (t) => {
@@ -159,6 +188,46 @@ test("schema migration rollback requires a backup and preserves post-cutover sta
   assert(snapshot);
   assert.equal(readDatabase(snapshot), "current state");
   assert(restored.stdout.includes(`Restoring pre-cutover SQLite backup ${backup} (post-cutover writes preserved in ${snapshot})`));
+});
+
+test("system rollback requires a backup across schema changes and uses the system paths and units", (t) => {
+  const { current, database, dir, head, runSystem, systemCalls, healthCalls, snapshots, target } =
+    fixture(t, { schemaChange: true });
+  const units = ["ostrom-platform.service", "ostrom-dashboard.service", "ostrom-status-mcp.service"];
+  const preflight = units.map((unit) => `cat ${unit}`);
+  const calls = () => readFileSync(systemCalls, "utf8").trim().split("\n");
+  const refused = runSystem();
+  assert.equal(refused.status, 1, refused.stderr);
+  assert.match(refused.stderr, /Rollback crosses changes .* --backup \/absolute\/path\/to\/pre-release\.bak/);
+  assert.equal(head(), current);
+  assert.equal(readDatabase(database), "current state");
+  assert.deepEqual(snapshots(), []);
+  assert.deepEqual(calls(), preflight);
+  assert.equal(existsSync(healthCalls), false);
+
+  const backup = join(dir, "pre-release.sqlite");
+  writeDatabase(backup, "pre-cutover state");
+  const restored = runSystem("--backup", backup);
+  assert.equal(restored.status, 0, restored.stderr);
+  assert.equal(head(), target);
+  assert.equal(readDatabase(database), "pre-cutover state");
+  const [snapshot] = snapshots();
+  assert(snapshot);
+  assert.equal(readDatabase(snapshot), "current state");
+  assert.deepEqual(calls(), [
+    ...preflight, ...preflight, `stop ${units.join(" ")}`, `start ${units.join(" ")}`,
+    ...units.flatMap((unit) => [`is-active --quiet ${unit}`, `show -p SubState --value ${unit}`]),
+  ]);
+  assert.match(readFileSync(healthCalls, "utf8"), /--unix-socket \/run\/ostrom\/platform\.sock .* http:\/\/localhost\/v1\/health/);
+});
+
+test("rollback rejects an invalid service mode before changing the checkout", (t) => {
+  const { current, head, run, snapshots, target } = fixture(t);
+  const result = run(target, "--service-mode", "invalid");
+  assert.equal(result.status, 1, result.stderr);
+  assert.match(result.stderr, /--service-mode must be user or system/);
+  assert.equal(head(), current);
+  assert.deepEqual(snapshots(), []);
 });
 
 test("rollback refuses a dirty checkout, wrong branch, and malformed, unknown or untrusted SHAs", (t) => {

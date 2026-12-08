@@ -126,7 +126,7 @@ function platformCommand(ssh, args) {
   return execFileSync("ssh", ["-o", "BatchMode=yes", "--", ssh, command], bound).trim();
 }
 
-function deployedHead(values) {
+function deployedHead(values, serviceMode) {
   const ssh = values["target-dir"] ? undefined : process.env.OSTROM_DEPLOY_SSH;
   if (ssh && !/^(?:[\w.-]+@)?[a-zA-Z0-9][a-zA-Z0-9.-]*$/.test(ssh)) throw new Error("Invalid OSTROM_DEPLOY_SSH");
   if (values["target-dir"]) {
@@ -136,12 +136,12 @@ function deployedHead(values) {
     if (!shaPattern.test(head)) throw new Error("Deployed host did not report a valid 40-hex HEAD SHA");
     return head;
   }
-  const head = platformCommand(ssh, ["head", "", "", "", "", ""]);
+  const head = platformCommand(ssh, ["head", "", "", "", "", "", serviceMode]);
   if (!shaPattern.test(head)) throw new Error("Deployed host did not report a valid 40-hex HEAD SHA");
   return head;
 }
 
-function rollout(values, sha, previous) {
+function rollout(values, sha, previous, serviceMode) {
   // An explicit disposable target defaults to local even if the operator has an SSH target set.
   const ssh = values["target-dir"] ? undefined : process.env.OSTROM_DEPLOY_SSH;
   if (ssh && !/^(?:[\w.-]+@)?[a-zA-Z0-9][a-zA-Z0-9.-]*$/.test(ssh)) throw new Error("Invalid OSTROM_DEPLOY_SSH");
@@ -151,7 +151,7 @@ function rollout(values, sha, previous) {
     throw new Error("--restart-cmd requires a local --target-dir, --db-path and an absolute executable path");
   }
 
-  const args = [sha, values["target-dir"] ?? "", values["db-path"] ?? "", values["restart-cmd"] ?? "", ...units];
+  const args = [sha, values["target-dir"] ?? "", values["db-path"] ?? "", values["restart-cmd"] ?? "", serviceMode, ...units];
   const [backup, backedUpPrevious] = platformCommand(ssh, ["backup", "", ...args]).split("\n");
   if (!shaPattern.test(backedUpPrevious ?? "") || !backup) throw new Error("Platform did not report the rollback SHA and SQLite backup");
   if (backedUpPrevious !== previous) {
@@ -178,10 +178,13 @@ try {
       sha: { type: "string" }, repo: { type: "string", default: repository }, "dry-run": { type: "boolean" },
       "target-dir": { type: "string" }, "db-path": { type: "string" }, units: { type: "string" },
       "restart-cmd": { type: "string" }, "cli-dir": { type: "string" },
+      "service-mode": { type: "string" },
       "duhem-pass": { type: "string" },
     },
   });
   if (values.repo !== repository) throw new Error(`--repo must be ${repository}`);
+  const serviceMode = values["service-mode"] ?? process.env.OSTROM_SERVICE_MODE ?? "user";
+  if (!["user", "system"].includes(serviceMode)) throw new Error("--service-mode must be user or system");
   sha = values.sha?.toLowerCase() ?? github(`repos/${values.repo}/git/ref/heads/main`).object?.sha;
   if (!shaPattern.test(sha ?? "")) throw new Error("Expected a 40-hex Git commit SHA");
   validateDuhemPass(values["duhem-pass"], sha);
@@ -189,17 +192,17 @@ try {
   if (values["dry-run"]) {
     let previous;
     if (values["target-dir"] || process.env.OSTROM_DEPLOY_SSH) {
-      previous = deployedHead(values);
+      previous = deployedHead(values, serviceMode);
     }
     if (!previous) {
       if (values["duhem-pass"] !== undefined) console.log("Duhem UX gate: diff check deferred because the live SHA was not queried");
     } else checkDuhemGate(values.repo, previous, sha, values["duhem-pass"]);
     console.log(`Dry run passed for ${sha}`);
   } else {
-    const previous = deployedHead(values);
+    const previous = deployedHead(values, serviceMode);
     checkDuhemGate(values.repo, previous, sha, values["duhem-pass"]);
     rolloutStarted = true;
-    rollout(values, sha, previous);
+    rollout(values, sha, previous, serviceMode);
   }
 } catch (error) {
   console.error(`${rolloutStarted ? "Promotion stopped" : "Promotion refused"} for ${sha ?? "unresolved SHA"}: ${error.message}`);
