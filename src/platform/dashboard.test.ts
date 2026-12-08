@@ -1750,7 +1750,7 @@ test("Duhem #9 preview pins opaque mobile chrome and reserves the iOS safe areas
   assert.match(css, /\.view \{ padding: 16px calc\(14px \+ env\(safe-area-inset-right\)\)/);
   assert.match(css, /#more-popover:not\(\[hidden\]\) \{[^}]*bottom: calc\(var\(--tabbar\) \+ var\(--tabbar-inset\) \+ 8px\)/);
   assert.match(css, /\.toast \{[^}]*bottom: calc\(var\(--tabbar\) \+ var\(--tabbar-inset\) \+ 12px\)/);
-  assert.match(css, /\.sync-line \{[^}]*position: fixed; top: env\(safe-area-inset-top, 0px\); left: 0; right: 0; width: 100%; height: 2px/);
+  assert.match(css, /\.sync-line \{[^}]*position: absolute; left: 0; right: 0; bottom: 0; height: 2px/);
   assert.match(css, /transition: opacity 200ms ease-out/);
   assert.match(css, /@keyframes sync-sweep \{\s*from \{ transform: translateX\(-100%\) \}\s*to \{ transform: translateX\(350%\) \}/);
   assert.match(css, /\.sync-line\[hidden\] \{ display: none \}/);
@@ -1778,7 +1778,7 @@ test("Duhem #9 preview pins opaque mobile chrome and reserves the iOS safe areas
   assert.match(css, /\.topbar-title-group \{[^}]*flex-direction: row;[^}]*gap: 8px/);
   assert.match(css, /\.topbar:has\(\.system-picker\) #snapshot-age \{ flex: 0 0 auto \}[^]*?\.topbar:has\(\.system-picker\) \.analytics-topbar-controls:not\(:has\(> :not\(\[hidden\]\)\)\) \{ display: none \}/);
   assert.match(header, /class="snapshot-actions"[^]*?id="rail-toggle"[^]*?id="refresh-view"[^]*?id="hosts"[^]*?id="cmd-open"/);
-  assert.match(html, /<\/header>[^]*?id="sync-line"[^>]+data-active="false" aria-hidden="true" hidden>/);
+  assert.match(header, /id="sync-line"[^>]+data-active="false" aria-hidden="true" hidden>/);
   assert.doesNotMatch(html, /class="snapshot-tools"/);
   // Segmented labels such as Reminders break between words, never mid-word.
   assert.match(css, /\.seg button, \.subtabs a, \.subtabs button \{[^}]*overflow-wrap: normal/);

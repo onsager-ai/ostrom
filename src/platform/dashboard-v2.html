@@ -147,7 +147,7 @@ button, a, summary, [role="button"], [role="tab"] { -webkit-tap-highlight-color:
 .topbar-heading { display: flex; align-items: center; gap: 6px; flex: 0 1 auto; min-width: 0 }
 .snapshot-actions { flex: none }
 .sync-line {
-  position: fixed; top: env(safe-area-inset-top, 0px); left: 0; right: 0; width: 100%; height: 2px; z-index: 11;
+  position: absolute; left: 0; right: 0; bottom: 0; height: 2px; z-index: 11;
   pointer-events: none; overflow: hidden; opacity: 0; transition: opacity 200ms ease-out;
 }
 .sync-line[data-active="true"] { opacity: 1 }
@@ -1366,6 +1366,7 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
         <a id="hosts" class="chip" href="#system" aria-label="Host status"><span class="dot" aria-hidden="true"></span><span id="host-count">Connecting…</span></a>
         <button id="cmd-open" class="circle-btn" type="button" aria-label="Command palette" aria-haspopup="dialog"></button>
       </div>
+      <div id="sync-line" class="sync-line" data-active="false" aria-hidden="true" hidden></div>
     </header>
     <p id="snapshot-banner" class="snapshot-banner" role="status" hidden></p>
     <button id="shell-reload" class="shell-reload" type="button" hidden>Updated · reload</button>
@@ -1381,7 +1382,6 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
   </div>
   <div id="cmd-results" class="cmd-results" role="listbox" aria-label="Commands"></div>
 </dialog>
-<div id="sync-line" class="sync-line" data-active="false" aria-hidden="true" hidden></div>
 <dialog id="freshness-sheet" class="fleet-inspector freshness-sheet" aria-labelledby="freshness-heading">
   <div class="inspector-content">
     <div class="inspector-head">
@@ -2055,6 +2055,7 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
   resetSyncLine();
   function beginSyncLoad() {
     if (sessionEnded || ++pendingSyncLoads !== 1) return;
+    clearTimeout(syncHideTimer);
     syncShowTimer = setTimeout(() => {
       syncLine.hidden = false;
       syncLine.dataset.active = "true";
