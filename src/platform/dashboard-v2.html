@@ -2054,8 +2054,8 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
   resetSyncLine();
   function beginSyncLoad() {
     if (sessionEnded || ++pendingSyncLoads !== 1) return;
-    clearTimeout(syncHideTimer);
     syncShowTimer = setTimeout(() => {
+      clearTimeout(syncHideTimer);
       syncLine.hidden = false;
       syncLine.dataset.active = "true";
     }, 300);
@@ -2448,9 +2448,10 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
   function updateCardFreshness(node, now) {
     const { card, source, trigger, detail, message } = cardFreshnessBindings.get(node);
     const entry = freshnessAge(source, now);
-    card.dataset.freshnessState = entry.status === "error" ? "error" : entry.stale ? "stale" : "fresh";
-    node.hidden = !entry.stale;
-    if (!entry.stale) {
+    const stale = Boolean(entry.stale || entry.status === "error");
+    card.dataset.freshnessState = stale ? "stale" : "fresh";
+    node.hidden = !stale;
+    if (!stale) {
       detail.hidden = true;
       trigger.setAttribute("aria-expanded", "false");
       return;
@@ -2466,20 +2467,36 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
   }
   function showCardFreshness(node, card, source) {
     if (!source) return;
+    const href = source.href ?? drillHref("#system", `source:${source.key}`, { tab: "hosts" });
     let binding = cardFreshnessBindings.get(node);
-    if (!binding || binding.source.key !== source.key) {
+    if (!binding) {
       function expand(open) {
         detail.hidden = !open;
         trigger.setAttribute("aria-expanded", String(open));
       }
-      const trigger = button("", () => expand(true), "stale-dot-btn");
+      const trigger = el("button", "", "stale-dot-btn");
+      trigger.type = "button";
       const message = el("p");
-      const detailsLink = link("Source freshness ›", source.href ?? drillHref("#system", `source:${source.key}`, { tab: "hosts" }));
+      const detailsLink = link("Source freshness ›", href);
       detailsLink.dataset.freshnessLink = "";
       const detail = group("div", "stale-dot-detail", message, detailsLink);
       expand(false);
-      trigger.addEventListener("focus", () => expand(true));
+      let pointerClick = false;
+      let wasOpen = false;
+      trigger.addEventListener("pointerdown", () => {
+        wasOpen = !detail.hidden;
+        pointerClick = true;
+      });
+      trigger.addEventListener("focus", () => {
+        if (!pointerClick) expand(true);
+      });
+      trigger.addEventListener("click", () => {
+        expand(pointerClick ? !wasOpen : detail.hidden);
+        pointerClick = false;
+      });
+      trigger.addEventListener("pointercancel", () => { pointerClick = false; });
       node.addEventListener("focusout", (event) => {
+        pointerClick = false;
         if (!event.relatedTarget || !node.contains(event.relatedTarget)) expand(false);
       });
       node.addEventListener("keydown", (event) => {
@@ -2489,10 +2506,13 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
         }
       });
       node.replaceChildren(trigger, detail);
-      binding = { card, source, trigger, detail, message };
+      binding = { card, source, trigger, detail, message, detailsLink };
       cardFreshnessBindings.set(node, binding);
+    } else {
+      binding.source = source;
+      binding.detailsLink.href = href;
+      binding.card = card;
     }
-    binding.source = source;
     card.dataset.freshnessSource = source.key;
     updateCardFreshness(node, Date.now());
   }
@@ -3971,12 +3991,16 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
 
   function homeSpend(dashboard, data) {
     const window = dashboard.spend?.windows?.find(({ key }) => key === "today");
+    const spendSource = spendFreshness(dashboard, data.spendAt ?? window?.observedAt);
     const unpriced = window?.unpricedPct ?? window?.methodShares?.unpriced;
+    const available = Number.isFinite(data.spend);
+    const reason = available ? (unpriced > 5 ? "some usage not yet priced" : null)
+      : firstText(spendSource?.error, spendSource?.cause, dashboard.spend?.missingReason) ?? "Waiting for today's spend rollup";
     const spend = link("", "#analytics/cost?range=today&target=spend", "pulse-metric-row pulse-spend-row");
     spend.append(group("span", "pulse-spend-copy",
-      el("strong", Number.isFinite(data.spend) ? `${spendMoney(data.spend)} today` : "Today's spend unavailable"),
-      ...(unpriced > 5 ? [el("span", "some usage not yet priced", "muted")] : [])), el("span", "Detail ›", "pulse-detail"));
-    const spendCard = homeFreshnessCard(spend, spendFreshness(dashboard, data.spendAt ?? window?.observedAt));
+      el("strong", available ? `${spendMoney(data.spend)} today` : "Today's spend unavailable"),
+      ...(reason ? [el("span", reason, "muted")] : [])), el("span", "Detail ›", "pulse-detail"));
+    const spendCard = homeFreshnessCard(spend, spendSource);
     return [spendCard];
   }
 

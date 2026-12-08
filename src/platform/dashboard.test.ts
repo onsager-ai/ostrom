@@ -1201,6 +1201,7 @@ async function previewFunctions(proxy: boolean, responseFor: (path: string, opti
   const functions = runInNewContext(`${source}
     ({ read, isUpdateBusy, busyFlows, decisionsView, decisionContent, decisionChoices, decisionEvidence, decisionControls, goalDetails, factoryPath, route, titleFor, routeLink, githubPr, factoryKpis, flexibleFactoryChart, adoptionView, rangeArea, pageCommands, requestControlConfirmation,
       number, percent, hoursText, goalMetric, laneGoalContent, fleetCard, pulseLaneSummary, pulseTile, chart, analyticsMultiples, freshnessAge,
+      cardFreshness, showCardFreshness,
       viewRequest: (className) => activeView?.loads.find(({ target }) => target?.className === className)?.request })`, {
     document: {
       documentElement: { dataset: { ...(proxy ? { auth: "proxy" } : {}), ...(readOnlyPreview ? { previewReadonly: "1" } : {}) } },
@@ -4330,6 +4331,40 @@ test("the top loading line follows initial navigation and background refresh", a
   assert.equal(browser.timers.has(300), false, "a fast refresh never displays the bar");
 });
 
+test("a fast refresh during the loading line fade leaves the line hidden", async () => {
+  const fixture = operationsFixture();
+  const slow = Promise.withResolvers<Response>();
+  let holdHosts = false;
+  const browser = await previewFunctions(true, fixture.responseFor, {
+    hash: "#home", respond: (path) => holdHosts && path === "/v1/hosts" ? slow.promise : undefined,
+  });
+  await browserTurn();
+  const loading = browser.element("sync-line");
+  const refresh = browser.element("refresh-view").events.get("click");
+  assert(refresh);
+  holdHosts = true;
+  refresh();
+  browser.timers.get(300)?.();
+  assert.equal(loading.dataset.active, "true");
+  assert.equal(loading.hidden, false);
+
+  holdHosts = false;
+  slow.resolve(Response.json(fixture.responseFor("/v1/hosts"), { headers: { "X-Ostrom-Cache-Scope": accessCacheScope } }));
+  await browserTurn();
+  assert.equal(loading.dataset.active, "false");
+  assert.equal(loading.hidden, false);
+
+  refresh();
+  assert(browser.timers.has(300));
+  await browserTurn();
+  assert.equal(browser.timers.has(300), false);
+  const hide = browser.timers.get(200);
+  assert(hide);
+  hide();
+  assert.equal(loading.hidden, true);
+  assert.equal(loading.dataset.active, "false");
+});
+
 test("Home shows the viewer's local day spend in a compact row", async (t) => {
   const cases = [
     { timeZone: "Asia/Shanghai", now: "2026-12-07T18:30:00Z", observedAt: "2026-12-07T18:25:00Z" },
@@ -4351,6 +4386,30 @@ test("Home shows the viewer's local day spend in a compact row", async (t) => {
     assert.equal(previewText(spend), "$4.00 today Detail ›");
     assert.equal(spend.querySelector("time"), undefined);
     assert(browser.calls.some(({ path }) => path === `/v1/factory?range=7d&tz=${encodeURIComponent(timeZone)}`));
+  }
+});
+
+test("Home shows a visible reason when today's spend is unavailable", async () => {
+  const { responseFor } = operationsFixture();
+  for (const cause of ["The spend report is still being prepared", null]) {
+    const browser = await previewFunctions(true, (path) => {
+      if (path.startsWith("/v1/factory?")) return { ...Object(responseFor(path)), todayPricedUsd: null };
+      if (path === "/v1/dashboard") return {
+        ...Object(responseFor(path)),
+        sourceFreshness: [{ key: "semon:spend", source: "Spend", group: "semon", lastSuccessAt: null,
+          status: "missing", stale: true, error: null, cause }],
+        spend: { windows: [{ key: "today", unpricedPct: 10 }] },
+      };
+      return responseFor(path);
+    }, { hash: "#home" });
+    await browserTurn();
+    const spend = browser.element("view").querySelector(".pulse-spend-row");
+    assert(spend);
+    assert.equal(spend.querySelector("strong")?.textContent, "Today's spend unavailable");
+    const reason = spend.querySelector(".pulse-spend-copy")?.querySelector(".muted");
+    assert(reason);
+    assert.equal(reason.textContent, cause ?? "Waiting for today's spend rollup");
+    assert.equal(reason.closest("[hidden]"), undefined);
   }
 });
 
@@ -4534,6 +4593,91 @@ test("Home uses observation age for spend and keeps the topbar quiet until a maj
   assert.match(html, /\.stale-dot-btn \{[^}]*width: 44px; height: 44px/);
   assert.match(html, /card\.dataset\.freshnessSource = source\.key/);
   assert.match(html, /card\.dataset\.freshnessState =/);
+});
+
+test("a card freshness detail toggles on pointer clicks and opens on keyboard focus", async () => {
+  const browser = await previewFunctions(true);
+  const { cardFreshness, showCardFreshness } = browser.functions;
+  const card = mockPreviewElement("section");
+  const node: PreviewTestElement = cardFreshness();
+  card.append(node);
+  showCardFreshness(node, card, { key: "updates", source: "Updates", status: "missing" });
+  const trigger = node.querySelector(".stale-dot-btn");
+  const detail = node.querySelector(".stale-dot-detail");
+  assert(trigger && detail);
+  const assertExpanded = (open: boolean) => {
+    assert.equal(trigger.getAttribute("aria-expanded"), String(open));
+    assert.equal(detail.hidden, !open);
+  };
+
+  trigger.events.get("pointerdown")?.();
+  trigger.events.get("focus")?.();
+  assertExpanded(false);
+  trigger.events.get("click")?.();
+  assertExpanded(true);
+  trigger.events.get("pointerdown")?.();
+  trigger.events.get("click")?.();
+  assertExpanded(false);
+
+  trigger.events.get("pointerdown")?.();
+  trigger.events.get("pointercancel")?.();
+  trigger.events.get("focus")?.();
+  assertExpanded(true);
+  const detailsLink = detail.querySelector("a");
+  const onFocusOut = node.events.get("focusout");
+  const onKeyDown = node.events.get("keydown");
+  assert(detailsLink && onFocusOut && onKeyDown);
+  detailsLink.focus();
+  Reflect.apply(onFocusOut, node, [{ relatedTarget: detailsLink }]);
+  assertExpanded(true);
+  Reflect.apply(onKeyDown, node, [{ key: "Escape" }]);
+  assert.equal(browser.focused, trigger);
+  assertExpanded(false);
+
+  trigger.events.get("focus")?.();
+  assertExpanded(true);
+  trigger.events.get("pointerdown")?.();
+  Reflect.apply(onFocusOut, node, [{ relatedTarget: browser.element("outside") }]);
+  assertExpanded(false);
+  trigger.events.get("focus")?.();
+  assertExpanded(true);
+});
+
+test("rebinding card freshness updates the link without adding more listeners", async (t) => {
+  const { functions: { cardFreshness, showCardFreshness } } = await previewFunctions(true);
+  const card = mockPreviewElement("section");
+  const node: PreviewTestElement = cardFreshness();
+  card.append(node);
+  const listeners = t.mock.method(node, "addEventListener");
+  const source = { key: "first", source: "Updates", status: "missing" };
+  showCardFreshness(node, card, source);
+  const link = node.querySelector("a");
+  assert(link);
+  assert.equal(link.href, "#system?tab=hosts&target=source%3Afirst");
+
+  showCardFreshness(node, card, { ...source, key: "second" });
+  assert.equal(node.querySelector("a"), link);
+  assert.equal(link.href, "#system?tab=hosts&target=source%3Asecond");
+  assert.equal(card.dataset.freshnessSource, "second");
+  assert.deepEqual(listeners.mock.calls.map(({ arguments: [event] }) => event), ["focusout", "keydown"]);
+});
+
+test("a failed source marks card freshness stale and keeps the error wording", async () => {
+  const { functions: { cardFreshness, showCardFreshness } } = await previewFunctions(true);
+  const card = mockPreviewElement("section");
+  const node: PreviewTestElement = cardFreshness();
+  card.append(node);
+  showCardFreshness(node, card, { key: "updates", source: "Updates", status: "error", error: "The last request timed out" });
+  assert.equal(card.dataset.freshnessState, "stale");
+  const trigger = node.querySelector(".stale-dot-btn");
+  assert(trigger);
+  assert.equal(trigger.closest("[hidden]"), undefined);
+  assert.equal(trigger.getAttribute("aria-label"), "Updates update failed");
+  trigger.events.get("focus")?.();
+  const detail = node.querySelector(".stale-dot-detail");
+  assert(detail);
+  assert.equal(detail.hidden, false);
+  assert.equal(detail.querySelector("p")?.textContent, "Updates update failed — The last request timed out");
 });
 
 test("Home shows when nothing needs the owner and puts today's viewer-local interactions in a tile", async () => {
@@ -4744,7 +4888,8 @@ test("Home and Analytics Cost keep recorded zero and its observation age separat
       const suffix = unpaused ? " · stale" : ", rollup paused";
       const observed = todayFactory.spend.todayObservedAt;
       const observation = observed ? `as of ${observed.slice(0, 16).replace("T", " ")} UTC${suffix}` : "rollup paused";
-      assert.equal(previewText(homeSpend), missing ? "Today's spend unavailable Detail ›" : "$0.00 today Detail ›");
+      assert.equal(homeSpend.querySelector("strong")?.textContent, missing ? "Today's spend unavailable" : "$0.00 today");
+      assert.equal(homeSpend.querySelector(".pulse-detail")?.textContent, "Detail ›");
       const spendCard = previewNodes(view).find(({ dataset }) => dataset.freshnessSource === "semon:spend");
       assert.equal(spendCard?.dataset.freshnessState, homeFreshness);
       browser.click(homeSpend);
@@ -9536,7 +9681,8 @@ test("spend views preserve each backing source's observation time and availabili
           const todayTile = view.querySelector(".pulse-spend-row");
           assert(todayTile, text || browser.element("snapshot-banner").textContent);
           assert.equal(view.querySelector(".pulse-tile-cost"), undefined);
-          assert.equal(previewText(todayTile), unequal ? "$52.65 today Detail ›" : "Today's spend unavailable Detail ›");
+          assert.equal(todayTile.querySelector("strong")?.textContent, unequal ? "$52.65 today" : "Today's spend unavailable");
+          assert.equal(todayTile.querySelector(".pulse-detail")?.textContent, "Detail ›");
         } else if (hash.startsWith("#analytics")) {
           const cost = analyticsPanelsOf(view)[1];
           assert(cost, text || browser.element("snapshot-banner").textContent);

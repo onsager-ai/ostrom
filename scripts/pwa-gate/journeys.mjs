@@ -1437,16 +1437,52 @@ async function ownerRefreshProgress(page, { completionOrder }, state) {
       highlight: getComputedStyle(node, "::before").display,
       animation: getComputedStyle(node, "::before").animationName,
       transition: getComputedStyle(node).transitionDuration,
+      runningAnimations: node.getAnimations({ subtree: true }).filter((animation) => animation.playState === "running").length,
     }));
     assert.equal(style.transition, "0.2s");
-    if (style.reduced) assert.equal(style.highlight, "none");
-    else assert.equal(style.animation, "sync-sweep");
+    if (style.reduced) {
+      assert.equal(style.highlight, "none");
+      assert.equal(style.runningAnimations, 0);
+    } else assert.equal(style.animation, "sync-sweep");
 
     await navigate("home");
     const second = await captures[1].promise;
     const [firstRoute, secondRoute] = completionOrder === "older-first" ? held : [second, held[0]];
-    await firstRoute.fulfill({ response });
+    const overlap = await progress.evaluateHandle((node) => {
+      let drops = 0;
+      const sample = (mutations = []) => {
+        // Previous attribute values expose drops that were restored before the observer ran.
+        if (node.hidden || node.dataset.active !== "true" || getComputedStyle(node).opacity === "0" ||
+          mutations.some(({ attributeName, oldValue }) => attributeName === "hidden" ? oldValue !== null : oldValue !== "true")) drops++;
+      };
+      const observer = new MutationObserver(sample);
+      observer.observe(node, { attributeFilter: ["hidden", "data-active"], attributeOldValue: true });
+      function frame() {
+        sample();
+        frameId = requestAnimationFrame(frame);
+      }
+      sample();
+      let frameId = requestAnimationFrame(frame);
+      return () => {
+        sample(observer.takeRecords());
+        observer.disconnect();
+        cancelAnimationFrame(frameId);
+        return drops;
+      };
+    });
+    let drops;
+    try {
+      await firstRoute.fulfill({ response });
+      const firstResponse = await firstRoute.request().response();
+      assert(firstResponse, "The first refresh should receive its response");
+      await firstResponse.finished();
+      await page.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+    } finally {
+      drops = await overlap.evaluate((stop) => stop()).finally(() => overlap.dispose());
+    }
+    assert.equal(drops, 0, "The sync line should stay visible while the second request is pending");
     assert.equal(await progress.getAttribute("data-active"), "true");
+    assert(await progress.isVisible());
     await secondRoute.fulfill({ response });
     await page.locator('#sync-line[data-active="false"]:visible').waitFor();
     await progress.waitFor({ state: "hidden" });
