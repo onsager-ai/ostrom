@@ -1447,7 +1447,9 @@ ${operatorAuditIndexesAndTriggers}
   // Keep inbox work outside v55's pending predicate even if marker 56 is removed.
   (db: DatabaseSync) => {
     const hasDeliveryPath = db.prepare("PRAGMA table_info(decision_outbox)").all().some((row) => row["name"] === "delivery_path");
-    const deliveryPath = hasDeliveryPath ? "delivery_path" : "'legacy'";
+    // Only migration 56 introduces this column in released schemas. Its presence means the
+    // rebuild already committed; a removed version marker must not churn the persisted schema.
+    if (hasDeliveryPath) return;
     const schemaObjects = db.prepare(`SELECT sql FROM sqlite_schema
       WHERE tbl_name = 'decision_outbox' AND type IN ('index', 'trigger') AND sql IS NOT NULL
       ORDER BY rowid`).all();
@@ -1471,7 +1473,7 @@ ${operatorAuditIndexesAndTriggers}
       INSERT INTO decision_outbox_next (
         rowid, audit_id, client_request_id, wb_msg_id, delivery_status, delivered_at, thread_mismatches, delivery_path
       )
-        SELECT rowid, audit_id, client_request_id, wb_msg_id, delivery_status, delivered_at, thread_mismatches, ${deliveryPath}
+        SELECT rowid, audit_id, client_request_id, wb_msg_id, delivery_status, delivered_at, thread_mismatches, 'legacy'
         FROM decision_outbox;
       DROP TABLE decision_outbox;
       ALTER TABLE decision_outbox_next RENAME TO decision_outbox;
