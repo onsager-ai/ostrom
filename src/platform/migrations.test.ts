@@ -256,7 +256,7 @@ test("migration 52 enforces key lifecycle and retains shadow history across a v5
     outcome: "succeeded", identityStatus: "verified", identityKeyId: keyId, identityLaneId: lane.id,
   });
   migrated.close();
-  db.exec("DELETE FROM platform_schema_version WHERE version = 52");
+  db.exec("DELETE FROM platform_schema_version WHERE version > 51");
   assert.equal(version(), 51);
   oldWrite.run("2026-01-02T00:00:00.000Z");
 

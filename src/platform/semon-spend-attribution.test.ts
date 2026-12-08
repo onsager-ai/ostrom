@@ -95,7 +95,7 @@ test("live lane spend sums scopes, preserves unassigned spend, and records zero 
   assert.deepEqual({ status, preferredUsd, pricedSteps, unpricedCount }, { status: "available", preferredUsd: 0, pricedSteps: 0, unpricedCount: 0 });
   assert.equal(spend(alpha.id, "monthly").status, "unavailable");
   assert.deepEqual(liveAnalyticsSpendDigest(report, attribution.mapScopeToLane).byLane, [
-    { lane: "Alpha", todayUsd: 4, prev7dDailyAvgUsd: 3 },
+    { lane: "alpha", todayUsd: 4, prev7dDailyAvgUsd: 3 },
     { lane: "beta", todayUsd: 0, prev7dDailyAvgUsd: null },
     { lane: "unassigned", todayUsd: null, prev7dDailyAvgUsd: null },
   ]);

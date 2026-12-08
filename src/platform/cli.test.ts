@@ -411,7 +411,7 @@ for (const transport of ["db", "socket"]) {
     });
     const global = [`--${transport}`, transport === "db" ? dbPath : socketPath];
     const run = (...args: string[]) => cli([...global, ...args, "--json"], undefined, runPlatformCli,
-      { env: { T3CODE_THREAD_ID: "platform-owner" } });
+      { env: { T3CODE_ENVIRONMENT_ID: "fixture", T3CODE_THREAD_ID: "platform-owner" } });
     const call = async <T>(...args: string[]): Promise<T> => {
       const result = await run(...args);
       assert.equal(result.code, 0, result.stderr);
