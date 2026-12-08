@@ -855,8 +855,12 @@ async function dispatch(
         ...summary,
         spend: {
           rollupPaused: spendRollupPaused(),
-          windows: (rollup?.dashboardEstimate?.windows ?? dashboardSpendWindows(now)).map(({ methodTokens, ...window }) =>
-            ({ ...window, methodShares: spendMethodShares(methodTokens, window.unpricedTokens) })),
+          windows: (rollup?.dashboardEstimate?.windows ?? dashboardSpendWindows(now)).map(({ methodTokens, ...window }) => {
+            const unpriced = window.unpricedTokens ?? 0;
+            const total = methodTokens === null ? 0 : methodTokens.exact + methodTokens.proxy + methodTokens.range + unpriced;
+            return { ...window, methodShares: spendMethodShares(methodTokens, unpriced),
+              ...(window.key === "today" && total > 0 && { unpricedPct: 100 * unpriced / total }) };
+          }),
           ...(observedAt === null ? {} : { observedAt }),
           ...(ingestAt === null ? {} : { asOf: ingestAt }),
           planSpend: semonDashboardPlanSpend(digest, since.slice(0, 10)),
@@ -1162,6 +1166,12 @@ async function dispatch(
   }
   if (get && route === "/v1/policy/rules") return ok(store.listPolicyRules());
   if (get && route === "/v1/policy/events") {
+    const ownerSince = query.get("ownerSince");
+    if (ownerSince !== null) {
+      const since = Date.parse(ownerSince);
+      if (!Number.isFinite(since)) throw new PlatformValidationError("invalid ownerSince");
+      return ok(store.listRecentOwnerAlerts(new Date(since).toISOString(), readLimit(query) ?? 25));
+    }
     const lane = query.get("lane");
     const entry = lane === null ? null : store.getLaneBySlug(lane);
     if (lane !== null && entry === null) throw new PlatformNotFoundError(`lane ${lane} not found`);

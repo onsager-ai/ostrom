@@ -54,7 +54,8 @@ export function liveDashboardSpend(bundle: SharedSpendBundle, now: Date, zone: R
       const days = window.key === "7d" ? 7 : window.key === "30d" ? 30 : 0;
       return { ...window, usdEst: cost?.exact_plus_proxy_usd ?? null,
         stale: bundle.stale?.[window.key === "yesterday" ? "today" : window.key] === true,
-        ...(window.key === "today" && { since: new Date(today).toISOString() }),
+        ...(window.key === "today" && { since: new Date(today).toISOString(),
+          unpricedPct: cost && cost.total_tokens > 0 ? 100 * cost.unpriced_tokens / cost.total_tokens : null }),
         ...(window.key === "yesterday" && {
           since: new Date(prior.start).toISOString(), until: new Date(todayWindow ? prior.end : today).toISOString(),
           sameTime: Boolean(todayWindow),

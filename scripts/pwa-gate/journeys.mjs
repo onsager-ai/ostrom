@@ -49,6 +49,7 @@ async function pick(page, label, option, desktop = page) {
 }
 
 function tile(page, name) {
+  if (name === "Today's spend") return page.locator(".pulse-spend-row");
   return page.locator(".pulse-tile, .pulse-stat-tile").filter({ has: page.getByText(name, { exact: true }) });
 }
 
@@ -298,7 +299,9 @@ async function requireTodayRange(page, phone) {
 async function deliveryToday(page, { day, timeZone, phone }) {
   const goals = tile(page, "Goals done today");
   const prs = tile(page, "PRs merged today");
-  const cost = tile(page, "Cost per goal done (7d)");
+  const tiles = page.locator(".pulse-tiles");
+  const spendRow = page.locator(".pulse-tiles .pulse-spend-row");
+  const spendCard = page.locator(".pulse-tiles > :has(> .pulse-spend-row), .pulse-tiles > .pulse-spend-row").first();
   const factory = await fixtureJson(page, `/v1/factory?range=today&tz=${encodeURIComponent(timeZone)}`);
   const { completedGoals, mergedPrs } = factory.ownerInteractionsPerUnit;
   fixture(Number.isInteger(completedGoals) && Number.isInteger(mergedPrs),
@@ -307,12 +310,21 @@ async function deliveryToday(page, { day, timeZone, phone }) {
   assert.equal(Number(goalCount.replaceAll(",", "")), completedGoals, "Home should show today's goals done");
   assert.equal(Number(prCount.replaceAll(",", "")), mergedPrs, "Home should show today's PRs merged");
 
-  const [goalBox, prBox, costBox] = await Promise.all([goals.boundingBox(), prs.boundingBox(), cost.boundingBox()]);
-  assert(goalBox && prBox && costBox, "All three Home metric tiles should be visible");
+  await spendRow.waitFor();
+  assert.match(await spendRow.locator("strong").innerText(), /^\$[\d,.]+ today$/);
+  await spendRow.getByText("Detail ›", { exact: true }).waitFor();
+  assert.equal(await spendRow.getAttribute("href"), "#analytics/cost?range=today&target=spend");
+  assert.equal(await page.locator(".pulse-tile-cost").count(), 0);
+  assert.equal(await page.locator("#view").getByText("Cost per goal done (7d)").count(), 0);
+  const [goalBox, prBox, spendBox, tilesBox] = await Promise.all([
+    goals.boundingBox(), prs.boundingBox(), spendCard.boundingBox(), tiles.boundingBox(),
+  ]);
+  assert(goalBox && prBox && spendBox && tilesBox, "Both delivery tiles and the compact Spend row should be visible");
   assert.equal(goalBox.y, prBox.y, "Goals and PRs should share the first row");
-  assert(costBox.y >= goalBox.y + goalBox.height, "Cost should be on the next row");
-  assert.equal(costBox.x, goalBox.x, "Cost should span both columns");
-  assert(Math.abs(costBox.x + costBox.width - prBox.x - prBox.width) < 1, "Cost should span both columns");
+  assert(spendBox.y >= goalBox.y + goalBox.height && spendBox.height < goalBox.height,
+    "Spend belongs below delivery as a compact row");
+  assert(Math.abs(spendBox.x - tilesBox.x) <= 1 && Math.abs(spendBox.x + spendBox.width - tilesBox.x - tilesBox.width) <= 1,
+    "Spend should span the full delivery grid");
 
   await goals.click();
   await view(page, "analytics").waitFor();
@@ -333,7 +345,7 @@ async function deliveryToday(page, { day, timeZone, phone }) {
 
 async function costFromHome(page, { phone }) {
   const spend = tile(page, "Today's spend");
-  const amount = await spend.locator("strong").innerText();
+  const amount = (await spend.locator("strong").innerText()).replace(/ today$/, "");
   await spend.click();
   await view(page, "analytics").waitFor();
   await requireTodayRange(page, phone);
@@ -436,7 +448,7 @@ async function assertFeedLayout(page, selector, elements = "article, p, strong, 
 }
 
 async function wave3Feeds(page, { phone }) {
-  const lanes = tile(page, "Active & blocked lanes");
+  const lanes = tile(page, "Active lanes");
   const lane = page.locator('.fleet-card[href="#lane/release-engineering"]');
   const laneHash = "#lane/release-engineering";
   const announcements = await fixtureJson(page, "/v1/announcements?limit=20");
@@ -559,15 +571,30 @@ async function uptimeAndBack(page) {
 
 async function sourceFreshness(page, { now, phone }) {
   const { sourceFreshness } = await fixtureJson(page, "/v1/dashboard");
-  const seeded = sourceFreshness?.filter(({ status, stale, lastSuccessAt }) =>
-    (status === "stale" || stale === true) && Date.parse(lastSuccessAt) < now.getTime())
-    .sort((a, b) => Date.parse(a.lastSuccessAt) - Date.parse(b.lastSuccessAt))[0];
-  fixture(seeded, "Preview needs a stale dashboard source with a past successful timestamp");
+  const seeded = sourceFreshness?.find(({ key, lastSuccessAt }) =>
+    key === "github:prs" && now.getTime() - Date.parse(lastSuccessAt) > 2 * 3_600_000);
+  fixture(seeded, "Preview needs a delayed PR feed");
   const target = `source:${seeded.key}`;
   const hash = `#system?tab=hosts&target=${encodeURIComponent(target)}`;
+  const card = page.locator('.pulse-tiles [data-freshness-source="github:prs"]');
+  const dot = card.locator(".stale-dot-btn");
+  const details = card.getByRole("link", { name: "Source freshness ›" });
   const chip = page.locator("#snapshot-age");
-  await chip.waitFor();
-  assert.equal(await chip.evaluate((node) => Boolean(node.closest(".topbar-title-group"))), true);
+  const settled = () => page.locator("#sync-line").waitFor({ state: "hidden" });
+  const silent = async () => {
+    await chip.waitFor({ state: "hidden" });
+    assert.equal(await chip.textContent(), "");
+    assert.equal(await chip.getAttribute("data-state"), "fresh");
+  };
+  await dot.waitFor();
+  await settled();
+  await silent();
+  assert.equal(await page.locator(`.pulse-stats a[data-freshness-link][href="${hash}"]`).count(), 1,
+    "The same freshness destination should also appear in the Home stats");
+  assert.equal(await card.getAttribute("data-freshness-state"), "stale");
+  assert.match(await dot.getAttribute("aria-label"), /GitHub PRs data is .* old/);
+  const bounds = await dot.boundingBox();
+  assert(bounds.width >= 24 && bounds.height >= 24);
   const stale = view(page, "system").locator(`[data-drill-target=${JSON.stringify(target)}]`);
   const highlighted = stale.and(page.locator('[data-drill-highlight="true"]'));
   const tap = (locator) => phone ? locator.tap() : locator.click();
@@ -576,28 +603,24 @@ async function sourceFreshness(page, { now, phone }) {
     return outlineStyle !== "none" && outlineWidth !== "0px";
   });
   const modality = () => page.locator("html").getAttribute("data-input-modality");
-  assert.equal(await chip.getAttribute("href"), hash);
-  await tap(chip);
+  await tap(dot);
+  assert.equal(await dot.getAttribute("aria-expanded"), "true");
+  await tap(details);
   await at(page, hash, "system");
   await highlighted.waitFor();
   assert.equal(await modality(), "pointer");
   assert.equal(await outline(stale), false, "The drilled row should have no pointer outline");
   const time = stale.locator("time[datetime]");
-  const timestamp = Date.parse(await time.getAttribute("datetime"));
-  assert.equal(timestamp, Date.parse(seeded.lastSuccessAt), "Stale source should expose its last successful timestamp");
-  const text = await time.innerText();
-  assert.match(text, /\bago\b/);
-  assert.doesNotMatch(text, /\b(?:1 (?:seconds|minutes|hours|days)|(?:[02-9]|\d{2,}) (?:second|minute|hour|day))\b/i);
+  assert.equal(Date.parse(await time.getAttribute("datetime")), Date.parse(seeded.lastSuccessAt));
+  assert.match(await time.innerText(), /\bago\b/);
   await pressBack(page, "browser", "Home");
   await at(page, "#home");
-  await chip.waitFor();
-  assert.equal(await outline(chip), false, "The freshness chip should have no outline after pointer Back");
 
   await page.keyboard.press("Tab");
+  await dot.focus();
   assert.equal(await modality(), "keyboard");
-  await chip.focus();
-  assert.equal(await outline(chip), true, "The freshness chip should show a keyboard focus outline");
-  await page.keyboard.press("Enter");
+  assert.equal(await outline(dot), true, "The stale button should show a keyboard focus outline");
+  await details.press("Enter");
   await at(page, hash, "system");
   await highlighted.waitFor();
 
@@ -623,7 +646,35 @@ async function sourceFreshness(page, { now, phone }) {
 
   await pressBack(page, "browser", "Home");
   await at(page, "#home");
-  assert.equal(await chip.evaluate((element) => document.activeElement === element), true, "Keyboard Back should restore chip focus");
+  await dot.and(page.locator(":focus")).waitFor();
+
+  let majorityStale = false;
+  await page.route((url) => url.pathname === "/v1/dashboard" || url.pathname === "/v1/factory", async (route) => {
+    const response = await route.fetch();
+    const json = await response.json();
+    const status = majorityStale ? "stale" : "fresh";
+    const observedAt = new Date(now.getTime() - (majorityStale ? 30 * 86_400_000 : 0)).toISOString();
+    json.sourceFreshness = json.sourceFreshness.map((source) => ({
+      ...source, lastSuccessAt: observedAt, status, stale: majorityStale, error: null,
+    }));
+    if (json.spend) Object.assign(json.spend, { observedAt, todayObservedAt: observedAt });
+    await route.fulfill({ response, json });
+  });
+  async function reloadHome() {
+    await page.reload();
+    await at(page, "#home");
+    await page.locator(".pulse-spend-row").waitFor();
+    await settled();
+  }
+  await reloadHome();
+  await silent();
+  assert.equal(await page.locator('#view .stale-dot-btn:visible').count(), 0);
+
+  majorityStale = true;
+  await reloadHome();
+  await chip.waitFor();
+  assert.equal(await chip.getAttribute("data-state"), "stale");
+  assert.match(await chip.innerText(), /^\d+ data sources are delayed$/);
 }
 
 async function phoneChrome(page) {
@@ -1253,15 +1304,13 @@ async function homeDrillins(page, { phone }) {
   for (const [name, key, target, params] of [
     ["Goals done today", "analytics", "goals-done", { range: "today" }],
     ["PRs merged today", "analytics", "prs-merged", { range: "today" }],
-    ["Cost per goal done (7d)", "analytics", "cost-per-goal", {}],
     ["Today's spend", "analytics", "spend", { range: "today" }],
     ["Owner interactions", "analytics", "interactions", { range: "today" }],
     ["Failing open PRs", "analytics", "failing-prs", { filter: "failing" }],
-    ["Weekly goals hit", "analytics", "goals", {}],
     ["Ostrom uptime", "system", "uptime", {}],
   ]) await lands(tile(page, name), key, target, { ...params, target });
 
-  const activeBlocked = tile(page, "Active & blocked lanes");
+  const activeBlocked = tile(page, "Active lanes");
   const laneFilter = new URLSearchParams((await activeBlocked.getAttribute("href")).split("?")[1]).get("filter");
   assert(["active", "blocked"].includes(laneFilter));
   await lands(activeBlocked, "lanes", laneFilter, { filter: laneFilter }, "app");
@@ -1333,77 +1382,116 @@ async function sharedOwnerChecks() {
 }
 
 async function ownerTopbarFreshness(page, { phone }, state) {
-  const { assertTopbarFreshness } = await sharedOwnerChecks();
   const bar = page.getByRole("banner");
-  // The System picker is the visible title on phones. The heading is clipped to 1 px.
-  const titleSelector = phone && new URL(page.url()).hash === "#system?tab=hosts"
-    ? ".system-picker .analytics-picker-btn" : "#page-title";
-  const title = bar.locator(titleSelector);
+  const title = bar.locator(phone && new URL(page.url()).hash === "#system?tab=hosts"
+    ? ".system-picker .analytics-picker-btn" : "#page-title");
   const chip = bar.locator("#snapshot-age");
-  await chip.waitFor();
-  const { text, clientWidth, scrollWidth } = await chip.evaluate((node) => ({
-    text: node.textContent.trim(), clientWidth: node.clientWidth, scrollWidth: node.scrollWidth,
-  }));
-  state.freshness = {
-    text, clientWidth, scrollWidth, titleSelector,
-    titleBox: await title.boundingBox(),
-    chipBox: await chip.boundingBox(),
-  };
-  // Stale snapshots use a source summary in the same chip. The helper checks
-  // standalone labels above main, leaving metric and source times in content.
-  // The PWA shell update button can also appear above main.
-  const updatedText = new RegExp(`^(?!Updated · reload$)(?:Updated(?:\\s|…)|${RegExp.escape(text)}$)`, "iu");
-  await assertTopbarFreshness(page, {
-    bar, updatedText, titleSelector, freshnessSelector: "#snapshot-age",
-  });
+  await page.locator("#sync-line").waitFor({ state: "hidden" });
+  const text = (await chip.textContent()).trim();
+  state.freshness = { text, titleBox: await title.boundingBox(), chipBox: await chip.boundingBox() };
+  if (text) {
+    assert.match(text, /^(?:Offline|\d+ data sources? (?:is|are) delayed)/);
+    assert.equal(await chip.getAttribute("href"), "#system?tab=hosts&target=freshness");
+    const bounds = await bar.boundingBox();
+    const age = state.freshness.chipBox;
+    assert(age && age.x >= bounds.x && age.x + age.width <= bounds.x + bounds.width + 1);
+  } else {
+    assert.equal(await chip.getAttribute("data-state"), "fresh");
+    assert(!await chip.isVisible());
+  }
+  assert.equal(await bar.getByText(/^Updated (?!· reload)/).count(), 0);
 }
 
 async function ownerRefreshProgress(page, { completionOrder }, state) {
-  const { assertRefreshProgress } = await sharedOwnerChecks();
-  // Both views read hosts as part of refresh. Capture one request per navigation
-  // and release the preview response with its original cache-scope header.
   const hostsUrl = new URL("/v1/hosts", page.url()).href;
   const response = await page.request.get(hostsUrl, { timeout: 4_000 });
   fixture(response.ok(), `Preview fixture GET /v1/hosts returned HTTP ${response.status()}`);
-  const reply = { response };
-  const progress = "#sync-line";
-  await page.locator(progress).waitFor({ state: "hidden" });
-  state.refresh = { completionOrder, settled: [] };
-  async function finishHosts(request, surface) {
-    const response = await request.response();
-    assert(response?.ok(), `UI-14 the held ${surface} hosts response must complete successfully`);
-    assert.equal(await response.finished(), null);
-    state.refresh.settled.push(surface);
+  const progress = page.locator("#sync-line");
+  await progress.waitFor({ state: "hidden" });
+  const captures = [Promise.withResolvers(), Promise.withResolvers()];
+  const held = [];
+  const capture = (route) => {
+    if (held.length >= captures.length) return route.fallback();
+    held.push(route);
+    captures[held.length - 1].resolve(route);
+  };
+  await page.route(hostsUrl, capture);
+  try {
+    const navigate = (surface) => Promise.all([
+      page.waitForRequest(hostsUrl),
+      page.locator(`#mobile-nav a[href="#${surface}"]`).click(),
+    ]);
+    await navigate("lanes");
+    await captures[0].promise;
+    await progress.waitFor();
+    const bounds = await progress.boundingBox();
+    const topbarBounds = await page.locator(".topbar").boundingBox();
+    assert(bounds && topbarBounds, "Sync line and topbar should be visible");
+    assert.equal(bounds.x, 0);
+    assert(Math.abs((bounds.y + bounds.height) - (topbarBounds.y + topbarBounds.height)) <= 1,
+      `Sync line bottom (${bounds.y + bounds.height}) should equal topbar bottom (${topbarBounds.y + topbarBounds.height})`);
+    assert.equal(bounds.width, page.viewportSize().width);
+    assert.equal(bounds.height, 2);
+    const style = await progress.evaluate((node) => ({
+      reduced: matchMedia("(prefers-reduced-motion: reduce)").matches,
+      highlight: getComputedStyle(node, "::before").display,
+      animation: getComputedStyle(node, "::before").animationName,
+      transition: getComputedStyle(node).transitionDuration,
+      runningAnimations: node.getAnimations({ subtree: true }).filter((animation) => animation.playState === "running").length,
+    }));
+    assert.equal(style.transition, "0.2s");
+    if (style.reduced) {
+      assert.equal(style.highlight, "none");
+      assert.equal(style.runningAnimations, 0);
+    } else assert.equal(style.animation, "sync-sweep");
+
+    await navigate("home");
+    const second = await captures[1].promise;
+    const [firstRoute, secondRoute] = completionOrder === "older-first" ? held : [second, held[0]];
+    const overlap = await progress.evaluateHandle((node) => {
+      let drops = 0;
+      const sample = (mutations = []) => {
+        // Previous attribute values expose drops that were restored before the observer ran.
+        if (node.hidden || node.dataset.active !== "true" || getComputedStyle(node).opacity === "0" ||
+          mutations.some(({ attributeName, oldValue }) => attributeName === "hidden" ? oldValue !== null : oldValue !== "true")) drops++;
+      };
+      const observer = new MutationObserver(sample);
+      observer.observe(node, { attributeFilter: ["hidden", "data-active"], attributeOldValue: true });
+      function frame() {
+        sample();
+        frameId = requestAnimationFrame(frame);
+      }
+      sample();
+      let frameId = requestAnimationFrame(frame);
+      return () => {
+        sample(observer.takeRecords());
+        observer.disconnect();
+        cancelAnimationFrame(frameId);
+        return drops;
+      };
+    });
+    let drops;
+    try {
+      await firstRoute.fulfill({ response });
+      const firstResponse = await firstRoute.request().response();
+      assert(firstResponse, "The first refresh should receive its response");
+      await firstResponse.finished();
+      await page.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+    } finally {
+      drops = await overlap.evaluate((stop) => stop()).finally(() => overlap.dispose());
+    }
+    assert.equal(drops, 0, "The sync line should stay visible while the second request is pending");
+    assert.equal(await progress.getAttribute("data-active"), "true");
+    assert(await progress.isVisible());
+    await secondRoute.fulfill({ response });
+    await page.locator('#sync-line[data-active="false"]:visible').waitFor();
+    await progress.waitFor({ state: "hidden" });
+    await at(page, "#home");
+    assert.equal(await view(page, "lanes").count(), 0);
+    state.refresh = { completionOrder, bounds };
+  } finally {
+    await page.unroute(hostsUrl, capture);
   }
-  await assertRefreshProgress(page, {
-    progress,
-    bar: page.getByRole("banner"),
-    edge: "topbar-bottom",
-    completionOrder,
-    first: {
-      url: hostsUrl,
-      reply,
-      async start() {
-        await page.locator('#mobile-nav a[href="#lanes"]').click();
-        await page.waitForURL((url) => url.hash === "#lanes");
-      },
-      async settled(request) {
-        await finishHosts(request, "lanes");
-        await page.waitForURL((url) => url.hash === "#home");
-        assert.equal(await view(page, "lanes").count(), 0, "The superseded Lanes refresh must not render");
-      },
-    },
-    second: {
-      url: hostsUrl,
-      reply,
-      async start() {
-        await page.locator('#mobile-nav a[href="#home"]').click();
-        await at(page, "#home");
-        await link(page.locator(".pulse-decisions"), internalTitle).waitFor();
-      },
-      settled: (request) => finishHosts(request, "home"),
-    },
-  });
 }
 
 async function ownerContent(page) {
@@ -1544,7 +1632,7 @@ export async function captureJourneys(browser, candidateUrl, output, { viewport,
         timezoneId: timeZone,
         locale: "en-US",
         baseURL: app.origin,
-        ...(name === "owner-decision-expiry" || controlledRefresh ? { serviceWorkers: "block" } : {}),
+        ...(name === "owner-decision-expiry" || check === sourceFreshness || controlledRefresh ? { serviceWorkers: "block" } : {}),
         ...contextOptions,
       });
       page = await context.newPage();

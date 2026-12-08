@@ -51,14 +51,19 @@ const flows = [
       await signIn.waitFor();
       if (await signIn.getAttribute("href") !== "https://example.test/sign-in" ||
           await signIn.getAttribute("target") !== "_blank") throw new Error("Missing external sign-in action");
-      await page.locator('#snapshot-age:text-is("3 sources stale")').waitFor();
+      await page.locator('#snapshot-age[data-state="fresh"]').waitFor({ state: "attached" });
+      if (await page.locator("#snapshot-age").textContent()) throw new Error("The topbar must stay quiet when most sources are fresh");
+      await page.locator('.pulse-tiles [data-freshness-source="github:prs"][data-freshness-state="stale"] .stale-dot-btn').waitFor();
+      await page.locator('.pulse-tiles [data-freshness-source="semon:spend"][data-freshness-state="fresh"]').waitFor();
     } else {
       await hero.locator('.pulse-decision-action[href="https://example.test/release"][target="_blank"]').waitFor();
     }
     const stats = page.locator(".pulse-stats .pulse-stat-tile");
-    if (await stats.count() !== 6 || !(await stats.filter({ hasText: "Owner interactions" }).isVisible())
+    await stats.filter({ hasText: "Active lanes" }).waitFor();
+    await page.locator(".pulse-spend-row").waitFor();
+    if (await stats.count() > 4 || !(await stats.filter({ hasText: "Owner interactions" }).isVisible())
       || /interactions/i.test(await hero.innerText()) || /of 6 clear|Area Status/.test(await page.locator("#view").innerText())) {
-      throw new Error("Home must show owner work in the hero and six metric tiles including Owner interactions");
+      throw new Error("Home must show owner work in the hero and use compact metrics below");
     }
     const alerts = page.locator(".pulse-problems-btn");
     if (!/^\d+ alerts?: /.test(await alerts.getAttribute("aria-label") ?? "")
@@ -86,8 +91,11 @@ const flows = [
     await card.getByText("not scored yet", { exact: true }).waitFor();
     await page.locator(".lane-fleet .fleet-section").first().getByRole("heading", { name: "Blocked lanes", exact: true }).waitFor();
   }],
-  ["analytics", "#analytics", async (page) => {
+  ["analytics", "#analytics", async (page, label) => {
     await page.locator('#view[data-view-ready="analytics"]').waitFor();
+    if (fixture && label === "candidate") {
+      await page.locator('#analytics-delivery[data-freshness-state="stale"] .stale-dot-btn').waitFor();
+    }
   }],
   ["lane-detail", releaseRoute, async (page, label) => {
     await page.getByRole("heading", { name: "Weekly Goal", exact: true }).waitFor();
@@ -481,7 +489,9 @@ async function inspectHomeAlerts(page, state, label, visual) {
   await save("alerts");
   const alerts = page.locator("#pulse-problems-list .pulse-row");
   const alert = fixture && label === "candidate"
-    ? alerts.filter({ hasText: "Codex data 4h behind · Semon · by 23:00" }) : alerts.first();
+    ? alerts.filter({ has: page.locator("strong", { hasText: /^Codex data 4h behind$/ }) })
+      .filter({ has: page.locator(".muted", { hasText: /^Semon · by 23:00$/ }) })
+    : alerts.first();
   await alert.click();
   await page.locator("#pulse-alert-sheet[open]").waitFor();
   if (fixture && label === "candidate") {
@@ -538,14 +548,6 @@ async function systemFreshness(page) {
     await dialog.getByText("Semon · Codex", { exact: true }).waitFor();
     await dialog.locator("#freshness-close").click();
     await dialog.waitFor({ state: "hidden" });
-  } else {
-    const chip = page.locator("#snapshot-age");
-    const href = await chip.getAttribute("href");
-    if (!href?.startsWith("#system?tab=hosts&target=")) throw new Error("The freshness chip must link to System Hosts");
-    const target = new URLSearchParams(href.split("?")[1]).get("target");
-    await chip.click();
-    await page.waitForURL((url) => url.hash === href);
-    await visibleHosts.locator(`[data-drill-target=${JSON.stringify(target)}][data-drill-highlight="true"]`).waitFor();
   }
 }
 
@@ -576,9 +578,11 @@ async function capture(browser, label, url, states, visual = true) {
       if (flow === "home" && label === "candidate") {
         const reads = (path) => homeRequests.filter(({ pathname }) => pathname.endsWith(path));
         const prs = reads("/v1/prs");
-        if (reads("/v1/health/summary").length || reads("/v1/dashboard").length !== 1 || reads("/v1/decisions").length !== 1
+        const decisionAuthorities = reads("/v1/decisions").map(({ searchParams }) => searchParams.get("authority")).sort();
+        if (reads("/v1/health/summary").length || reads("/v1/dashboard").length !== 1
+          || decisionAuthorities.join(",") !== "chief_pm,owner"
           || prs.length !== 1 || prs[0].searchParams.get("state") !== "open" || prs[0].searchParams.get("limit") !== "200") {
-          throw new Error("Home should read dashboard and decisions once and request only bounded open PRs");
+          throw new Error("Home should read dashboard once, decisions once per authority, and only bounded open PRs");
         }
       }
       await page.evaluate(async () => {
