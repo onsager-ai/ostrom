@@ -41,13 +41,17 @@ test("shares a timed-out refresh, holds its last observation for exactly 60s, an
   let calls = 0;
   let release!: (response: Response) => void;
   let signal: AbortSignal | null | undefined;
+  const thirdStarted = Promise.withResolvers<void>();
   const fetcher: typeof fetch = async (input, init) => {
     calls++;
     assert.equal(String(input), semonFixtureUrl + "/api/analytics/spend?range=7d&granularity=day&tz=UTC");
     assert.equal(new Headers(init?.headers).get("authorization"), `Bearer ${token}`);
     assert.equal(init?.redirect, "error");
     signal = init?.signal;
-    return new Promise<Response>((resolve) => { release = resolve; });
+    return new Promise<Response>((resolve) => {
+      release = resolve;
+      if (calls === 3) thirdStarted.resolve();
+    });
   };
   const client = createSemonSpendClient({ baseUrl: semonFixtureUrl, tokenFile, fetcher, now: () => now, requestTimeoutMs: 35 });
   const read = () => client.read({ range: "7d" });
@@ -67,10 +71,18 @@ test("shares a timed-out refresh, holds its last observation for exactly 60s, an
   now++;
   assert.deepEqual(await read(), { ...first, stale: true });
   assert.equal(calls, 2);
-  release(new Response("missing", { status: 503 }));
+  const failedCanceled = Promise.withResolvers<void>();
+  release(new Response(new ReadableStream({
+    cancel() { failedCanceled.resolve(); },
+  }), { status: 503 }));
   assert.deepEqual(await read(), { ...first, stale: true });
+  assert.equal(calls, 2);
+  await failedCanceled.promise;
+  await nextTurn(); // Let the failed refresh clear its in-flight entry.
   const pending = read();
-  while (calls < 3) await delay(1);
+  await thirdStarted.promise;
+  assert.deepEqual(await read(), { ...first, stale: true });
+  assert.equal(calls, 3);
   const replacement = new Date(now).toISOString();
   release(Response.json(semonSpendV2Fixture(replacement)));
   const refreshed = await pending;
