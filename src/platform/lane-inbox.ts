@@ -26,7 +26,9 @@ const columns = `id, sender_lane_id AS senderLaneId, sender_lane_slug AS senderL
  created_at AS createdAt, updated_at AS updatedAt, acked_at AS ackedAt, body_pruned_at AS bodyPrunedAt`;
 export function stripAuthoredFooters(body: string): string { return body.replace(/^\s*--\s*WB_MSG\b.*$/gim, "").trimEnd().trim(); }
 export function formatLaneInboxDeliveryMessage(row: LaneInboxMessage, fromRef: string, sentUtcMinute = `${row.createdAt.slice(0, 16)}Z`): string {
-  const wireKind = row.targetRole === "chief_pm" ? mapInboxKindToNativeKind(row.kind) ?? row.kind : row.kind;
+  const isSystemDecision = row.senderLaneId === null && row.senderRole === "system"
+    && row.senderLaneSlug === SYSTEM_DECISION_OUTBOX_SENDER_SLUG && row.kind === "decision";
+  const wireKind = row.targetRole === "chief_pm" && !isSystemDecision ? mapInboxKindToNativeKind(row.kind) ?? row.kind : row.kind;
   return `[Ostrom Inbox ${row.id} · from=${row.senderLaneSlug} · attempt=${row.attempts}]\n${row.body ?? ""}\n\n-- WB_MSG from=${fromRef} kind=${wireKind} sent=${sentUtcMinute} id=${row.wbMsgId} re=${row.reId ?? "none"}${row.eta ? ` eta=${row.eta}` : ""} inbox_id=${row.id} attempt=${row.attempts}`;
 }
 export function enqueueLaneInboxMessage(db: Reader, input: EnqueueLaneInboxInput, now: string): EnqueueLaneInboxResult {
@@ -70,7 +72,7 @@ export function enqueueSystemDecisionNotice(db: Reader, input: EnqueueSystemDeci
   const reId = input.reId === undefined ? null : input.reId.trim();
   const body = stripAuthoredFooters(input.body.trim());
   if (!targetSlug) throw new PlatformValidationError("target lane must be non-empty");
-  if (!requestId || requestId.length > 128) throw new PlatformValidationError("client_request_id must be 1 to 128 characters");
+  if (!requestId || requestId.length > 256) throw new PlatformValidationError("client_request_id must be 1 to 256 characters");
   if (!wbMsgId || wbMsgId.length > 128) throw new PlatformValidationError("wb_msg_id must be 1 to 128 characters");
   if (reId !== null && !reId) throw new PlatformValidationError("re must be non-empty");
   if (!body || Buffer.byteLength(body, "utf8") > 65_536) throw new PlatformValidationError("Message body must be non-empty and at most 65536 UTF-8 bytes");
