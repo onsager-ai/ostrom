@@ -134,3 +134,52 @@ test("live digest aggregates lane and model scopes before ranking", (t) => {
     /Top 3 cost drivers\*\* · alpha \/ claude \/ a · \$5 \/ alpha \/ codex \/ a · \$5 \/ alpha \/ codex \/ b · \$5 · generated/);
   assert.deepEqual(liveAnalyticsSpendDigest(report, mapScopeToLane).byLane.map(({ lane }) => lane), ["alpha", "beta", "gamma", "unassigned"]);
 });
+
+test("listLaneMappedAgents returns only lane-owned or lane-linked agents", (t) => {
+  const store = PlatformStore.open(":memory:");
+  t.after(() => store.close());
+  const alpha = store.createLane({ slug: "alpha", name: "Alpha" });
+  const mappedByLane = store.upsertAgent({
+    id: "mapped-worker", laneId: alpha.id, connectorKind: "t3", hostId: "build-a",
+    externalRef: "env/worker-1", label: "Worker", role: "worker", status: "active",
+  });
+  const ownerAgent = store.upsertAgent({
+    id: "owner-manager", connectorKind: "t3", hostId: "build-b",
+    externalRef: "env/owner-1", label: "Owner", role: "manager", status: "active",
+  });
+  store.createLane({ slug: "beta", name: "Beta", ownerAgentId: ownerAgent.id });
+  store.upsertAgent({
+    id: "unmapped-agent", connectorKind: "t3", hostId: "build-c",
+    externalRef: "env/other-1", label: "Unmapped", role: "worker", status: "idle",
+  });
+
+  assert.deepEqual(store.listLaneMappedAgents(), [
+    { id: mappedByLane.id, laneId: alpha.id, hostId: "build-a", externalRef: "env/worker-1" },
+    { id: ownerAgent.id, laneId: null, hostId: "build-b", externalRef: "env/owner-1" },
+  ]);
+});
+
+test("liveSpendReader avoids scanning agents for team queries and builds the lane mapper lazily", (t) => {
+  const store = PlatformStore.open(":memory:");
+  t.after(() => store.close());
+  const alpha = store.createLane({ slug: "alpha", name: "Alpha", repositories: ["org/alpha"] });
+  const report = parseSemonSpendV2(semonSpendV2Fixture(semonFixtureTime, { range: "30d" }));
+  const bundle = { today: report, "7d": report, "30d": report };
+  const listLaneMappedAgents = t.mock.method(store, "listLaneMappedAgents");
+  const listAgents = t.mock.method(store, "listAgents");
+
+  const read = liveSpendReader(store, semonFixtureTime, bundle);
+  const team = read({ scopeKind: "team", scopeId: null, period: "monthly", source: "semon" });
+  assert.equal(team.status, "available");
+  assert.equal(listLaneMappedAgents.mock.callCount(), 0);
+  assert.equal(listAgents.mock.callCount(), 0);
+
+  const lane = read({ scopeKind: "lane", scopeId: alpha.id, period: "daily", source: "semon" });
+  assert.equal(lane.status, "available");
+  assert.equal(listLaneMappedAgents.mock.callCount(), 1);
+  assert.equal(listAgents.mock.callCount(), 0);
+
+  read({ scopeKind: "lane", scopeId: alpha.id, period: "monthly", source: "semon" });
+  assert.equal(listLaneMappedAgents.mock.callCount(), 1);
+  assert.equal(listAgents.mock.callCount(), 0);
+});

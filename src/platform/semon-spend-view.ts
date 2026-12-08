@@ -107,8 +107,9 @@ function liveSpendSummary(
 
 export function liveSpendReader(
   store: PlatformStore, now: Date | string, bundle: SharedSpendBundle,
-  { lanesById, mapScopeToLane } = createScopeLaneMapper(store),
+  mapper?: ReturnType<typeof createScopeLaneMapper>,
 ): SpendSummaryReader {
+  let resolvedMapper = mapper;
   const laneSpend = new Map<keyof typeof spendRanges, ReturnType<typeof aggregateLaneSpend>>();
   return (filter) => {
     if (filter.source !== "semon") return readSpendSummary(store, filter, now);
@@ -116,12 +117,15 @@ export function liveSpendReader(
     const range = spendRanges[period];
     const report = bundle[range];
     const stale = bundle.stale?.[range] === true;
-    const lane = scopeKind === "lane" && scopeId !== null ? lanesById.get(scopeId) : undefined;
-    if (lane === undefined || report === null) return liveSpendSummary(report, filter, now, stale);
+    if (scopeKind !== "lane" || scopeId === null || report === null) return liveSpendSummary(report, filter, now, stale);
+    resolvedMapper ??= createScopeLaneMapper(store);
+    const lane = resolvedMapper.lanesById.get(scopeId);
+    if (lane === undefined) return liveSpendSummary(report, filter, now, stale);
     const rows = report.window.range === range ? report.window.by_scope : period === "daily" ? report.by_scope : undefined;
     if (rows === undefined) return liveSpendSummary(report, filter, now, stale);
     let totals = laneSpend.get(period);
     if (totals === undefined) {
+      const { mapScopeToLane } = resolvedMapper;
       totals = aggregateLaneSpend(rows, (scope) => mapScopeToLane(scope).toLowerCase());
       laneSpend.set(period, totals);
     }

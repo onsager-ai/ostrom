@@ -45,7 +45,7 @@ function longestPaths(paths: ProjectPath[], workspace: string) {
 
 export function createScopeLaneMapper(store: PlatformStore, lanes = store.listLanes()) {
   const lanesById = new Map(lanes.map((lane) => [lane.id, lane]));
-  const agents = new Map(store.listAgents().map((agent) => [agent.id, agent]));
+  const agents = new Map(store.listLaneMappedAgents().map((agent) => [agent.id, agent]));
   const byHostThread = new Map<string, Set<Lane>>();
   const byThread = new Map<string, Set<Lane>>();
   const byRepo = new Map<string, Set<Lane>>();
