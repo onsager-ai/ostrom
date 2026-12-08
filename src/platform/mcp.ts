@@ -184,7 +184,7 @@ export function createOperatorMcpHandler({
             // Send the same validated call to the remote operator MCP over SSH stdin.
             // Reusing its handler keeps self writes and audit attribution identical to local calls.
             const response = remote(["--json", "mcp", "--local"], `${JSON.stringify(rpc)}\n`, callerThread ?? "",
-              { callerEnvironment: ["lane_move", "message_send", "message_ack", "message_list"].includes(entry.name) ? headers["x-ostrom-caller-environment"] : undefined,
+              { callerEnvironment: ["lane_move", "message_send", "message_ack", "message_list", "checkpoint_add"].includes(entry.name) ? headers["x-ostrom-caller-environment"] : undefined,
                 mcpReadOnly: !writesEnabled && entry.mode === "write" });
             if (response.status !== 0) {
               throw new PlatformApiError(503, response.stderr.trim() || "Remote Ostrom MCP failed", "remote_unavailable",
