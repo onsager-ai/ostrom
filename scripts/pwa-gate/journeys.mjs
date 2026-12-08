@@ -443,13 +443,13 @@ async function wave3Feeds(page, { phone }) {
 
   async function assertAnnouncementsHidden() {
     const ownerView = page.locator("#view");
-    assert.equal(await ownerView.locator(".announcement-strip, [data-drill-target=announcements]").count(), 0);
+    assert.equal(await ownerView.locator(".announcement-strip, [data-drill-target=announcements], a[href^=\"#announcements\"]").count(), 0);
     assert.equal(await ownerView.getByText("Pulled by lanes on wake", { exact: true }).count(), 0);
-    for (const { title } of announcements) {
-      const matches = ownerView.getByText(title, { exact: true });
-      const decisionMatches = ownerView.locator(".pulse-decisions").getByText(title, { exact: true });
-      assert.equal(await matches.count() - await decisionMatches.count(), 0,
-        `Announcement title should not appear outside the Home decision list: ${title}`);
+    for (const { body } of announcements) {
+      if (body) {
+        assert.equal(await ownerView.getByText(body, { exact: true }).count(), 0,
+          `Announcement body should not appear on Home or Lanes: ${body}`);
+      }
     }
   }
 

@@ -133,10 +133,7 @@ button, a, summary, [role="button"], [role="tab"] { -webkit-tap-highlight-color:
   --topbar-content-height: 44px;
   --topbar-height: calc(max(env(safe-area-inset-top, 0px), 10px) + var(--topbar-content-height) + 8px);
 }
-@media (width > 720px) {
-  /* Breadcrumb links and phone title pickers leave 15px for the freshness line below their 44px targets. */
-  .app > div:has(.breadcrumbs .crumb-link) { --topbar-content-height: 59px }
-}
+.app > div:has(#snapshot-age:not(:empty)) { --topbar-content-height: 88px }
 .topbar {
   position: sticky; top: 0; z-index: 10; display: flex; align-items: center; justify-content: space-between; gap: 8px;
   min-height: var(--topbar-height);
@@ -146,7 +143,7 @@ button, a, summary, [role="button"], [role="tab"] { -webkit-tap-highlight-color:
 .lineup, .topbar-left, .snapshot-actions { display: flex; align-items: center; gap: 8px; min-width: 0 }
 .lineup { flex-wrap: wrap }
 .topbar-left { flex: 1 1 auto; gap: 6px; min-height: 44px }
-.topbar-title-group { display: flex; flex-direction: column; min-width: 0 }
+.topbar-title-group { display: flex; flex: 1 1 auto; flex-direction: column; min-width: 0 }
 .topbar-heading { display: flex; align-items: center; gap: 6px; min-width: 0 }
 .snapshot-actions { flex: none }
 .sync-line {
@@ -228,7 +225,7 @@ html[data-input-modality="keyboard"] .page-title:focus { outline: none }
 .chip.err .dot { color: var(--risk) }
 #snapshot-age:empty { display: none }
 #snapshot-age {
-  display: block; width: fit-content; max-width: 100%; min-height: 24px; align-content: center;
+  display: block; width: fit-content; max-width: 100%; min-height: 44px; align-content: center;
   font-size: 13px; line-height: 1.2; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
 }
 #snapshot-age[data-state="stale"], .freshness-source[data-state="stale"] .freshness-status { color: var(--amber) }
@@ -935,17 +932,19 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
   .topbar:has(:is(.system-picker, .analytics-page-picker)) #page-title {
     position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%);
   }
+  .topbar .analytics-topbar-view { min-width: 0; max-width: 100% }
   .analytics-topbar-view:not(:empty) { display: flex; align-items: center; min-width: 0 }
   .analytics-topbar-controls:not(:empty) { display: flex; align-items: center; gap: 2px; flex: none }
+  .topbar .analytics-picker { min-width: 0; max-width: 100%; flex: 0 1 auto }
   .topbar :is(.analytics-picker-btn, .analytics-topbar-controls button) { min-width: 44px; min-height: 44px }
   .analytics-topbar-controls button { font-size: 15px }
   .analytics-picker-btn, .analytics-range-btn {
     display: inline-flex; align-items: center; gap: 4px; padding-inline: 6px; white-space: nowrap;
   }
-  .topbar .analytics-picker-btn { font-size: 18px; font-weight: 700; max-width: 100% }
+  .topbar .analytics-picker-btn { font-size: 18px; font-weight: 700; min-width: 0; max-width: 100%; overflow: hidden }
   .topbar .system-picker .analytics-picker-btn { font-size: 16px; padding-inline: 3px }
   .topbar .system-critical { padding-inline: 3px }
-  .analytics-picker-btn > span:first-child { overflow: hidden; text-overflow: ellipsis }
+  .topbar .analytics-picker-btn > span:first-child { min-width: 0; overflow: hidden; text-overflow: ellipsis }
   .analytics-range-btn, .analytics-info-btn { color: var(--muted) }
   .analytics-info-btn { display: grid; place-items: center; flex: none; width: 44px; height: 44px }
   .analytics-menu, .analytics-info-popover {
@@ -1187,7 +1186,6 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
 #more-popover a[role="menuitem"] { justify-content: flex-start; gap: 8px }
 #more-popover a .more-menu-hint { margin-inline-start: auto }
 @media (max-width: 720px) {
-  .app > div:has(.analytics-topbar-view:not(:empty)) { --topbar-content-height: 59px }
   .topbar { gap: 4px; padding-inline: calc(10px + env(safe-area-inset-left, 0px)) calc(10px + env(safe-area-inset-right, 0px)) }
   .topbar-left, .topbar-heading { gap: 4px }
   .topbar-left .brand-mark { display: block; width: 18px; height: 18px }
@@ -2089,6 +2087,16 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
   const phoneQuery = window.matchMedia?.("(max-width: 720px)");
   const analyticsTopbarView = byId("analytics-topbar-view");
   const analyticsTopbarControls = byId("analytics-topbar-controls");
+  const topbar = document.querySelector(".topbar");
+  const appShell = document.querySelector(".app > div");
+  function syncTopbarHeight() {
+    if (!topbar || !appShell || typeof topbar.getBoundingClientRect !== "function") return;
+    appShell.style.removeProperty("--topbar-height");
+    const height = topbar.getBoundingClientRect().height;
+    if (height > 0) appShell.style.setProperty("--topbar-height", `${Math.ceil(height)}px`);
+  }
+  if (topbar && typeof ResizeObserver === "function") new ResizeObserver(syncTopbarHeight).observe(topbar);
+  syncTopbarHeight();
   let analyticsTopbar;
   function clearAnalyticsTopbar() {
     analyticsTopbar?.close();
@@ -2096,6 +2104,7 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
     analyticsTopbarView.replaceChildren();
     analyticsTopbarControls.replaceChildren();
     analyticsTopbarControls.className = "analytics-topbar-controls";
+    syncTopbarHeight();
   }
   const freshnessThresholdMs = 2 * 60 * 60 * 1000;
   const adoptionFreshnessThresholdMs = 26 * 60 * 60 * 1000;
@@ -2251,6 +2260,7 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
     if (snapshotAge.textContent !== text) snapshotAge.textContent = text;
     if (snapshotAge.getAttribute("aria-label") !== accessible) snapshotAge.setAttribute("aria-label", accessible);
     snapshotAge.dataset.state = offline ? "offline" : stale.length ? "stale" : "fresh";
+    syncTopbarHeight();
     if (freshnessSheet.open) renderFreshnessSheet(sources);
     activeView?.updateCountdowns?.();
   }
@@ -2545,6 +2555,7 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
       heading.prepend(pageGlyph(page));
     }
     document.title = title === "Home" ? "Ostrom" : `${title} · Ostrom`;
+    syncTopbarHeight();
   }
   function preference(key) {
     try { return localStorage.getItem(key); } catch { return null; }
@@ -3965,6 +3976,7 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
     info.setAttribute("aria-controls", "freshness-sheet");
     analyticsTopbarView.append(picker.control, info);
     analyticsTopbarControls.append(phoneJump);
+    syncTopbarHeight();
     analyticsTopbar = { trigger: picker.trigger, close: () => picker.close(false) };
     const systemSwitch = group("div", "system-switch", tabs, desktopJump);
     attachFilterClear(entry, { keys: ["tab"], picker, desktop: systemSwitch, label: "System section", reset: () => select("hosts") });
@@ -4943,6 +4955,7 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
       analyticsTopbarControls.className = "analytics-topbar-controls phone-inline-controls";
       analyticsTopbarControls.append(picker.control);
     }
+    syncTopbarHeight();
   }
   function responsiveSegments(id, label, options, selected, change, className) {
     function select(value) {
@@ -5275,6 +5288,7 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
     toggleInfo(false);
     analyticsTopbarView.append(tabMenu.control, infoButton, info);
     analyticsTopbarControls.append(rangeMenu.control);
+    syncTopbarHeight();
     analyticsTopbar = { trigger: tabMenu.trigger, close() {
       tabMenu.close(false);
       rangeMenu.close(false);
