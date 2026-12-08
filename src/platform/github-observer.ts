@@ -1,4 +1,5 @@
 import { execFile } from "node:child_process";
+import { setImmediate } from "node:timers/promises";
 import { promisify } from "node:util";
 
 import { isTrackedRepository } from "./config.ts";
@@ -57,9 +58,9 @@ export function createGitHubReader({
     return tokenPromise;
   }
 
-  async function request(path: string, auth: Promise<string>, signal?: AbortSignal) {
+  async function request(path: string, auth: Promise<string>, signal: AbortSignal | undefined, cacheResponse: boolean) {
     const token = await auth;
-    const cached = tokenPromise === auth ? cache.get(path) : undefined;
+    const cached = cacheResponse && tokenPromise === auth ? cache.get(path) : undefined;
     const timeout = AbortSignal.timeout(5_000);
     const requestSignal = signal ? AbortSignal.any([signal, timeout]) : timeout;
     try {
@@ -81,7 +82,7 @@ export function createGitHubReader({
     }
   }
 
-  return async function read(path: string, signal?: AbortSignal): Promise<unknown> {
+  return async function read(path: string, signal?: AbortSignal, { cacheResponse = true } = {}): Promise<unknown> {
     const endpoint = path.replace(/^\/+/, "");
     if (!endpoint || path.startsWith("//") || /^[a-z][a-z\d+.-]*:/i.test(endpoint) || /[\s\\#]/.test(endpoint)) {
       throw new Error("invalid GitHub API path");
@@ -89,7 +90,7 @@ export function createGitHubReader({
     if (signal?.aborted) throw new Error("GitHub API request failed");
 
     let auth = getAuth();
-    let { response, cached } = await request(endpoint, auth, signal);
+    let { response, cached } = await request(endpoint, auth, signal, cacheResponse);
     if (response.status === 401) {
       await response.body?.cancel().catch(() => {});
       if (signal?.aborted) throw new Error("GitHub API request failed");
@@ -99,7 +100,7 @@ export function createGitHubReader({
         tokenPromise = undefined;
       }
       auth = getAuth();
-      ({ response, cached } = await request(endpoint, auth, signal));
+      ({ response, cached } = await request(endpoint, auth, signal, cacheResponse));
     }
     if (!response.ok) {
       await response.body?.cancel().catch(() => {});
@@ -119,7 +120,7 @@ export function createGitHubReader({
     } catch {
       throw new Error("invalid GitHub API response");
     }
-    if (response.status === 200 && tokenPromise === auth) {
+    if (cacheResponse && response.status === 200 && tokenPromise === auth) {
       const etag = response.headers.get("etag");
       cache.delete(endpoint);
       if (etag) {
@@ -229,25 +230,62 @@ export async function pollGitHubPrs(store: PlatformStore, read: ReadGitHub = rea
 
 type WriteMerges = (prs: GitHubMergedPrInput[]) => void | Promise<void>;
 
-export async function syncTrackedRepoMerges(write: WriteMerges, trackedRepos: readonly string[], sinceIso: string,
+export class RepoSyncBackoff {
+  readonly #baseIntervalMs: number;
+  readonly #failed = new Map<string, { failures: number; nextEligibleAt: number }>();
+  readonly #backfilled = new Set<string>();
+
+  constructor(baseIntervalMs: number) {
+    this.#baseIntervalMs = baseIntervalMs;
+  }
+
+  eligibleRepos(repos: readonly string[], nowMs: number): string[] {
+    return repos.filter((repo) => (this.#failed.get(repo.toLowerCase())?.nextEligibleAt ?? -Infinity) <= nowMs);
+  }
+
+  lookbackDays(repo: string): number {
+    return this.#backfilled.has(repo.toLowerCase()) ? 14 : 21;
+  }
+
+  recordFailure(repo: string, nowMs: number): void {
+    const key = repo.toLowerCase();
+    const failures = (this.#failed.get(key)?.failures ?? 0) + 1;
+    const delay = Math.min(6 * 60 * 60_000, this.#baseIntervalMs * 2 ** (failures - 1));
+    this.#failed.set(key, { failures, nextEligibleAt: nowMs + delay });
+  }
+
+  recordSuccess(repo: string): void {
+    const key = repo.toLowerCase();
+    this.#failed.delete(key);
+    this.#backfilled.add(key);
+  }
+}
+
+export async function syncTrackedRepoMerges(write: WriteMerges, trackedRepos: readonly string[],
+  sinceIso: string | ((repo: string) => string),
   { read = readGitHub, maxPages = 10, signal, log = console.error }:
   { read?: ReadGitHub; maxPages?: number; signal?: AbortSignal; log?: (message: string) => void } = {},
-): Promise<{ reposScanned: number; mergedUpserted: number; errors: string[] }> {
-  const readWithSignal = read === readGitHub ? (path: string) => readGitHub(path, signal) : read;
-  const since = Date.parse(sinceIso);
+): Promise<{ reposScanned: number; mergedUpserted: number; errors: string[]; failedRepos: string[]; succeededRepos: string[] }> {
+  // Merge lists can contain large PR bodies. Keep only the current page in memory.
+  const readPage = read === readGitHub ? (path: string) => readGitHub(path, signal, { cacheResponse: false }) : read;
   const written = new Set<string>();
   const errors: string[] = [];
+  const failedRepos: string[] = [];
+  const succeededRepos: string[] = [];
   let reposScanned = 0;
   for (const repo of trackedRepos) {
+    await setImmediate();
     if (signal?.aborted) break;
     reposScanned++;
     try {
       const path = `${repositoryPath(repo)}/pulls?state=closed&sort=updated&direction=desc&per_page=100`;
-      const merges = new Map<string, GitHubMergedPrInput>();
+      const since = Date.parse(typeof sinceIso === "string" ? sinceIso : sinceIso(repo));
       for (let page = 1; page <= maxPages && !signal?.aborted; page++) {
-        const result = await readWithSignal(`${path}&page=${page}`);
+        const result = await readPage(`${path}&page=${page}`);
+        if (signal?.aborted) break;
         if (!Array.isArray(result) || result.length > 100) throw new Error("invalid GitHub pulls page");
         const batch = result.map(object);
+        const merges = new Map<string, GitHubMergedPrInput>();
         for (const pr of batch) {
           const mergedAt = nonEmptyString(pr["merged_at"]);
           if (mergedAt === null) continue;
@@ -261,20 +299,23 @@ export async function syncTrackedRepoMerges(write: WriteMerges, trackedRepos: re
           if (written.has(key) || merges.has(key)) continue;
           merges.set(key, { repository, number, mergedAt, headSha: nonEmptyString(head?.["sha"]), baseRef: nonEmptyString(base?.["ref"]) });
         }
+        if (merges.size > 0) {
+          await write([...merges.values()]);
+          for (const key of merges.keys()) written.add(key);
+        }
         if (batch.length < 100 || batch.every((pr) => typeof pr["updated_at"] === "string" && Date.parse(pr["updated_at"]) < since)) break;
         if (page === maxPages) log(`GitHub merge sync reached the ${maxPages}-page limit for ${repo}. The lookback may be incomplete.`);
+        else await setImmediate();
       }
       if (signal?.aborted) break;
-      if (merges.size > 0) {
-        await write([...merges.values()]);
-        for (const key of merges.keys()) written.add(key);
-      }
+      succeededRepos.push(repo);
     } catch {
       if (signal?.aborted) break;
       const message = `GitHub merge sync failed for ${repo}`;
+      failedRepos.push(repo);
       errors.push(message);
       log(message);
     }
   }
-  return { reposScanned, mergedUpserted: written.size, errors };
+  return { reposScanned, mergedUpserted: written.size, errors, failedRepos, succeededRepos };
 }

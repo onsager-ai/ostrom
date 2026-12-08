@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 
-import { existsSync } from "node:fs";
+import { access } from "node:fs/promises";
 import { isIP } from "node:net";
 import { hostname } from "node:os";
 import { resolve } from "node:path";
@@ -30,8 +30,8 @@ import type { PlatformT3Host } from "./config.ts";
 import { defaultLocalT3Url } from "./connector-state.ts";
 import { authorizeConnectorT3, defaultT3OAuthTimeoutMs, revokeConnectorT3Token } from "./connector-t3-oauth.ts";
 import { startPlatformDashboard } from "./dashboard.ts";
-import { pollGitHubPrs, syncTrackedRepoMerges } from "./github-observer.ts";
-import { defaultNativeT3DbPath, readNativeT3OwnerInteractions } from "./owner-interactions.ts";
+import { pollGitHubPrs, RepoSyncBackoff, syncTrackedRepoMerges } from "./github-observer.ts";
+import { defaultNativeT3DbPath, readNativeT3OwnerInteractions, readNativeT3OwnerInteractionsAsync } from "./owner-interactions.ts";
 import { SemonCliSpendSource, querySemonTeamRollups, refreshSpendSnapshots } from "./spend.ts";
 import type { readLaneDetail } from "./lane-detail.ts";
 import { formatObservationAge, summarizeControlModelHealth } from "./control-model-health.ts";
@@ -43,7 +43,7 @@ import { startStatusMcp } from "./status-mcp.ts";
 import { defaultStatusStateDir, mintStatusApproval, statusPublicOrigin } from "./status-mcp-oauth.ts";
 import { PlatformNotFoundError, PlatformStore } from "./store.ts";
 import { T3HostSupervisor } from "./t3-supervisor.ts";
-import type { AdoptionSummary, ControlModelAdvisoryRecord, ControlModelEvaluationResult, ControlModelHealthSnapshot, ControlModelRuleEvaluation, DecisionAudit, DecisionVerification, Goal, Lane, LaneCheckinResponse, PeersMarkdownResponse, GitHubPrCheck, Run, T3ThreadPr, LaneCheckpoint, JsonValue } from "./types.ts";
+import type { AdoptionSummary, ControlModelAdvisoryRecord, ControlModelEvaluationResult, ControlModelHealthSnapshot, ControlModelRuleEvaluation, DecisionAudit, DecisionVerification, Goal, Lane, LaneCheckinResponse, PeersMarkdownResponse, GitHubPrCheck, Run, T3ThreadPr, LaneCheckpoint, JsonValue, OwnerInteractionRollupInput } from "./types.ts";
 
 const { commands, aliases, remoteCommands, renderUsage: usage } = buildCliRegistry();
 
@@ -301,8 +301,8 @@ function pollInterval(value: string | undefined, name: string): number | undefin
   return ms;
 }
 
-function lookbackIso(days: number): string {
-  return new Date(Date.now() - days * 86_400_000).toISOString();
+function lookbackIso(days: number, now = Date.now()): string {
+  return new Date(now - days * 86_400_000).toISOString();
 }
 
 function withQuery(path: string, values: Record<string, string | undefined>): string {
@@ -854,9 +854,9 @@ async function execute(call: Call, command: string, operand: string, flags: Map<
       const days = parseNumber(optional("days"), "days") ?? 21;
       if (!Number.isSafeInteger(days) || days < 1) throw new UsageError("--days must be a positive integer");
       const repos = loadTrackedRepos(optional("tracked-repos-file"), env);
-      const data = await syncTrackedRepoMerges(async (prs) => { await call("POST", "/v1/github/merged-prs", { prs }); },
+      const { reposScanned, mergedUpserted, errors } = await syncTrackedRepoMerges(async (prs) => { await call("POST", "/v1/github/merged-prs", { prs }); },
         repos, lookbackIso(days));
-      return { data, exitCode: data.errors.length === 0 ? 0 : 1 };
+      return { data: { reposScanned, mergedUpserted, errors }, exitCode: errors.length === 0 ? 0 : 1 };
     }
     case "owner-interactions record-rollup":
       if (!flags.has("--stdin-json")) throw new UsageError("owner-interactions record-rollup requires --stdin-json");
@@ -972,12 +972,30 @@ interface FactoryPolling {
   log: (message: string) => void;
 }
 
-function collectLocalOwnerInteractions(store: PlatformStore, { t3StateDb, localHostId, log }: FactoryPolling): void {
-  if (!existsSync(t3StateDb)) return;
+type OwnerInteractionBounds = Pick<OwnerInteractionRollupInput, "coverageStartAt" | "latestInteractionAt">;
+
+async function collectLocalOwnerInteractions(store: PlatformStore, { t3StateDb, localHostId, log }: FactoryPolling,
+  signal: AbortSignal, previous: OwnerInteractionBounds | undefined): Promise<OwnerInteractionBounds | undefined> {
   try {
-    store.upsertOwnerInteractionRollup(readNativeT3OwnerInteractions(t3StateDb, localHostId));
-  } catch {
-    log("Native T3 owner interaction collection failed");
+    await access(t3StateDb);
+    const now = new Date();
+    // Recount complete UTC days, including the day before the last interaction.
+    const latest = previous?.latestInteractionAt;
+    let fromDay = latest == null ? undefined : lookbackIso(1, Date.parse(latest)).slice(0, 10);
+    const window = fromDay === undefined ? undefined
+      : { sinceIso: `${fromDay}T00:00:00.000Z`, earlierCoverageStartAt: previous?.coverageStartAt ?? null };
+    let rollup = await readNativeT3OwnerInteractionsAsync(t3StateDb, localHostId, signal, now, window);
+    if (fromDay !== undefined && rollup.latestInteractionAt === null) {
+      // The source no longer contains the last reported event. Recover its current coverage.
+      fromDay = undefined;
+      rollup = await readNativeT3OwnerInteractionsAsync(t3StateDb, localHostId, signal, now);
+    }
+    signal.throwIfAborted();
+    const { coverageStartAt, latestInteractionAt } = store.upsertOwnerInteractionRollup(rollup, fromDay);
+    return { coverageStartAt, latestInteractionAt };
+  } catch (error) {
+    if (!signal.aborted && (error as NodeJS.ErrnoException).code !== "ENOENT") log("Native T3 owner interaction collection failed");
+    return previous;
   }
 }
 
@@ -995,37 +1013,41 @@ async function serve(dbPath: string, socketPath: string, hosts: readonly Platfor
       const spend = semonBin === undefined ? undefined : new SemonCliSpendSource(semonBin);
       let nextGitHubPoll = 0;
       let nextRepoMergePoll = 0;
-      let initialRepoMergeBackfillDone = false;
+      const mergeBackoff = new RepoSyncBackoff(factory.repoMergePollIntervalMs);
       let nextOwnerInteractionPoll = 0;
+      let ownerInteractionBounds: OwnerInteractionBounds | undefined;
       await waitForShutdown(() => started(server.httpUrl), async (signal) => {
         const observe = () => evaluatePolicyAndHealth(store, { now: new Date() });
         observe();
         const now = Date.now();
-        const ownerDue = now >= nextOwnerInteractionPoll;
-        if (ownerDue) {
+        const updates: Promise<void>[] = [];
+        if (now >= nextOwnerInteractionPoll) {
           nextOwnerInteractionPoll = now + factory.ownerInteractionPollIntervalMs;
-          collectLocalOwnerInteractions(store, factory);
+          updates.push(collectLocalOwnerInteractions(store, factory, signal, ownerInteractionBounds)
+            .then((bounds) => { ownerInteractionBounds = bounds; }));
         }
         const mergeDue = factory.trackedRepos.length > 0 && now >= nextRepoMergePoll;
         const checksDue = githubPollMs !== undefined && now >= nextGitHubPoll;
         const updateGitHub = async () => {
           if (mergeDue) {
-            const since = lookbackIso(initialRepoMergeBackfillDone ? 14 : 21);
             nextRepoMergePoll = now + factory.repoMergePollIntervalMs;
-            const { errors } = await syncTrackedRepoMerges((prs) => { store.upsertGitHubMergedPrs(prs); }, factory.trackedRepos, since,
+            const { failedRepos, succeededRepos } = await syncTrackedRepoMerges(
+              (prs) => { store.upsertGitHubMergedPrs(prs); }, mergeBackoff.eligibleRepos(factory.trackedRepos, now),
+              (repo) => lookbackIso(mergeBackoff.lookbackDays(repo), now),
               { signal, log: factory.log });
-            initialRepoMergeBackfillDone ||= errors.length === 0;
+            for (const repo of failedRepos) mergeBackoff.recordFailure(repo, now);
+            for (const repo of succeededRepos) mergeBackoff.recordSuccess(repo);
           }
           if (checksDue && !signal.aborted) {
             nextGitHubPoll = now + githubPollMs;
             await pollGitHubPrs(store, undefined, signal);
           }
         };
-        const updates = mergeDue || checksDue ? [updateGitHub()] : [];
+        if (mergeDue || checksDue) updates.push(updateGitHub());
         if (spend !== undefined) updates.push(refreshSpendSnapshots(store, spend, signal));
         const results = await Promise.allSettled(updates);
         for (const result of results) if (result.status === "rejected") throw result.reason;
-        if ((ownerDue || updates.length > 0) && !signal.aborted) observe();
+        if (updates.length > 0 && !signal.aborted) observe();
       });
     } finally {
       try {

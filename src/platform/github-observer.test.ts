@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { createGitHubReader, pollGitHubPrs, readGitHubPr, syncTrackedRepoMerges } from "./github-observer.ts";
+import { createGitHubReader, pollGitHubPrs, readGitHubPr, RepoSyncBackoff, syncTrackedRepoMerges } from "./github-observer.ts";
 import { evaluatePolicyAndHealth } from "./policy-observer.ts";
 import { PlatformStore } from "./store.ts";
 
@@ -322,7 +322,7 @@ test("warns when tracked merge sync reaches its page cap inside the lookback", a
     maxPages: 1, read: async () => Array.from({ length: 100 }, () => ({ merged_at: null, updated_at: now })),
     log: (message) => warnings.push(message),
   });
-  assert.deepEqual(result, { reposScanned: 1, mergedUpserted: 0, errors: [] });
+  assert.deepEqual(result, { reposScanned: 1, mergedUpserted: 0, errors: [], failedRepos: [], succeededRepos: [repository] });
   assert.deepEqual(warnings, [`GitHub merge sync reached the 1-page limit for ${repository}. The lookback may be incomplete.`]);
 });
 
@@ -365,7 +365,8 @@ test("tracked merge sync pages by update time and counts canonical merges with o
       }
     } });
   assert.deepEqual(paths, [page(alias, 1), page(alias, 2), page(missing, 1), page(repository, 1), page(other, 1)]);
-  assert.deepEqual(result, { reposScanned: 4, mergedUpserted: 3, errors: [`GitHub merge sync failed for ${missing}`] });
+  assert.deepEqual(result, { reposScanned: 4, mergedUpserted: 3, errors: [`GitHub merge sync failed for ${missing}`],
+    failedRepos: [missing], succeededRepos: [alias, repository, other] });
   assert.deepEqual(logged, result.errors);
   assert.equal(store.listT3ThreadPrs().find(({ number }) => number === 42)?.mergedAt, mergedAt);
   assert.equal(store.listT3ThreadPrs().find(({ number }) => number === 43)?.mergedAt, old);
@@ -381,6 +382,81 @@ test("tracked merge sync pages by update time and counts canonical merges with o
   assert.deepEqual(store.readFactoryMetrics().ciVerifiedMergeRate, {
     verifiedMergedPrs: 2, observedMergedPrs: 2, totalMergedPrs: 2, coverage: 1, rate: 1, windowDays: 7,
   });
+});
+
+test("repo sync doubles consecutive failure delays up to six hours and resets after success", () => {
+  const minute = 60_000;
+  const backoff = new RepoSyncBackoff(10 * minute);
+  const healthy = "acme/healthy-repo", missing = "acme/missing-repo";
+  let at = Date.parse(now);
+  for (const delay of [10, 20, 40, 80, 160, 320, 360, 360]) {
+    backoff.recordFailure(missing.toUpperCase(), at);
+    assert.deepEqual(backoff.eligibleRepos([healthy, missing], at + delay * minute - 1), [healthy]);
+    at += delay * minute;
+    assert.deepEqual(backoff.eligibleRepos([healthy, missing], at), [healthy, missing]);
+  }
+  backoff.recordSuccess(missing);
+  assert.deepEqual(backoff.eligibleRepos([missing.toUpperCase()], at), [missing.toUpperCase()]);
+  backoff.recordFailure(missing, at);
+  assert.deepEqual(backoff.eligibleRepos([missing], at + 10 * minute - 1), []);
+  assert.deepEqual(backoff.eligibleRepos([missing], at + 10 * minute), [missing]);
+  assert.equal(backoff.lookbackDays(missing), 14);
+});
+
+test("healthy repos switch to the shorter merge lookback while a failing repo keeps its backfill window", async () => {
+  const interval = 10 * 60_000;
+  const day = 86_400_000;
+  const backoff = new RepoSyncBackoff(interval);
+  const healthy = "acme/healthy-repo", missing = "acme/missing-repo";
+  const repos = [healthy, missing];
+  const updated = new Date(Date.parse(now) - 17 * day).toISOString();
+  const requested: string[] = [];
+  let missingAvailable = false;
+  const tick = async (at: number) => {
+    const { failedRepos, succeededRepos } = await syncTrackedRepoMerges(() => assert.fail("no merged PRs"),
+      backoff.eligibleRepos(repos, at), (repo) => new Date(at - backoff.lookbackDays(repo) * day).toISOString(), {
+        read: async (path) => {
+          const repo = path.split("/").slice(1, 3).join("/");
+          const page = new URLSearchParams(path.split("?")[1]).get("page");
+          requested.push(`${repo} page ${page}`);
+          if (repo === missing && !missingAvailable) throw new Error("unavailable");
+          return page === "1" ? Array.from({ length: 100 }, () => ({ updated_at: updated })) : [];
+        },
+        log: () => {},
+      });
+    for (const repo of failedRepos) backoff.recordFailure(repo, at);
+    for (const repo of succeededRepos) backoff.recordSuccess(repo);
+    return requested.splice(0);
+  };
+  const start = Date.parse(now);
+  assert.deepEqual(await tick(start), [`${healthy} page 1`, `${healthy} page 2`, `${missing} page 1`]);
+  assert.deepEqual(await tick(start + interval), [`${healthy} page 1`, `${missing} page 1`]);
+  assert.deepEqual(await tick(start + 2 * interval), [`${healthy} page 1`]);
+  missingAvailable = true;
+  assert.deepEqual(await tick(start + 3 * interval), [`${healthy} page 1`, `${missing} page 1`, `${missing} page 2`]);
+  assert.deepEqual(await tick(start + 4 * interval), [`${healthy} page 1`, `${missing} page 1`]);
+});
+
+test("writes merge pages before fetching the next and keeps completed writes on a later page failure", async () => {
+  const repo = "acme/healthy-repo";
+  const events: string[] = [];
+  const result = await syncTrackedRepoMerges(async (prs) => {
+    await Promise.resolve();
+    events.push(`write ${prs.map(({ number }) => number).join(",")}`);
+  }, [repo], now, {
+    read: async (path) => {
+      const page = Number(new URLSearchParams(path.split("?")[1]).get("page"));
+      events.push(`read ${page}`);
+      if (page === 3) throw new Error("unavailable");
+      const merge = (number: number) => ({ number, merged_at: now, updated_at: now });
+      return [merge(1), merge(page), ...Array(98).fill({ updated_at: now })];
+    },
+    log: () => {},
+  });
+  assert.deepEqual(events, ["read 1", "write 1", "read 2", "write 2", "read 3"]);
+  assert.equal(result.mergedUpserted, 2);
+  assert.deepEqual(result.failedRepos, [repo]);
+  assert.deepEqual(result.succeededRepos, []);
 });
 
 test("poll retains GitHub draft state across check and metadata errors", async (t) => {
