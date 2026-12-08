@@ -4,8 +4,13 @@ set -euo pipefail
 mode=$1 previous=$2 candidate=$3
 checkout=${4:-"$HOME/github.com/onsager-ai/ostrom"}
 database=${5:-"$HOME/.local/state/ostrom/platform.sqlite"}
-restart_cmd=$6
-shift 6
+restart_cmd=$6 service_mode=${7:-${OSTROM_SERVICE_MODE:-user}}
+if (($# >= 7)); then shift 7; else shift "$#"; fi
+[[ "$service_mode" == user || "$service_mode" == system ]] || { echo "Service mode must be user or system" >&2; exit 1; }
+if [[ "$service_mode" == system ]]; then
+  checkout=${4:-/opt/ostrom/current}
+  database=${5:-/var/lib/ostrom/platform.sqlite}
+fi
 cd "$checkout"
 test "$(git rev-parse --show-toplevel)" = "$(pwd -P)"
 case "$(git remote get-url origin)" in
@@ -47,7 +52,7 @@ case "$mode" in
       test -x "$restart_cmd"
     else
       for unit in "$@"; do
-        systemctl --user cat "$unit" >/dev/null
+        if [[ "$service_mode" == user ]]; then systemctl --user cat "$unit" >/dev/null; else systemctl cat "$unit" >/dev/null; fi
       done
     fi
     previous=$(git rev-parse HEAD)
@@ -100,10 +105,9 @@ PY
     if [[ -n "$restart_cmd" ]]; then
       "$restart_cmd"
     else
-      systemctl --user restart "$@"
+      if [[ "$service_mode" == user ]]; then systemctl --user restart "$@"; else systemctl restart "$@"; fi
       for unit in "$@"; do
-        systemctl --user is-active --quiet "$unit"
-        systemctl --user show "$unit" -p Id -p InvocationID
+        if [[ "$service_mode" == user ]]; then systemctl --user is-active --quiet "$unit"; systemctl --user show "$unit" -p Id -p InvocationID; else systemctl is-active --quiet "$unit"; systemctl show "$unit" -p Id -p InvocationID; fi
       done
     fi
     ;;

@@ -5,12 +5,17 @@ umask 077
 mode=$1 sha=$2
 checkout=${3:-"$HOME/github.com/onsager-ai/ostrom"}
 database=${4:-"$HOME/.local/state/ostrom/platform.sqlite"}
-restart_cmd=$5 backup=$6
+restart_cmd=$5 backup=$6 service_mode=${7:-${OSTROM_SERVICE_MODE:-user}}
 units=(ostrom-platform.service ostrom-dashboard.service ostrom-status-mcp.service)
 
 fail() { printf '%s\n' "$1" >&2; exit 1; }
 
 [[ "$sha" =~ ^[a-f0-9]{40}$ ]] || fail "Expected a 40-hex Git commit SHA"
+[[ "$service_mode" == user || "$service_mode" == system ]] || fail "Service mode must be user or system"
+if [[ "$service_mode" == system ]]; then
+  checkout=${3:-/opt/ostrom/current}
+  database=${4:-/var/lib/ostrom/platform.sqlite}
+fi
 cd -- "$checkout"
 [[ "$(git rev-parse --show-toplevel)" == "$(pwd -P)" ]] || fail "Expected the root of a Git checkout"
 case "$(git remote get-url origin)" in
@@ -50,7 +55,7 @@ if [[ -n "$restart_cmd" ]]; then
 else
   [[ -z "$3" && -z "$4" ]] || fail "Custom target paths are for disposable rollback"
   for unit in "${units[@]}"; do
-    systemctl --user cat "$unit" >/dev/null
+    if [[ "$service_mode" == user ]]; then systemctl --user cat "$unit" >/dev/null; else systemctl cat "$unit" >/dev/null; fi
   done
 fi
 [[ -z "$backup" || "$backup" == /* ]] || fail "SQLite backup path must be absolute"
@@ -121,12 +126,13 @@ check_checkout
 [[ "$(git rev-parse HEAD)" == "$previous" ]] || fail "Checkout changed during backup"
 
 if [[ -z "$restart_cmd" ]]; then
-  if ! timeout 15s systemctl --user stop "${units[@]}"; then
-    timeout 15s systemctl --user start "${units[@]}" || true
+  if [[ "$service_mode" == user ]]; then systemctl_args=(--user); else systemctl_args=(); fi
+  if ! timeout 15s systemctl "${systemctl_args[@]}" stop "${units[@]}"; then
+    timeout 15s systemctl "${systemctl_args[@]}" start "${units[@]}" || true
     fail "Could not stop the Ostrom units"
   fi
   if ! (check_checkout) || [[ "$(git rev-parse HEAD)" != "$previous" ]]; then
-    timeout 15s systemctl --user start "${units[@]}" || true
+    timeout 15s systemctl "${systemctl_args[@]}" start "${units[@]}" || true
     fail "Checkout changed before reset"
   fi
 fi
@@ -156,8 +162,9 @@ fi
 if [[ -n "$restart_cmd" ]]; then
   "$restart_cmd" || fail "Disposable restart or health check failed"
 else
-  timeout 15s systemctl --user start "${units[@]}"
-  socket=${XDG_RUNTIME_DIR:-"$HOME/.local/state"}/ostrom/platform.sock
+  if [[ "$service_mode" == user ]]; then systemctl_args=(--user); else systemctl_args=(); fi
+  timeout 15s systemctl "${systemctl_args[@]}" start "${units[@]}"
+  if [[ "$service_mode" == system ]]; then socket=/run/ostrom/platform.sock; else socket=${XDG_RUNTIME_DIR:-"$HOME/.local/state"}/ostrom/platform.sock; fi
   healthy=false
   for ((attempt=0; attempt<15; attempt++)); do
     if [[ "$(curl --silent --max-time 1 --noproxy '*' --unix-socket "$socket" \
@@ -169,8 +176,8 @@ else
   done
   "$healthy" || fail "Platform /v1/health did not return HTTP 200"
   for unit in "${units[@]}"; do
-    systemctl --user is-active --quiet "$unit" &&
-      [[ "$(systemctl --user show -p SubState --value "$unit")" == running ]] ||
+    systemctl "${systemctl_args[@]}" is-active --quiet "$unit" &&
+      [[ "$(systemctl "${systemctl_args[@]}" show -p SubState --value "$unit")" == running ]] ||
       fail "Ostrom unit is not active (running): $unit"
   done
 fi
