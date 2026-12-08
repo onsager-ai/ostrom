@@ -559,12 +559,14 @@ test("inbox retraction correlates to the legacy audit and reports a dead inbox w
   assert(original);
   const reason = "🐙".repeat(500) + "é";
   store.recordOwnerDecision(id, "retract", owner, token("retract"), reason, origin, null, { deliveryPath: "inbox" });
+  const retractionAuditId = store.verifyDecisionAudit(original.audit_id)?.retracted_audit_id;
+  assert(retractionAuditId);
+  const producerPending = db.prepare(v55PendingDecisionDeliveries).all() as { audit_id: string }[];
+  assert(producerPending.some(({ audit_id }) => audit_id === original.audit_id));
+  assert(!producerPending.some(({ audit_id }) => audit_id === retractionAuditId));
   const config = { threadId: null, environmentId: null, tokenPath: "unused", t3Url: "http://127.0.0.1:1" };
   const runProducer = async () => { await startDecisionOutbox(store, config).close(); };
-  // The retraction references the original notice, which has already been delivered.
   store.recordDecisionDelivery(original.audit_id, true);
-  await runProducer();
-  assert.deepEqual(store.listLaneInboxMessages({}), []);
   await runProducer();
 
   const [event] = store.pendingDecisionDeliveries();
