@@ -369,7 +369,8 @@ async function denyPrivilegedLaneWrite(store: PlatformStore, method: string | un
   } else if (write.slug !== undefined) {
     const current = store.getLaneBySlug(write.slug);
     const input = write.action === "move" ? {} : record(await readBody(true)) as UpdateLaneInput | undefined;
-    if ((current !== null || write.action === "roster") && laneWriteNeedsOwner(write.slug, current, input ?? {}, write.action === "move")) {
+    if ((current !== null || write.action === "roster") && laneWriteNeedsOwner(write.slug, current, input ?? {},
+      write.action === "move" || write.action === "status")) {
       requireLaneOwnerIdentity();
     }
   }

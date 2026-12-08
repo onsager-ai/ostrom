@@ -278,8 +278,7 @@ export function requireLaneOwnerIdentity(owner?: VerifiedOwnerActor): void {
 export function laneWriteNeedsOwner(slug: string, current: Lane | null, input: UpdateLaneInput, move = false): boolean {
   if (current === null) return !move && isPrivilegedLane(slug, input.role);
   const changesRole = input.role !== undefined && input.role !== current.role;
-  return (isPrivilegedLane(slug, current.role) && (move || changesRole
-    || (input.status !== undefined && input.status !== current.status)))
+  return (isPrivilegedLane(slug, current.role) && (move || changesRole || input.status !== undefined))
     || (changesRole && isPrivilegedLane(slug, input.role));
 }
 type LaneCheckinOptions = {
@@ -302,7 +301,8 @@ function laneOwner({ ownerAgentId, ownerHost, ownerEnvId, ownerThreadId, ownerHa
   if (ownerHost === undefined && ownerEnvId === undefined && ownerThreadId === undefined) {
     if (ownerAgentId === undefined) return undefined;
     const parts = ownerAgentId === null ? null : parseT3OwnerParts(ownerAgentId);
-    return { ownerAgentId, ownerHost: parts?.[0] ?? null, ownerEnvId: parts?.[1] ?? null, ownerThreadId: parts?.[2] ?? null, ownerHarness };
+    return { ownerAgentId, ownerHost: parts?.[0] ?? null, ownerEnvId: parts?.[1] ?? null, ownerThreadId: parts?.[2] ?? null,
+      ownerHarness: ownerAgentId === null ? null : ownerHarness };
   }
 
   nonEmpty(ownerHost, "ownerHost");

@@ -1332,6 +1332,8 @@ ${operatorAuditIndexesAndTriggers}
       }
     }
   },
+  // For a v52 binary rollback, migrate any role = 'coordinator' rows before removing marker 53.
+  // Stop the daemon first; reapplying migration 53 preserves the rows.
   (db: DatabaseSync) => {
     if (!db.prepare("PRAGMA table_info(lane)").all().some((row) => row["name"] === "owner_harness")) {
       const indexes = db.prepare("SELECT sql FROM sqlite_schema WHERE type = 'index' AND tbl_name = 'lane' AND sql IS NOT NULL").all();
