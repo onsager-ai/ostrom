@@ -88,6 +88,13 @@ function advisoryFromRow({ bypassConfirmation, missingInputsJson, evidenceJson, 
 }
 
 export class PlatformValidationError extends Error {}
+export function decodeRouteParam(encoded: string): string {
+  try { return decodeURIComponent(encoded); }
+  catch (error) {
+    if (error instanceof URIError) throw new PlatformValidationError("invalid percent-encoding in route parameter");
+    throw error;
+  }
+}
 export class PlatformNotFoundError extends Error {}
 export class PlatformForbiddenError extends Error {}
 export class PlatformConflictError extends Error {}
@@ -301,6 +308,9 @@ function laneOwner({ ownerAgentId, ownerHost, ownerEnvId, ownerThreadId, ownerHa
   if (ownerHost === undefined && ownerEnvId === undefined && ownerThreadId === undefined) {
     if (ownerAgentId === undefined) return undefined;
     const parts = ownerAgentId === null ? null : parseT3OwnerParts(ownerAgentId);
+    if (parts && (parts[0].length > 64 || parts[1].length > 128 || parts[2].length > 128)) {
+      throw new PlatformValidationError("ownerHost, ownerEnvId and ownerThreadId exceed their maximum lengths");
+    }
     return { ownerAgentId, ownerHost: parts?.[0] ?? null, ownerEnvId: parts?.[1] ?? null, ownerThreadId: parts?.[2] ?? null,
       ownerHarness: ownerAgentId === null ? null : ownerHarness };
   }
@@ -308,6 +318,9 @@ function laneOwner({ ownerAgentId, ownerHost, ownerEnvId, ownerThreadId, ownerHa
   nonEmpty(ownerHost, "ownerHost");
   nonEmpty(ownerEnvId, "ownerEnvId");
   nonEmpty(ownerThreadId, "ownerThreadId");
+  if (ownerHost.length > 64) throw new PlatformValidationError("ownerHost must be at most 64 characters");
+  if (ownerEnvId.length > 128) throw new PlatformValidationError("ownerEnvId must be at most 128 characters");
+  if (ownerThreadId.length > 128) throw new PlatformValidationError("ownerThreadId must be at most 128 characters");
   if ([ownerHost, ownerEnvId, ownerThreadId].some((part) => part !== part.trim())) {
     throw new PlatformValidationError("ownerHost, ownerEnvId and ownerThreadId must be trimmed");
   }
@@ -2997,8 +3010,21 @@ export class PlatformStore {
       const ownerHost = target[1]!;
       const ownerEnvId = target[2]!;
       const ownerThreadId = target[3]!;
+      if (ownerHost.length > 64) throw new PlatformValidationError("ownerHost must be at most 64 characters");
+      if (ownerEnvId.length > 128) throw new PlatformValidationError("ownerEnvId must be at most 128 characters");
+      if (ownerThreadId.length > 128) throw new PlatformValidationError("ownerThreadId must be at most 128 characters");
+      const sameThread = ownerHost === lane.ownerHost && ownerEnvId === lane.ownerEnvId && ownerThreadId === lane.ownerThreadId;
+      const nextHarness = harness ?? null;
+      if (sameThread && nextHarness === lane.ownerHarness) throw new PlatformValidationError("lane already owns this thread");
+      if (sameThread) {
+        const time = this.now();
+        const updated = laneFromRow(this.write<LaneRow>(`UPDATE lane SET owner_harness = ?, updated_at = ? WHERE id = ? RETURNING ${laneColumns}`,
+          nextHarness, time, lane.id));
+        this.bumpRoster(time);
+        return updated;
+      }
       const owner = { ownerHost, ownerEnvId, ownerThreadId, ownerAgentId: t3AgentId(ownerHost, ownerEnvId, ownerThreadId),
-        ownerHarness: harness ?? null };
+        ownerHarness: nextHarness };
       this.assertActiveOwnerAvailable(lane.status, owner, lane.id);
       const time = this.now();
       const { generation } = this.get<RosterMeta>("SELECT generation FROM roster_meta WHERE id = 1")!;
@@ -3042,8 +3068,22 @@ export class PlatformStore {
           paths: lane.projectPaths.slice(0, 16).map((value) => rosterText(value, 256)),
           repos: lane.repositories.slice(0, 16).map((value) => rosterText(value, 128)) };
       });
-      return { etag: `"ostrom-roster-v1-${generation}"`,
-        body: Buffer.from(JSON.stringify({ schema: "ostrom-roster/v1", generation, as_of, generated_at: as_of, lanes })) };
+      const serialize = () => Buffer.from(JSON.stringify({ schema: "ostrom-roster/v1", generation, as_of, generated_at: as_of, lanes }));
+      let body = serialize();
+      if (body.byteLength > 40_960) {
+        for (const lane of lanes) { lane.paths = []; lane.repos = []; }
+        body = serialize();
+      }
+      if (body.byteLength > 40_960) {
+        for (const lane of lanes) lane.previous_threads = lane.previous_threads.slice(0, 1);
+        body = serialize();
+      }
+      if (body.byteLength > 40_960) {
+        for (const lane of lanes) lane.previous_threads = [];
+        body = serialize();
+      }
+      if (body.byteLength > 40_960) throw new Error("minimal roster snapshot exceeds 40,960 bytes");
+      return { etag: `"ostrom-roster-v1-${generation}"`, body };
     }, "read");
   }
 

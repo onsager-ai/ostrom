@@ -13,7 +13,7 @@ import type { ConnectorOwnerAction, ExternalDecisionOperatorAction, OperatorActi
 import { sendDeliveryModes } from "./orchestrator-adapter.ts";
 import type { LifecycleActionRequest, OrchestratorHost, PairingProof } from "./orchestrator-adapter.ts";
 import { OutboundConnectorAdapter, outboundConnectorCapabilities } from "./outbound-connector-adapter.ts";
-import { M4AuditWriteError, PlatformForbiddenError, PlatformNotFoundError, PlatformValidationError, requireLaneOwnerIdentity, validateHostEndpoint } from "./store.ts";
+import { decodeRouteParam, M4AuditWriteError, PlatformForbiddenError, PlatformNotFoundError, PlatformValidationError, requireLaneOwnerIdentity, validateHostEndpoint } from "./store.ts";
 import type { CreateLaneInput, MoveLaneInput, PlatformStore, RecordOperatorAuditInput } from "./store.ts";
 import type { LaneStatus } from "./types.ts";
 import type { T3OrchestratorAdapter } from "./t3-orchestrator-adapter.ts";
@@ -183,7 +183,7 @@ export class M4Control {
     requireLaneOwnerIdentity(owner);
     if (route === createLanePath) return { status: 201, body: this.store.createLane(body as CreateLaneInput) };
     const [, encodedSlug, action] = laneRoutes.exec(route)!;
-    const slug = decodeURIComponent(encodedSlug!);
+    const slug = decodeRouteParam(encodedSlug!);
     if (action === "move") return { status: 200, body: this.store.moveLane(slug, body as MoveLaneInput, owner) };
     if (body.status === undefined) throw new PlatformValidationError("status is required");
     return { status: 200, body: this.store.updateLane(slug, { status: body.status as LaneStatus }, owner) };
