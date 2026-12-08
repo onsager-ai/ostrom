@@ -3785,7 +3785,7 @@ test("Home and Lanes omit agent announcements even when an old link or cached fe
   };
   const data = [announcement];
   const cachedAt = Date.now();
-  const storage = fakeIndexedDb(new Map([[path, { data, cachedAt, scope: accessCacheScope }]]));
+  const storage = fakeIndexedDb(new Map([[path, { path, data, cachedAt, scope: accessCacheScope }]]));
   const browser = await previewFunctions(true, (url) => url === path ? data : fixture.responseFor(url),
     { hash: "#home", globals: { indexedDB: storage.api } });
   for (const [hash, viewKey] of [["#home", "home"], ["#lanes", "lanes"], ["#lanes?target=announcements", "lanes"]] as const) {
