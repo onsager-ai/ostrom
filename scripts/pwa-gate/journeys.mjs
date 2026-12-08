@@ -798,7 +798,8 @@ async function navigationRule(page, { phone }) {
         const heading = topbar.querySelector(".topbar-heading").getBoundingClientRect();
         const age = topbar.querySelector("#snapshot-age").getBoundingClientRect();
         const header = topbar.getBoundingClientRect();
-        if (age.height && (age.top < heading.bottom - 1 || age.bottom > header.bottom + 1)) return "freshness line";
+        if (age.height && (age.top < header.top - 1 || age.bottom > header.bottom + 1
+          || age.top >= heading.bottom - 1 || age.bottom <= heading.top + 1 || age.left < heading.right - 1)) return "freshness line";
         if (window.scrollY === 0 && document.querySelector("#view").getBoundingClientRect().top < header.bottom - 1) return "view under header";
         const controls = document.querySelectorAll(".topbar, .topbar button, .topbar a, #breadcrumbs, .inline-header button, .filter-panel input, .filter-panel select, .inspector-head button");
         for (const item of controls) {

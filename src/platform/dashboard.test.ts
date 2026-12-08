@@ -937,7 +937,7 @@ test("serves installable dashboard assets before loopback bearer authorization",
   const page = await read(url, "/");
   assert.equal(page.status, 200);
   assert.match(page.body, /<a id="snapshot-age" aria-live="polite" href="#system\?tab=hosts&target=freshness"><\/a>/);
-  assert.match(page.body, /#snapshot-age \{[^}]*min-height: 44px; align-content: center;[^}]*font-size: 13px/);
+  assert.match(page.body, /#snapshot-age \{[^}]*min-width: 44px;[^}]*min-height: 44px;[^}]*font-size: 13px/);
   assert.match(page.body, /<dialog id="freshness-sheet"/);
   assert.doesNotMatch(page.body, /\.chip\[data-age=/);
   for (const tag of [
@@ -1749,6 +1749,7 @@ test("Duhem #9 preview pins opaque mobile chrome and reserves the iOS safe areas
   assert.match(html, /<div class="topbar-left">[\s\S]*?<svg class="brand-mark"[\s\S]*?<h1 id="page-title"/);
   const header = html.match(/<header class="topbar">([\s\S]*?)<\/header>/)?.[1] ?? "";
   assert.match(header, /class="topbar-title-group"[^]*?id="page-title"[^]*?id="snapshot-age"[^>]+href="#system\?tab=hosts&target=freshness"/);
+  assert.match(css, /\.topbar-title-group \{[^}]*flex-direction: row;[^}]*gap: 8px/);
   assert.match(header, /class="snapshot-actions"[^]*?id="rail-toggle"[^]*?id="refresh-view"[^]*?id="hosts"[^]*?id="cmd-open"/);
   assert.match(header, /id="sync-line"[^>]+ hidden>/);
   assert.doesNotMatch(html, /class="snapshot-tools"/);
@@ -3827,6 +3828,38 @@ function populatedCheckpointFixture() {
 }
 
 const savedCheckpointWarning = /Showing saved checkpoints · Updated .+ · live update unavailable/;
+
+for (const firstSettlesFirst of [false, true]) {
+  test(`overlapping dashboard refreshes keep the sync line visible until both settle (${firstSettlesFirst ? "older" : "newer"} first)`, async () => {
+    const held: Array<ReturnType<typeof Promise.withResolvers<object>>> = [];
+    let holdRefreshes = false;
+    const browser = await previewFunctions(true, undefined, {
+      hash: "#home",
+      respond: (path) => {
+        if (!holdRefreshes || !path.startsWith("/v1/dashboard")) return undefined;
+        const request = Promise.withResolvers<object>();
+        held.push(request);
+        return request.promise;
+      },
+    });
+    await browserTurn();
+    holdRefreshes = true;
+    browser.element("refresh-view").events.get("click")?.();
+    browser.element("refresh-view").events.get("click")?.();
+    await browserTurn();
+    assert.equal(held.length, 2);
+    assert.equal(browser.element("sync-line").hidden, false);
+
+    const response = () => ({ ok: true, status: 200, type: "basic", headers: new Headers({ "content-type": "application/json" }),
+      json: () => ({ generatedAt: new Date().toISOString(), sourceFreshness: [] }) });
+    held[firstSettlesFirst ? 0 : 1]!.resolve(response());
+    await browserTurn();
+    assert.equal(browser.element("sync-line").hidden, false);
+    held[firstSettlesFirst ? 1 : 0]!.resolve(response());
+    await browserTurn();
+    assert.equal(browser.element("sync-line").hidden, true);
+  });
+}
 
 for (const populated of [false, true]) {
   test(`warm Lane Detail paints ${populated ? "populated" : "empty"} checkpoints while live reads are pending`, async () => {

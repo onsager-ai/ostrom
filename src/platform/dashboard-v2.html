@@ -133,7 +133,6 @@ button, a, summary, [role="button"], [role="tab"] { -webkit-tap-highlight-color:
   --topbar-content-height: 44px;
   --topbar-height: calc(max(env(safe-area-inset-top, 0px), 10px) + var(--topbar-content-height) + 8px);
 }
-.app > div:has(#snapshot-age:not(:empty)) { --topbar-content-height: 88px }
 .topbar {
   position: sticky; top: 0; z-index: 10; display: flex; align-items: center; justify-content: space-between; gap: 8px;
   min-height: var(--topbar-height);
@@ -143,8 +142,8 @@ button, a, summary, [role="button"], [role="tab"] { -webkit-tap-highlight-color:
 .lineup, .topbar-left, .snapshot-actions { display: flex; align-items: center; gap: 8px; min-width: 0 }
 .lineup { flex-wrap: wrap }
 .topbar-left { flex: 1 1 auto; gap: 6px; min-height: 44px }
-.topbar-title-group { display: flex; flex: 1 1 auto; flex-direction: column; min-width: 0 }
-.topbar-heading { display: flex; align-items: center; gap: 6px; min-width: 0 }
+.topbar-title-group { display: flex; flex: 1 1 auto; flex-direction: row; align-items: center; gap: 8px; min-width: 0 }
+.topbar-heading { display: flex; align-items: center; gap: 6px; flex: 0 1 auto; min-width: 0 }
 .snapshot-actions { flex: none }
 .sync-line {
   position: absolute; left: 0; right: 0; bottom: 0; height: 2px; pointer-events: none; overflow: hidden;
@@ -156,7 +155,7 @@ button, a, summary, [role="button"], [role="tab"] { -webkit-tap-highlight-color:
   .sync-line { animation: none; background: var(--series-blue) }
 }
 html[data-input-modality="keyboard"] .page-title:focus { outline: none }
-.page-title { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap }
+.page-title { flex-shrink: 0; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap }
 .circle-btn, .icon-btn {
   position: relative; isolation: isolate; width: 44px; height: 44px; flex: none; display: grid; place-items: center; color: var(--ink);
 }
@@ -225,7 +224,7 @@ html[data-input-modality="keyboard"] .page-title:focus { outline: none }
 .chip.err .dot { color: var(--risk) }
 #snapshot-age:empty { display: none }
 #snapshot-age {
-  display: block; width: fit-content; max-width: 100%; min-height: 44px; align-content: center;
+  display: block; width: fit-content; min-width: 44px; max-width: 100%; min-height: 44px; flex: 0 1 auto; align-content: center;
   font-size: 13px; line-height: 1.2; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
 }
 #snapshot-age[data-state="stale"], .freshness-source[data-state="stale"] .freshness-status { color: var(--amber) }
@@ -1132,7 +1131,6 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
   }
   .topbar .brand-mark { display: block }
   #page-title { font-size: 18px; line-height: 1.15; font-weight: 700 }
-  #snapshot-age { margin-inline-start: 28px; max-width: calc(100% - 28px) }
   .view { padding: 16px calc(14px + env(safe-area-inset-right)) 14px calc(14px + env(safe-area-inset-left)) }
   /* Reserve the tab bar, home indicator and clearance for the last row. */
   .view, .view.flush { padding-bottom: calc(var(--tabbar) + var(--tabbar-inset) + 40px) }
@@ -1187,14 +1185,14 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
 #more-popover a .more-menu-hint { margin-inline-start: auto }
 @media (max-width: 720px) {
   .topbar { gap: 4px; padding-inline: calc(10px + env(safe-area-inset-left, 0px)) calc(10px + env(safe-area-inset-right, 0px)) }
+  .topbar-title-group { gap: 6px }
   .topbar-left, .topbar-heading { gap: 4px }
   .topbar-left .brand-mark { display: block; width: 18px; height: 18px }
-  #snapshot-age { margin-inline-start: 22px; max-width: calc(100% - 22px) }
   .topbar #page-title > [data-ui-icon="ostrom"] { display: none }
   .topbar #back-btn { order: 1 }
   .app > div:has(> #view[data-lane-detail]) :is(.topbar .brand-mark, #snapshot-age) { display: none }
   .app > div:has(> #view[data-lane-topology]) .topbar .brand-mark { display: none }
-  .app > div:has(> #view[data-lane-topology]) #snapshot-age { margin-inline-start: 0; max-width: 100% }
+  .app > div:has(.system-picker) #snapshot-age { display: none }
   .app > div:has(> #view:is([data-lane-detail], [data-lane-topology])) .topbar #back-btn { order: 0 }
   .app > div:has(> #view[data-lane-detail]) #page-title {
     font-size: 18px; line-height: 1.15; font-weight: 600;
@@ -2287,6 +2285,7 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
   async function refreshView() {
     if (!activeView || sessionEnded) return;
     const snapshot = activeView;
+    snapshot.pendingRefreshes = (snapshot.pendingRefreshes ?? 0) + 1;
     const generation = ++refreshGeneration;
     const banner = byId("snapshot-banner");
     lastRefresh = Date.now();
@@ -2330,9 +2329,12 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
       if (snapshot.offline && snapshot.updatedAt == null) void renderCached(snapshot);
       updateSnapshotAge();
     } finally {
-      if (generation === refreshGeneration) {
+      snapshot.pendingRefreshes = Math.max(0, (snapshot.pendingRefreshes ?? 1) - 1);
+      if (snapshot === activeView && snapshot.pendingRefreshes === 0) {
         byId("sync-line").hidden = true;
-        if (snapshot.restore) restorePage(snapshot, true);
+      }
+      if (generation === refreshGeneration && snapshot.restore) {
+        restorePage(snapshot, true);
       }
     }
   }
