@@ -114,8 +114,13 @@ const flows = [
     await dialog.getByText("Release Engineering Manager", { exact: true }).waitFor();
     await dialog.getByText(/Prepare mobile release/).waitFor();
   }],
-  ["decisions", "#decisions", async (page) => {
+  ["decisions", "#decisions", async (page, label) => {
     await page.locator('#view[data-view-ready="decisions"] .inbox-list').getByText("Approve the mobile release", { exact: true }).waitFor();
+    if (label === "base") return;
+    const controls = page.getByRole("group", { name: "Decision folders", exact: true });
+    const labels = await controls.getByRole("button").allTextContents();
+    if (labels.join(" · ") !== "Pending · Recent · All") throw new Error("Decisions needs three compact filters");
+    await controls.getByRole("button", { name: "Pending", exact: true, pressed: true }).waitFor();
   }],
   ["system", "#system", async (page) => {
     await page.locator('#view[data-view-ready="system"]').waitFor();
@@ -380,8 +385,24 @@ async function inspectAnalyticsTabs(page, state, label, visual) {
       if (clipped.length) throw new Error(`Health readout clips text: ${clipped.join(", ")}`);
     }
     if (name === "Cost") {
-      await page.locator("#analytics-cost .data-health summary").click();
-      await inspectTab("Cost · data health");
+      if (label === "base") {
+        await page.locator("#analytics-cost .data-health summary").click();
+        await inspectTab("Cost · data health");
+      } else {
+        const cost = page.locator("#analytics-cost");
+        await cost.locator('[data-drill-target="spend"] .kpi-val').waitFor();
+        const copy = /\b(?:exact[\s\p{Pd}]*priced|source[\s\p{Pd}]*reported|coverage|metered|digest[\s\p{Pd}]*tokens)\b/iu;
+        if (copy.test(await cost.innerText())) throw new Error("Cost contains technical pricing copy");
+        if (await cost.locator(".data-health, .live-semon-spend").count()) {
+          throw new Error("Spend diagnostics belong in System Data Health");
+        }
+        if (mobile) {
+          const info = page.getByRole("button", { name: "About this tab", exact: true });
+          await info.click();
+          if (copy.test(await page.locator("#analytics-mobile-info").innerText())) throw new Error("Cost info contains technical pricing copy");
+          await info.click();
+        }
+      }
     }
     if (name === "Quality") {
       const breakdown = page.locator("#analytics-quality .dated-quality-audit summary");
@@ -395,9 +416,9 @@ async function inspectAnalyticsTabs(page, state, label, visual) {
 
 async function inspectPhoneHeaders(page) {
   await page.evaluate(() => localStorage.clear());
-  const primary = [["#home", ["Home"]], ["#lanes", ["Lanes", "Active ▾"]], ["#analytics", ["Analytics · Delivery ▾"]]];
+  const primary = [["#home", ["Home"]], ["#lanes", ["Lanes", "Active ▾"]], ["#analytics", ["Delivery ▾"]]];
   const secondary = [["#system", ["System & Health · Hosts ▾"]], ["#orchestration", ["Orchestration"]],
-    ["#control", ["Control", "Threads ▾"]], ["#decisions", ["Decisions", "Pending ▾"]], ["#settings", ["Settings"]]];
+    ["#control", ["Control", "Threads ▾"]], ["#decisions", ["Decisions"]], ["#settings", ["Settings"]]];
   const more = page.locator('#mobile-nav button[aria-controls="more-popover"]');
   for (const [hash, expectedTitles] of [...primary, ...secondary]) {
     const inMore = secondary.some(([route]) => route === hash);
@@ -458,8 +479,10 @@ async function inspectHomeNavigation(page) {
     await page.locator(`#view[data-view-ready="${view}"]`).waitFor();
     await page.getByRole("button", { name: "Back to Home", exact: true }).waitFor();
     if (view === "analytics") {
-      await page.locator(".analytics-range-btn").getByText("Today", { exact: true }).waitFor();
-      if (hash.startsWith("#analytics/cost")) {
+      const cost = hash.startsWith("#analytics/cost");
+      const rangeLabel = cost ? /^Today · \S+$/ : /^Today$/;
+      await page.locator(".analytics-range-btn > span:first-child").filter({ hasText: rangeLabel }).waitFor();
+      if (cost) {
         await page.locator(`#analytics-cost .kpi-lbl:text-is("Today's spend")`).waitFor();
       }
     }

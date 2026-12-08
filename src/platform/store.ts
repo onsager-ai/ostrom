@@ -41,7 +41,7 @@ import { isOwnerPageAlert } from "./policy-alert-routing.ts";
 import type { SemonAnalyticsSnapshot, SemonEndpoint, SemonParityFilters, SemonParitySample } from "./semon-api.ts";
 import { parseSemonPricingPilotReport } from "./spend.ts";
 import type { WindowedSpend } from "./semon-spend-client.ts";
-import { liveAnalyticsCost, projectFactorySpend } from "./semon-spend-view.ts";
+import { liveAnalyticsCost, projectFactorySpend, projectPriorHourlySpend } from "./semon-spend-view.ts";
 import { analyticsSpendDigest, normalizeDigestCostTime, parseSemonDigestCost, type SemonDigestCost } from "./spend-digest-cost.ts";
 import { privateHostAgentIdentifiers } from "./status-mcp-redaction.ts";
 import { eligibleTelegramCard, positiveId, telegramActionDigest, type TelegramChoice } from "./telegram-protocol.ts";
@@ -1268,7 +1268,7 @@ function analyticsCompleteDelta(current: FactorySeriesBucket[], prior: FactorySe
   const totals = analyticsTotals(days);
   const paired = [...days, ...priorDays];
   const interactionsAvailable = !localDays && !hourly || paired.every(({ ownerInteractions }) => ownerInteractions !== null);
-  const spendAvailable = !localDays && !hourly || paired.every(({ pricedSteps }) => pricedSteps !== null);
+  const spendAvailable = !localDays && !hourly || paired.every(({ pricedUsd }) => pricedUsd !== null);
   return {
     completeDays: hourly ? 0 : days.length, ...(hourly ? { completeHours: days.length, comparisonBasis: "same_time_yesterday" as const } : {}), ...totals,
     ownerInteractions: interactionsAvailable ? totals.ownerInteractions : null,
@@ -4616,11 +4616,12 @@ export class PlatformStore {
       const prior = (today ? priorFrom < priorTo : granularity === "day" && range !== "24h" && (!localDays || priorDay !== null))
         ? this.readFactoryMetricsForRange({ ...priorOptions, granularity, tz: timeZone }, nowIso, undefined, includeRollupSpend) : null;
       const priorRange = prior === null ? null : {
-        from: prior.from, to: prior.to, series: prior.series,
+        from: prior.from, to: prior.to, series: today && liveSpend !== undefined
+          ? projectPriorHourlySpend(prior, liveSpend) : prior.series,
         ...(localDays ? { spendTimeZone: prior.spendTimeZone } : {}),
       };
       const completeDelta = priorRange === null ? null : analyticsCompleteDelta(
-        includeRollupSpend ? current.series : base.series, priorRange.series, localDays || !includeRollupSpend, today);
+        includeRollupSpend || today ? current.series : base.series, priorRange.series, localDays || !includeRollupSpend, today);
       let costDelta: AnalyticsSummary["cost"]["completeDelta"] = null;
       if (prior !== null && includeRollupSpend) {
         const daysBack = today ? 1 : (Date.parse(firstDay) - Date.parse(prior.series[0]!.bucket)) / dayMs;
@@ -4648,7 +4649,7 @@ export class PlatformStore {
         spend: includeRollupSpend ? { rollupPaused: current.spend.rollupPaused, observedAt: current.spend.observedAt } : current.spend,
         ...(!includeRollupSpend && { todayPricedUsd: current.todayPricedUsd, series: current.series }),
         delivery: { priorRange, completeDelta, mergedPrsByRepo },
-        cost: liveSpend !== undefined ? liveAnalyticsCost(this, liveSpend, current, prior?.series) : {
+        cost: liveSpend !== undefined ? liveAnalyticsCost(this, liveSpend, current, priorRange?.series) : {
           digest: digest === null ? null : analyticsSpendDigest(parseSemonDigestCost(JSON.parse(digest.payload_json))),
           completeDelta: costDelta, todayCompare: this.analyticsTodaySpend(now, zone) },
         quality: this.readAnalyticsQuality(from, to, priorFrom, priorTo),

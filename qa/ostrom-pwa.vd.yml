@@ -39,8 +39,10 @@ flows:
       - &home_owner_alerts
         uses: ui/assert-element
         with: { locator: { css: '#pulse-problems-list :is(button:has-text("Lane quiet"), button:has-text("Waiting for input"), button:has-text("Duplicate open goals"))' }, expected: not_exists }
+      - uses: ui/assert-element
+        with: { locator: { css: '#pulse-problems-list button[data-tone="warn"][data-severity="Warning"]:has(strong:text-is("Repeated failures"))' }, expected: visible }
       - uses: ui/click
-        with: { locator: { css: '#pulse-problems-list button:has-text("Repeated failures")' } }
+        with: { locator: { css: '#pulse-problems-list button[data-tone="warn"]:has(strong:text-is("Repeated failures"))' } }
       - uses: ui/assert-element
         with: { locator: { css: '#pulse-alert-sheet[open] a[href="https://github.com/example-org/release/pull/42"]' }, expected: visible }
       - uses: ui/back
@@ -54,6 +56,13 @@ flows:
         with: { locator: { css: '#pulse-alert-close' } }
       - uses: ui/click
         with: { locator: { css: '.pulse-problems-btn' } }
+      - uses: ui/click
+        with: { locator: { css: '.pulse-decisions-link[href="#decisions?status=all"]' } }
+      - uses: ui/assert-element
+        with: { locator: { css: '.inbox-head .seg:has(button:text-is("Pending")):has(button:text-is("Recent")):has(button[aria-pressed="true"]:text-is("All"))' }, expected: visible }
+      - uses: ui/assert-element
+        with: { locator: { css: '.inbox-item[href="#decisions/decision/mobile-release"]:has(.pill:text-is("Pending"))' }, expected: visible }
+      - uses: ui/back
   home_desktop:
     steps:
       - uses: ui/assert-element
@@ -82,12 +91,21 @@ flows:
       - uses: ui/assert-element
         with: { locator: { css: '#pulse-problems-list' }, expected: visible }
       - *home_owner_alerts
+      - uses: ui/assert-element
+        with: { locator: { css: '#pulse-problems-list button[data-tone="warn"][data-severity="Warning"]:has(strong:text-is("Repeated failures"))' }, expected: visible }
       - uses: ui/click
-        with: { locator: { css: '#pulse-problems-list button:has-text("Repeated failures")' } }
+        with: { locator: { css: '#pulse-problems-list button[data-tone="warn"]:has(strong:text-is("Repeated failures"))' } }
       - uses: ui/assert-element
         with: { locator: { css: '#pulse-alert-sheet[open] a[href="https://github.com/example-org/release/pull/42"]' }, expected: visible }
       - uses: ui/click
         with: { locator: { css: '#pulse-alert-close' } }
+      - uses: ui/click
+        with: { locator: { css: '.pulse-decisions-link[href="#decisions?status=all"]' } }
+      - uses: ui/assert-element
+        with: { locator: { css: '.inbox-head .seg:has(button:text-is("Pending")):has(button:text-is("Recent")):has(button[aria-pressed="true"]:text-is("All"))' }, expected: visible }
+      - uses: ui/assert-element
+        with: { locator: { css: '.inbox-item[href="#decisions/decision/mobile-release"]:has(.pill:text-is("Pending"))' }, expected: visible }
+      - uses: ui/back
   lanes_filter_mobile:
     steps:
       - uses: ui/click
@@ -183,13 +201,15 @@ flows:
       - uses: ui/click
         with: { locator: { css: '#analytics-mobile-tabs [role="menuitem"]:text-is("Cost")' } }
       - uses: ui/assert-element
-        with: { locator: { css: '#analytics-cost .kpi-lbl:text-is("Cost per goal done")' }, expected: visible }
+        with: { locator: { css: '.analytics-range-btn[aria-label^="7d · "][aria-label$=", Compare prior period on"] > span:first-child:text-matches("^7d · ")' }, expected: visible }
       - uses: ui/assert-element
-        with: { locator: { css: "#analytics-cost .kpi-lbl:text-is(\"Today's spend\")" }, expected: visible }
+        with: { locator: { css: '#analytics-cost [data-metric="pricedUsd"] .analytics-plot' }, expected: visible }
+      - uses: ui/assert-element
+        with: { locator: { css: '#analytics-cost [data-drill-target="spend"] .kpi-val' }, expected: visible }
       - uses: ui/assert-element
         with: { locator: { css: '#analytics-cost h2:text-is("Google AI Ultra · plan allocation")' }, expected: visible }
       - uses: ui/assert-element
-        with: { locator: { css: '#analytics-cost details.data-health:not([open]) summary' }, expected: visible }
+        with: { locator: { css: '#analytics-cost :is(details.data-health, .live-semon-spend)' }, expected: not_exists }
       - uses: ui/click
         with: { locator: { css: '.analytics-picker-btn' } }
       - uses: ui/click
@@ -212,6 +232,18 @@ flows:
         with: { locator: { css: '#analytics-adoption a[href="#adoption/product"]' }, expected: visible }
       - uses: ui/assert-element
         with: { locator: { css: '.analytics-range-btn' }, expected: hidden }
+      - uses: ui/click
+        with: { locator: { css: '#mobile-nav button[aria-controls="more-popover"]' } }
+      - uses: ui/click
+        with: { locator: { css: '#more-popover a[href="#system"]' } }
+      - uses: ui/click
+        with: { locator: { css: '.system-picker .analytics-picker-btn' } }
+      - uses: ui/click
+        with: { locator: { css: '#system-mobile-sections [role="menuitem"]:has-text("Data Health")' } }
+      - &system_spend_diagnostics
+        uses: ui/assert-element
+        with: { locator: { css: '#system-data-health .live-semon-spend' }, expected: visible }
+      - uses: ui/back
   analytics_desktop:
     steps:
       - uses: ui/assert-element
@@ -233,13 +265,15 @@ flows:
       - uses: ui/click
         with: { locator: { css: '#view [role="tab"]:has(.tab-label:text-is("Cost"))' } }
       - uses: ui/assert-element
-        with: { locator: { css: '#analytics-cost .kpi-lbl:text-is("Cost per goal done")' }, expected: visible }
+        with: { locator: { css: '#analytics-cost > .analytics-panel-head .cost-zone' }, expected: visible }
       - uses: ui/assert-element
-        with: { locator: { css: "#analytics-cost .kpi-lbl:text-is(\"Today's spend\")" }, expected: visible }
+        with: { locator: { css: '#analytics-cost [data-metric="pricedUsd"] .analytics-plot' }, expected: visible }
+      - uses: ui/assert-element
+        with: { locator: { css: '#analytics-cost [data-drill-target="spend"] .kpi-val' }, expected: visible }
       - uses: ui/assert-element
         with: { locator: { css: '#analytics-cost h2:text-is("Google AI Ultra · plan allocation")' }, expected: visible }
       - uses: ui/assert-element
-        with: { locator: { css: '#analytics-cost details.data-health:not([open]) summary' }, expected: visible }
+        with: { locator: { css: '#analytics-cost :is(details.data-health, .live-semon-spend)' }, expected: not_exists }
       - uses: ui/click
         with: { locator: { css: '#view [role="tab"]:has(.tab-label:text-is("Quality"))' } }
       - uses: ui/assert-element
@@ -250,6 +284,12 @@ flows:
         with: { locator: { css: '#view [role="tab"]:has(.tab-label:text-is("Adoption"))' } }
       - uses: ui/assert-element
         with: { locator: { css: '#analytics-adoption a[href="#adoption/product"]' }, expected: visible }
+      - uses: ui/click
+        with: { locator: { css: '#rail-secondary a[href="#system"]' } }
+      - uses: ui/click
+        with: { locator: { css: '#system-data-health-tab' } }
+      - *system_spend_diagnostics
+      - uses: ui/back
   lane_detail:
     steps:
       - uses: ui/assert-element
