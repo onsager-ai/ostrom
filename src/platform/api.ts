@@ -555,22 +555,22 @@ async function dispatch(
     }
   }
   if (get && (route === "/v1/factory" || route === "/v1/analytics/summary")) {
-    const options: FactoryRangeOptions = {};
+    const rangeOptions: FactoryRangeOptions = {};
     for (const [key, value] of query) {
       if (key !== "range" && key !== "from" && key !== "to" && key !== "granularity" && key !== "tz") {
         throw new PlatformValidationError("unexpected Factory query parameter");
       }
-      if (options[key] !== undefined) throw new PlatformValidationError(`duplicate ${key}`);
-      options[key] = value;
+      if (rangeOptions[key] !== undefined) throw new PlatformValidationError(`duplicate ${key}`);
+      rangeOptions[key] = value;
     }
     const now = new Date(options.now?.() ?? Date.now());
-    const zone = calendarZone(options.tz);
+    const zone = calendarZone(rangeOptions.tz);
     const day = zone.day(now.getTime());
-    const live = semonSpend?.readBundle(factorySpendQuery(factoryWindow(options, now.getTime(), zone), zone.timeZone), zone.timeZone);
+    const live = semonSpend?.readBundle(factorySpendQuery(factoryWindow(rangeOptions, now.getTime(), zone), zone.timeZone), zone.timeZone);
     if (route === "/v1/analytics/summary") {
       const [report, observation] = await Promise.all([live, readouts.readQualityAudits()]);
-      const summary = report === undefined ? cachedRead(store, route, query, () => store.readAnalyticsSummary(options), day)
-        : store.readAnalyticsSummary(options, now.toISOString(), report);
+      const summary = report === undefined ? cachedRead(store, route, query, () => store.readAnalyticsSummary(rangeOptions), day)
+        : store.readAnalyticsSummary(rangeOptions, now.toISOString(), report);
       return ok({
         ...summary,
         quality: { ...summary.quality, datedAudits: observation.audits, qualityAuditsStatus: observation.status, auditFreshness: qualityAuditFreshness(observation, new Date()) },
@@ -578,8 +578,8 @@ async function dispatch(
     }
     const report = await live;
     const data = cachedRead(store, route, query, () => {
-      const metrics = semonSpend === undefined ? store.readFactoryMetricsForRange(options)
-        : store.readFactoryMetricsForRange(options, now.toISOString(), undefined, false);
+      const metrics = semonSpend === undefined ? store.readFactoryMetricsForRange(rangeOptions)
+        : store.readFactoryMetricsForRange(rangeOptions, now.toISOString(), undefined, false);
       return { ...metrics, sourceFreshness: readFactoryFreshness(store, now, metrics.ownerInteractionsPerUnit.source) } satisfies FactoryResponse;
     }, day);
     return ok(report === undefined ? data : { ...projectFactorySpend(data, report), sourceFreshness: data.sourceFreshness });
@@ -631,15 +631,15 @@ async function dispatch(
         }) : undefined;
       return ok({ ...summary, lanes });
     }
-    const options = { rollupOnly: query.get("rollupOnly") === "true" };
+    const readOptions = { rollupOnly: query.get("rollupOnly") === "true" };
     const asOf = now.toISOString();
     const report = store.latestSemonDigestCost(asOf);
-    const summary = { ...readSpendSummary(store, filter, now, options), providerFreshness: readSemonFreshness(store, now, report),
+    const summary = { ...readSpendSummary(store, filter, now, readOptions), providerFreshness: readSemonFreshness(store, now, report),
       ...(filter.scopeKind === "team" && filter.source === "semon" && filter.period === "daily"
         ? { planSpend: semonPlanSpend(report, asOf.slice(0, 10)) } : {}) };
     if (filter.scopeKind === "team" && query.get("includeLanes") === "true") {
       const lanes = store.listLanes().map(({ id }) => {
-        const { preferredUsd, coverage } = readSpendSummary(store, { ...filter, scopeKind: "lane", scopeId: id }, now, options);
+        const { preferredUsd, coverage } = readSpendSummary(store, { ...filter, scopeKind: "lane", scopeId: id }, now, readOptions);
         return { laneId: id, preferredUsd, coverage };
       });
       return ok({ ...summary, lanes });
