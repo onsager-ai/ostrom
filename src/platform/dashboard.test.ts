@@ -4032,6 +4032,22 @@ function populatedCheckpointFixture() {
   return { path, items, responseFor: (url: string) => url === path ? items : fixture.responseFor(url) };
 }
 
+function populatedFeedFixture() {
+  const fixture = operationsFixture();
+  const feeds = {
+    "/v1/checkpoints?lane=platform&limit=20": [
+      { kind: "shipped", summary: "Candidate shipped", createdAt: fixture.occurredAt },
+    ],
+    "/v1/announcements?limit=20": [
+      { title: "Review the release", body: "Confirm the candidate", priority: "info",
+        authorLaneName: "Platform", createdAt: fixture.occurredAt,
+        scopeLanes: ["platform"], readByLaneSlugs: ["platform"], readCount: 1, targetLaneCount: 1 },
+    ],
+  } satisfies Record<string, unknown[]>;
+  return { feeds, responseFor: (path: string) => Object.hasOwn(feeds, path)
+    ? feeds[path as keyof typeof feeds] : fixture.responseFor(path) };
+}
+
 const savedCheckpointWarning = /Showing saved checkpoints · Updated .+ · live update unavailable/;
 
 for (const firstSettlesFirst of [false, true]) {
