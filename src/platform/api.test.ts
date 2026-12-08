@@ -369,7 +369,7 @@ test("five cold Semon analytics requests share one two-second wait even when the
       const elapsed = performance.now() - started;
       assert(elapsed >= 1_850 && elapsed <= 2_300, `five cold reads took ${elapsed.toFixed(0)} ms`);
       assert(reads.every(({ spend }) => spend === null));
-      assert.deepEqual(calls, new Map([["today", 1], ["7d", 1], ["30d", 1]]));
+      assert.deepEqual(calls, new Map([["today", 1]]));
     });
   }
 });
