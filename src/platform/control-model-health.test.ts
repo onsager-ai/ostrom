@@ -237,7 +237,7 @@ for (const [scenario, generatedAt, activityAt] of [
   });
 }
 
-test("a recent cached spend observation stays fresh after a failed refresh", async (t) => {
+test("today's failed refresh marks recent cached spend stale alongside fresh weekly spend", async (t) => {
   let clock = Date.parse(now);
   const store = PlatformStore.open(":memory:", { now: () => new Date(clock) });
   t.after(() => store.close());
@@ -262,23 +262,26 @@ test("a recent cached spend observation stays fresh after a failed refresh", asy
   assert.equal(fresh.exactRealCompute.status, "live");
   clock += 60_001;
   const health = await read();
-  const current = health.costPerDeliverable;
-  for (const signal of [current, current.exactRealCompute, current.flatSubscriptionShadow]) {
+  const stale = health.costPerDeliverable;
+  for (const signal of [stale, stale.exactRealCompute, stale.flatSubscriptionShadow]) {
+    assert.equal(signal.status, "stale");
     assert.equal(signal.observedAt, new Date(clock).toISOString());
-    assert.doesNotMatch(signal.gap ?? "", /stale|cached observation/);
+    assert.match(signal.gap ?? "", /^Today's live Semon spend refresh failed\. Showing a cached observation \(1m old\)/);
   }
-  const { exactRealCompute: exact, flatSubscriptionShadow: flat } = current;
+  const { exactRealCompute: exact, flatSubscriptionShadow: flat } = stale;
   for (const key of ["exactRealCompute", "flatSubscriptionShadow"] as const) {
-    assert.equal(current[key].todayObservedAt, now);
-    assert.deepEqual(current[key], { ...fresh[key], observedAt: new Date(clock).toISOString() });
+    const { status, gap, todayStatus, observedAt } = stale[key];
+    assert.equal(todayStatus, "stale");
+    assert.equal(stale[key].todayObservedAt, now);
+    assert.deepEqual(stale[key], { ...fresh[key], status, gap, todayStatus, observedAt });
   }
   assert.equal(exact.weekStatus, "live");
   assert.equal(flat.weekStatus, "partial");
   assert.deepEqual([exact.usd7d, exact.usdToday, exact.perMergedPr7d, exact.perGoalDone7d], [12, 3, 12, 12]);
   assert.deepEqual([flat.listUsd7d, flat.listUsdToday, flat.perMergedPr7d, flat.perGoalDone7d], [20, 7, 20, 20]);
-  assert.deepEqual(current.proxyAndRangeEstimates, expectedHeldEstimates);
+  assert.deepEqual(stale.proxyAndRangeEstimates, expectedHeldEstimates);
   const { unavailable } = summarizeControlModelHealth(health);
-  assert(!unavailable.some((gap) => gap.startsWith("today's Semon spend")));
+  assert(unavailable.includes("today's Semon spend stale (1m old)"));
   assert(!unavailable.some((gap) => gap.startsWith("seven-day Semon spend")));
 });
 
