@@ -46,6 +46,7 @@ export function startLaneInboxRouter(store: PlatformStore, config: LaneInboxRout
           store.recordLaneInboxQueuedReceipt({ id: row.id, leaseOwner, receiptId, queuedAtT3: nowIso() });
         } catch (error) {
           store.releaseLaneInboxLease({ id: row.id, leaseOwner, countAttempt: !(error instanceof T3InboxRateLimitError), error: error instanceof Error ? error.message : "T3 delivery failed", maxAttempts: config.maxAttempts ?? 5 });
+          skippedIds.add(row.id);
         }
       })();
       let laneInflight = inflight.get(row.targetLaneSlug); if (!laneInflight) inflight.set(row.targetLaneSlug, laneInflight = new Set());
