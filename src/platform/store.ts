@@ -7,6 +7,8 @@ import { isDeepStrictEqual } from "node:util";
 
 import type { T3ThreadListItem } from "../connectors/t3/index.ts";
 import type { DispatchFields, FailureReason, HandbackFields } from "../pilot/wire.ts";
+import { PlatformConflictError, PlatformForbiddenError, PlatformNotFoundError, PlatformValidationError } from "./errors.ts";
+export { PlatformConflictError, PlatformForbiddenError, PlatformNotFoundError, PlatformValidationError } from "./errors.ts";
 import { adoptionCaptureTime, isAdoptionCount, isAdoptionDay, isAdoptionPublicationUrl, offsetDay } from "./adoption.ts";
 import { getDecision as readDecision, listDecisions as readDecisions } from "./decisions-store.ts";
 import { assertGroupMessageAllowed, evaluateStoreGroupMessagePolicy, isDelegatedWorkerThread } from "./group-policy.ts";
@@ -91,7 +93,6 @@ function advisoryFromRow({ bypassConfirmation, missingInputsJson, evidenceJson, 
     missingInputs: JSON.parse(missingInputsJson), evidence: JSON.parse(evidenceJson) };
 }
 
-export class PlatformValidationError extends Error {}
 export function decodeRouteParam(encoded: string): string {
   try { return decodeURIComponent(encoded); }
   catch (error) {
@@ -99,9 +100,6 @@ export function decodeRouteParam(encoded: string): string {
     throw error;
   }
 }
-export class PlatformNotFoundError extends Error {}
-export class PlatformForbiddenError extends Error {}
-export class PlatformConflictError extends Error {}
 export class M4AuditWriteError extends Error {
   constructor(cause: unknown) {
     super("The success audit could not be written", { cause });

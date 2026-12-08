@@ -1,4 +1,4 @@
-import { PlatformForbiddenError } from "./store.ts";
+import { PlatformForbiddenError } from "./errors.ts";
 
 export const DEFAULT_LANE_GROUP = "foreground" as const;
 export const DEFAULT_CONFIGURED_GROUPS = ["foreground", "background"] as const;

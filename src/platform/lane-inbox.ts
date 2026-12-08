@@ -1,6 +1,6 @@
 import { createHash, randomBytes } from "node:crypto";
 import type { SQLInputValue } from "node:sqlite";
-import { PlatformConflictError, PlatformForbiddenError, PlatformNotFoundError, PlatformValidationError } from "./store.ts";
+import { PlatformConflictError, PlatformForbiddenError, PlatformNotFoundError, PlatformValidationError } from "./errors.ts";
 import { isValidUtcIsoTimestamp, mapInboxKindToNativeKind } from "./group-policy.ts";
 
 export type LaneInboxStatus = "queued" | "leased" | "acked" | "dead";
