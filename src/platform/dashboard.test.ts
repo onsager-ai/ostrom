@@ -3729,14 +3729,15 @@ test("cold semantic degraded Cost has no stale marker, then recovers and becomes
 
   const cost = mountedPanels(browser.element("view")).get("cost")!;
   const marker = cost.querySelector(".panel-updating")!;
-  assert.match(previewText(cost), /Unavailable/);
+  assert.match(previewText(cost), /Metered Spend Unavailable/);
   assert.doesNotMatch(previewText(cost), /Stale · live refresh failed/);
   assert.equal(marker.textContent, "");
 
   mode = "healthy";
   browser.element("refresh-view").events.get("click")?.();
   await browserTurn();
-  assert.doesNotMatch(previewText(cost), /Unavailable|Stale · live refresh failed/);
+  assert.match(previewText(cost), /Metered Spend \$24\.00/);
+  assert.doesNotMatch(previewText(cost), /Stale · live refresh failed/);
   assert.equal(marker.textContent, "");
 
   mode = "degraded";
@@ -3758,19 +3759,20 @@ test("cold degraded Cost stays unmarked when Semon analytics is unavailable, the
     }
     return response;
   }, { hash: "#analytics/cost", globals: fixture.globals, trackConnections: true,
-    respond: (path) => degraded && path === "/v1/semon/analytics" ? { ok: false, status: 503 } : undefined });
+    respond: (path) => degraded && path.startsWith("/v1/semon/analytics") ? { ok: false, status: 503 } : undefined });
   await browserTurn();
 
   const cost = mountedPanels(browser.element("view")).get("cost")!;
   const marker = cost.querySelector(".panel-updating")!;
-  assert.match(previewText(cost), /Unavailable/);
+  assert.match(previewText(cost), /Metered Spend Unavailable/);
   assert.doesNotMatch(previewText(cost), /Stale · live refresh failed/);
   assert.equal(marker.textContent, "");
 
   degraded = false;
   browser.element("refresh-view").events.get("click")?.();
   await browserTurn();
-  assert.doesNotMatch(previewText(cost), /Unavailable|Stale · live refresh failed/);
+  assert.match(previewText(cost), /Metered Spend \$24\.00/);
+  assert.doesNotMatch(previewText(cost), /Stale · live refresh failed/);
   assert.equal(marker.textContent, "");
 });
 
@@ -5334,6 +5336,7 @@ test("a superseded Digest result stays hidden behind a modal and only the newest
   assert.doesNotMatch(previewText(view), /Superseded alert A/);
 
   browser.element("refresh-view").events.get("click")?.();
+  await browserTurn();
   assert.equal(digestCalls, 3);
   inspector.close();
   inspector.events.get("close")?.();
@@ -5348,6 +5351,7 @@ test("a superseded Digest result stays hidden behind a modal and only the newest
   const alertButton = controlTestButton(view, "Inspect session");
   alertButton.events.get("click")?.();
   browser.element("refresh-view").events.get("click")?.();
+  await browserTurn();
   assert.equal(digestCalls, 4);
   third.resolve();
   await browserTurn();
