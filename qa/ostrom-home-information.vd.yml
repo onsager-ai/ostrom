@@ -1,0 +1,20 @@
+verification: Ostrom Home block information
+inputs:
+  actionable_origin: { type: string }
+  clear_origin: { type: string }
+  block_checker: { type: string }
+  browser_sidecar: { type: string }
+criteria:
+  - id: home-information
+    description: Home blocks add information to the view. Empty and OK states use compact rows, each metric appears once, and unavailable values show a reason in a compact row.
+    checks:
+      - id: check-home-information
+        steps:
+          - id: home_information
+            uses: cli/invoke
+            with:
+              command: [node, scripts/pwa-gate/check-home-information.mjs, '$inputs.actionable_origin', '$inputs.clear_origin', '$inputs.block_checker', '$inputs.browser_sidecar']
+              timeout: 65s
+            outputs: { status: exit_code, evidence: stdout }
+        assertions:
+          - $steps.home_information.outputs.status == 0

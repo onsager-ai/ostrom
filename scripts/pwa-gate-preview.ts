@@ -64,7 +64,7 @@ async function startApi() {
   const { PlatformStore }: typeof import("../src/platform/store.ts") = await import(new URL("store.ts", source).href);
   const store = PlatformStore.open(join(directory, "platform.sqlite"), { now: () => now });
   try {
-    seedPreview(store, now);
+    seedPreview(store, now, { ownerDecision: process.env.PWA_GATE_QUIET_HOME !== "1" });
     const auditsPath = join(directory, "quality-audits.json");
     await writeFile(auditsPath, JSON.stringify([datedAuditFixture]));
     const api = await startPlatformApiServer({ store, socketPath, env: {
