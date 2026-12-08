@@ -4154,7 +4154,9 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
       windows.select(digestWindow);
       digestStatus.textContent = "";
       setCopyButtons(copying);
-    }, "Loading…", digestUnavailable);
+    }, "Loading…", (_error, _unavailable, shown) => {
+      if (!shown && renderedWindow === undefined) digestUnavailable();
+    });
   }
 
   const spendStaleAfterMs = 6 * 60 * 60 * 1000;
