@@ -46,7 +46,7 @@ import { createScopeLaneMapper } from "./semon-spend-attribution.ts";
 import { factorySpendQuery, liveDashboardSpend, livePlanSpend, liveSpendReader, projectFactorySpend, spendRanges } from "./semon-spend-view.ts";
 import { SemonPricingPilotValidationError } from "./spend.ts";
 import { semonDashboardPlanSpend, semonPlanSpend, SemonDigestCostValidationError } from "./spend-digest-cost.ts";
-import { DecisionExpiredError, DecisionReplayError, DecisionStateError, M4AuditWriteError, PlatformConflictError, PlatformForbiddenError, PlatformNotFoundError, PlatformValidationError, calendarZone, factoryWindow, isPrivilegedLane, laneWriteNeedsOwner, requireLaneOwnerIdentity, validateSpendFilter } from "./store.ts";
+import { DecisionExpiredError, DecisionReplayError, DecisionStateError, M4AuditWriteError, PlatformConflictError, PlatformForbiddenError, PlatformNotFoundError, PlatformValidationError, calendarZone, decodeRouteParam, factoryWindow, isPrivilegedLane, laneWriteNeedsOwner, requireLaneOwnerIdentity, validateSpendFilter } from "./store.ts";
 import type {
   AnswerDecisionInput, CompleteGoalOptions, CreateDecisionInput, CreateLaneInput, DecisionFilter, PlatformStore,
   MoveLaneInput, PrReadFilter, RecordFrictionInput, SetGoalInput, SupersedeDecisionInput, UpdateLaneInput, UpsertBudgetInput,
@@ -354,10 +354,11 @@ function laneWriteRoute(method: string | undefined, route: string) {
   const match = /^\/v1\/lanes\/([^/]+)(?:\/(roster|move|status))?$/.exec(route);
   if (!match) return undefined;
   const action = match[2] ?? "update";
+  const slug = decodeRouteParam(match[1]!);
   if ((method === "POST" && (action === "move" || action === "status"))
     || (method === "PUT" && (action === "roster" || action === "update"))
     || (method === "PATCH" && action === "update")) {
-    return { action, slug: decodeURIComponent(match[1]!) };
+    return { action, slug };
   }
   return undefined;
 }
@@ -1032,7 +1033,7 @@ async function dispatch(
   if (lane?.[1] !== undefined && ((laneAction === undefined && get)
     || (get && (laneAction === "detail" || laneAction === "goal"))
     || (put && laneAction === "goal") || (post && (laneAction === "goal/complete" || laneAction === "goal/self")))) {
-    const slug = decodeURIComponent(lane[1]);
+    const slug = decodeRouteParam(lane[1]);
     if (!get) identity.targetLaneId = () => store.getLaneBySlug(slug)?.id;
     if (laneAction === "goal/self") {
       const input = await body<{ callerThread: string; laneId?: string; laneSlug?: string } & (

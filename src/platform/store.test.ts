@@ -856,6 +856,52 @@ test("a failed move rolls back the old-owner record, all owner fields and roster
     moved_by: "thread-a", moved_at: meta()?.["as_of"], generation: Number(before?.["generation"]) + 1 });
 });
 
+test("lane owner fields are capped and same-thread moves do not add history", (t) => {
+  const { store, db } = disk(t);
+  const owner = rosterOwner();
+  for (const [field, length] of [["ownerHost", 65], ["ownerEnvId", 129], ["ownerThreadId", 129]] as const) {
+    assert.throws(() => store.createLane({ slug: `bad-${field.toLowerCase()}`, name: "Bad", ownerHost: "host", ownerEnvId: "env",
+      ownerThreadId: `thread-bad-${field}`, [field]: "x".repeat(length) }), PlatformValidationError);
+    const part = field === "ownerHost" ? `h${"x".repeat(length - 1)}` : "x".repeat(length);
+    const target = field === "ownerHost" ? `t3:${part}/env/thread` : field === "ownerEnvId" ? `t3:host/${part}/thread` : `t3:host/env/${part}`;
+    const lane = store.createLane({ slug: `move-${field.toLowerCase()}`, name: "Move", ownerHost: "host", ownerEnvId: "env",
+      ownerThreadId: `thread-move-${field}` });
+    assert.throws(() => store.moveLane(lane.slug, { to: target }, owner), PlatformValidationError);
+  }
+  const lane = store.createLane({ slug: "same", name: "Same", ownerHost: "host", ownerEnvId: "env", ownerThreadId: "thread-same", ownerHarness: "codex" });
+  const generation = store.readRosterSnapshot().etag;
+  assert.throws(() => store.moveLane(lane.slug, { to: "t3:host/env/thread-same", harness: "codex" }, owner),
+    (err: unknown) => err instanceof PlatformValidationError && err.message === "lane already owns this thread");
+  assert.equal(store.readRosterSnapshot().etag, generation);
+  assert.equal(db.prepare("SELECT COUNT(*) AS count FROM lane_owner_history").get()?.["count"], 0);
+  store.moveLane(lane.slug, { to: "t3:host/env/thread-same", harness: "claude" }, owner);
+  assert.equal(store.getLaneBySlug(lane.slug)?.ownerHarness, "claude");
+  assert.equal(db.prepare("SELECT COUNT(*) AS count FROM lane_owner_history").get()?.["count"], 0);
+  assert.equal(JSON.parse(store.readRosterSnapshot().body.toString()).lanes.find((item: { id: string }) => item.id === "same").previous_threads.length, 0);
+});
+
+test("worst-case roster snapshot stays under its byte ceiling and keeps routing fields", (t) => {
+  const store = memory(t);
+  const long = (length: number, prefix = "a") => prefix + "x".repeat(length - 1);
+  const count = 35;
+  for (let index = 0; index < count; index++) {
+    const slug = `lane-${String(index).padStart(2, "0")}`;
+    const lane = store.createLane({ slug, name: long(120), ownerHost: long(64), ownerEnvId: long(128, "e"),
+      ownerThreadId: `${String(index).padStart(2, "0")}t${"x".repeat(125)}`, ownerHarness: "codex", projectPaths: Array(16).fill("p".repeat(256)),
+      repositories: Array(16).fill("r".repeat(128)) });
+    for (let move = 0; move < 5; move++) store.moveLane(slug,
+      { to: `t3:${long(64)}/${long(128, "e")}/${String(index).padStart(2, "0")}${move}${"x".repeat(125)}` }, rosterOwner());
+    assert(lane.id);
+  }
+  const snapshot = store.readRosterSnapshot();
+  assert(snapshot.body.byteLength <= 40_960);
+  const data = JSON.parse(snapshot.body.toString("utf8"));
+  assert.equal(data.lanes.length, count);
+  for (const lane of data.lanes) {
+    for (const field of ["id", "state", "role", "host", "env", "thread", "harness"]) assert(field in lane);
+  }
+});
+
 test("roster snapshots cache exact bytes, bound fields and preserve five prior threads without time filtering", (t) => {
   let now = "2026-01-01T00:00:00Z";
   const store = memory(t, () => now);
