@@ -2791,16 +2791,19 @@ export class PlatformStore {
     });
   }
 
-  recordMissingDecisionDeliveryTarget({ decision_id, audit_id }: DecisionDelivery): string | undefined {
+  recordMissingDecisionDeliveryTarget({ decision_id, audit_id, delivery_path }: DecisionDelivery): string | undefined {
     return this.transaction(() => {
       const id = `decision_delivery_missing_target:${audit_id}`;
       if (this.get("SELECT id FROM policy_event WHERE id = ?", id) !== null) return undefined;
-      const summary = `Decision ${decision_id} audit ${audit_id} cannot deliver without the legacy T3 environment and thread`;
+      const inbox = delivery_path === "inbox";
+      if (inbox) this.recordDecisionDelivery(audit_id, false);
+      const requiredTarget = inbox ? "exactly one active Chief of Staff lane with an enrolled owner" : "the legacy T3 environment and thread";
+      const summary = `Decision ${decision_id} audit ${audit_id} cannot deliver without ${requiredTarget}`;
       this.recordPolicyEvent({
         id,
         ruleCode: "decision_delivery_failed",
         summary,
-        detail: { decisionId: decision_id, auditId: audit_id, reason: "missing_legacy_target" },
+        detail: { decisionId: decision_id, auditId: audit_id, reason: inbox ? "missing_chief_target" : "missing_legacy_target" },
       });
       return summary;
     });

@@ -1448,6 +1448,9 @@ ${operatorAuditIndexesAndTriggers}
   (db: DatabaseSync) => {
     const hasDeliveryPath = db.prepare("PRAGMA table_info(decision_outbox)").all().some((row) => row["name"] === "delivery_path");
     const deliveryPath = hasDeliveryPath ? "delivery_path" : "'legacy'";
+    const schemaObjects = db.prepare(`SELECT sql FROM sqlite_schema
+      WHERE tbl_name = 'decision_outbox' AND type IN ('index', 'trigger') AND sql IS NOT NULL
+      ORDER BY rowid`).all();
     db.exec(`
       DROP VIEW decision_read;
       CREATE TABLE decision_outbox_next (
@@ -1475,6 +1478,7 @@ ${operatorAuditIndexesAndTriggers}
 
       ${decisionReadWithFollowUpGoal(decisionDeliveryStatusRead)}
     `);
+    for (const object of schemaObjects) db.exec(object["sql"] as string);
   },
 ];
 

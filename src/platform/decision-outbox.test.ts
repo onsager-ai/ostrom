@@ -308,7 +308,7 @@ test("inbox events stay out of the v55 drain through retries and rollback with a
   writeFileSync(tokenPath, randomUUID(), { mode: 0o600 });
   const config = { threadId: null, environmentId: "legacy-env", tokenPath, t3Url: "http://127.0.0.1:1" };
   const legacySend = t.mock.method(T3ControlClient.prototype, "call", async () => { throw new Error("unexpected legacy send"); });
-  t.mock.method(console, "warn", () => {});
+  const warnings = t.mock.method(console, "warn", (..._args: unknown[]) => {});
   const alerts = t.mock.method(console, "error", () => {});
   const actor = { sub: "fixture-subject", email: "fixture-owner@example.test" };
   const owner = verifyDecisionOwner(actor, createServerWritePolicyConfig({ ownerSub: actor.sub, ownerEmails: [actor.email] }));
@@ -345,6 +345,16 @@ test("inbox events stay out of the v55 drain through retries and rollback with a
   assert(event);
   assert.equal(store.getDecision(id)?.ownerDeliveryStatus, "pending");
   assertV55Drain();
+  const chief = store.createLane({ slug: "operations-lead", name: "Chief", role: "chief_pm",
+    ownerHost: "host", ownerEnvId: "env", ownerThreadId: "chief-thread" });
+  const otherChief = store.createLane({ slug: "other-lead", name: "Other Chief", role: "chief_pm" });
+  const assertMissingTargetAlerts = () => {
+    assert.deepEqual(store.listPolicyEvents({ ruleCode: "decision_delivery_failed" }).reverse().map(({ detail }) => detail), [
+      ...[legacyPending, legacyRetry].map((row) => ({ decisionId: row.decision_id, auditId: row.audit_id, reason: "missing_legacy_target" })),
+      { decisionId: id, auditId: event.audit_id, reason: "missing_chief_target" },
+    ]);
+    assert.equal(alerts.mock.callCount(), 3);
+  };
   await runProducer();
   assert.equal(store.getDecision(id)?.status, "approved");
   assert.equal(store.verifyDecisionAudit(event.audit_id)?.delivery_status, "pending_retry");
@@ -352,17 +362,20 @@ test("inbox events stay out of the v55 drain through retries and rollback with a
   assertV55Drain();
   assert.deepEqual(store.listLaneInboxMessages({}), []);
   assert.equal(legacySend.mock.callCount(), 0);
+  assertMissingTargetAlerts();
 
   store.close();
   store = PlatformStore.open(path, clock);
-  const chief = store.createLane({ slug: "operations-lead", name: "Chief", role: "chief_pm",
-    ownerHost: "host", ownerEnvId: "env", ownerThreadId: "chief-thread" });
-  const otherChief = store.createLane({ slug: "other-lead", name: "Other Chief", role: "chief_pm",
-    ownerHost: "host", ownerEnvId: "env", ownerThreadId: "other-thread" });
+  store.updateLane(chief.slug, { status: "paused" }, owner);
   await runProducer();
   assert.deepEqual(store.listLaneInboxMessages({}), []);
   assertV55Drain();
   store.updateLane(otherChief.slug, { status: "paused" }, owner);
+  await runProducer();
+  assert.deepEqual(store.listLaneInboxMessages({}), []);
+  assertMissingTargetAlerts();
+  assert.equal(warnings.mock.callCount(), 0);
+  store.updateLane(chief.slug, { status: "active" }, owner);
   const enqueueFailure = t.mock.method(store, "enqueueSystemDecisionNotice", (_input: Parameters<PlatformStore["enqueueSystemDecisionNotice"]>[0]) => {
     throw new Error("inbox unavailable");
   }, { times: 1 });
@@ -377,6 +390,8 @@ test("inbox events stay out of the v55 drain through retries and rollback with a
     targetLaneSlug: message.targetLaneSlug, clientRequestId: message.clientRequestId,
     wbMsgId: message.wbMsgId, reId: undefined, body: message.body,
   });
+  assert.equal(warnings.mock.callCount(), 1);
+  assert.equal(warnings.mock.calls[0]?.arguments[1], "inbox unavailable");
   assert.deepEqual(JSON.parse(message.body), {
     decision_id: id, action: "approved", wb_msg_id: event.wb_msg_id, audit_id: event.audit_id,
     decision_sha256: event.decision_sha256, confirmed_at: event.confirmed_at,
@@ -425,9 +440,7 @@ test("inbox events stay out of the v55 drain through retries and rollback with a
   assert.equal(legacySend.mock.callCount(), 0);
   assert.equal(db.prepare("SELECT delivered_at FROM decision_outbox WHERE audit_id = ?").get(event.audit_id)?.delivered_at, receiptTime);
   assertV55Drain();
-  assert.deepEqual(store.listPolicyEvents({ ruleCode: "decision_delivery_failed" }).reverse().map(({ detail }) => detail),
-    [legacyPending, legacyRetry].map((row) => ({ decisionId: row.decision_id, auditId: row.audit_id, reason: "missing_legacy_target" })));
-  assert.equal(alerts.mock.callCount(), 2);
+  assertMissingTargetAlerts();
 });
 
 test("inbox retraction correlates to the legacy audit and reports a dead inbox without falling back", async (t) => {

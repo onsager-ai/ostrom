@@ -395,22 +395,37 @@ test("migration 56 defaults old outbox rows to legacy and preserves pinned paths
       SELECT rowid, audit_id, client_request_id, wb_msg_id, delivery_status, delivered_at, thread_mismatches FROM decision_outbox;
     DROP TABLE decision_outbox;
     ALTER TABLE decision_outbox_v55 RENAME TO decision_outbox;
+    CREATE INDEX fixture_outbox_status ON decision_outbox(delivery_status) WHERE delivered_at IS NULL;
+    CREATE TRIGGER fixture_outbox_mismatch_limit BEFORE UPDATE OF thread_mismatches ON decision_outbox
+      WHEN NEW.thread_mismatches > 10
+      BEGIN SELECT RAISE(ABORT, 'fixture mismatch limit'); END;
     ${decisionReadWithFollowUpGoal("o.delivery_status")}
     DELETE FROM platform_schema_version WHERE version = 56;`);
+  // Migration 56 intentionally refreshes decision_read. Every other non-table object should survive unchanged.
+  const nonTableSchema = () => db.prepare(`SELECT type, name, tbl_name, sql FROM sqlite_schema
+    WHERE type <> 'table' AND name <> 'decision_read' ORDER BY type, name`).all();
+  const schemaBefore = nonTableSchema();
+  const readView = () => db.prepare("SELECT sql FROM sqlite_schema WHERE name = 'decision_read'").get();
+  const oldView = readView();
   const oldRows = () => db.prepare(`SELECT rowid, audit_id, client_request_id, wb_msg_id, delivery_status, delivered_at, thread_mismatches
     FROM decision_outbox ORDER BY rowid LIMIT 2`).all();
   const before = oldRows();
   const migrated = PlatformStore.open(path);
   assert.deepEqual(oldRows(), before);
+  assert.deepEqual(nonTableSchema(), schemaBefore);
+  const refreshedView = readView();
+  assert.notDeepEqual(refreshedView, oldView);
   assert.deepEqual(db.prepare("SELECT delivery_path FROM decision_outbox ORDER BY rowid").all().map((row) => row.delivery_path),
     ["legacy", "legacy"]);
   approve(migrated, "new-inbox", "inbox");
-  const inboxEvent = migrated.pendingDecisionDeliveries().find((row) => row.decision_id === "new-inbox");
+  const pending = migrated.pendingDecisionDeliveries();
+  assert.deepEqual(pending.map((row) => row.decision_id), ["old-pending", "new-inbox"]);
+  const [legacyEvent, inboxEvent] = pending;
+  assert(legacyEvent);
   assert(inboxEvent);
+  assert.equal(migrated.getDecision("new-inbox")?.ownerDeliveryStatus, "pending");
   const setStatus = db.prepare("UPDATE decision_outbox SET delivery_status = ? WHERE audit_id = ?");
   assert.throws(() => setStatus.run("pending", inboxEvent.audit_id), /CHECK constraint failed/);
-  const legacyEvent = migrated.pendingDecisionDeliveries().find((row) => row.decision_id === "old-pending");
-  assert(legacyEvent);
   assert.throws(() => setStatus.run("inbox_retry", legacyEvent.audit_id), /CHECK constraint failed/);
   migrated.close();
 
@@ -419,7 +434,11 @@ test("migration 56 defaults old outbox rows to legacy and preserves pinned paths
   db.exec("DELETE FROM platform_schema_version WHERE version = 56");
   const reopened = PlatformStore.open(path);
   t.after(() => reopened.close());
-  assert.deepEqual(reopened.pendingDecisionDeliveries().find((row) => row.audit_id === inboxEvent.audit_id), inboxEvent);
+  assert.deepEqual(reopened.pendingDecisionDeliveries(), pending);
+  assert.deepEqual(nonTableSchema(), schemaBefore);
+  assert.deepEqual(readView(), refreshedView);
+  assert.throws(() => db.prepare("UPDATE decision_outbox SET thread_mismatches = 11 WHERE audit_id = ?").run(inboxEvent.audit_id),
+    /fixture mismatch limit/);
   assert.deepEqual(oldRows(), before);
   assert.deepEqual(db.prepare("PRAGMA foreign_key_check").all(), []);
 });
