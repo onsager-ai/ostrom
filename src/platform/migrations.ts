@@ -109,6 +109,26 @@ export const decisionReadView = `
     LEFT JOIN decision_outbox o ON o.audit_id = coalesce(r.audit_id, a.audit_id);
 `;
 
+export const decisionDeliveryStatusRead = `CASE o.delivery_status
+  WHEN 'inbox_pending' THEN 'pending'
+  WHEN 'inbox_retry' THEN 'pending_retry'
+  ELSE o.delivery_status END`;
+
+export const decisionReadWithFollowUpGoal = (deliveryStatus: string) => `
+  CREATE VIEW decision_read AS
+    SELECT d.id, d.lane_id, d.authority, d.category, d.urgency, d.title, d.evidence_json, d.recommendation,
+      d.options_json, CASE WHEN r.audit_id IS NULL THEN d.status ELSE 'retracted' END AS status, d.requested_by,
+      d.decided_by, d.answer_json, d.rationale, d.superseded_by_id, d.created_at, d.decided_at, d.expires_at,
+      ${deliveryStatus} AS delivery_status, fg.goal_id AS follow_up_goal_id,
+      CASE WHEN g.id IS NULL THEN NULL WHEN g.completed_at IS NOT NULL THEN 'completed' ELSE 'active' END AS follow_up_goal_status
+    FROM decision d
+    LEFT JOIN decision_audit a ON a.decision_id = d.id AND a.action <> 'retracted'
+    LEFT JOIN decision_audit r ON r.retracts_audit_id = a.audit_id
+    LEFT JOIN decision_outbox o ON o.audit_id = coalesce(r.audit_id, a.audit_id)
+    LEFT JOIN decision_follow_up_goal fg ON fg.decision_id = d.id
+    LEFT JOIN goal g ON g.id = fg.goal_id;
+`;
+
 export function parseT3OwnerParts(id: string): [string, string, string] | null {
   let value: unknown;
   try { value = JSON.parse(id); }
@@ -1168,18 +1188,7 @@ ${operatorAuditIndexesAndTriggers}
   ) STRICT, WITHOUT ROWID;
   CREATE INDEX idx_decision_follow_up_goal_id ON decision_follow_up_goal(goal_id);
   DROP VIEW decision_read;
-  CREATE VIEW decision_read AS
-    SELECT d.id, d.lane_id, d.authority, d.category, d.urgency, d.title, d.evidence_json, d.recommendation,
-      d.options_json, CASE WHEN r.audit_id IS NULL THEN d.status ELSE 'retracted' END AS status, d.requested_by,
-      d.decided_by, d.answer_json, d.rationale, d.superseded_by_id, d.created_at, d.decided_at, d.expires_at,
-      o.delivery_status, fg.goal_id AS follow_up_goal_id,
-      CASE WHEN g.id IS NULL THEN NULL WHEN g.completed_at IS NOT NULL THEN 'completed' ELSE 'active' END AS follow_up_goal_status
-    FROM decision d
-    LEFT JOIN decision_audit a ON a.decision_id = d.id AND a.action <> 'retracted'
-    LEFT JOIN decision_audit r ON r.retracts_audit_id = a.audit_id
-    LEFT JOIN decision_outbox o ON o.audit_id = coalesce(r.audit_id, a.audit_id)
-    LEFT JOIN decision_follow_up_goal fg ON fg.decision_id = d.id
-    LEFT JOIN goal g ON g.id = fg.goal_id;
+  ${decisionReadWithFollowUpGoal("o.delivery_status")}
 
   ALTER TABLE operator_audit_log RENAME TO operator_audit_log_v45;
   ${operatorAuditTable(" CHECK (delivery_mode IS NULL OR delivery_mode IN ('auto', 'queue', 'steer', 'restart'))",
@@ -1435,6 +1444,44 @@ ${operatorAuditIndexesAndTriggers}
       next_seq INTEGER NOT NULL CHECK (next_seq >= 1)
     ) STRICT;
   `,
+  // Keep inbox work outside v55's pending predicate even if marker 56 is removed.
+  (db: DatabaseSync) => {
+    const hasDeliveryPath = db.prepare("PRAGMA table_info(decision_outbox)").all().some((row) => row["name"] === "delivery_path");
+    // Only migration 56 introduces this column in released schemas. Its presence means the
+    // rebuild already committed; a removed version marker must not churn the persisted schema.
+    if (hasDeliveryPath) return;
+    const schemaObjects = db.prepare(`SELECT sql FROM sqlite_schema
+      WHERE tbl_name = 'decision_outbox' AND type IN ('index', 'trigger') AND sql IS NOT NULL
+      ORDER BY rowid`).all();
+    db.exec(`
+      DROP VIEW decision_read;
+      CREATE TABLE decision_outbox_next (
+        audit_id TEXT PRIMARY KEY REFERENCES decision_audit(audit_id),
+        client_request_id TEXT NOT NULL UNIQUE,
+        wb_msg_id TEXT NOT NULL UNIQUE,
+        delivery_status TEXT NOT NULL DEFAULT 'pending',
+        delivered_at TEXT,
+        thread_mismatches INTEGER NOT NULL DEFAULT 0 CHECK (thread_mismatches >= 0),
+        delivery_path TEXT NOT NULL DEFAULT 'legacy',
+        CHECK ((delivery_status = 'delivered') = (delivered_at IS NOT NULL)),
+        CHECK (
+          delivery_status IN ('delivered', 'failed') AND delivery_path IN ('legacy', 'inbox')
+          OR delivery_path = 'legacy' AND delivery_status IN ('pending', 'pending_retry')
+          OR delivery_path = 'inbox' AND delivery_status IN ('inbox_pending', 'inbox_retry')
+        )
+      ) STRICT;
+      INSERT INTO decision_outbox_next (
+        rowid, audit_id, client_request_id, wb_msg_id, delivery_status, delivered_at, thread_mismatches, delivery_path
+      )
+        SELECT rowid, audit_id, client_request_id, wb_msg_id, delivery_status, delivered_at, thread_mismatches, 'legacy'
+        FROM decision_outbox;
+      DROP TABLE decision_outbox;
+      ALTER TABLE decision_outbox_next RENAME TO decision_outbox;
+
+      ${decisionReadWithFollowUpGoal(decisionDeliveryStatusRead)}
+    `);
+    for (const object of schemaObjects) db.exec(object["sql"] as string);
+  },
 ];
 
 // Read the version with the writer lock held so simultaneous opens cannot apply the same migration.

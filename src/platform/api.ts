@@ -1406,15 +1406,14 @@ export async function startPlatformApiServer({
     secretDirectory: join(stateDirectory(env), "t3-host-secrets"),
     redirectUri: env["OSTROM_M4_OAUTH_REDIRECT_URI"],
     binding: (id, includeInactive) => store.getOrchestratorHostBinding(id, includeInactive),
-  }), policy, hub);
+  }), policy, hub, env["OSTROM_DECISION_OUTBOX_INBOX_ENABLED"] === "1" ? "inbox" : "legacy");
   let decisionOutbox: ReturnType<typeof startDecisionOutbox> | undefined;
   let laneInboxRouter: ReturnType<typeof startLaneInboxRouter> | undefined;
   function startOutbox() {
-    if (decisionOutbox === undefined && externalInboxTrialOwner === undefined
-      && policy.ownerSub && policy.chiefPmSessionId && policy.chiefPmEnvironmentId) {
+    if (decisionOutbox === undefined && externalInboxTrialOwner === undefined && policy.ownerSub) {
       decisionOutbox = startDecisionOutbox(store, {
-        threadId: env["OSTROM_M4_CHIEF_PM_SESSION_ID"]!.trim(),
-        environmentId: env["OSTROM_M4_CHIEF_PM_ENVIRONMENT_ID"]!.trim(),
+        threadId: env["OSTROM_M4_CHIEF_PM_SESSION_ID"]?.trim() || null,
+        environmentId: env["OSTROM_M4_CHIEF_PM_ENVIRONMENT_ID"]?.trim() || null,
         t3Url: env["OSTROM_T3_URL"] ?? defaultLocalT3Url,
         tokenPath: env["OSTROM_T3_TOKEN_PATH"] ?? defaultConnectorT3TokenPath(env),
       });
