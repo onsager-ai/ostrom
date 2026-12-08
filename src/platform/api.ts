@@ -950,7 +950,8 @@ async function dispatch(
       const input = await body<CreateLaneInput & { callerThread?: string }>();
       if (isPrivilegedLane(input.slug, input.role)) requireLaneOwnerIdentity();
       const thread = input.group === undefined ? undefined : callerThread(input, identity);
-      const result = store.createLane(input, undefined, thread === undefined ? undefined : { thread });
+      if (thread !== undefined) identity.actor = thread;
+      const result = store.createLane(input, undefined, thread === undefined ? undefined : { thread, environmentId: identity.environment });
       identity.targetLaneId = () => result.id;
       return created(result);
     }

@@ -267,8 +267,7 @@ export type SetLaneRosterInput = Partial<Omit<Lane, "id" | "slug" | "createdAt" 
 export type CreateLaneInput = SetLaneRosterInput & Pick<Lane, "slug" | "name"> & { id?: string };
 export type UpdateLaneInput = SetLaneRosterInput & { slug?: string };
 type LaneMoveCaller = { thread: string; environmentId?: string | undefined };
-type LaneGroupCaller = { thread: string };
-type LaneGroupCaller = { thread: string };
+type LaneGroupCaller = { thread: string; environmentId?: string | undefined };
 export type MoveLaneInput = { to: string; harness?: NonNullable<Lane["ownerHarness"]> };
 type RosterMeta = { generation: number; as_of: string };
 type PreviousLaneThread = { env: string; thread: string; moved_at: string };
@@ -2907,7 +2906,7 @@ export class PlatformStore {
     };
   }
 
-  createLane(input: CreateLaneInput, owner?: VerifiedOwnerActor, caller?: LaneGroupCaller): Lane {
+  createLane(input: CreateLaneInput, actor?: VerifiedOwnerActor, caller?: LaneGroupCaller): Lane {
     if (typeof input.slug !== "string" || input.slug !== input.slug.trim()
       || !/^[a-z0-9](?:[a-z0-9-]{0,62}[a-z0-9])?$/.test(input.slug)) {
       throw new PlatformValidationError("lane slug must be 1 to 64 lowercase letters, digits or hyphens and start and end with a letter or digit");
@@ -2920,7 +2919,7 @@ export class PlatformStore {
       projectPaths = [], repositories = [], silentThresholdHours = null } = input;
     nonEmpty(id, "id");
     validateLaneRoster(input);
-    if (input.group !== undefined) this.requireLaneGroupAuthority(input.slug, role, owner, caller);
+    if (input.group !== undefined) this.requireLaneGroupAuthority(input.slug, role, actor, caller);
     const owner = laneOwner(input);
     const time = this.now();
     return this.transaction(() => {
@@ -2992,8 +2991,9 @@ export class PlatformStore {
     if (isVerifiedOwnerActor(owner)) return;
     if (isPrivilegedLane(slug, role)) requireLaneOwnerIdentity(owner);
     const thread = caller?.thread;
-    const chief = thread === undefined ? null : this.get<LaneRow>(`SELECT ${laneColumns} FROM lane
-      WHERE status = 'active' AND (slug = 'chief-of-staff' OR role = 'chief_pm') AND owner_thread_id = ? LIMIT 1`, thread);
+    const chief = typeof thread !== "string" || thread.trim() === "" ? null : this.get<LaneRow>(`SELECT ${laneColumns} FROM lane
+      WHERE status = 'active' AND (slug = 'chief-of-staff' OR role = 'chief_pm') AND owner_thread_id = ?
+      AND (? IS NULL OR owner_env_id = ?) LIMIT 1`, thread, caller?.environmentId ?? null, caller?.environmentId ?? null);
     if (!chief) throw new PlatformForbiddenError("only a verified owner or active Chief of Staff can change a lane group");
   }
 
