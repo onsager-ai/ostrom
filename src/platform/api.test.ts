@@ -2377,7 +2377,7 @@ test("privileged lane creation, moves and status changes require verified Access
 test("ordinary lane moves use the current owners and a live Chief of Staff assignment", async (t) => {
   const { store, client } = await fixture(t);
   await assert.rejects(client.request("GET", "/v1/lanes/%E0%A4%A"), { status: 400 });
-  await assert.rejects(client.request("PATCH", "/v1/lanes/%E0%A4%A/move", { to: "t3:host/env/thread" }), { status: 400 });
+  await assert.rejects(client.request("PATCH", "/v1/lanes/%E0%A4%A", { name: "Bad" }), { status: 400 });
   await assert.rejects(client.request("POST", "/v1/lanes/%E0%A4%A/move", { to: "t3:host/env/thread" }), { status: 400 });
   const owner = (thread: string) => ({ ownerHost: "example-host", ownerEnvId: "example-env", ownerThreadId: thread });
   store.createLane({ slug: "example", name: "Example", ...owner("lane-thread") });
