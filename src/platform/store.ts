@@ -33,7 +33,7 @@ import {
   sanitizeClientRequestId, validateConfirmation, validatePairingTokenExpiry,
 } from "./m4-write-policy.ts";
 import type { OperatorAction, OperatorAuditAction, OperatorConfirmation, PolicyErrorCode, ServerWritePolicyConfig, VerifiedDecisionOwner, VerifiedOwnerActor } from "./m4-write-policy.ts";
-import { migrate, parseT3OwnerParts } from "./migrations.ts";
+import { decisionDeliveryStatusRead, migrate, parseT3OwnerParts } from "./migrations.ts";
 import { orchestratorKinds, sendDeliveryModes } from "./orchestrator-adapter.ts";
 import type { HostAccessCeiling, OrchestratorHost, OrchestratorKind, OrchestratorSession, PairingCredential, SendDeliveryMode } from "./orchestrator-adapter.ts";
 import { isOwnerPageAlert } from "./policy-alert-routing.ts";
@@ -2209,7 +2209,7 @@ export class PlatformStore {
       const decisionDeliveries = this.write<OwnerActionSloWindow["decisionDeliveries"]>(`SELECT
         count(*) FILTER (WHERE o.delivery_status = 'delivered') AS delivered,
         count(*) FILTER (WHERE o.delivery_status = 'failed') AS failed,
-        count(*) FILTER (WHERE o.delivery_status IN ('pending', 'pending_retry')) AS pending
+        count(*) FILTER (WHERE o.delivery_status IN ('pending', 'pending_retry', 'inbox_pending', 'inbox_retry')) AS pending
         FROM decision_outbox o JOIN decision_audit a ON a.audit_id = o.audit_id
         WHERE a.confirmed_at >= ? AND a.confirmed_at <= ?`, since, until);
       const good = operatorActions.succeeded + decisionDeliveries.delivered;
@@ -2724,8 +2724,9 @@ export class PlatformStore {
         challenge_id, decision_sha256, confirmed_at, client_origin, retracts_audit_id)
         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`).run(auditId, id, actor.sub, actor.email, status, note,
         challenge.id, decisionDigest(decision), now, clientOrigin, retracts);
-      this.db.prepare("INSERT INTO decision_outbox (audit_id, client_request_id, wb_msg_id, delivery_path) VALUES (?, ?, ?, ?)")
-        .run(auditId, clientRequestId, randomUUID(), deliveryPath);
+      this.db.prepare(`INSERT INTO decision_outbox (audit_id, client_request_id, wb_msg_id, delivery_path, delivery_status)
+        VALUES (?, ?, ?, ?, ?)`).run(auditId, clientRequestId, randomUUID(), deliveryPath,
+        deliveryPath === "inbox" ? "inbox_pending" : "pending");
       if (action === "approve" || action === "defer" || (action === "reject" && source === "hayek")) {
         this.recordOperatorAudit({
           actor: actorLabel, action: action === "reject" ? "decision_resolve" : `decision_${action}`,
@@ -2740,7 +2741,7 @@ export class PlatformStore {
   verifyDecisionAudit(auditId: string): DecisionAudit | null {
     const row = this.get<DecisionAuditRow>(`SELECT a.audit_id, a.decision_id, a.action, a.actor_sub, a.actor_email,
       a.decision_sha256, a.confirmed_at, r.confirmed_at AS retracted_at, r.audit_id AS retracted_audit_id,
-      o.delivery_status, o.wb_msg_id
+      ${decisionDeliveryStatusRead} AS delivery_status, o.wb_msg_id
       FROM decision_audit a JOIN decision_outbox o USING (audit_id)
       LEFT JOIN decision_audit r ON r.retracts_audit_id = a.audit_id WHERE a.audit_id = ?`, auditId);
     if (row === null) return null;
@@ -2758,27 +2759,48 @@ export class PlatformStore {
       LEFT JOIN decision_outbox original ON original.audit_id = a.retracts_audit_id
       LEFT JOIN lane_inbox inbox ON o.delivery_path = 'inbox' AND inbox.wb_msg_id = o.wb_msg_id
         AND inbox.sender_lane_slug = ? AND inbox.sender_role = 'system' AND inbox.client_request_id = o.client_request_id
-      WHERE o.delivery_status IN ('pending', 'pending_retry')
+      WHERE o.delivery_status IN ('pending', 'pending_retry', 'inbox_pending', 'inbox_retry')
         AND (original.audit_id IS NULL OR original.delivery_status IN ('delivered', 'failed'))
       ORDER BY o.rowid`, SYSTEM_DECISION_OUTBOX_SENDER_SLUG);
   }
 
   recordDecisionDelivery(auditId: string, accepted: boolean, queuedAtT3?: string): void {
-    this.db.prepare(`UPDATE decision_outbox SET delivery_status = ?, delivered_at = ?
-      WHERE audit_id = ? AND delivery_status IN ('pending', 'pending_retry')`)
-      .run(accepted ? "delivered" : "pending_retry", accepted ? queuedAtT3 ?? this.now() : null, auditId);
+    this.db.prepare(`UPDATE decision_outbox
+      SET delivery_status = CASE
+        WHEN ? THEN 'delivered'
+        WHEN delivery_path = 'inbox' THEN 'inbox_retry'
+        ELSE 'pending_retry' END,
+        delivered_at = ?
+      WHERE audit_id = ? AND delivery_status IN ('pending', 'pending_retry', 'inbox_pending', 'inbox_retry')
+        AND (NOT ? OR delivery_path = 'legacy' OR ? IS NOT NULL)`)
+      .run(Number(accepted), accepted ? queuedAtT3 ?? this.now() : null, auditId, Number(accepted), queuedAtT3 ?? null);
   }
 
   recordDecisionInboxFailure({ decision_id, audit_id, inbox_attempts }: DecisionDelivery): string | undefined {
     return this.transaction(() => {
       const result = this.db.prepare(`UPDATE decision_outbox SET delivery_status = 'failed'
-        WHERE audit_id = ? AND delivery_path = 'inbox' AND delivery_status IN ('pending', 'pending_retry')`).run(audit_id);
+        WHERE audit_id = ? AND delivery_status IN ('inbox_pending', 'inbox_retry')`).run(audit_id);
       if (result.changes === 0) return undefined;
       const summary = `Decision ${decision_id} audit ${audit_id} inbox delivery failed after ${inbox_attempts} attempts`;
       this.recordPolicyEvent({
         ruleCode: "decision_delivery_failed",
         summary,
         detail: { decisionId: decision_id, auditId: audit_id, attempts: inbox_attempts },
+      });
+      return summary;
+    });
+  }
+
+  recordMissingDecisionDeliveryTarget({ decision_id, audit_id }: DecisionDelivery): string | undefined {
+    return this.transaction(() => {
+      const id = `decision_delivery_missing_target:${audit_id}`;
+      if (this.get("SELECT id FROM policy_event WHERE id = ?", id) !== null) return undefined;
+      const summary = `Decision ${decision_id} audit ${audit_id} cannot deliver without the legacy T3 environment and thread`;
+      this.recordPolicyEvent({
+        id,
+        ruleCode: "decision_delivery_failed",
+        summary,
+        detail: { decisionId: decision_id, auditId: audit_id, reason: "missing_legacy_target" },
       });
       return summary;
     });

@@ -83,9 +83,10 @@ export function startDecisionOutbox(store: PlatformStore, { threadId, environmen
     if (row.inbox_status !== null) return;
 
     try {
-      const chief = store.getLaneBySlug("chief-of-staff");
-      if (chief?.status !== "active" || chief.role !== "chief_pm" || !chief.ownerEnvId || !chief.ownerThreadId) {
-        throw new Error("Chief of Staff inbox lane is unavailable");
+      const chiefs = store.listLanes().filter((lane) => lane.status === "active" && lane.role === "chief_pm");
+      const [chief] = chiefs;
+      if (chiefs.length !== 1 || !chief?.ownerEnvId?.trim() || !chief.ownerThreadId?.trim()) {
+        throw new Error("Decision delivery requires exactly one active Chief of Staff lane with an enrolled owner");
       }
       store.enqueueSystemDecisionNotice({
         targetLaneSlug: chief.slug, clientRequestId: row.client_request_id, wbMsgId: row.wb_msg_id,
@@ -105,7 +106,11 @@ export function startDecisionOutbox(store: PlatformStore, { threadId, environmen
         processInbox(row);
         continue;
       }
-      if (!threadId || !environmentId) continue;
+      if (!threadId || !environmentId) {
+        const alert = store.recordMissingDecisionDeliveryTarget(row);
+        if (alert !== undefined) console.error(alert);
+        continue;
+      }
       const outcome = await deliverLegacy(row, threadId, environmentId);
       if (outcome === "thread_mismatch") {
         const alert = store.recordDecisionDeliveryMismatch(row, maxMismatchRetries);

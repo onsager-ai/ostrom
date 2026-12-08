@@ -6,6 +6,7 @@ import { DatabaseSync } from "node:sqlite";
 import { test } from "node:test";
 
 import { recordControlModelEvaluation } from "./control-model-health.ts";
+import { decisionReadWithFollowUpGoal } from "./migrations.ts";
 import { PlatformStore } from "./store.ts";
 import { controlModelRuleIds } from "./types.ts";
 import { createServerWritePolicyConfig, verifyDecisionOwner, verifyOwnerActor } from "./m4-write-policy.ts";
@@ -380,7 +381,22 @@ test("migration 56 defaults old outbox rows to legacy and preserves pinned paths
   initial.close();
   const db = new DatabaseSync(path);
   t.after(() => db.close());
-  db.exec("ALTER TABLE decision_outbox DROP COLUMN delivery_path; DELETE FROM platform_schema_version WHERE version = 56");
+  db.exec(`DROP VIEW decision_read;
+    CREATE TABLE decision_outbox_v55 (
+      audit_id TEXT PRIMARY KEY REFERENCES decision_audit(audit_id),
+      client_request_id TEXT NOT NULL UNIQUE,
+      wb_msg_id TEXT NOT NULL UNIQUE,
+      delivery_status TEXT NOT NULL DEFAULT 'pending' CHECK (delivery_status IN ('pending', 'pending_retry', 'delivered', 'failed')),
+      delivered_at TEXT,
+      thread_mismatches INTEGER NOT NULL DEFAULT 0 CHECK (thread_mismatches >= 0),
+      CHECK ((delivery_status = 'delivered') = (delivered_at IS NOT NULL))
+    ) STRICT;
+    INSERT INTO decision_outbox_v55 (rowid, audit_id, client_request_id, wb_msg_id, delivery_status, delivered_at, thread_mismatches)
+      SELECT rowid, audit_id, client_request_id, wb_msg_id, delivery_status, delivered_at, thread_mismatches FROM decision_outbox;
+    DROP TABLE decision_outbox;
+    ALTER TABLE decision_outbox_v55 RENAME TO decision_outbox;
+    ${decisionReadWithFollowUpGoal("o.delivery_status")}
+    DELETE FROM platform_schema_version WHERE version = 56;`);
   const oldRows = () => db.prepare(`SELECT rowid, audit_id, client_request_id, wb_msg_id, delivery_status, delivered_at, thread_mismatches
     FROM decision_outbox ORDER BY rowid LIMIT 2`).all();
   const before = oldRows();
@@ -391,6 +407,11 @@ test("migration 56 defaults old outbox rows to legacy and preserves pinned paths
   approve(migrated, "new-inbox", "inbox");
   const inboxEvent = migrated.pendingDecisionDeliveries().find((row) => row.decision_id === "new-inbox");
   assert(inboxEvent);
+  const setStatus = db.prepare("UPDATE decision_outbox SET delivery_status = ? WHERE audit_id = ?");
+  assert.throws(() => setStatus.run("pending", inboxEvent.audit_id), /CHECK constraint failed/);
+  const legacyEvent = migrated.pendingDecisionDeliveries().find((row) => row.decision_id === "old-pending");
+  assert(legacyEvent);
+  assert.throws(() => setStatus.run("inbox_retry", legacyEvent.audit_id), /CHECK constraint failed/);
   migrated.close();
 
   // A rollback of the activation keeps the column and pending inbox events.
