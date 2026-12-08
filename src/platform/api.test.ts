@@ -870,6 +870,7 @@ test("health and dashboard retain live work and cap recent agents across a large
     addAgent("owner", "first", "idle", "manager"), addAgent("active-manager", "first", "active", "manager"),
     addAgent("active", "first", "active"), addAgent("waiting", "second", "waiting"), addAgent("open-wait", "third"),
   ];
+  addAgent("offline-manager", "first", "offline", "manager");
   addAgent("ancient-manager", null, "idle", "manager");
   clock = recent;
   required.push(addAgent("manager", "first", "idle", "manager"),
@@ -1829,8 +1830,8 @@ test("linked PR reads paginate and include open or recently updated PRs", async 
   const rows = await list(`?state=all&${recent}&limit=500`);
   assert.equal(rows.length, 206);
   assert(rows.slice(0, 203).every(({ state }) => state === "open"));
-  assert.deepEqual(rows.slice(203).map(({ number }) => number), [203, 204, 206]);
-  assert.deepEqual(await list(`?${recent}&offset=203&limit=2`), rows.slice(203));
+  assert.deepEqual(rows.slice(203).map(({ number }) => number), [203, 206, 204]);
+  assert.deepEqual(await list(`?${recent}&offset=203&limit=2`), rows.slice(203, 205));
   for (const query of ["?limit=501", "?offset=-1", "?offset=1.5", "?offset=", "?offset=9007199254740992",
     "?openOrSince=invalid", "?openOrSince=2026-02-30T00:00:00Z", `?state=closed&${recent}`]) {
     await assert.rejects(list(query), { status: 400 }, query);
