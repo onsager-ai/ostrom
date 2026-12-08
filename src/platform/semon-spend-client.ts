@@ -20,6 +20,8 @@ export type SemonSpendOptions = {
   requestTimeoutMs?: number;
   staleWaitMs?: number;
   upstreamTimeoutMs?: number;
+  warmIntervalMs?: number;
+  initialZones?: readonly string[];
   fetcher?: typeof fetch;
   now?: () => number;
   env?: NodeJS.ProcessEnv;
@@ -31,6 +33,8 @@ type ReadResult =
   | { status: "ok"; report: SemonSpendV2; stale: boolean };
 
 const ttlMs = 60_000;
+const warmAgeMs = ttlMs - 15_000;
+const inactiveZoneMs = 30 * 60_000;
 const maxEntries = 64;
 const dayMs = 86_400_000;
 const maxRequestTimeoutMs = 2_000;
@@ -79,11 +83,17 @@ export function semonSpendParams(query: SemonSpendQuery, now: number): URLSearch
   return params;
 }
 
+function cacheKey(params: URLSearchParams, queryTime: number): string {
+  const query = params.toString();
+  // Presets resolve to different dates after midnight in the requested zone.
+  return params.has("range") ? `${query}:${calendarZone(params.get("tz")!).day(queryTime)}` : query;
+}
+
 export function createSemonSpendClient({
   env = process.env, baseUrl = env["OSTROM_SEMON_BASE_URL"], tokenFile = env["OSTROM_SEMON_TOKEN_FILE"],
   requestTimeoutMs = Number(env["OSTROM_SEMON_SPEND_TIMEOUT_MS"] ?? maxRequestTimeoutMs),
   staleWaitMs = Number(env["OSTROM_SEMON_SPEND_STALE_WAIT_MS"] ?? defaultStaleWaitMs),
-  upstreamTimeoutMs = 30_000, fetcher = fetch, now = Date.now,
+  upstreamTimeoutMs = 30_000, warmIntervalMs = warmAgeMs, initialZones = [], fetcher = fetch, now = Date.now,
 }: SemonSpendOptions = {}) {
   const configured = Boolean(baseUrl && tokenFile);
   const waitMs = Number.isInteger(requestTimeoutMs) && requestTimeoutMs > 0
@@ -92,18 +102,24 @@ export function createSemonSpendClient({
     ? Math.min(staleWaitMs, waitMs) : Math.min(defaultStaleWaitMs, waitMs);
   const cache = new Map<string, { report: SemonSpendV2; fetchedAtMs: number }>();
   const inFlight = new Map<string, Promise<SemonSpendV2 | null>>();
+  let refreshQueue = Promise.resolve();
+  const seededZones = new Set(["UTC", ...initialZones.map((tz) => calendarZone(tz).timeZone)]);
+  const activeZones = new Map<string, number>();
+  const warmCheckMs = Number.isInteger(warmIntervalMs) && warmIntervalMs > 0
+    ? Math.min(warmIntervalMs, warmAgeMs) : warmAgeMs;
+  let warmTimer: NodeJS.Timeout | undefined;
 
   async function refresh(query: string, key: string): Promise<SemonSpendV2 | null> {
     try {
       const origin = semonOrigin(baseUrl, fetcher !== fetch);
       if (!isAbsolute(tokenFile!)) return null;
-      const signal = AbortSignal.timeout(upstreamTimeoutMs);
       const token = await readSemonReadToken(tokenFile!);
       const response = await fetcher(new URL(`/api/analytics/spend?${query}`, origin), {
-        method: "GET", headers: { Accept: "application/json", Authorization: `Bearer ${token}` }, redirect: "error", signal,
+        method: "GET", headers: { Accept: "application/json", Authorization: `Bearer ${token}` }, redirect: "error",
+        signal: AbortSignal.timeout(upstreamTimeoutMs),
       });
       if (!response.ok) {
-        void response.body?.cancel().catch(() => undefined);
+        await response.body?.cancel();
         return null;
       }
       const report = parseSemonSpendV2(await response.json());
@@ -116,21 +132,47 @@ export function createSemonSpendClient({
     }
   }
 
+  function enqueueRefresh(params: URLSearchParams, key: string): Promise<SemonSpendV2 | null> {
+    // Semon holds one live query lock. Keep the slot until the response body is consumed.
+    const pending = refreshQueue.then(() => refresh(params.toString(), key)).finally(() => inFlight.delete(key));
+    inFlight.set(key, pending);
+    refreshQueue = pending.then(() => undefined);
+    return pending;
+  }
+
+  function warmActiveZones() {
+    const queryTime = now();
+    let nextCheckMs = warmCheckMs;
+    for (const [tz, lastSeenMs] of activeZones) {
+      if (!seededZones.has(tz) && queryTime - lastSeenMs >= inactiveZoneMs) {
+        activeZones.delete(tz);
+        continue;
+      }
+      for (const range of fixedRanges) {
+        const params = semonSpendParams({ range, tz }, queryTime);
+        const key = cacheKey(params, queryTime);
+        if (inFlight.has(key)) continue;
+        const prior = cache.get(key);
+        const untilRefreshMs = prior === undefined ? 0 : prior.fetchedAtMs + warmAgeMs - queryTime;
+        if (untilRefreshMs <= 0) enqueueRefresh(params, key);
+        else nextCheckMs = Math.min(nextCheckMs, untilRefreshMs);
+      }
+    }
+    // Entries can reach warming age between checks, particularly when a viewer joins mid-cycle.
+    warmTimer = setTimeout(warmActiveZones, nextCheckMs).unref();
+  }
+
   async function readKey(
     params: URLSearchParams, queryTime: number, deadlineMs: number, staleDeadlineMs: number,
   ): Promise<ReadResult> {
     if (!configured) return { status: "unconfigured" };
-    const query = params.toString();
-    // Presets resolve to different dates after midnight in the requested zone.
-    const key = params.has("range") ? `${query}:${calendarZone(params.get("tz")!).day(queryTime)}` : query;
+    const key = cacheKey(params, queryTime);
     const prior = cache.get(key);
     if (prior && now() - prior.fetchedAtMs < ttlMs) return { status: "ok", report: prior.report, stale: false };
-    let pending = inFlight.get(key);
-    if (pending === undefined) {
-      pending = refresh(query, key).finally(() => inFlight.delete(key));
-      inFlight.set(key, pending);
-    }
+    const existing = inFlight.get(key);
     const usablePrior = prior !== undefined && now() - prior.fetchedAtMs <= SEMON_STALE_THRESHOLD_MS;
+    if (usablePrior && existing !== undefined) return { status: "ok", report: prior.report, stale: true };
+    const pending = existing ?? enqueueRefresh(params, key);
     const effectiveDeadlineMs = usablePrior ? staleDeadlineMs : deadlineMs;
     let timer: NodeJS.Timeout | undefined;
     const expired = Symbol();
@@ -152,6 +194,15 @@ export function createSemonSpendClient({
 
   return {
     configured,
+    startWarming(): void {
+      if (!configured || warmTimer !== undefined) return;
+      for (const tz of seededZones) activeZones.set(tz, now());
+      warmTimer = setTimeout(warmActiveZones, warmCheckMs).unref();
+    },
+    close(): void {
+      clearTimeout(warmTimer);
+      warmTimer = undefined;
+    },
     read(query: SemonSpendQuery): Promise<ReadResult> {
       const started = performance.now();
       const deadlineMs = started + waitMs;
@@ -167,6 +218,7 @@ export function createSemonSpendClient({
       const queryTime = now();
       const queries = fixedRanges.map((range) => semonSpendParams({ range, tz }, queryTime));
       const extra = extraQuery == null ? null : semonSpendParams({ tz, ...extraQuery }, queryTime);
+      if (configured) activeZones.set(queries[0]!.get("tz")!, queryTime);
       let requestedIndex = extra === null ? -1 : queries.findIndex((query) => query.toString() === extra.toString());
       if (extra !== null && requestedIndex < 0) requestedIndex = queries.push(extra) - 1;
       const results = await Promise.all(queries.map((query) => readKey(query, queryTime, deadlineMs, staleDeadlineMs)));

@@ -3,7 +3,7 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
-import { setTimeout as delay } from "node:timers/promises";
+import { setImmediate as nextTurn, setTimeout as delay } from "node:timers/promises";
 
 import { semonFixtureTime, semonFixtureToken, semonFixtureUrl, semonSpendV2Fixture } from "./semon-api.fixture.ts";
 import { createSemonSpendClient, semonSpendParams } from "./semon-spend-client.ts";
@@ -41,13 +41,17 @@ test("shares a timed-out refresh, holds its last observation for exactly 60s, an
   let calls = 0;
   let release!: (response: Response) => void;
   let signal: AbortSignal | null | undefined;
+  const thirdStarted = Promise.withResolvers<void>();
   const fetcher: typeof fetch = async (input, init) => {
     calls++;
     assert.equal(String(input), semonFixtureUrl + "/api/analytics/spend?range=7d&granularity=day&tz=UTC");
     assert.equal(new Headers(init?.headers).get("authorization"), `Bearer ${token}`);
     assert.equal(init?.redirect, "error");
     signal = init?.signal;
-    return new Promise<Response>((resolve) => { release = resolve; });
+    return new Promise<Response>((resolve) => {
+      release = resolve;
+      if (calls === 3) thirdStarted.resolve();
+    });
   };
   const client = createSemonSpendClient({ baseUrl: semonFixtureUrl, tokenFile, fetcher, now: () => now, requestTimeoutMs: 35 });
   const read = () => client.read({ range: "7d" });
@@ -67,10 +71,18 @@ test("shares a timed-out refresh, holds its last observation for exactly 60s, an
   now++;
   assert.deepEqual(await read(), { ...first, stale: true });
   assert.equal(calls, 2);
-  release(new Response("missing", { status: 503 }));
+  const failedCanceled = Promise.withResolvers<void>();
+  release(new Response(new ReadableStream({
+    cancel() { failedCanceled.resolve(); },
+  }), { status: 503 }));
   assert.deepEqual(await read(), { ...first, stale: true });
+  assert.equal(calls, 2);
+  await failedCanceled.promise;
+  await nextTurn(); // Let the failed refresh clear its in-flight entry.
   const pending = read();
-  while (calls < 3) await delay(1);
+  await thirdStarted.promise;
+  assert.deepEqual(await read(), { ...first, stale: true });
+  assert.equal(calls, 3);
   const replacement = new Date(now).toISOString();
   release(Response.json(semonSpendV2Fixture(replacement)));
   const refreshed = await pending;
@@ -86,17 +98,18 @@ test("the fixed bundle and an extra normalized window share the configured 150ms
   t.after(() => rmSync(directory, { recursive: true, force: true }));
   const { tokenFile } = semonFixtureToken(directory);
   const calls = new Map<string, number>();
-  const client = createSemonSpendClient({ baseUrl: semonFixtureUrl, tokenFile, requestTimeoutMs: 150,
-    fetcher: async (url) => {
+  const client = createSemonSpendClient({ baseUrl: semonFixtureUrl, tokenFile, requestTimeoutMs: 150, upstreamTimeoutMs: 100,
+    fetcher: async (url, init) => {
+      assert.equal(init?.signal?.aborted, false);
       const params = new URL(String(url)).searchParams;
       const key = params.toString();
       calls.set(key, (calls.get(key) ?? 0) + 1);
       const range = params.get("range");
       const payload = semonSpendV2Fixture(undefined, { range });
-      if (range === "30d" || range === "90d") {
+      if (range === "30d") {
         return new Response(new ReadableStream({
           async start(controller) {
-            await delay(650);
+            await delay(350);
             controller.enqueue(new TextEncoder().encode(JSON.stringify(payload)));
             controller.close();
           },
@@ -117,15 +130,57 @@ test("the fixed bundle and an extra normalized window share the configured 150ms
   assert.equal(extra.today, standard.today);
   assert.equal(extra["30d"], null);
   assert.equal(extra.requested, null);
+  assert.deepEqual([...calls.keys()], [
+    "range=today&granularity=hour&tz=UTC", "range=7d&granularity=day&tz=UTC", "range=30d&granularity=day&tz=UTC",
+  ]);
+  await delay(350);
+  const warm = await client.readBundle({ range: "90d", tz: "Asia/Shanghai" });
+  assert.equal(warm["30d"]?.window.range, "30d");
+  assert.equal(warm.requested?.window.range, "90d");
   assert.deepEqual(calls, new Map([
     ["range=today&granularity=hour&tz=UTC", 1], ["range=7d&granularity=day&tz=UTC", 1],
     ["range=30d&granularity=day&tz=UTC", 1], ["range=90d&granularity=day&tz=Asia%2FShanghai", 1],
   ]));
-  await delay(650);
-  const warm = await client.readBundle({ range: "90d", tz: "Asia/Shanghai" });
-  assert.equal(warm["30d"]?.window.range, "30d");
-  assert.equal(warm.requested?.window.range, "90d");
-  assert.equal([...calls.values()].reduce((sum, count) => sum + count, 0), 4);
+});
+
+test("cold non-UTC bundles share four serialized queries without hitting the live query lock", async (t) => {
+  const directory = mkdtempSync(join(tmpdir(), "ostrom-semon-bundle-"));
+  t.after(() => rmSync(directory, { recursive: true, force: true }));
+  const { tokenFile } = semonFixtureToken(directory);
+  const tz = "Asia/Shanghai";
+  const calls: string[] = [];
+  let inFlightCount = 0;
+  let maxInFlight = 0;
+  let busy = 0;
+  const client = createSemonSpendClient({ baseUrl: semonFixtureUrl, tokenFile, fetcher: async (url) => {
+    const params = new URL(String(url)).searchParams;
+    const range = params.get("range")!;
+    calls.push(range);
+    inFlightCount++;
+    maxInFlight = Math.max(maxInFlight, inFlightCount);
+    try {
+      if (inFlightCount > 1) {
+        busy++;
+        return Response.json({ error: "store_busy" }, { status: 503 });
+      }
+      await delay(10);
+      return Response.json(semonSpendV2Fixture(undefined, { range, tz: params.get("tz")! }));
+    } finally {
+      inFlightCount--;
+    }
+  } });
+  const [standard, extra] = await Promise.all([client.readBundle(undefined, tz), client.readBundle({ range: "90d" }, tz)]);
+  for (const bundle of [standard, extra]) {
+    for (const range of ["today", "7d", "30d"] as const) {
+      assert.equal(bundle[range]?.window.range, range);
+      assert.equal(bundle[range]?.window.tz, tz);
+    }
+  }
+  assert.equal(extra.requested?.window.range, "90d");
+  assert.equal(extra.requested?.window.tz, tz);
+  assert.equal(busy, 0);
+  assert.equal(maxInFlight, 1);
+  assert.deepEqual(calls, ["today", "7d", "30d", "90d"]);
 });
 
 test("evicts the oldest of 64 cached query results", async (t) => {
@@ -209,7 +264,7 @@ test("unconfigured or insecure Semon origins never send credentials", async () =
   assert.equal(called, false);
 });
 
-test("caps foreground wait when a fresh-enough cached observation exists and waits full deadline once stale threshold passes", async (t) => {
+test("only the caller starting a refresh waits when a usable stale bundle exists", async (t) => {
   const directory = mkdtempSync(join(tmpdir(), "ostrom-semon-stale-wait-"));
   t.after(() => rmSync(directory, { recursive: true, force: true }));
   const { tokenFile } = semonFixtureToken(directory);
@@ -234,20 +289,22 @@ test("caps foreground wait when a fresh-enough cached observation exists and wai
 
   now += 60_001;
   const refreshedAt = new Date(now).toISOString();
-  refreshDelayMs = 550;
-  const started = performance.now();
-  const [first, second] = await Promise.all([client.readBundle(), client.readBundle()]);
-  const elapsed = performance.now() - started;
-  assert(elapsed < 400, `stale-while-revalidate bundle read took ${elapsed.toFixed(0)} ms`);
+  refreshDelayMs = 150;
+  let firstReturned = false;
+  const firstRead = client.readBundle().then((bundle) => {
+    firstReturned = true;
+    return bundle;
+  });
+  const second = await client.readBundle();
+  assert.equal(firstReturned, false);
+  const first = await firstRead;
   for (const bundle of [first, second]) {
     assert.deepEqual(bundle.stale, { today: true, "7d": true, "30d": true, requested: false });
     assert.deepEqual(bundle.today, warm.today);
     assert.deepEqual(bundle["7d"], warm["7d"]);
     assert.deepEqual(bundle["30d"], warm["30d"]);
   }
-  assert.deepEqual(calls, new Map([["today", 2], ["7d", 2], ["30d", 2]]));
-
-  await delay(600);
+  await delay(500);
   const updated = await client.readBundle();
   assert.deepEqual(updated.stale, { today: false, "7d": false, "30d": false, requested: false });
   for (const range of ["today", "7d", "30d"] as const) {
@@ -264,10 +321,80 @@ test("caps foreground wait when a fresh-enough cached observation exists and wai
 
   now += 31 * 60_000;
   const freshAfterExpiryAt = new Date(now).toISOString();
-  refreshDelayMs = 250;
+  refreshDelayMs = 150;
   const freshAfterExpiry = await expiredClient.readBundle();
   assert.deepEqual(freshAfterExpiry.stale, { today: false, "7d": false, "30d": false, requested: false });
   for (const range of ["today", "7d", "30d"] as const) {
     assert.equal(freshAfterExpiry[range]?.generated_at_utc, freshAfterExpiryAt);
   }
+});
+
+test("warms recently viewed timezone bundles before expiry and clears its timer on close", async (t) => {
+  const directory = mkdtempSync(join(tmpdir(), "ostrom-semon-warming-"));
+  t.after(() => rmSync(directory, { recursive: true, force: true }));
+  const { tokenFile } = semonFixtureToken(directory);
+  const schedule = globalThis.setTimeout;
+  const cancel = globalThis.clearTimeout;
+  const timers = new Map<NodeJS.Timeout, { run: () => void; ms: number }>();
+  t.mock.method(globalThis, "setTimeout", (callback: (...args: unknown[]) => void, ms: number, ...args: unknown[]) => {
+    const timer = schedule(callback, ms, ...args);
+    timers.set(timer, { run: () => callback(...args), ms });
+    return timer;
+  });
+  t.mock.method(globalThis, "clearTimeout", (timer: NodeJS.Timeout) => {
+    timers.delete(timer);
+    cancel(timer);
+  });
+
+  const tz = "Asia/Shanghai";
+  const ranges = ["today", "7d", "30d"] as const;
+  const calls: string[] = [];
+  const warmed = Promise.withResolvers<void>();
+  let now = Date.parse(semonFixtureTime);
+  const warmAtMs = now + 50_000;
+  const client = createSemonSpendClient({ baseUrl: semonFixtureUrl, tokenFile, now: () => now, fetcher: async (url) => {
+    const params = new URL(String(url)).searchParams;
+    const range = params.get("range")!;
+    const zone = params.get("tz")!;
+    calls.push(`${zone}:${range}`);
+    if (zone === tz && range === "30d" && now === warmAtMs) warmed.resolve();
+    return Response.json(semonSpendV2Fixture(new Date(now).toISOString(), { range, tz: zone }));
+  } });
+  t.after(() => client.close());
+  const tick = (scheduledMs: number, elapsedMs = scheduledMs) => {
+    assert.equal(timers.size, 1);
+    const [handle, timer] = [...timers.entries()][0]!;
+    assert.equal(timer.ms, scheduledMs);
+    assert.equal(handle.hasRef(), false);
+    clearTimeout(handle);
+    now += elapsedMs;
+    timer.run();
+  };
+
+  assert.equal(timers.size, 0);
+  client.startWarming();
+  now += 5_000;
+  const initial = await client.readBundle(undefined, "asia/shanghai");
+  tick(45_000, 40_000);
+  await client.readBundle();
+  assert.deepEqual(calls, [...ranges.map((range) => `${tz}:${range}`), ...ranges.map((range) => `UTC:${range}`)]);
+  tick(5_000);
+  const warmedAt = new Date(now).toISOString();
+  await warmed.promise;
+  await nextTurn();
+
+  now += 15_001;
+  const current = await client.readBundle(undefined, tz);
+  for (const range of ranges) {
+    assert.equal(initial[range]?.window.tz, tz);
+    assert.equal(current[range]?.generated_at_utc, warmedAt);
+    assert.equal(current.stale?.[range], false);
+  }
+  assert.deepEqual(calls.slice(6), ranges.map((range) => `${tz}:${range}`));
+  tick(40_000, 30 * 60_000);
+  await client.readBundle();
+  assert.deepEqual(calls.slice(9), ranges.map((range) => `UTC:${range}`));
+
+  client.close();
+  assert.equal(timers.size, 0);
 });

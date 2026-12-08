@@ -1508,7 +1508,10 @@ export async function startPlatformApiServer({
     build: readPlatformBuild(), readAvailability: availabilityReader(env), readHostMetrics: hostMetricsReader(env),
     readQualityAudits: qualityAuditsReader(env),
   };
-  const semonSpendClient = createSemonSpendClient({ env, fetcher: semonFetch, now, ...semonSpendOptions });
+  const spendZone = env["OSTROM_DISPLAY_TIMEZONE"]?.trim();
+  const semonSpendClient = createSemonSpendClient({
+    env, fetcher: semonFetch, now, initialZones: spendZone ? [spendZone] : [], ...semonSpendOptions,
+  });
   const ownerLog = createOwnerLogHandler({ env, ...ownerLogOptions }, () => store);
   const socketIsPrivate = () => {
     try {
@@ -1749,6 +1752,7 @@ export async function startPlatformApiServer({
       : await startConnectorEdgeServer({ ...listener, store, hub, allowedHosts: connectorHost?.split(",") ?? [] });
     startOutbox();
     startInboxRouter();
+    if (process.env["NODE_TEST_CONTEXT"] === undefined) semonSpendClient.startWarming();
     let pendingEvaluation: Promise<void> | undefined;
     const advisoryTimer = controlModelIntervalMs > 0 ? setInterval(() => {
       if (pendingEvaluation !== undefined) return;
@@ -1762,6 +1766,7 @@ export async function startPlatformApiServer({
       ...(httpUrl === undefined ? {} : { httpUrl }),
       close: async () => {
         clearInterval(advisoryTimer);
+        semonSpendClient.close();
         await Promise.all([connector?.close(), telegram?.close(), closeLoopback(), close()]);
         await pendingEvaluation;
         await decisionOutbox?.close();
@@ -1769,6 +1774,7 @@ export async function startPlatformApiServer({
       },
     };
   } catch (error) {
+    semonSpendClient.close();
     await Promise.all([telegram?.close(), closeLoopback(), close()]);
     await decisionOutbox?.close();
     await laneInboxRouter?.close();
