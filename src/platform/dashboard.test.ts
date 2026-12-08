@@ -1123,7 +1123,24 @@ test("preview sets the app viewport and keeps form fields above the iOS focus-zo
       assert(Number(amount) >= (unit?.toLowerCase() === "rem" ? 1 : 16), `${selector.trim()}: font-size: ${value.trim()}`);
     }
   }
-  assert.doesNotMatch(html, /maximum-scale|user-scalable|gesturestart|touch-action/);
+  assert.doesNotMatch(html, /maximum-scale|user-scalable|gesturestart/);
+  for (const [, selector = "", body = ""] of css.matchAll(/([^{}]+)\{([^{}]*)\}/g)) {
+    if (/\btouch-action\s*:/.test(body)) assert.equal(selector.trim(), ".sheet-handle");
+  }
+});
+
+test("each inspector has a grab handle and its own scroll body below the desktop drawer breakpoint", async () => {
+  const html = await readFile(new URL("./dashboard-v2.html", import.meta.url), "utf8");
+  for (const id of ["freshness-sheet", "pulse-alert-sheet", "fleet-lane-sheet", "session-inspector"]) {
+    const markup = html.match(new RegExp(`<dialog id="${id}"[^>]*>([\\s\\S]*?)</dialog>`))?.[1];
+    assert(markup, id);
+    assert.match(markup, /^\s*<div class="sheet-handle" data-ui-sheet-handle aria-hidden="true"><span class="sheet-handle-pill"><\/span><\/div>\s*<div class="inspector-content">/);
+  }
+  assert.match(html, /\.sheet-handle \{ display: none \}/);
+  assert.match(html, /@media \(width < 1024px\) \{\s*dialog\.fleet-inspector\[open\] \{ display: flex; flex-direction: column; overflow: hidden \}/);
+  assert.match(html, /\.inspector-content \{\s*flex: 1 1 auto; min-height: 0; overflow-y: auto; overscroll-behavior-y: contain/);
+  assert.match(html, /@media \(min-width: 1024px\) \{\s*dialog\.fleet-inspector \{ inset: 0 0 0 auto; width: min\(480px, 100%\)/);
+  assert.match(html, /@media \(width < 1024px\) and \(prefers-reduced-motion: no-preference\) \{\s*dialog\.fleet-inspector \{ transition: transform/);
 });
 
 const accessCacheScope = "a".repeat(24);
@@ -1151,6 +1168,10 @@ async function previewFunctions(proxy: boolean, responseFor: (path: string, opti
   let visibilityState = "visible";
   const clipboard: string[] = [];
   const body = mockPreviewElement("body");
+  const documentElement = {
+    dataset: { ...(proxy ? { auth: "proxy" } : {}), ...(readOnlyPreview ? { previewReadonly: "1" } : {}) },
+    style: { overflow: "", overscrollBehaviorY: "" },
+  };
   let focused = body;
   let y = 0;
   const createElement = (tag: string) => {
@@ -1210,7 +1231,7 @@ async function previewFunctions(proxy: boolean, responseFor: (path: string, opti
       cardFreshness, showCardFreshness,
       viewRequest: (className) => activeView?.loads.find(({ target }) => target?.className === className)?.request })`, {
     document: {
-      documentElement: { dataset: { ...(proxy ? { auth: "proxy" } : {}), ...(readOnlyPreview ? { previewReadonly: "1" } : {}) } },
+      documentElement,
       body, get activeElement() { return focused; },
       get visibilityState() { return visibilityState; },
       addEventListener(name: string, handler: () => void) {
@@ -1277,7 +1298,8 @@ async function previewFunctions(proxy: boolean, responseFor: (path: string, opti
     trigger.focus();
     fire("click", { button: 0, detail, target: { closest: () => trigger }, preventDefault() {} });
   };
-  return { functions, calls, routes, token, element, timers, clipboard, click, back: history.back, forward: history.forward, fireWindow: fire,
+  return { functions, calls, routes, token, element, timers, clipboard, body, documentElement,
+    click, back: history.back, forward: history.forward, fireWindow: fire,
     get reloads() { return reloads; },
     fireDocument(name: string, input: object) {
       for (const handler of documentEvents.get(name) ?? []) Reflect.apply(handler, null, [input]);
@@ -1812,7 +1834,7 @@ interface PreviewTestElement {
   children: PreviewTestElement[];
   events: Map<string, () => void>;
   dataset: Record<string, string>;
-  style: { setProperty(): void };
+  style: { setProperty(): void; position?: string; top?: string; transform?: string; transition?: string };
   classList: { toggle(name: string, force?: boolean): boolean; contains(name: string): boolean; add(): void; remove(): void };
   textContent: string;
   title?: string;
@@ -5179,17 +5201,13 @@ test("Home summarizes lane issues quietly and opens owner alert details in place
   const rows = view.querySelectorAll(".pulse-row");
   assert.deepEqual(rows.map(previewText), [
     "worker-a disk 88% full Deming · by 22:30 ›",
-    "Codex data 2h behind Semon · no ETA set ›",
-    "GitHub PRs data 2h behind Ostrom · no ETA set ›",
-    "T3 (Host) data 2h behind Ostrom · no ETA set ›",
-    "Interactions (Rollup) data 2h behind Ostrom · no ETA set ›",
+    "Codex data 2h behind Semon ›",
+    "GitHub PRs data 2h behind Ostrom ›",
+    "T3 (Host) data 2h behind Ostrom ›",
+    "Interactions (Rollup) data 2h behind Ostrom ›",
   ]);
   assert(rows.every((row) => row.dataset.tone === "warn" && row.tag === "button"));
-  const [disk, stale, github, t3, interactions] = rows;
-  assert.match(previewText(github!), /^GitHub PRs data 2h behind Ostrom · no ETA set/);
-  assert.match(previewText(stale!), /^Codex data 2h behind Semon · no ETA set/);
-  assert.match(previewText(t3!), /^T3 \(Host\) data 2h behind Ostrom/);
-  assert.match(previewText(interactions!), /^Interactions \(Rollup\) data 2h behind Ostrom/);
+  const [disk, stale] = rows;
   const dialog = browser.element("pulse-alert-sheet");
   const details = () => previewText(browser.element("pulse-alert-details"));
   const actions = () => browser.element("pulse-alert-actions").children;
@@ -5198,14 +5216,15 @@ test("Home summarizes lane issues quietly and opens owner alert details in place
   assert.equal(browser.hash, "#home");
   assert.equal(browser.element("pulse-alert-heading").textContent, "worker-a disk 88% full");
   assert.equal(previewText(browser.element("pulse-alert-status")), "Watch");
-  assert.match(details(), /Disk close to full Owner .+ Fix ETA by 22:30 Alert active just now 2026-12-04 09:15 UTC Context Disk 87.8% · Memory 60% · Temperature 51 °C · 0 failed units/);
+  assert.match(details(), /Disk close to full Owner .+ Fix ETA by 22:30 Alert active 2026-12-04 09:15 UTC Context Disk 87.8% · Memory 60% · Temperature 51 °C · 0 failed units/);
   assert.equal(actions()[0]?.href, "#system?tab=hosts&target=host%3Aworker-a");
   browser.element("pulse-alert-close").events.get("click")?.();
   assert.equal(dialog.open, false);
 
   stale?.events.get("click")?.();
   assert.equal(dialog.open, true);
-  assert.match(details(), /Writer backlog.*Last successful update 2h ago/);
+  assert.match(details(), /Writer backlog.*Last successful update 2026-12-04 07:00 UTC/);
+  assert.doesNotMatch(details(), /Fix ETA|no ETA set/);
   assert.equal(actions()[0]?.textContent, "Source freshness ›");
   const sourceAction = actions()[0];
   assert(sourceAction);
@@ -5274,14 +5293,102 @@ test("Home puts critical host and budget alerts ahead of watch rows", async () =
   assert.equal(hero.querySelector("h2")?.textContent, "1 thing needs you");
   const rows = view.querySelectorAll(".pulse-row");
   assert.deepEqual(rows.slice(0, 4).map(previewText), [
-    "East sign-in expired Host operations · no ETA set ›",
-    "2 failed services on critical-host Host operations · no ETA set ›",
-    "critical-host disk 92% full Host operations · no ETA set ›",
+    "East sign-in expired Host operations ›",
+    "2 failed services on critical-host Host operations ›",
+    "critical-host disk 92% full Host operations ›",
     "Budget cap reached Chief of Staff ›",
   ]);
   assert(rows.slice(0, 4).every((row) => row.dataset.tone === "critical" && row.tag === "button"));
   assert(rows.slice(4).every((row) => row.dataset.tone === "warn"));
   assert(rows.some((row) => previewText(row) === "Ostrom uptime 99.3% (target 99.5%) ›"));
+});
+
+test("Home uptime alert shows the cause, latest check, last failure and when the target clears", async () => {
+  const { responseFor } = operationsFixture();
+  const latest = "2026-12-04T09:15:00Z";
+  const lastFailureAt = "2026-12-04T08:56:00Z";
+  const clearsAt = "2026-12-05T08:52:00Z";
+  const cause = "Dashboard returned HTTP 502 (3 failed checks in 24h)";
+  const browser = await previewFunctions(true, (path) => path === "/v1/dashboard" ? {
+    ...Object(responseFor(path)),
+    availability: { window24h: { uptimePct: 99.3 }, latest: { ts: latest }, detail: { cause, lastFailureAt, clearsAt } },
+  } : responseFor(path), { hash: "#home", mobile: true });
+  await browserTurn();
+  const view = browser.element("view");
+  view.querySelector(".pulse-problems-btn")?.events.get("click")?.();
+  const row = view.querySelectorAll(".pulse-row").find((entry) => previewText(entry).startsWith("Ostrom uptime"));
+  assert(row);
+  assert.match(previewText(row), /Dashboard returned HTTP 502/);
+  row.events.get("click")?.();
+  const detail = browser.element("pulse-alert-details");
+  assert.equal(detail.querySelector("p")?.textContent, cause);
+  assert.deepEqual(detail.querySelectorAll("dt").map(({ textContent }) => textContent),
+    ["Owner", "Latest uptime check", "Last failure", "Target clears", "Context"]);
+  const timeRows = detail.querySelectorAll("dd").slice(1, 4);
+  assert.deepEqual(timeRows.map(({ children }) => children.map((node) => [node.tag, node.getAttribute("datetime"), node.textContent])), [
+    [["time", latest, "2026-12-04 09:15 UTC"]],
+    [["time", lastFailureAt, "2026-12-04 08:56 UTC"]],
+    [["time", clearsAt, "2026-12-05 08:52 UTC"]],
+  ]);
+});
+
+test("Alert sheet swipes snap back, allow internal scrolling and dismiss through browser history", async () => {
+  const browser = await previewFunctions(true, operationsFixture().responseFor, { hash: "#home", mobile: true });
+  await browserTurn();
+  const sheet = browser.element("pulse-alert-sheet");
+  sheet.getBoundingClientRect = () => ({ left: 0, width: 360, height: 400 });
+  const handle = mockPreviewElement("div");
+  handle.className = "sheet-handle";
+  const content = Object.assign(mockPreviewElement("div"), { className: "inspector-content", scrollTop: 0 });
+  const head = mockPreviewElement("div");
+  head.className = "inspector-head";
+  content.append(head);
+  sheet.append(handle, content);
+
+  const view = browser.element("view");
+  view.querySelector(".pulse-problems-btn")?.events.get("click")?.();
+  view.querySelector(".pulse-row")?.events.get("click")?.();
+  assert.equal(sheet.open, true);
+  const pointer = (type: string, clientY: number, timeStamp: number, target = handle) => {
+    Reflect.apply(sheet.events.get(type)!, sheet, [{ type, target, clientY, timeStamp, isPrimary: true, pointerId: 1,
+      pointerType: "touch", button: 0, preventDefault() {} }]);
+  };
+  const touch = (type: string, clientY: number, timeStamp: number, target = content) => {
+    const point = { clientY, identifier: 1 };
+    Reflect.apply(sheet.events.get(type)!, sheet, [{ type, target, timeStamp, touches: [point], changedTouches: [point], preventDefault() {} }]);
+  };
+
+  pointer("pointerdown", 100, 0);
+  pointer("pointermove", 128, 20);
+  assert.equal(sheet.style.transform, "translate3d(0, 28px, 0)");
+  pointer("pointerup", 128, 30);
+  assert.equal(sheet.open, true);
+  assert.equal(sheet.style.transform, "");
+  assert.equal(sheet.style.transition, "");
+
+  content.scrollTop = 80;
+  touch("touchstart", 100, 100);
+  touch("touchmove", 300, 130);
+  touch("touchend", 300, 140);
+  assert.equal(sheet.style.transform, "");
+  assert.equal(sheet.open, true);
+
+  content.scrollTop = 0;
+  pointer("pointerdown", 100, 200, content);
+  touch("touchstart", 100, 201);
+  pointer("pointermove", 151, 225, content);
+  assert.equal(sheet.style.transform, "");
+  touch("touchmove", 151, 226);
+  assert.equal(sheet.style.transform, "translate3d(0, 51px, 0)");
+  pointer("pointerup", 151, 234, content);
+  assert.equal(sheet.open, true);
+  touch("touchend", 151, 235);
+  assert.equal(sheet.open, false);
+  assert.equal(sheet.style.transform, "");
+  assert.equal(browser.hash, "#home");
+  browser.forward();
+  assert.equal(sheet.open, true);
+  assert.equal(sheet.style.transform, "");
 });
 
 test("Home repeated failure details name the lane and link directly to its pull request", async () => {
@@ -5321,7 +5428,7 @@ test("Home repeated failure details name the lane and link directly to its pull 
   assert.equal(previewText(browser.element("pulse-alert-status")), "Warning");
   const details = browser.element("pulse-alert-details");
   assert.equal(details.querySelector("p")?.textContent, summary);
-  assert.match(previewText(details), /Owner .+ Fix ETA by 22:30 Opened 1d ago 2026-12-03 09:00 UTC Context 4 consecutive failed heads/);
+  assert.match(previewText(details), /Owner .+ Fix ETA by 22:30 Opened 2026-12-03 09:00 UTC Context 4 consecutive failed heads/);
   const actions = browser.element("pulse-alert-actions").children;
   assert.deepEqual(actions.map(({ textContent, href }) => [textContent, href]), [
     ["Open PR #818 ›", "https://github.com/example-org/release/pull/818"], ["View lane ›", "#lane/release?target=alert%3Arepeated-failure"],
@@ -6718,20 +6825,37 @@ test("Fleet keeps finished and stale sessions out of the overview and pages thei
 
   const phone = await previewFunctions(true, respond, { hash: "#lane/platform/workers", mobile: true, globals: { Date: FixtureDate } });
   await browserTurn();
+  phone.scrollTo(240);
+  phone.documentElement.style.overflow = "auto";
+  phone.body.style.position = "relative";
   controlTestButton(phone.element("view"), "History (403)").events.get("click")?.();
+  assert.equal(phone.documentElement.style.overflow, "hidden");
+  assert.equal(phone.documentElement.style.overscrollBehaviorY, "none");
+  assert.equal(phone.body.style.position, "fixed");
+  assert.equal(phone.body.style.top, "-240px");
+  phone.scrollTo(0); // The fixed body keeps the content in place while the viewport scroll offset resets.
   const phonePicker = phone.element("fleet-sheet-picker");
   pickPhoneMenu(phonePicker, "Lane sessions", "Stale (1)");
   const phonePanel = phone.element("fleet-sheet-panel");
   assert.match(previewText(phonePanel), /Stale task Stale/);
   phonePanel.querySelector(".fleet-worker")?.events.get("click")?.();
   assert.equal(phone.element("session-inspector").open, true);
+  assert.equal(phone.body.style.top, "-240px");
   assert.equal(phone.element("inspector-back").hidden, false);
   assert.equal(phone.element("inspector-breadcrumbs").hidden, true);
   phone.element("inspector-back").events.get("click")?.();
   assert.equal(phone.element("session-inspector").open, false);
   assert.equal(phone.element("fleet-lane-sheet").open, true);
+  assert.equal(phone.body.style.position, "fixed");
+  assert.equal(phone.scrollY, 0);
   pickPhoneMenu(phonePicker, "Lane sessions", "Recent (10)");
   assert.match(previewText(phonePanel), /1–6 of 10/);
+  phone.element("fleet-sheet-close").events.get("click")?.();
+  assert.equal(phone.documentElement.style.overflow, "auto");
+  assert.equal(phone.documentElement.style.overscrollBehaviorY, "");
+  assert.equal(phone.body.style.position, "relative");
+  assert.equal(phone.body.style.top, "");
+  assert.equal(phone.scrollY, 240);
 });
 
 test("Fleet Topology keeps unmatched sessions flat and only shows recorded cross-lane links", async () => {

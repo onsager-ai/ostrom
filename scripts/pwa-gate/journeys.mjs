@@ -282,6 +282,8 @@ async function alertSheet(page, dismiss) {
   await sheet.getByText(`${alert.detail.consecutiveFailures} consecutive failed heads`, { exact: true }).waitFor();
   await sheet.locator("dl > div").filter({ has: page.getByText("Owner", { exact: true }) })
     .getByText("Release Engineering", { exact: true }).waitFor();
+  const opened = sheet.locator("dl > div").filter({ has: page.getByText("Opened", { exact: true }) }).locator("dd");
+  assert.equal(await opened.innerText(), await opened.locator("time").innerText());
   if (dismiss === "back") await pressBack(page, "browser");
   else await button(sheet, "Close alert").click();
   await sheet.waitFor({ state: "hidden" });
@@ -306,6 +308,7 @@ async function pulseAlertSheet(page) {
   await assertModalBottomSheet(page, {
     name: "pulse-alert-sheet",
     sheet: alertDialog,
+    scrollBody: ".inspector-content",
     open: async () => {
       assert(await trigger.isEnabled(), "Pulse alert trigger should remain attached and enabled");
       await trigger.evaluate((element) => element.click());
@@ -313,6 +316,7 @@ async function pulseAlertSheet(page) {
     },
     close: () => button(alertDialog, "Close alert").click(),
   });
+  assert.equal(await page.evaluate(() => Boolean(history.state?.ostromSheet)), false);
 }
 
 async function freshnessSheet(page) {
@@ -323,6 +327,7 @@ async function freshnessSheet(page) {
   await assertModalBottomSheet(page, {
     name: "freshness-sheet",
     sheet: freshnessDialog,
+    scrollBody: ".inspector-content",
     open: async () => {
       assert(await trigger.isEnabled(), "Source freshness trigger should remain attached and enabled");
       await trigger.evaluate((element) => element.click());
@@ -343,12 +348,27 @@ async function fleetLaneSheet(page) {
   await assertModalBottomSheet(page, {
     name: "fleet-lane-sheet",
     sheet: laneDialog,
+    scrollBody: ".inspector-content",
     open: async () => {
       assert(await trigger.isEnabled(), "Session History trigger should remain attached and enabled");
       await trigger.evaluate((element) => element.click());
       await laneDialog.waitFor({ state: "visible" });
     },
     close: () => button(laneDialog, "Close lane sessions").click(),
+  });
+}
+
+async function sessionInspectorSheet(page) {
+  const trigger = button(view(page, "lane-detail"), "Inspect session");
+  await trigger.waitFor({ state: "visible" });
+  const inspector = page.locator("#session-inspector");
+  const { assertModalBottomSheet } = await bottomSheetChecker();
+  await assertModalBottomSheet(page, {
+    name: "session-inspector",
+    sheet: inspector,
+    scrollBody: ".inspector-content",
+    open: () => trigger.evaluate((element) => element.click()),
+    close: () => button(inspector, "Close Session Inspector").click(),
   });
 }
 
@@ -1797,6 +1817,7 @@ const journeys = [
   ["ui-28-pulse-alert-sheet", "#home", pulseAlertSheet],
   ["ui-28-freshness-sheet", "#system?tab=hosts", freshnessSheet],
   ["ui-28-fleet-lane-sheet", "#lane/release-engineering/workers", fleetLaneSheet],
+  ["ui-28-session-inspector", "#lane/release-engineering/workers", sessionInspectorSheet],
   ["home-drillins", "#home", homeDrillins],
   ["keyboard-drill-back", "#home", keyboardDrillBack],
   ["navigation-rule", "#home", navigationRule],

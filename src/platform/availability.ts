@@ -9,8 +9,9 @@ const maxTailBytes = 8 * 1024 * 1024;
 const staleAfterMs = 6 * 60_000;
 const targetPct = 99.5;
 const checkNames = ["platform_api", "dashboard", "status_mcp"] as const;
+const checkLabels = { platform_api: "Platform API", dashboard: "Dashboard", status_mcp: "Status MCP" };
 
-type ProbeCheck = { ok: boolean; status: number | null; latencyMs: number };
+type ProbeCheck = { ok: boolean; status: number | null; latencyMs: number; error?: string };
 type Probe = {
   ts: string; ok: boolean; latencyMs: number; checks: Record<typeof checkNames[number], ProbeCheck>;
 };
@@ -32,10 +33,11 @@ function latency(value: unknown): value is number {
 function check(value: unknown): ProbeCheck | null {
   const input = fields(value);
   if (input === undefined) return null;
-  const { ok, status, latency_ms } = input;
+  const { ok, status, latency_ms, error: rawError } = input;
   if (typeof ok !== "boolean" || !latency(latency_ms)) return null;
   if (status !== null && (typeof status !== "number" || !Number.isInteger(status) || status < 100 || status > 599)) return null;
-  return { ok, status, latencyMs: latency_ms };
+  const error = typeof rawError === "string" && rawError.trim() ? rawError : undefined;
+  return { ok, status, latencyMs: latency_ms, ...(error ? { error } : {}) };
 }
 
 function sample(line: string, offset: number): Sample | null {
@@ -58,17 +60,39 @@ function sample(line: string, offset: number): Sample | null {
   }
 }
 
+function failureDetail(failures: Sample[], window: Window) {
+  const maxBad = Math.floor(window.total * (1 - targetPct / 100));
+  const clears = failures[Math.max(0, failures.length - maxBad - 1)]!;
+  const reasons = checkNames.flatMap((name) => {
+    const failure = failures.findLast(({ probe }) => !probe.checks[name].ok);
+    if (!failure) return [];
+    const { status, error } = failure.probe.checks[name];
+    const label = checkLabels[name];
+    const result = status === null ? `${label} failed` : `${label} returned HTTP ${status}`;
+    return [error ? `${result}: ${error.trim()}` : result];
+  });
+  const count = failures.length;
+  const reason = reasons.join(" · ") || "Availability probe failed";
+  return {
+    cause: `${reason} (${count} failed ${count === 1 ? "check" : "checks"} in 24h)`,
+    clearsAt: new Date(clears.time + 24 * hourMs).toISOString(),
+    lastFailureAt: failures.at(-1)!.probe.ts,
+  };
+}
+
 function summarize(tail: Tail | undefined, now: number) {
   const counts = windows.map((hours) => ({
     since: now - hours * hourMs, total: 0, okCount: 0, incidentCount: 0, failing: false,
   }));
   let first = Infinity;
   let latest: Sample | undefined;
+  const failing24h: Sample[] = [];
   for (const entry of tail?.samples ?? []) {
     const { time, probe } = entry;
     if (time > now || time < now - windows[2] * hourMs) continue;
     first = Math.min(first, time);
     latest = entry;
+    if (!probe.ok && time >= now - windows[0] * hourMs) failing24h.push(entry);
     for (const window of counts) {
       if (time < window.since) continue;
       window.total++;
@@ -81,9 +105,11 @@ function summarize(tail: Tail | undefined, now: number) {
     const { total, okCount, incidentCount } = counts[index]!;
     return { total, okCount, uptimePct: total === 0 ? null : 100 * okCount / total, incidentCount };
   };
+  const window24h = window(0);
   return {
     status: latest === undefined ? "unavailable" : "available",
-    window24h: window(0), window7d: window(1), window30d: window(2),
+    window24h, window7d: window(1), window30d: window(2),
+    detail: window24h.uptimePct !== null && window24h.uptimePct < targetPct ? failureDetail(failing24h, window24h) : null,
     latest: latest?.probe ?? null,
     observedHours: latest === undefined ? 0 : (latest.time - first) / hourMs,
     targetPct,

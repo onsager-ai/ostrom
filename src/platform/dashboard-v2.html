@@ -713,7 +713,6 @@ dialog {
   background: var(--surface); border: 1px solid var(--glass-line); border-radius: 20px; box-shadow: 0 20px 48px var(--shadow-color);
 }
 dialog::backdrop { background: #0008; backdrop-filter: blur(2px) }
-body:has(.fleet-inspector[open]) { overflow: hidden }
 dialog.fleet-inspector {
   position: fixed; inset: auto 0 0; margin: 0; width: 100%; max-width: 100%;
   max-height: calc(100dvh - max(24px, env(safe-area-inset-top))); overscroll-behavior: contain;
@@ -723,6 +722,21 @@ dialog.fleet-inspector {
 .inspector-content {
   display: grid; gap: 24px; padding: 16px max(16px, env(safe-area-inset-right))
     calc(16px + env(safe-area-inset-bottom)) max(16px, env(safe-area-inset-left));
+}
+.sheet-handle { display: none }
+@media (width < 1024px) {
+  dialog.fleet-inspector[open] { display: flex; flex-direction: column; overflow: hidden }
+  .sheet-handle {
+    flex: none; touch-action: none; display: flex; justify-content: center; align-items: center;
+    padding: 8px 0 6px; min-height: 28px;
+  }
+  .sheet-handle-pill { width: 36px; height: 4px; border-radius: 999px; background: var(--muted) }
+  .inspector-content {
+    flex: 1 1 auto; min-height: 0; overflow-y: auto; overscroll-behavior-y: contain; -webkit-overflow-scrolling: touch;
+  }
+}
+@media (width < 1024px) and (prefers-reduced-motion: no-preference) {
+  dialog.fleet-inspector { transition: transform 180ms ease-out }
 }
 .inspector-head { display: flex; align-items: center; justify-content: space-between; gap: 12px }
 .freshness-sources { display: grid; gap: 12px; margin: 0; padding: 0; list-style: none }
@@ -1415,6 +1429,7 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
   <div id="cmd-results" class="cmd-results" role="listbox" aria-label="Commands"></div>
 </dialog>
 <dialog id="freshness-sheet" class="fleet-inspector freshness-sheet" aria-labelledby="freshness-heading">
+  <div class="sheet-handle" data-ui-sheet-handle aria-hidden="true"><span class="sheet-handle-pill"></span></div>
   <div class="inspector-content">
     <div class="inspector-head">
       <h2 id="freshness-heading">Source freshness</h2>
@@ -1425,6 +1440,7 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
   </div>
 </dialog>
 <dialog id="pulse-alert-sheet" class="fleet-inspector pulse-alert-sheet" aria-labelledby="pulse-alert-heading">
+  <div class="sheet-handle" data-ui-sheet-handle aria-hidden="true"><span class="sheet-handle-pill"></span></div>
   <div class="inspector-content">
     <div class="inspector-head">
       <div class="pulse-alert-summary">
@@ -1438,6 +1454,7 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
   </div>
 </dialog>
 <dialog id="fleet-lane-sheet" class="fleet-inspector fleet-sheet" aria-labelledby="fleet-sheet-heading">
+  <div class="sheet-handle" data-ui-sheet-handle aria-hidden="true"><span class="sheet-handle-pill"></span></div>
   <div class="inspector-content">
     <div class="inspector-head">
       <h2 id="fleet-sheet-heading" tabindex="-1" autofocus></h2>
@@ -1453,6 +1470,7 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
   </div>
 </dialog>
 <dialog id="session-inspector" class="fleet-inspector" aria-labelledby="inspector-heading">
+  <div class="sheet-handle" data-ui-sheet-handle aria-hidden="true"><span class="sheet-handle-pill"></span></div>
   <div class="inspector-content">
     <div class="inspector-head">
       <h2 id="inspector-heading">Session Inspector</h2>
@@ -1805,21 +1823,151 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
     state.sync();
   }
   const openModalDialogs = new Set();
+  const bottomSheetMedia = window.matchMedia?.("(width < 1024px)");
+  const sheetResets = new WeakMap();
+  let modalScrollLock;
+
+  function lockModalScroll(y) {
+    const styles = [
+      [document.documentElement.style, { overflow: "hidden", overscrollBehaviorY: "none" }],
+      [document.body?.style, {
+        position: "fixed", top: `${-y}px`, left: "0px", right: "0px", width: "100%",
+        overflow: "hidden", overscrollBehaviorY: "none",
+      }],
+    ];
+    const previous = styles.filter(([style]) => style).map(([style, values]) => {
+      const original = Object.fromEntries(Object.keys(values).map((property) => [property, style[property] ?? ""]));
+      Object.assign(style, values);
+      return [style, original];
+    });
+    modalScrollLock = { y, previous };
+  }
   function hasOpenModalDialog() {
     for (const dialog of openModalDialogs) if (!dialog.open) openModalDialogs.delete(dialog);
+    if (openModalDialogs.size === 0 && modalScrollLock) {
+      const { y, previous } = modalScrollLock;
+      modalScrollLock = undefined;
+      for (const [style, original] of previous) Object.assign(style, original);
+      window.scrollTo?.(0, y);
+    }
     return openModalDialogs.size > 0;
   }
-  function openDialog(dialog) {
+  function openDialog(dialog, dismiss = () => dialog.close()) {
+    const first = !hasOpenModalDialog();
+    const y = window.scrollY ?? 0;
+    if (!sheetResets.has(dialog)) {
+      const scrollBody = dialog.querySelector?.(".inspector-content");
+      if (scrollBody) sheetResets.set(dialog, wireBottomSheet(dialog, scrollBody, dismiss));
+    }
+    const resetSheet = sheetResets.get(dialog);
+    resetSheet?.();
     dialog.showModal();
     openModalDialogs.add(dialog);
+    if (first) lockModalScroll(y);
     setBusy(dialog, true);
     dialog.onclose = () => {
       if (!dialog.open) {
+        resetSheet?.();
         setBusy(dialog, false);
         openModalDialogs.delete(dialog);
         if (!hasOpenModalDialog()) flushDeferredPanels(activeView);
       }
     };
+  }
+  function wireBottomSheet(dialog, scrollBody, dismiss) {
+    const handle = dialog.querySelector(".sheet-handle");
+    const head = scrollBody.querySelector(".inspector-head");
+    let drag;
+    let lastTouchY;
+
+    function reset() {
+      drag = undefined;
+      lastTouchY = undefined;
+      dialog.style.transform = "";
+      dialog.style.transition = "";
+    }
+    bottomSheetMedia?.addEventListener("change", reset);
+
+    function start(mode, event, point) {
+      if (!dialog.open || !bottomSheetMedia?.matches || drag) return;
+      const fromHeader = handle.contains(event.target) || head.contains(event.target);
+      if (!fromHeader && (!scrollBody.contains(event.target) || scrollBody.scrollTop > 0)) return;
+      drag = { mode, fromHeader, id: point.identifier ?? point.pointerId, pointerType: event.pointerType,
+        y: point.clientY, time: event.timeStamp, distance: 0 };
+    }
+    function move(y) {
+      if (!drag.fromHeader && scrollBody.scrollTop > 0) return false;
+      const distance = Math.max(0, y - drag.y);
+      if (!distance && !drag.distance) return false;
+      drag.distance = distance;
+      dialog.style.transition = "none";
+      dialog.style.transform = `translate3d(0, ${distance}px, 0)`;
+      return true;
+    }
+    function finish(event, canceled) {
+      const { distance, time } = drag;
+      const velocity = distance / Math.max(1, event.timeStamp - time);
+      const threshold = Math.max(140, dialog.getBoundingClientRect().height * 0.48);
+      reset();
+      if (!canceled && (distance >= threshold || (distance >= 40 && velocity >= 0.65))) dismiss();
+    }
+    function blocksScroll(event, delta) {
+      if (!scrollBody.contains(event.target)) return true;
+      const scroller = bottomSheetMedia?.matches ? scrollBody : dialog;
+      return (delta < 0 && scroller.scrollTop <= 0)
+        || (delta > 0 && scroller.scrollTop + scroller.clientHeight >= scroller.scrollHeight - 1);
+    }
+
+    dialog.addEventListener("pointerdown", (event) => {
+      if (event.isPrimary && event.button === 0) start("pointer", event, event);
+    });
+    dialog.addEventListener("pointermove", (event) => {
+      if (drag?.mode !== "pointer" || drag.id !== event.pointerId) return;
+      if (move(event.clientY)) {
+        if (event.isTrusted && !dialog.hasPointerCapture(event.pointerId)) dialog.setPointerCapture(event.pointerId);
+        event.preventDefault();
+      }
+    });
+    const endPointer = (event) => {
+      if (drag?.mode === "pointer" && drag.id === event.pointerId) finish(event, event.type === "pointercancel");
+    };
+    dialog.addEventListener("pointerup", endPointer);
+    dialog.addEventListener("pointercancel", endPointer);
+
+    dialog.addEventListener("touchstart", (event) => {
+      // When the browser sends both, touchmove decides whether native scrolling can proceed.
+      if (drag?.mode === "pointer" && drag.pointerType === "touch") reset();
+      if (event.touches.length !== 1) {
+        if (drag?.mode === "touch") reset();
+        return;
+      }
+      const touch = event.touches[0];
+      lastTouchY = touch.clientY;
+      start("touch", event, touch);
+    }, { passive: true });
+    dialog.addEventListener("touchmove", (event) => {
+      if (event.touches.length !== 1) {
+        if (!scrollBody.contains(event.target)) event.preventDefault();
+        return;
+      }
+      const touch = event.touches[0];
+      const delta = (lastTouchY ?? touch.clientY) - touch.clientY;
+      lastTouchY = touch.clientY;
+      const moving = drag?.mode === "touch" && drag.id === touch.identifier && move(touch.clientY);
+      if (moving || blocksScroll(event, delta)) event.preventDefault();
+    }, { passive: false });
+    const endTouch = (event) => {
+      if (drag?.mode === "touch" && Array.from(event.changedTouches).some(({ identifier }) => identifier === drag.id)) {
+        finish(event, event.type === "touchcancel");
+      }
+      lastTouchY = undefined;
+    };
+    dialog.addEventListener("touchend", endTouch);
+    dialog.addEventListener("touchcancel", endTouch);
+    dialog.addEventListener("wheel", (event) => {
+      if (blocksScroll(event, event.deltaY)) event.preventDefault();
+    }, { passive: false });
+    return reset;
   }
   const sessionChannel = typeof BroadcastChannel === "function" ? new BroadcastChannel("ostrom-session") : null;
   sessionChannel?.addEventListener("message", ({ data }) => {
@@ -3638,12 +3786,6 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
     if (pressedAlertBackdrop && event.target === pulseAlertSheet) dismissPulseAlert();
   });
 
-  function pulseAlertEta(detail) {
-    const eta = firstText(detail?.eta, detail?.fixBy);
-    if (!eta) return "no ETA set";
-    if (/^\d{1,2}:\d{2}\b/.test(eta)) return `by ${eta}`;
-    return eta;
-  }
   function openPulseAlert(problem, row, disclosure) {
     rememberPage(row, !keyboardInput());
     const showSheet = () => showPulseAlert(problem, row, disclosure);
@@ -3651,16 +3793,17 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
     showSheet();
   }
   function showPulseAlert(problem, row, disclosure) {
-    const { tone, label, href, summary, owner, eta, etaAt, at, timeLabel, context, pr, severity } = problem;
+    const { tone, label, href, summary, owner, eta, etaAt, at, timeLabel, lastFailureAt, clearsAt, context, pr, severity } = problem;
     byId("pulse-alert-heading").textContent = label;
     byId("pulse-alert-status").replaceChildren(pill(severity ?? pulseStatus[tone], alertPillTone[tone === "watch" ? "warn" : tone]));
-    const { timestamp: instant, relative } = observedAge(at);
+    const instant = isoTime(at);
     const since = instant === null ? null : timeElement(instant);
     const facts = group("dl", "pulse-alert-facts",
       ...(owner ? [group("div", "", el("dt", "Owner"), el("dd", owner))] : []),
-      group("div", "", el("dt", "Fix ETA"), el("dd", etaAt ? timeElement(etaAt, eta) : eta)),
-      group("div", "", el("dt", timeLabel ?? "Since"), group("dd", "", el("span", since ? relative : "Time unknown"),
-        ...(since ? [since] : []))),
+      ...(eta ? [group("div", "", el("dt", "Fix ETA"), el("dd", etaAt ? timeElement(etaAt, eta) : eta))] : []),
+      group("div", "", el("dt", timeLabel ?? "Since"), el("dd", since ?? el("span", "Time unknown"))),
+      ...(lastFailureAt ? [group("div", "", el("dt", "Last failure"), el("dd", timeElement(lastFailureAt)))] : []),
+      ...(clearsAt ? [group("div", "", el("dt", "Target clears"), el("dd", timeElement(clearsAt)))] : []),
       ...(context ? [group("div", "", el("dt", "Context"), el("dd", context))] : []));
     byId("pulse-alert-details").replaceChildren(
       group("div", "pulse-alert-summary", el("h3", "What’s wrong"), el("p", summary, "prewrap")), facts);
@@ -3682,7 +3825,7 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
     actions.push(actionLink(actionLabel, href));
     byId("pulse-alert-actions").replaceChildren(...actions);
     if (keyboardInput()) (row.isConnected ? row : disclosure).focus({ preventScroll: true });
-    openDialog(pulseAlertSheet);
+    openDialog(pulseAlertSheet, dismissPulseAlert);
     pulseAlertSheet.addEventListener("close", () => {
       if (keyboardInput() && !view.contains(row) && view.contains(disclosure)
         && (document.activeElement === document.body || document.activeElement === row)) {
@@ -3860,10 +4003,11 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
     const failures = dashboard.githubPrs?.filter(({ isDraft, mergedCheckedAt, rollupState }) => !isDraft && !mergedCheckedAt && (rollupState === "failure" || rollupState === "error")).length;
     const problems = [];
     const add = (tone, label, { detail, readout, ...problem }) => {
-      const eta = firstText(detail?.eta, detail?.fixBy);
+      let eta = firstText(detail?.eta, detail?.fixBy);
       const etaAt = /^\d{4}-\d{2}-\d{2}T/.test(eta ?? "") ? isoTime(eta) : null;
-      problems.push({ tone, label, readout: readout ?? firstText(detail?.cause, detail?.description),
-        eta: etaAt ? `by ${timestamp(etaAt)}` : pulseAlertEta(detail), etaAt, ...problem });
+      if (etaAt) eta = `by ${timestamp(etaAt)}`;
+      else if (eta && /^\d{1,2}:\d{2}\b/.test(eta)) eta = `by ${eta}`;
+      problems.push({ tone, label, readout: readout ?? firstText(detail?.cause, detail?.description), eta, etaAt, ...problem });
     };
 
     pulseHostProblems(dashboard, add);
@@ -3900,6 +4044,7 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
       add("watch", `Ostrom uptime ${uptimeLabel(uptime)} (target ${uptimeLabel(target)})`, {
         href: drillHref("#system", "uptime", { tab: "hosts" }), owner: "Ostrom", detail: availability.detail,
         at: availability.latest?.ts, timeLabel: "Latest uptime check", readout: cause,
+        lastFailureAt: availability.detail?.lastFailureAt, clearsAt: availability.detail?.clearsAt,
         summary: cause || `Uptime over the past 24 hours is below the ${uptimeLabel(target)} target.`,
         context: [`${uptimeLabel(uptime)} over 24h`, Number.isFinite(availability.window30d?.uptimePct) &&
           `${uptimeLabel(availability.window30d.uptimePct)} over 30d`].filter(Boolean).join(" · "),
@@ -7436,7 +7581,8 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
     select(savedTab, false);
     openDialog(fleetSheet);
     heading.focus({ preventScroll: true });
-    fleetSheet.scrollTop = 0;
+    const scrollBody = bottomSheetMedia?.matches ? fleetSheet.querySelector(".inspector-content") : fleetSheet;
+    if (scrollBody) scrollBody.scrollTop = 0;
   }
 
   const otherRuntimes = [["Orca", "Desktop runtime"], ["Paseo", "Agent daemon"]];
@@ -9944,7 +10090,8 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
   }
   function rememberPage(trigger, pointer = false) {
     const entry = currentPage();
-    entry.y = entry.laneView.y = window.scrollY ?? 0;
+    hasOpenModalDialog();
+    entry.y = entry.laneView.y = modalScrollLock?.y ?? window.scrollY ?? 0;
     entry.title = pageTitle.textContent;
     const source = trigger ?? document.activeElement;
     if (pointer) entry.anchor = undefined;
@@ -10099,6 +10246,7 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
     activeView = undefined;
     ownerLogRefresh = undefined;
     clearFreshness();
+    hasOpenModalDialog();
     byId("snapshot-banner").hidden = true;
     updateSnapshotAge();
     if (selected.page === "owner-log") {
