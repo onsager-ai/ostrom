@@ -928,6 +928,8 @@ async function mobileControls(page, { phone }) {
       clipped: title.scrollHeight > title.clientHeight + 1 || title.scrollWidth > title.clientWidth + 1,
       fits: backRect.width >= 44 && titleRect.left >= backRect.right - 1 && titleRect.right <= barRect.right,
       controls: [...topbar.querySelectorAll("button, a, select")].filter((node) => node.getClientRects().length).map(({ id }) => id),
+      snapshotActionsVisible: getComputedStyle(document.querySelector(".snapshot-actions")).display !== "none",
+      snapshotAgeVisible: document.querySelector("#snapshot-age").getClientRects().length > 0,
     };
   });
   assert(titleLayout.text === "Release Engineering", "Lane title should retain its full text on phones");
@@ -937,6 +939,8 @@ async function mobileControls(page, { phone }) {
   assert(inspect?.width >= 44 && inspect?.height >= 44);
   assert(titleLayout.fits, "Lane title should fit beside Back");
   assert.deepEqual(titleLayout.controls, ["back-btn"]);
+  assert.equal(titleLayout.snapshotActionsVisible, false, "Desktop snapshot actions should be hidden on phones");
+  assert.equal(titleLayout.snapshotAgeVisible, false, "Freshness link should be hidden on lane detail on phones");
   await pick(page, "Checkpoint filter", "Shipped");
   const checkpoints = page.locator(".lane-feed").filter({ has: page.getByText("Checkpoints", { exact: true }) });
   await checkpoints.getByText("Complete mobile QA", { exact: true }).waitFor();
