@@ -49,21 +49,34 @@ test("flags exceeded open goals after grace and resolves them when completed or 
   assert.equal(store.hasOpenPolicyEvent("goal_exceeded_unclosed", `goal-exceeded:${lane.id}:${replacement.id}`), false);
 });
 
-test("flags and resolves multiple open goals per active lane", (t) => {
+test("scopes duplicate open goal alerts to the same lane and week", (t) => {
   let clock = now;
   const store = PlatformStore.open(":memory:", { now: () => clock });
   t.after(() => store.close());
   const lane = store.createLane({ slug: "duplicate", name: "Duplicate" });
   const goalInput = { laneId: lane.id, statement: "Ship", metricName: "items", metricTarget: 2 };
   store.setGoal({ ...goalInput, weekStart: "2026-11-23" });
-  store.setGoal({ ...goalInput, weekStart: "2026-11-16" });
+  store.setGoal({ ...goalInput, weekStart: "2026-11-30" });
+  assert.equal(evaluatePolicyAndHealth(store, { now: clock }).events.some(({ ruleCode }) => ruleCode === "goal_duplicate_open"), false);
+
+  const listGoals = store.listGoals.bind(store);
+  const currentWeekGoal = listGoals(lane.id).find((goal) => goal.weekStart === "2026-11-23");
+  assert(currentWeekGoal);
+  store.listGoals = (laneId) => {
+    const goals = listGoals(laneId);
+    return [...goals, { ...currentWeekGoal, id: `${currentWeekGoal.id}-duplicate` }];
+  };
+  const duplicateKey = `goal-duplicate:${lane.id}:2026-11-23`;
   let event = evaluatePolicyAndHealth(store, { now: clock }).events.find(({ ruleCode }) => ruleCode === "goal_duplicate_open");
-  assert.equal(event?.summary, "Duplicate: 2 open goals simultaneously");
+  assert.equal(event?.summary, "Duplicate: 2 open goals for week 2026-11-23");
+  assert.deepEqual(event?.detail, { laneSlug: "duplicate", weekStart: "2026-11-23",
+    openGoalIds: [currentWeekGoal.id, `${currentWeekGoal.id}-duplicate`],
+    openCount: 2, routeTo: "chief_pm", ownerPage: false });
   assert.equal(isChiefPmTriageAlert(event!), true);
   assert.equal(isOwnerPageAlert(event!), false);
-  store.completeGoal(lane.id, { weekStart: "2026-11-23" });
+  store.listGoals = listGoals;
   evaluatePolicyAndHealth(store, { now: clock });
-  assert.equal(store.hasOpenPolicyEvent("goal_duplicate_open", `goal-duplicate:${lane.id}`), false);
+  assert.equal(store.hasOpenPolicyEvent("goal_duplicate_open", duplicateKey), false);
 });
 
 test("keeps only the trailing failure streak open", () => {

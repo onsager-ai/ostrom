@@ -309,16 +309,25 @@ export function evaluatePolicyAndHealth(store: PlatformStore, options: HealthOpt
         }, key, now);
         if (event !== null) events.push(event);
       }
-      if (enabled.has("goal_duplicate_open") && openGoals.length >= 2) {
-        const key = `goal-duplicate:${lane.id}`;
-        duplicateKeys.push(key);
-        const event = store.recordDedupedPolicyEvent({
-          ruleCode: "goal_duplicate_open", laneId: lane.id,
-          summary: `${lane.name}: ${openGoals.length} open goals simultaneously`,
-          detail: { laneSlug: lane.slug, openGoalIds: openGoals.map((goal) => goal.id), openCount: openGoals.length,
-            routeTo: "chief_pm", ownerPage: false },
-        }, key, now);
-        if (event !== null) events.push(event);
+      if (enabled.has("goal_duplicate_open")) {
+        const goalsByWeek = new Map<string, typeof openGoals>();
+        for (const goal of openGoals) {
+          const weekGoals = goalsByWeek.get(goal.weekStart) ?? [];
+          weekGoals.push(goal);
+          goalsByWeek.set(goal.weekStart, weekGoals);
+        }
+        for (const [weekStart, weekGoals] of goalsByWeek) {
+          if (weekGoals.length < 2) continue;
+          const key = `goal-duplicate:${lane.id}:${weekStart}`;
+          duplicateKeys.push(key);
+          const event = store.recordDedupedPolicyEvent({
+            ruleCode: "goal_duplicate_open", laneId: lane.id,
+            summary: `${lane.name}: ${weekGoals.length} open goals for week ${weekStart}`,
+            detail: { laneSlug: lane.slug, weekStart, openGoalIds: weekGoals.map((goal) => goal.id), openCount: weekGoals.length,
+              routeTo: "chief_pm", ownerPage: false },
+          }, key, now);
+          if (event !== null) events.push(event);
+        }
       }
     }
   }
