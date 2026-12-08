@@ -5280,9 +5280,16 @@ test("Lane Detail paints only the panel whose projection changed while a fleet d
       assert.deepEqual([...panels.keys()].sort(), ids.sort());
       const inspect = controlTestButton(view, "Inspect session");
       const historyPanel = panels.get("session-history")!;
+      assert.equal(historyPanel.tagName.toLowerCase(), "section");
+      assert.equal(historyPanel.classList.contains("band-group"), true);
       const history = historyPanel.querySelector("button")!;
       assert.equal(history.getAttribute("aria-haspopup"), "dialog");
       assert.equal(history.disabled, false);
+      const checkpointsPanel = panels.get("checkpoints")!;
+      assert.equal(checkpointsPanel.classList.contains("band-group"), true);
+      assert.equal(checkpointsPanel.querySelector(".panel-body")?.classList.contains("band"), true);
+      assert.equal(checkpointsPanel.querySelector(".panel-controls .analytics-range-btn")?.isConnected, true);
+      assert.equal(checkpointsPanel.querySelector(".panel-body .analytics-range-btn"), null);
       const opener = index === 0 ? history : inspect;
       const dialog = browser.element(index === 0 ? "fleet-lane-sheet" : "session-inspector");
       opener.focus();
@@ -5307,7 +5314,7 @@ test("Lane Detail paints only the panel whose projection changed while a fleet d
       assert.equal(browser.focused, opener);
       assert.equal(opener.isConnected, true);
 
-      const checkpointFilter = panels.get("checkpoints")!.querySelector(".analytics-range-btn")!;
+      const checkpointFilter = checkpointsPanel.querySelector(".analytics-range-btn")!;
       checkpointFilter.focus();
       browser.timers.get(30_000)?.();
       await browserTurn();

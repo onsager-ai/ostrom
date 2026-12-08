@@ -164,11 +164,13 @@ html[data-input-modality="keyboard"] .page-title:focus { outline: none }
 .analytics-panel.band { padding: 0; border: 0; background: none }
 .analytics-panel-head { display: grid; gap: 12px; min-width: 0 }
 .panel-header { flex-wrap: wrap }
+.panel-controls { flex-basis: 100%; min-width: 0 }
 .filter-header { position: relative; display: grid; gap: 8px; min-width: 0 }
 @media (max-width: 720px) {
   .desktop-only, #fleet-sheet-tabs, .inbox-head, .control-tabs, .adoption-tabs { display: none !important }
   .phone-only { display: block }
   .inline-header { position: relative; justify-content: space-between; flex-wrap: nowrap }
+  .inline-header.panel-header { flex-wrap: wrap }
   .inline-header .analytics-menu, .inspector-head .analytics-menu {
     z-index: 7; inset-inline-end: 0; max-width: 100%;
   }
@@ -2026,9 +2028,9 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
     return result;
   }
 
-  function createPanel(id, { title, container = el("section", "", "band"),
+  function createPanel(id, { title, container = el("section", "", "band-group"),
     header = group("header", "inline-header", ...(title ? [sectionHeading(title, "band-title")] : [])),
-    body = el("div", "", "panel-body"), render, project = (value) => value,
+    body = el("div", "", "band panel-body"), render, project = (value) => value,
     loading = () => note("Loading…"), failure = () => loadError("Unavailable right now."), degraded = () => false,
     onStatus = () => {} }) {
     const snapshot = mountingView;
@@ -7730,7 +7732,7 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
       render: ({ spendLabel, timeline }) => [note(spendLabel),
         rows(["Activity", "Kind", "Time"], timeline.map(({ summary, kind, at }) => dataRow(summary, words(kind), timestamp(at))), "No recent activity.")],
     });
-    const checkpoints = createPanel("checkpoints", { title: "Checkpoints", container: group("section", "band lane-feed"),
+    const checkpoints = createPanel("checkpoints", { title: "Checkpoints", container: group("section", "band-group lane-feed"),
       loading: () => note("Loading checkpoints…"), project: ({ feed, selected }) => ({
         feed: feed.unavailable ? feed : { items: feed.items }, selected,
       }), render: checkpointRows,
@@ -7745,7 +7747,7 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
         void reloadCheckpoints(new Map(), feed && { feed, selected: kind });
       });
     attachSegmentClear(entry, "checkpoint", filters);
-    checkpoints.header.append(filters.picker.control, filters.desktop);
+    checkpoints.header.append(group("div", "panel-controls", filters.picker.control, filters.desktop));
     const groups = {
       prs: group("div", "stack", prs.container),
       workers: group("div", "stack", agentsPanel.container, runsPanel.container, workersPanel.container, history.container),
