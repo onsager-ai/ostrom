@@ -99,6 +99,7 @@ export interface Lane {
   ownerEnvId: string | null;
   ownerThreadId: string | null;
   ownerHarness: LaneHarness | null;
+  group: string | null;
   parkedReason: string | null;
   projectPaths: string[];
   repositories: string[];

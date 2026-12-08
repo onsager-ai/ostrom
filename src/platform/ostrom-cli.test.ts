@@ -52,6 +52,24 @@ test("unified CLI moves an owned lane and reads raw snapshots over the socket an
   }
 });
 
+test("lane set forwards group changes from the active Chief thread", async (t) => {
+  const directory = mkdtempSync(join(tmpdir(), "ostrom-lane-group-"));
+  const socketPath = join(directory, "api.sock");
+  const store = PlatformStore.open(":memory:");
+  const env = { XDG_STATE_HOME: directory, T3_THREAD_ID: "chief-thread" };
+  const server = await startPlatformApiServer({ store, socketPath, env });
+  t.after(async () => { await server.close(); store.close(); rmSync(directory, { recursive: true, force: true }); });
+  store.createLane({ slug: "chief-of-staff", name: "Chief", role: "chief_pm", ownerHost: "host",
+    ownerEnvId: "env", ownerThreadId: "chief-thread" });
+  store.createLane({ slug: "pilot", name: "Pilot" });
+  const background = await ostrom(["--socket", socketPath, "lane", "set", "pilot", "--group", "background"], { env });
+  assert.equal(background.code, 0, background.stderr);
+  assert.equal(store.getLaneBySlug("pilot")?.group, "background");
+  const foreground = await ostrom(["--socket", socketPath, "lane", "set", "pilot", "--group", "none"], { env });
+  assert.equal(foreground.code, 0, foreground.stderr);
+  assert.equal(store.getLaneBySlug("pilot")?.group, null);
+});
+
 test("version is local and accepts either JSON flag position", async () => {
   const first = await ostrom(["--socket", "/no/such/socket", "version", "--json"], { env: {} });
   const second = await ostrom(["--json", "version"], { env: {} });

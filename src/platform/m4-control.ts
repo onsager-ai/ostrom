@@ -27,7 +27,7 @@ const confirmations = "/v1/m4/confirmations";
 const confirmationTtlMs = 120_000;
 const pairingStart = "/v1/m4/hosts/pair/start";
 const createLanePath = "/v1/m4/lanes";
-const laneRoutes = /^\/v1\/m4\/lanes\/([^/]+)\/(move|status)$/;
+const laneRoutes = /^\/v1\/m4\/lanes\/([^/]+)\/(move|status|group)$/;
 const confirmationActions = [...operatorActions, ...connectorOwnerActions];
 const connectorOwnerRoutes = {
   "/v1/m4/settings": "credential_ttl_update",
@@ -181,10 +181,14 @@ export class M4Control {
 
   writeLane(route: string, body: Record<string, unknown>, owner: VerifiedOwnerActor) {
     requireLaneOwnerIdentity(owner);
-    if (route === createLanePath) return { status: 201, body: this.store.createLane(body as CreateLaneInput) };
+    if (route === createLanePath) return { status: 201, body: this.store.createLane(body as CreateLaneInput, owner) };
     const [, encodedSlug, action] = laneRoutes.exec(route)!;
     const slug = decodeRouteParam(encodedSlug!);
     if (action === "move") return { status: 200, body: this.store.moveLane(slug, body as MoveLaneInput, owner) };
+    if (action === "group") {
+      if (body.group !== null && typeof body.group !== "string") throw new PlatformValidationError("group must be a string or null");
+      return { status: 200, body: this.store.updateLane(slug, { group: body.group as string | null }, owner) };
+    }
     if (body.status === undefined) throw new PlatformValidationError("status is required");
     return { status: 200, body: this.store.updateLane(slug, { status: body.status as LaneStatus }, owner) };
   }

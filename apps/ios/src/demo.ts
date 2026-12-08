@@ -9,7 +9,7 @@ export function makeDemo(now: Date): DashboardSnapshot {
   const lanes: LaneDto[] = ["Platform", "Telemetry", "Search", "CLI", "Docs"].map((name, index) => ({
     id: String(index), slug: name.toLowerCase(), name, status: "active",
     ownerAgentId: null, priorityRank: index, createdAt: recent(120), updatedAt: recent(3 + index),
-    role: "lane", ownerHost: null, ownerEnvId: null, ownerThreadId: null, ownerHarness: null, parkedReason: null,
+    role: "lane", ownerHost: null, ownerEnvId: null, ownerThreadId: null, ownerHarness: null, group: null, parkedReason: null,
     projectPaths: [], repositories: [], silentThresholdHours: null,
   }));
   const goals: GoalDto[] = [

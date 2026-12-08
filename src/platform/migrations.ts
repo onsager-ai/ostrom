@@ -1390,6 +1390,11 @@ ${operatorAuditIndexesAndTriggers}
     `);
     db.prepare("INSERT OR IGNORE INTO roster_meta (id, generation, as_of) VALUES (1, 1, ?)").run(new Date().toISOString());
   },
+  (db: DatabaseSync) => {
+    if (!db.prepare("PRAGMA table_info(lane)").all().some((row) => row["name"] === "lane_group")) {
+      db.exec("ALTER TABLE lane ADD COLUMN lane_group TEXT");
+    }
+  },
 ];
 
 // Read the version with the writer lock held so simultaneous opens cannot apply the same migration.

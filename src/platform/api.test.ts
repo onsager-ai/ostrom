@@ -2358,6 +2358,7 @@ test("privileged lane creation, moves and status changes require verified Access
       await rejectsMcp("lane_set", { slug, status });
       assert.equal((await dashboardOwner(`/v1/m4/lanes/${slug}/status`, { status }, 200)).status, status);
     }
+    assert.equal((await dashboardOwner(`/v1/m4/lanes/${slug}/group`, { group: "background" }, 200)).group, "background");
   }
   const result = await dashboardRequest("GET", "/v1/roster/snapshot", { "accept-encoding": "gzip" });
   const etag = result.headers.etag!;
@@ -2372,6 +2373,23 @@ test("privileged lane creation, moves and status changes require verified Access
   assert.equal(conditional.body.length, 0);
   assert(store.listCapabilityWriteAudit().some(({ capabilityId, actor, outcome }) =>
     capabilityId === "CAP-108" && actor === email && outcome === "succeeded"));
+});
+
+test("lane group writes require an active Chief or verified owner and protect privileged lanes", async (t) => {
+  const { store, client } = await fixture(t);
+  const email = "owner@example.test";
+  const verified = verifyOwnerActor({ email }, createServerWritePolicyConfig({ ownerEmails: [email] }).ownerEmails);
+  store.createLane({ slug: "chief-of-staff", name: "Chief", ownerHost: "host", ownerEnvId: "env", ownerThreadId: "chief-thread" });
+  const ordinary = store.createLane({ slug: "ordinary", name: "Ordinary" });
+  const privileged = store.createLane({ slug: "coordinator", name: "Coordinator", role: "coordinator" }, verified);
+  const groupRequest = (method: "PATCH" | "PUT", slug: string, body: object, callerThread: string) =>
+    client.request<Lane>(method, method === "PUT" ? `/v1/lanes/${slug}/roster` : `/v1/lanes/${slug}`,
+      { ...body, callerThread });
+  await assert.rejects(groupRequest("PATCH", ordinary.slug, { group: "background" }, "unknown"), { status: 403 });
+  await assert.rejects(groupRequest("PUT", ordinary.slug, { group: "background" }, "ordinary-thread"), { status: 403 });
+  assert.equal((await groupRequest("PUT", ordinary.slug, { group: "background" }, "chief-thread")).group, "background");
+  assert.equal((await groupRequest("PATCH", ordinary.slug, { group: null }, "chief-thread")).group, null);
+  await assert.rejects(groupRequest("PATCH", privileged.slug, { group: "background" }, "chief-thread"), { status: 403 });
 });
 
 test("ordinary lane moves use the current owners and a live Chief of Staff assignment", async (t) => {

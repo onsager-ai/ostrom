@@ -762,6 +762,13 @@ async function execute(call: Call, command: string, operand: string, flags: Map<
       const ownerAgent = optional("owner-agent");
       const parkedReason = optional("parked-reason");
       const silentHours = optional("silent-hours");
+      const group = optional("group");
+      const explicitCallerThread = optional("caller-thread");
+      const runtimeThread = env["T3_THREAD_ID"]?.trim() || env["T3CODE_THREAD_ID"]?.trim();
+      if (explicitCallerThread !== undefined && runtimeThread && explicitCallerThread !== runtimeThread) {
+        throw new UsageError("--caller-thread must match the runtime thread");
+      }
+      const callerThread = explicitCallerThread ?? runtimeThread;
       const list = (name: string) => {
         const value = optional(name);
         return value === "" ? [] : value?.split(",").map((item) => item.trim());
@@ -774,6 +781,8 @@ async function execute(call: Call, command: string, operand: string, flags: Map<
         priorityRank: parseNumber(optional("priority"), "priority"), parkedReason: parkedReason === "none" ? null : parkedReason,
         projectPaths: list("project-paths"), repositories: list("repositories"),
         silentThresholdHours: silentHours === "default" ? null : parseNumber(silentHours, "silent-hours"),
+        ...(group === undefined ? {} : { group: group === "none" ? null : group,
+          ...(callerThread === undefined || callerThread === "" ? {} : { callerThread }) }),
       }) };
     }
     case "lane checkin": {
