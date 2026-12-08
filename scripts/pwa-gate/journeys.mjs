@@ -287,6 +287,68 @@ async function alertSheet(page, dismiss) {
   await row.waitFor();
 }
 
+async function bottomSheetChecker() {
+  const checkerPath = process.env.OSTROM_BOTTOM_SHEET_CHECK;
+  fixture(checkerPath, "OSTROM_BOTTOM_SHEET_CHECK must point to the pinned UI-28 checker");
+  return import(pathToFileURL(checkerPath).href);
+}
+
+async function pulseAlertSheet(page) {
+  await openHomeAlerts(page);
+  const trigger = button(page.locator("#pulse-problems-list"), alertName);
+  await trigger.waitFor({ state: "visible" });
+  assert(await trigger.isEnabled(), "Pulse alert trigger should be enabled");
+  const alertDialog = page.locator("#pulse-alert-sheet");
+  const { assertModalBottomSheet } = await bottomSheetChecker();
+  await assertModalBottomSheet(page, {
+    name: "pulse-alert-sheet",
+    sheet: alertDialog,
+    open: async () => {
+      assert(await trigger.isEnabled(), "Pulse alert trigger should remain attached and enabled");
+      await trigger.evaluate((element) => element.click());
+      await alertDialog.waitFor({ state: "visible" });
+    },
+    close: () => button(alertDialog, "Close alert").click(),
+  });
+}
+
+async function freshnessSheet(page) {
+  const trigger = button(page, "Source freshness");
+  await trigger.waitFor({ state: "visible" });
+  const freshnessDialog = page.locator("#freshness-sheet");
+  const { assertModalBottomSheet } = await bottomSheetChecker();
+  await assertModalBottomSheet(page, {
+    name: "freshness-sheet",
+    sheet: freshnessDialog,
+    open: async () => {
+      assert(await trigger.isEnabled(), "Source freshness trigger should remain attached and enabled");
+      await trigger.evaluate((element) => element.click());
+      await freshnessDialog.waitFor({ state: "visible" });
+    },
+    close: () => page.locator("#freshness-close").click(),
+  });
+}
+
+async function fleetLaneSheet(page) {
+  const history = page.locator("section.band-group").filter({ has: heading(page, "Session History") });
+  await history.waitFor({ state: "visible" });
+  const trigger = history.locator("button.fleet-action");
+  await trigger.waitFor({ state: "visible" });
+  assert(await trigger.isEnabled(), "Session History trigger should be enabled");
+  const laneDialog = page.locator("#fleet-lane-sheet");
+  const { assertModalBottomSheet } = await bottomSheetChecker();
+  await assertModalBottomSheet(page, {
+    name: "fleet-lane-sheet",
+    sheet: laneDialog,
+    open: async () => {
+      assert(await trigger.isEnabled(), "Session History trigger should remain attached and enabled");
+      await trigger.evaluate((element) => element.click());
+      await laneDialog.waitFor({ state: "visible" });
+    },
+    close: () => button(laneDialog, "Close lane sessions").click(),
+  });
+}
+
 async function requireTodayRange(page, phone) {
   if (phone) {
     await button(page.locator(".analytics-topbar-controls"), /^Today(?:$|,)/).waitFor();
@@ -1554,6 +1616,9 @@ const sharedOwnerJourneys = [
 
 const journeys = [
   ["filter-persistence", "#home", filterPersistence],
+  ["ui-28-pulse-alert-sheet", "#home", pulseAlertSheet],
+  ["ui-28-freshness-sheet", "#system?tab=hosts", freshnessSheet],
+  ["ui-28-fleet-lane-sheet", "#lane/release-engineering/workers", fleetLaneSheet],
   ["home-drillins", "#home", homeDrillins],
   ["keyboard-drill-back", "#home", keyboardDrillBack],
   ["navigation-rule", "#home", navigationRule],
@@ -1615,6 +1680,7 @@ export async function captureJourneys(browser, candidateUrl, output, { viewport,
 
   const scheduled = viewport.width === 390 ? journeys.concat(sharedOwnerJourneys) : journeys;
   for (const [name, hash, check, options] of scheduled) {
+    if (name.startsWith("ui-28-") && ![360, 390].includes(viewport.width)) continue;
     if (check === keyboardDrillBack ? ![390, 1440].includes(viewport.width) : viewport.width === 1440) continue;
     if (!phone && ["phone-chrome", "mobile-controls"].includes(name)) continue;
     const state = { name, browser: browserName, ...viewport, day, timeZone, status: "setup-error" };
@@ -1658,7 +1724,8 @@ export async function captureJourneys(browser, candidateUrl, output, { viewport,
       const response = await page.goto(new URL(hash, app).href, { timeout: 8_000 });
       if (!response?.ok()) throw new Error(`Preview navigation returned HTTP ${response?.status()}`);
       state.status = "product-failure";
-      await at(page, hash, hash.slice(1).split("?")[0]);
+      const viewKey = hash.startsWith("#lane/") ? "lane-detail" : hash.slice(1).split("?")[0];
+      await at(page, hash, viewKey);
       await check(page, { day, now, timeZone, phone, completionOrder }, state);
       assert.deepEqual(errors, []);
       state.status = "passed";
