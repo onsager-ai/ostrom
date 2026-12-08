@@ -142,6 +142,7 @@ test("the service worker precaches only a clean app shell and leaves API, legacy
   for (const [path, options] of [
     ["/v1/hosts", {}], ["/v1/m4/hosts", {}],
     ...["/v1/dashboard", "/v1/factory", "/v1/analytics/summary"].map((path) => [`${path}?tz=Asia%2FShanghai`, {}] as const),
+    ["/v1/prs?state=open&limit=200", {}], ["/v1/prs?openOrSince=2026-11-27T14%3A00%3A00.000Z&limit=200", {}],
     ["/v1/decisions?status=all", {}], ["/legacy", { mode: "navigate" }],
     ["/preview", { mode: "navigate" }], ["/sw.js", {}], ["/?x=1", { mode: "navigate" }], ["/", { mode: "cors" }],
     ["/", { method: "POST", mode: "navigate" }], ["/manifest.webmanifest", { host: "https://elsewhere.example" }],

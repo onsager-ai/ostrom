@@ -54,6 +54,22 @@ test("the recording replays lane checkpoints and capped announcements", () => {
   assert.deepEqual(recordedResponse(fixture, "/v1/announcements?limit=1"), announcements.slice(0, 1));
 });
 
+test("the recording replays bounded open and recent PRs", () => {
+  const path = "/v1/prs";
+  const [open] = fixture.responses[path] as Array<{ number: number; state: string }>;
+  const closed = { ...open, number: 20, state: "closed", lastWakeAt: "2026-12-03T12:00:00Z" };
+  const merged = { ...open, number: 21, state: "merged", mergedAt: "2026-11-01T12:00:00Z" };
+  const replay = { ...fixture, responses: { ...fixture.responses, [path]: [closed, merged, open] } };
+  assert.deepEqual(recordedResponse(replay, path + "?state=open&limit=200"), [open]);
+  const recent = path + "?openOrSince=2026-11-27T14%3A00%3A00.000Z";
+  assert.deepEqual(recordedResponse(replay, recent + "&limit=200"), [open, closed]);
+  assert.deepEqual(recordedResponse(replay, recent + "&offset=1&limit=1"), [closed]);
+  const firstPage = Array.from({ length: 200 }, (_, index) => ({ ...open, number: index + 101 }));
+  const paged = { ...fixture, responses: { ...fixture.responses, [path]: [closed, merged, ...firstPage] } };
+  assert.deepEqual(recordedResponse(paged, recent + "&limit=200"), firstPage);
+  assert.deepEqual(recordedResponse(paged, recent + "&limit=200&offset=200"), [closed]);
+});
+
 test("Semon analytics replays task pricing, spend and checkpoint summaries", () => {
   const path = "/v1/semon/analytics";
   const report = recordedResponse(fixture, path) as ReturnType<typeof import("./semon-api.ts").readSemonAnalytics>;

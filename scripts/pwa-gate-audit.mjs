@@ -566,9 +566,21 @@ async function capture(browser, label, url, states, visual = true) {
       });
       page.setDefaultTimeout(8_000);
       const start = flow === "lanes" && label === "candidate" ? "#home" : hash;
+      const homeRequests = [];
+      if (flow === "home" && label === "candidate") page.on("request", (request) => {
+        homeRequests.push(new URL(request.url()));
+      });
       const response = await page.goto(new URL(start, url).href);
       if (!response?.ok()) throw new Error(`Preview navigation returned ${response?.status()}`);
       await settle(page, label);
+      if (flow === "home" && label === "candidate") {
+        const reads = (path) => homeRequests.filter(({ pathname }) => pathname.endsWith(path));
+        const prs = reads("/v1/prs");
+        if (reads("/v1/health/summary").length || reads("/v1/dashboard").length !== 1 || reads("/v1/decisions").length !== 1
+          || prs.length !== 1 || prs[0].searchParams.get("state") !== "open" || prs[0].searchParams.get("limit") !== "200") {
+          throw new Error("Home should read dashboard and decisions once and request only bounded open PRs");
+        }
+      }
       await page.evaluate(async () => {
         await document.fonts.ready;
         window.scrollTo(0, 0);
