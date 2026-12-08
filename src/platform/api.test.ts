@@ -29,6 +29,7 @@ import { pilotAttemptFixture, pilotHost, pilotReport } from "./pilot-attempts.fi
 import { datedAuditFixture } from "./quality-audits.fixture.ts";
 import { semonCheckpointsFixture, semonCommunicationFixture, semonCompletenessFixture, semonFixtureRepo, semonFixtureToken, semonFixtureUrl, semonPilotFixture,
   semonSpendFixture, semonSpendV2Fixture, semonTasksFixture } from "./semon-api.fixture.ts";
+import { parseSemonSpendV2 } from "./semon-api.ts";
 import { createSemonSpendClient } from "./semon-spend-client.ts";
 import { emptySemonPricingPilot, semonPricingPilot } from "./spend.fixture.ts";
 import { seedSpendObservation, spendObservationFixture } from "./spend-observation.fixture.ts";
@@ -685,7 +686,7 @@ test("dashboard and health cache the store projection while applying the latest 
     ...createSemonSpendClient({ env: {} }),
     configured: true,
     async readBundle() {
-      return { today: semonSpendV2Fixture(observedAt), "7d": null, "30d": null, requested: null };
+      return { today: parseSemonSpendV2(semonSpendV2Fixture(observedAt)), "7d": null, "30d": null, requested: null };
     },
   };
   const get = async (path: string) => {
