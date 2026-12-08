@@ -864,10 +864,12 @@ test("health and dashboard retain live work and cap recent agents across a large
   let clock = old;
   const { client, store } = await fixture(t, () => clock);
   const connector = { connectorKind: "t3", hostId: "fixture-host" } as const;
-  const lanes = ["first", "second", "third"].map((slug) => store.createLane({ id: slug, slug, name: slug }));
   const addAgent = (id: string, laneId: string | null, status: Parameters<typeof store.upsertAgent>[0]["status"] = "idle",
     role: Parameters<typeof store.upsertAgent>[0]["role"] = "worker") =>
     store.upsertAgent({ ...connector, id, laneId, status, role, externalRef: `fixture-env/${id}`, label: id });
+  addAgent("owner", null, "idle", "manager");
+  const lanes = [store.createLane({ id: "first", slug: "first", name: "first", ownerAgentId: "owner" }),
+    ...["second", "third"].map((slug) => store.createLane({ id: slug, slug, name: slug }))];
   const required = [
     addAgent("owner", "first", "idle", "manager"), addAgent("active-manager", "first", "active", "manager"),
     addAgent("active", "first", "active"), addAgent("waiting", "second", "waiting"), addAgent("open-wait", "third"),
@@ -878,7 +880,6 @@ test("health and dashboard retain live work and cap recent agents across a large
   required.push(addAgent("manager", "first", "idle", "manager"),
     addAgent("chief", "second", "idle", "chief_pm"), addAgent("sentinel", "third", "idle", "sentinel"));
   clock = old;
-  store.updateLane("first", { ownerAgentId: "owner" });
   store.upsertT3HostState({ hostId: connector.hostId, label: "Fixture host", mcpUrl: "http://127.0.0.1/mcp",
     originNamespace: null, connectionState: "connected" });
   store.recordT3Wait({ hostId: connector.hostId, threadId: "open-wait", requestId: "fixture-wait",
