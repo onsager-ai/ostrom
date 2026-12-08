@@ -145,8 +145,8 @@ test("pause waits for one leased delivery and leaves the next queued row readabl
   const { store, chief } = fixture(); let calls = 0; let release!: (value: { receiptId: string }) => void; let started!: () => void;
   const startedPromise = new Promise<void>((resolve) => { started = resolve; });
   const gate = new Promise<{ receiptId: string }>((resolve) => { release = resolve; });
-  const m1 = store.enqueueLaneInboxMessage({ callerEnvironment: "env", callerThread: "alpha-thread", to: "beta", kind: "work_request", body: "one", clientRequestId: "one" }).message;
-  const m2 = store.enqueueLaneInboxMessage({ callerEnvironment: "env", callerThread: "alpha-thread", to: "beta", kind: "work_request", body: "two", clientRequestId: "two" }).message;
+  const m1 = store.enqueueLaneInboxMessage({ callerEnvironment: "env", callerThread: "alpha-thread", to: "beta", kind: "work_request", body: "one", clientRequestId: "one", nowMs: start }).message;
+  const m2 = store.enqueueLaneInboxMessage({ callerEnvironment: "env", callerThread: "alpha-thread", to: "beta", kind: "work_request", body: "two", clientRequestId: "two", nowMs: start + 1_000 }).message;
   const router = startLaneInboxRouter(store, { tokenPath: "unused", autoStart: false, now: () => start,
     clientFactory: () => ({ sendQueuedMessage: async () => { calls++; started(); return await gate; } }) });
   try {

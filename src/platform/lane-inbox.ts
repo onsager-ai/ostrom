@@ -110,7 +110,7 @@ export function listLaneInboxMessages(db: Reader, filter: ListLaneInboxFilter): 
   if (lane) { clauses.push("target_lane_slug=?"); args.push(lane); }
   if (filter.status) { clauses.push("status=?"); args.push(filter.status); }
   if (filter.unread) clauses.push("acked_at IS NULL AND status IN ('queued','leased')");
-  return db.all<LaneInboxMessage>(`SELECT ${columns} FROM lane_inbox ${clauses.length ? `WHERE ${clauses.join(" AND ")}` : ""} ORDER BY created_at ${filter.unread ? "ASC" : "DESC"}, id ${filter.unread ? "ASC" : "DESC"} LIMIT ?`, ...args, Math.min(200, Math.max(1, filter.limit ?? 50)));
+  return db.all<LaneInboxMessage>(`SELECT ${columns} FROM lane_inbox ${clauses.length ? `WHERE ${clauses.join(" AND ")}` : ""} ORDER BY created_at ${filter.unread ? "ASC" : "DESC"}, rowid ${filter.unread ? "ASC" : "DESC"} LIMIT ?`, ...args, Math.min(200, Math.max(1, filter.limit ?? 50)));
 }
 export function pruneExpiredLaneInboxBodies(db: Reader, nowIso: string): number {
   const nowMs = Date.parse(nowIso);
@@ -129,7 +129,7 @@ export function leaseNextLaneInboxMessage(db: Reader, input: LeaseLaneInboxInput
     const skippedIds = [...new Set(input.skippedIds ?? [])];
     const notIn = excluded.length ? `AND target_lane_slug NOT IN (${excluded.map(() => "?").join(",")})` : "";
     const idNotIn = skippedIds.length ? `AND id NOT IN (${skippedIds.map(() => "?").join(",")})` : "";
-    const candidate = db.get<{ id: string }>(`SELECT id FROM lane_inbox WHERE status='queued' AND queued_at_t3 IS NULL ${notIn} ${idNotIn} ORDER BY created_at ASC,id ASC LIMIT 1`, ...excluded, ...skippedIds);
+    const candidate = db.get<{ id: string }>(`SELECT id FROM lane_inbox WHERE status='queued' AND queued_at_t3 IS NULL ${notIn} ${idNotIn} ORDER BY created_at ASC,rowid ASC LIMIT 1`, ...excluded, ...skippedIds);
     if (!candidate) { db.exec("COMMIT"); return null; }
     db.run(`UPDATE lane_inbox SET status='leased',attempts=attempts+1,lease_owner=?,leased_at=?,lease_expires_at=?,updated_at=? WHERE id=? AND status='queued'`,
       input.leaseOwner,input.now,new Date(Date.parse(input.now)+input.leaseTtlMs).toISOString(),input.now,candidate.id);
