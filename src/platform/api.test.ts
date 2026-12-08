@@ -123,11 +123,12 @@ test("configured spend endpoints share live Semon reports and leave stale SQLite
   }
   assert.match(cold.digest?.markdown, /Spend: unavailable\.[\s\S]*Semon cost readout unavailable\./);
   assert.equal(cold.compact?.spendAvailable, false);
-  assert.deepEqual(requested, new Set(["range=today&granularity=hour&tz=UTC", "range=7d&granularity=day&tz=UTC",
-    "range=30d&granularity=day&tz=UTC"]));
+  assert.deepEqual(requested, new Set(["range=today&granularity=hour&tz=UTC"]));
   publish();
   // Join the background reads that outlived the cold HTTP responses.
   const warm = await readAll();
+  assert.deepEqual(requested, new Set(["range=today&granularity=hour&tz=UTC", "range=7d&granularity=day&tz=UTC",
+    "range=30d&granularity=day&tz=UTC"]));
   assert.equal(warm.controlModel?.mode, "shadow_readout");
   assert.equal(warm.controlModel?.actuationEnabled, false);
   const cost = warm.controlModel?.costPerDeliverable as ControlModelHealthSnapshot["costPerDeliverable"];
