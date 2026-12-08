@@ -94,7 +94,7 @@ test("router rechecks generation, endpoint, enrollment, group and eligibility", 
   reason(evaluateGroupMessagePolicy(req("router_queue_send", { laneSlug: "alpha" }, { laneSlug: "parked" })), "target_inactive_denied");
   reason(evaluateGroupMessagePolicy(req("router_queue_send", { laneSlug: "alpha" }, { laneSlug: "staging" })), "unknown_group_denied");
   reason(evaluateGroupMessagePolicy(req("router_queue_send", { laneSlug: "missing" }, { laneSlug: "beta" })), "unenrolled_sender_denied");
-  reason(evaluateGroupMessagePolicy(req("router_queue_send", { laneSlug: "beta" }, { laneSlug: "gamma" })), "self_send_denied");
+  reason(evaluateGroupMessagePolicy(req("router_queue_send", { laneSlug: "beta" }, { laneSlug: "beta" })), "self_send_denied");
   const restored = { ...roster(), lanes: lanes.map((lane) => lane.id === "beta" ? { ...lane, group: "foreground" } : lane) };
   reason(evaluateGroupMessagePolicy({ ...req("router_queue_send", { laneSlug: "alpha" }, { laneSlug: "beta" }), snapshot: restored }), "target_not_inbox_eligible");
 });
