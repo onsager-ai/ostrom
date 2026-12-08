@@ -77,7 +77,7 @@ export function seedPreview(store: PlatformStore, now: Date) {
   ].entries()) {
     const threadId = `${slug}-manager`;
     store.createLane({ id: slug, slug, name, priorityRank: i, ownerAgentId: t3AgentId(hostId, "fixture", threadId),
-      ownerHost: hostId, ownerEnvId: "fixture", ownerThreadId: threadId, ownerHarness: "t3" });
+      ownerHost: hostId, ownerEnvId: "fixture", ownerThreadId: threadId, ownerHarness: null });
     const statement = slug === "release-engineering" ? "Ship the mobile release" : `Complete the ${name} review`;
     store.setGoal({
       laneId: slug, statement,
