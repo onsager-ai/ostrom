@@ -735,7 +735,7 @@ async function dispatch(
         hasSemonDigest: report !== null,
         sourceFreshness: readSourceFreshness(store, now, readSemonFreshness(store, now, null,
           report?.completeness ?? readLiveSemonCompleteness(store, null), undefined, undefined, report?.generated_at_utc ?? null)),
-        ...(dashboard ? { spend: liveDashboardSpend(bundle, now) } : { planSpend: livePlanSpend(report) }),
+        ...(dashboard ? { spend: liveDashboardSpend(bundle, now, zone) } : { planSpend: livePlanSpend(report) }),
       };
     })();
     return ok({ ...base, ...spend, generatedAt, availability, hostMetrics, build: readouts.build,
