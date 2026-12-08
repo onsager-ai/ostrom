@@ -5,7 +5,7 @@ import { pilotAttemptFixture, pilotReport } from "../../src/platform/pilot-attem
 import { semonPilotFixture, semonSpendFixture } from "../../src/platform/semon-api.fixture.ts";
 import type { readSemonAnalytics, SemonAnalyticsSnapshot } from "../../src/platform/semon-api.ts";
 import { semonDigestCost } from "../../src/platform/spend-digest-cost.fixture.ts";
-import type { PlatformStore, T3ThreadSnapshot } from "../../src/platform/store.ts";
+import { t3AgentId, type PlatformStore, type T3ThreadSnapshot } from "../../src/platform/store.ts";
 import { dashboardSpendWindows, spendWindow } from "../../src/platform/types.ts";
 
 function seedSemonAnalytics(store: PlatformStore, now: Date) {
@@ -76,7 +76,8 @@ export function seedPreview(store: PlatformStore, now: Date) {
     { slug: "maintenance", name: "Maintenance", idle: true },
   ].entries()) {
     const threadId = `${slug}-manager`;
-    store.createLane({ id: slug, slug, name, priorityRank: i });
+    store.createLane({ id: slug, slug, name, priorityRank: i, ownerAgentId: t3AgentId(hostId, "fixture", threadId),
+      ownerHost: hostId, ownerEnvId: "fixture", ownerThreadId: threadId, ownerHarness: "t3" });
     const statement = slug === "release-engineering" ? "Ship the mobile release" : `Complete the ${name} review`;
     store.setGoal({
       laneId: slug, statement,
@@ -127,9 +128,6 @@ export function seedPreview(store: PlatformStore, now: Date) {
     });
   }
   store.reconcileT3Host(host, snapshots, { observedAt });
-  for (const { agent } of snapshots) {
-    if (agent.role === "manager" && agent.laneId) store.updateLane(agent.laneId, { ownerAgentId: agent.id });
-  }
   store.addCheckpointAsOwner("release-engineering-manager", {
     kind: "shipped", summary: "Published the mobile candidate.", refId: "release-12",
     evidence: { "Candidate notes": "https://example.test/release" },

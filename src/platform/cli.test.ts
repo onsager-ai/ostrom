@@ -410,7 +410,8 @@ for (const transport of ["db", "socket"]) {
       }
     });
     const global = [`--${transport}`, transport === "db" ? dbPath : socketPath];
-    const run = (...args: string[]) => cli([...global, ...args, "--json"]);
+    const run = (...args: string[]) => cli([...global, ...args, "--json"], undefined, runPlatformCli,
+      { env: { T3CODE_THREAD_ID: "platform-owner" } });
     const call = async <T>(...args: string[]): Promise<T> => {
       const result = await run(...args);
       assert.equal(result.code, 0, result.stderr);
@@ -426,7 +427,11 @@ for (const transport of ["db", "socket"]) {
       assert.equal(output.status, status);
     };
 
-    const lane = await call<Lane>("lane", "create", "--slug", "platform", "--name", "Platform", "--priority", "2");
+    const ownerId = t3AgentId("fixture", "fixture", "platform-owner");
+    const owner = store.upsertAgent({ id: ownerId, role: "manager", connectorKind: "t3", hostId: "fixture",
+      externalRef: "fixture/platform-owner", label: "Platform manager", status: "active" });
+    const lane = await call<Lane>("lane", "create", "--slug", "platform", "--name", "Platform", "--priority", "2",
+      "--owner-agent", owner.id);
     assert.equal(lane.priorityRank, 2);
     assert.deepEqual(await call<Lane[]>("lane", "list"), [lane]);
     const create = (title: string, category: Decision["category"] = "weekly_plan") => call<Decision>("decision", "create",

@@ -12,14 +12,14 @@ type Scope = Parameters<ScopeLaneMapper>[0];
 const facts = (overrides: Partial<Scope> = {}): Scope => ({
   host: null, workspace: null, repo: null, thread_id: null, ...overrides,
 });
-const owner = (ownerHost: string, ownerThreadId: string) => ({ ownerHost, ownerThreadId, ownerEnvId: "env" });
+const owner = (ownerHost: string, ownerThreadId: string, ownerEnvId = "env") => ({ ownerHost, ownerThreadId, ownerEnvId });
 
 test("spend attribution prefers a root or registered thread, then workspace, then owning repository", (t) => {
   const store = PlatformStore.open(":memory:");
   t.after(() => store.close());
   const ostrom = store.createLane({ slug: "ostrom", name: "Ostrom", ...owner("BUILD-A", "root"),
     repositories: ["onsager-ai/ostrom", "onsager-ai/shared"], projectPaths: ["/work"] });
-  store.createLane({ slug: "coase", name: "Coase", ...owner("build-b", "root"),
+  store.createLane({ slug: "coase", name: "Coase", ...owner("build-b", "root", "coase-env"),
     repositories: ["example-org/private-config (review/approval)", "onsager-ai/shared"], projectPaths: ["/work/harness/deeper"] });
   store.createLane({ slug: "harness", name: "Harness", ...owner("build-a", "harness-root"),
     repositories: ["EXAMPLE-ORG/PRIVATE-CONFIG"], projectPaths: ["/work/harness/", "/special"] });

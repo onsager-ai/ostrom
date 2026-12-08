@@ -1285,13 +1285,16 @@ test("decision IDs and lane slugs reject dot segments, separators, and other uns
   for (const id of [".", "..", "one/two", "one\\two", "one two", "a".repeat(129)]) {
     assert.throws(() => store.createDecision(decisionInput(id)), PlatformValidationError);
     assert.throws(() => store.getDecision(id), PlatformValidationError);
-    assert.throws(() => store.createLane({ slug: id, name: "Product" }), PlatformValidationError);
     assert.throws(() => store.getLaneBySlug(id), PlatformValidationError);
+  }
+  for (const slug of [".", "..", "one/two", "one\\two", "one_two", "Product", "-product", "product-"]) {
+    assert.throws(() => store.createLane({ slug, name: "Product" }), PlatformValidationError);
+    assert.throws(() => store.getLaneBySlug(slug), PlatformValidationError);
   }
   const id = "Product.2026_w48-1";
   assert.equal(store.createDecision(decisionInput(id)).id, id);
-  const lane = store.createLane({ slug: id, name: "Product" });
-  assert.deepEqual(store.getLaneBySlug(id), { ...lane });
+  const lane = store.createLane({ slug: "product-2026-w48-1", name: "Product" });
+  assert.deepEqual(store.getLaneBySlug(lane.slug), { ...lane });
   assert.deepEqual(store.listLanes(), [{ ...lane }]);
 });
 

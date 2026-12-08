@@ -206,7 +206,7 @@ test("migration 52 enforces key lifecycle and retains shadow history across a v5
     ALTER TABLE capability_write_audit DROP COLUMN identity_status;
     ALTER TABLE capability_write_audit DROP COLUMN identity_key_id;
     ALTER TABLE capability_write_audit DROP COLUMN identity_lane_id;
-    DELETE FROM platform_schema_version WHERE version = 52;`);
+    DELETE FROM platform_schema_version WHERE version >= 52;`);
   const version = () => db.prepare("SELECT max(version) AS version FROM platform_schema_version").get()?.["version"];
   assert.equal(version(), 51);
   const oldWrite = db.prepare(`INSERT INTO capability_write_audit
