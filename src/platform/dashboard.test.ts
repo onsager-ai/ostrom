@@ -4092,9 +4092,11 @@ for (const homeSettlesFirst of [true, false]) {
     assert.equal(held.has("lanes"), true);
     assert.equal(browser.element("sync-line").hidden, false);
 
+    holdLanes = false;
     holdHome = true;
     browser.navigate("#home");
     await browserTurn();
+    holdHome = false;
     assert.equal(held.has("home"), true);
     assert.equal(browser.element("sync-line").hidden, false);
 
