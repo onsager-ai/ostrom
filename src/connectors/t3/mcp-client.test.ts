@@ -4,7 +4,7 @@ import { createServer } from "node:http";
 import type { ServerResponse } from "node:http";
 import { test } from "node:test";
 import type { TestContext } from "node:test";
-import { T3AuthError, T3JsonRpcError, T3McpClient, T3ReadOnlyPolicyError, T3ToolError } from "./mcp-client.ts";
+import { T3AuthError, T3InboxRateLimitError, T3InboxRouterClient, T3InboxSendPolicyError, T3JsonRpcError, T3McpClient, T3ReadOnlyPolicyError, T3ToolError } from "./mcp-client.ts";
 import type {
   T3EnvironmentRead,
   T3EventsStreamNotification,
@@ -69,7 +69,7 @@ async function mockMcp(
     mcpUrl: `http://127.0.0.1:${address.port}/mcp`,
     originNamespace: "test-origin",
   };
-  return { client: new T3McpClient(target, accessToken), requests };
+  return { client: new T3McpClient(target, accessToken), target, requests };
 }
 
 function jsonReply(response: ServerResponse, id: number, result: unknown) {
@@ -212,8 +212,8 @@ test("negotiates stateless 2026-07-28 and calls the six read-only tools over JSO
 
 test("rejects disallowed tools and pending request actions before HTTP", async (t) => {
   const { client, requests } = await mockMcp(t, (rpc, response) => jsonReply(response, rpc.id, {}));
-  // @ts-expect-error Mutating tools are outside the typed allowlist.
-  await assert.rejects(client.callTool("t3_thread_send", {}), T3ReadOnlyPolicyError);
+  // @ts-expect-error Mutating tools are outside the typed allowlist, even for queued delivery.
+  await assert.rejects(client.callTool("t3_thread_send", { ...queuedSend }), T3ReadOnlyPolicyError);
   // @ts-expect-error Forge PR reads are outside the typed allowlist.
   await assert.rejects(client.callTool("pull_request_read", {}), T3ReadOnlyPolicyError);
   // @ts-expect-error Responding to pending questions is outside the typed allowlist.
@@ -221,6 +221,70 @@ test("rejects disallowed tools and pending request actions before HTTP", async (
   // @ts-expect-error Inherited object properties are outside the typed allowlist.
   await assert.rejects(client.callTool("toString", {}), T3ReadOnlyPolicyError);
   assert.deepEqual(requests, []);
+});
+
+const queuedSend = {
+  environmentId: "environment-1", threadId: "thread-1", message: "hello", mode: "queue", clientRequestId: "request-1",
+} as const;
+
+test("inbox router permits only a reconstructed queued send and audits its receipt", async (t) => {
+  const audit: unknown[] = [];
+  const { target, requests } = await mockMcp(t, (rpc, response) => jsonReply(response, rpc.id, {
+    content: [], structuredContent: { threadId: "thread-1", messageId: "receipt-1", delivery: "queued" },
+  }));
+  const client = new T3InboxRouterClient(target, "mock-token", { auditSend: (entry) => audit.push(entry), now: () => Date.parse("2026-11-27T00:00:00.000Z") });
+  const result = await client.sendQueuedMessage({ ...queuedSend, freshContext: true } as never, { inboxId: " inbox-1 " }).catch((error) => error);
+  assert(result instanceof T3InboxSendPolicyError);
+  assert.deepEqual(requests, []);
+  const receipt = await client.sendQueuedMessage(queuedSend, { inboxId: "inbox-1" });
+  assert.deepEqual(receipt, { threadId: "thread-1", messageId: "receipt-1", delivery: "queued" });
+  assert.deepEqual(requests[0]?.params.arguments, queuedSend);
+  assert.deepEqual(audit, [{
+    inboxId: "inbox-1", environmentId: "environment-1", threadId: "thread-1", clientRequestId: "request-1",
+    mode: "queue", outcome: "accepted", receiptId: "receipt-1", delivery: "queued", timestamp: "2026-11-27T00:00:00.000Z",
+  }]);
+});
+
+test("inbox router validates mode, identity, and extra fields before HTTP", async (t) => {
+  const { target, requests } = await mockMcp(t, (rpc, response) => jsonReply(response, rpc.id, { content: [], structuredContent: {} }));
+  const client = new T3InboxRouterClient(target, "mock-token");
+  for (const mode of ["auto", "steer", "restart", undefined]) {
+    await assert.rejects(client.callTool("t3_thread_send", { ...queuedSend, mode }, { inboxId: "inbox-1" }), T3InboxSendPolicyError);
+  }
+  for (const args of [
+    { ...queuedSend, clientRequestId: undefined },
+    { ...queuedSend, freshContext: true },
+    { ...queuedSend, outputSchema: {} },
+    { ...queuedSend, threadId: "  " },
+    { ...queuedSend, message: " " },
+    { ...queuedSend, environmentId: " " },
+  ]) await assert.rejects(client.callTool("t3_thread_send", args, { inboxId: "inbox-1" }), T3InboxSendPolicyError);
+  await assert.rejects(client.sendQueuedMessage(queuedSend, { inboxId: " " }), T3InboxSendPolicyError);
+  await assert.rejects(client.sendQueuedMessage({ ...queuedSend, environmentId: undefined }, {} as { inboxId: string }), T3InboxSendPolicyError);
+  assert.equal(requests.length, 0);
+});
+
+test("inbox router refuses every other write RPC before HTTP", async (t) => {
+  const { target, requests } = await mockMcp(t, (rpc, response) => jsonReply(response, rpc.id, { content: [], structuredContent: {} }));
+  const client = new T3InboxRouterClient(target, "mock-token");
+  for (const name of ["t3_thread_launch", "create_threads", "t3_thread_interrupt", "t3_thread_organize", "t3_thread_handoff", "t3_thread_update", "t3_thread_configure", "t3_thread_transfer", "t3_project_create", "t3_project_update", "t3_project_delete", "t3_environment_link", "t3_environment_unlink", "t3_mcp_server_update", "delegate_task", "task_cancel", "t3_pending_request", "unknown_tool"]) {
+    await assert.rejects(client.callTool(name, {}, { inboxId: "inbox-1" }), T3InboxSendPolicyError);
+  }
+  assert.equal(requests.length, 0);
+});
+
+test("inbox router caps sends per target and releases capacity after the window", async (t) => {
+  let now = 0;
+  const { target, requests } = await mockMcp(t, (rpc, response) => jsonReply(response, rpc.id, { content: [], structuredContent: { delivery: "queued" } }));
+  const client = new T3InboxRouterClient(target, "mock-token", { rateLimit: { maxSends: 1, windowMs: 100 }, now: () => now });
+  await client.sendQueuedMessage(queuedSend, { inboxId: "inbox-1" });
+  await assert.rejects(client.sendQueuedMessage(queuedSend, { inboxId: "inbox-2" }), T3InboxRateLimitError);
+  assert.equal(requests.length, 1);
+  await client.sendQueuedMessage({ ...queuedSend, threadId: "thread-2" }, { inboxId: "inbox-2" });
+  assert.equal(requests.length, 2);
+  now = 100;
+  await client.sendQueuedMessage(queuedSend, { inboxId: "inbox-3" });
+  assert.equal(requests.length, 3);
 });
 
 test("preserves JSON-RPC errors and rejects MCP tool errors", async (t) => {
