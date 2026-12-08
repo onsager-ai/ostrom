@@ -27,7 +27,7 @@ test("migration 49 adds an append-only advisory log and preserves existing table
   assert.equal(version(), 48);
 
   const migrated = PlatformStore.open(path);
-  assert.equal(version(), 52);
+  assert.equal(version(), 53);
   assert.deepEqual(existingSchema(), schema);
   assert.deepEqual(migrated.getLaneBySlug(lane.slug), lane);
   assert.deepEqual(db.prepare("PRAGMA foreign_key_check").all(), []);
@@ -66,7 +66,7 @@ test("migration 49 adds an append-only advisory log and preserves existing table
   assert.deepEqual(existingSchema(), schema);
   const reapplied = PlatformStore.open(path);
   t.after(() => reapplied.close());
-  assert.equal(version(), 52);
+  assert.equal(version(), 53);
   assert.deepEqual(reapplied.listControlModelAdvisories(), rows);
   assert.deepEqual(reapplied.getLaneBySlug(lane.slug), lane);
 });
@@ -93,7 +93,7 @@ test("migration 50 adds pointer-only links and retains them across a v49 rollbac
   const createdAt = "2026-01-01T00:00:00.000Z";
   const link = { entryId, decisionId: decision.id, createdAt };
   const migrated = PlatformStore.open(path);
-  assert.equal(version(), 52);
+  assert.equal(version(), 53);
   assert.deepEqual(db.prepare("PRAGMA table_info(owner_log_decision_links)").all().map((row) => row["name"]),
     ["entry_id", "decision_id", "created_at"]);
   assert.throws(() => migrated.linkOwnerLogDecision("ol_0" + "z".repeat(23), decision.id, createdAt), /invalid owner-log entry ID/);
@@ -112,7 +112,7 @@ test("migration 50 adds pointer-only links and retains them across a v49 rollbac
   assert.equal(version(), 49);
   const reapplied = PlatformStore.open(path);
   t.after(() => reapplied.close());
-  assert.equal(version(), 52);
+  assert.equal(version(), 53);
   assert.deepEqual(reapplied.listOwnerLogLinksForEntries([entryId]), [link]);
   const [foreignKey] = db.prepare("PRAGMA foreign_key_list(owner_log_decision_links)").all();
   assert.equal(foreignKey?.["table"], "decision");
@@ -139,7 +139,7 @@ test("migration 51 enforces ETA constraints and preserves records across a v50 r
   const schema = existingSchema();
   assert.equal(version(), 50);
   PlatformStore.open(path).close();
-  assert.equal(version(), 52);
+  assert.equal(version(), 53);
   assert.deepEqual(existingSchema(), schema);
   assert(db.prepare("PRAGMA index_list(lane_task_etas)").all().some(({ name }) => name === "idx_lane_task_etas_lane_completed"));
 
@@ -181,7 +181,7 @@ test("migration 51 enforces ETA constraints and preserves records across a v50 r
   assert.equal(version(), 50);
   assert.deepEqual(rows(), before);
   PlatformStore.open(path).close();
-  assert.equal(version(), 52);
+  assert.equal(version(), 53);
   assert.deepEqual(rows(), before);
   assert.deepEqual(db.prepare("PRAGMA foreign_key_check").all(), []);
   db.prepare("DELETE FROM lane WHERE id = ?").run(lane.id);
@@ -214,7 +214,7 @@ test("migration 52 enforces key lifecycle and retains shadow history across a v5
     VALUES (?, 'CAP-97', 'eta_start', 'http', 'fixture', NULL, 'succeeded', NULL)`);
   oldWrite.run("2026-01-01T00:00:00.000Z");
   const migrated = PlatformStore.open(path);
-  assert.equal(version(), 52);
+  assert.equal(version(), 53);
   assert.equal(migrated.listCapabilityWriteAudit()[0]?.identityStatus, null);
 
   const keyId = "ed25519-" + "a".repeat(64);
@@ -262,12 +262,75 @@ test("migration 52 enforces key lifecycle and retains shadow history across a v5
 
   const reapplied = PlatformStore.open(path);
   t.after(() => reapplied.close());
-  assert.equal(version(), 52);
+  assert.equal(version(), 53);
   assert.deepEqual(reapplied.getIdentityKey(keyId), revoked);
   assert.deepEqual(reapplied.listCapabilityWriteAudit().find((row) => row.id === audit.id), audit);
   assert.equal(reapplied.listCapabilityWriteAudit().filter((row) => row.identityStatus === null).length, 2);
   db.prepare("DELETE FROM lane WHERE id = ?").run(lane.id);
   assert.equal(reapplied.getIdentityKey(keyId), null);
   assert.equal(reapplied.getIdentityKey(secondKeyId), null);
+  assert.deepEqual(db.prepare("PRAGMA foreign_key_check").all(), []);
+});
+
+test("migration 53 rebuilds a v52 lane while preserving indexes, owner data and incoming foreign keys", (t) => {
+  const directory = mkdtempSync(join(tmpdir(), "ostrom-migration-"));
+  const path = join(directory, "platform.sqlite");
+  const initial = PlatformStore.open(path);
+  const lane = initial.createLane({ slug: "example", name: "Example", priorityRank: 7, role: "chief_pm",
+    ownerHost: "example-host", ownerEnvId: "example-env", ownerThreadId: "example-thread",
+    projectPaths: ["/work/example"], repositories: ["example/repo"], silentThresholdHours: 25 });
+  const goal = initial.setGoal({ laneId: lane.id, statement: "Preserve the reference", metricName: "checks", metricTarget: 1 });
+  initial.close();
+  const db = new DatabaseSync(path);
+  t.after(() => {
+    db.close();
+    rmSync(directory, { recursive: true, force: true });
+  });
+  db.exec(`PRAGMA foreign_keys = OFF;
+    DROP TABLE lane_owner_history;
+    DROP TABLE roster_meta;
+    DROP INDEX lane_active_owner_unique;
+    ALTER TABLE lane DROP COLUMN owner_harness;
+    DELETE FROM platform_schema_version WHERE version = 53;`);
+  const laneSql = String(db.prepare("SELECT sql FROM sqlite_schema WHERE name = 'lane'").get()?.["sql"]);
+  db.exec(`${laneSql.replace(/^CREATE TABLE (?:"lane"|lane)/, "CREATE TABLE lane_v52").replace("'coordinator', ", "")};
+    INSERT INTO lane_v52 SELECT * FROM lane;
+    DROP TABLE lane;
+    ALTER TABLE lane_v52 RENAME TO lane;
+    CREATE INDEX lane_fixture_priority ON lane(priority_rank);
+    PRAGMA foreign_keys = ON;`);
+  const version = () => db.prepare("SELECT max(version) AS version FROM platform_schema_version").get()?.["version"];
+  assert.equal(version(), 52);
+  assert.throws(() => db.exec("UPDATE lane SET role = 'coordinator'"), /CHECK constraint failed/);
+  const duplicate = `INSERT INTO lane (id, slug, name, status, priority_rank, created_at, updated_at, owner_host, owner_env_id, owner_thread_id)
+    SELECT 'duplicate', 'duplicate', name, ?, priority_rank, created_at, updated_at, owner_host, owner_env_id, owner_thread_id FROM lane WHERE id = ?`;
+  db.prepare(duplicate).run("active", lane.id);
+  assert.throws(() => PlatformStore.open(path), /UNIQUE constraint failed/);
+  assert.equal(version(), 52);
+  assert.equal(db.prepare("PRAGMA table_info(lane)").all().some(({ name }) => name === "owner_harness"), false);
+  db.exec("DELETE FROM lane WHERE id = 'duplicate'");
+
+  const migrated = PlatformStore.open(path);
+  t.after(() => migrated.close());
+  assert.equal(version(), 53);
+  assert.deepEqual(migrated.getLaneBySlug(lane.slug), lane);
+  assert.deepEqual(migrated.getLatestGoal(lane.id), goal);
+  assert.deepEqual(db.prepare("PRAGMA foreign_key_check").all(), []);
+  const indexes = db.prepare("PRAGMA index_list(lane)").all();
+  assert(indexes.some(({ name }) => name === "lane_fixture_priority"));
+  assert(indexes.some((row) => row["name"] === "lane_active_owner_unique" && row["partial"] === 1 && row["unique"] === 1));
+  const meta = db.prepare("SELECT id, generation, as_of FROM roster_meta").get();
+  assert.equal(meta?.["id"], 1);
+  assert.equal(meta?.["generation"], 1);
+  assert.match(String(meta?.["as_of"]), /^\d{4}-\d\d-\d\dT.*Z$/);
+  db.exec("UPDATE lane SET role = 'coordinator', owner_harness = 'antigravity'");
+  assert.equal(migrated.getLaneBySlug(lane.slug)?.ownerHarness, "antigravity");
+  assert.throws(() => db.exec("UPDATE lane SET owner_harness = 'unknown'"), /CHECK constraint failed/);
+  assert.throws(() => db.prepare(duplicate).run("active", lane.id), /UNIQUE constraint failed/);
+  db.prepare(duplicate).run("paused", lane.id);
+  assert.throws(() => db.exec("UPDATE lane SET status = 'active' WHERE id = 'duplicate'"), /UNIQUE constraint failed/);
+  assert.throws(() => db.exec("INSERT INTO roster_meta VALUES (2, 1, 'example')"), /CHECK constraint failed/);
+  assert.throws(() => db.exec("INSERT INTO lane_owner_history VALUES ('a', 'missing', NULL, NULL, NULL, 'example', 'example', 1)"),
+    /FOREIGN KEY constraint failed/);
   assert.deepEqual(db.prepare("PRAGMA foreign_key_check").all(), []);
 });

@@ -60,7 +60,7 @@ test("spend attribution prefers a root or registered thread, then workspace, the
 test("live lane spend sums scopes, preserves unassigned spend, and records zero for quiet lanes", (t) => {
   const store = PlatformStore.open(":memory:");
   t.after(() => store.close());
-  const alpha = store.createLane({ slug: "Alpha", name: "Alpha", ...owner("build-a", "alpha-root"), repositories: ["org/alpha"] });
+  const alpha = store.createLane({ slug: "alpha", name: "Alpha", ...owner("build-a", "alpha-root"), repositories: ["org/alpha"] });
   const beta = store.createLane({ slug: "beta", name: "Beta", repositories: ["org/beta"] });
   const quiet = store.createLane({ slug: "quiet", name: "Quiet" });
   const attribution = createScopeLaneMapper(store);
@@ -79,7 +79,7 @@ test("live lane spend sums scopes, preserves unassigned spend, and records zero 
   report.window.current.exact_usd = 24;
   for (const [rows, total] of [[report.by_scope, report.totals.today], [report.window.by_scope, report.window.current]] as const) {
     const byLane = aggregateLaneSpend(rows, attribution.mapScopeToLane);
-    assert.deepEqual([...byLane.keys()], ["Alpha", "beta", "unassigned"]);
+    assert.deepEqual([...byLane.keys()], ["alpha", "beta", "unassigned"]);
     assert.equal([...byLane.values()].reduce((sum, lane) => sum + lane.exact_usd, 0), total.exact_usd);
   }
 

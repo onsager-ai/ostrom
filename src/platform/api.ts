@@ -33,7 +33,7 @@ import { loopbackAccess } from "./http-routes.ts";
 import { authenticateHttpToken, loadHttpTokens, parseHttpApiUrl, parseHttpListen, readHttpClientToken } from "./http-tokens.ts";
 import { createIdentityShadowVerifier } from "./identity-shadow.ts";
 import { readLaneDetail } from "./lane-detail.ts";
-import { M4BusyError, M4Control, dashboardOriginHeader, decisionRequestOrigin, isM4WriteRoute, isOwnerDecisionWrite } from "./m4-control.ts";
+import { M4BusyError, M4Control, dashboardOriginHeader, decisionRequestOrigin, isM4LaneWriteRoute, isM4WriteRoute, isOwnerDecisionWrite } from "./m4-control.ts";
 import { M4WritePolicyError, createServerWritePolicyConfig, verifyDecisionOwner, verifyOwnerActor, type OwnerIdentity } from "./m4-write-policy.ts";
 import { adoptionFreshness, liveSemonSpendIngestAt, qualityAuditFreshness, readFactoryFreshness, readLiveSemonCompleteness, readSemonFreshness, readSourceFreshness, STALE_THRESHOLD_MS } from "./freshness.ts";
 import { createOwnerLogHandler, isOwnerLogPath } from "./owner-log-api.ts";
@@ -45,10 +45,10 @@ import { createSemonSpendClient, type SemonSpendClient, type SemonSpendOptions }
 import { factorySpendQuery, liveDashboardSpend, livePlanSpend, liveSpendReader, projectFactorySpend, spendRanges } from "./semon-spend-view.ts";
 import { SemonPricingPilotValidationError } from "./spend.ts";
 import { semonDashboardPlanSpend, semonPlanSpend, SemonDigestCostValidationError } from "./spend-digest-cost.ts";
-import { DecisionExpiredError, DecisionReplayError, DecisionStateError, M4AuditWriteError, PlatformConflictError, PlatformForbiddenError, PlatformNotFoundError, PlatformValidationError, calendarZone, factoryWindow, validateSpendFilter } from "./store.ts";
+import { DecisionExpiredError, DecisionReplayError, DecisionStateError, M4AuditWriteError, PlatformConflictError, PlatformForbiddenError, PlatformNotFoundError, PlatformValidationError, calendarZone, factoryWindow, isPrivilegedLane, laneWriteNeedsOwner, requireLaneOwnerIdentity, validateSpendFilter } from "./store.ts";
 import type {
   AnswerDecisionInput, CompleteGoalOptions, CreateDecisionInput, CreateLaneInput, DecisionFilter, PlatformStore,
-  PrReadFilter, RecordFrictionInput, SetGoalInput, SetLaneRosterInput, SupersedeDecisionInput, UpdateLaneInput, UpsertBudgetInput,
+  MoveLaneInput, PrReadFilter, RecordFrictionInput, SetGoalInput, SupersedeDecisionInput, UpdateLaneInput, UpsertBudgetInput,
 } from "./store.ts";
 import { startTelegramLoopback, type TelegramLoopbackOptions } from "./telegram-loopback.ts";
 import { telegramDeliveryStatusPath } from "./telegram-protocol.ts";
@@ -113,9 +113,11 @@ export class PlatformApiError extends Error {
 
 export function platformCallerHeaders(surface: "cli" | "mcp", env: NodeJS.ProcessEnv): Record<string, string> {
   const thread = env["T3CODE_THREAD_ID"]?.trim();
+  const environment = env["T3CODE_ENVIRONMENT_ID"]?.trim();
   return {
     "x-ostrom-interface": surface,
     ...(thread ? { "x-ostrom-caller-thread": thread } : {}),
+    ...(thread && environment ? { "x-ostrom-caller-environment": environment } : {}),
     "x-ostrom-caller-actor": thread || userInfo().username,
   };
 }
@@ -130,6 +132,8 @@ type RequestIdentity = {
   tokenId?: string;
   actor?: string;
   thread?: string;
+  environment?: string;
+  mcpReadOnly?: boolean;
   payload?: unknown;
   targetLaneId?: () => string | null | undefined;
   observeIdentity?: () => IdentityShadowAttribution;
@@ -147,11 +151,14 @@ function parseRequestIdentity(headers: RequestHeaders, identity: RequestIdentity
     throw new PlatformValidationError("X-Ostrom-Interface must be cli, mcp or http");
   }
   identity.interface = surface;
+  if (surface === "mcp" && one("x-ostrom-mcp-read-only") === "1") identity.mcpReadOnly = true;
   // The 0600 Unix socket is restricted to the operator account. The dashboard and
   // Hayek proxies construct their own upstream headers and do not forward these fields.
   const thread = one("x-ostrom-caller-thread");
+  const environment = one("x-ostrom-caller-environment");
   const actor = one("x-ostrom-caller-actor");
   if (thread) identity.thread = thread;
+  if (thread && environment) identity.environment = environment;
   const principal = thread || actor;
   if (principal) identity.actor = principal;
 }
@@ -186,7 +193,7 @@ function validateMcpWriteIdentity(payload: unknown, identity: RequestIdentity): 
   }
 }
 
-type PlatformResponse = { status: number; body: unknown };
+type PlatformResponse = { status: number; body: unknown; headers?: Record<string, string> };
 async function auditCapabilityWrite(store: PlatformStore, method: string | undefined, path: string,
   identity: RequestIdentity, operation: () => Promise<PlatformResponse>): Promise<PlatformResponse> {
   const capability = matchCapabilityWrite(method, path);
@@ -320,18 +327,52 @@ function querySwitch(query: URLSearchParams, key: string): boolean {
 interface M4Dispatch {
   control: M4Control;
   authenticate: (decisionWrite?: boolean) => Promise<string | OwnerIdentity | M4WritePolicyError>;
+  authenticateLaneOwner?: () => Promise<OwnerIdentity | undefined>;
   headers?: IncomingMessage["headersDistinct"];
   decisionRecorded?: () => void;
 }
 interface PlatformRequestOptions {
   headers?: RequestHeaders;
   httpTokenId?: string;
+  loopbackWriteDenied?: boolean;
   env?: NodeJS.ProcessEnv;
   semonFetch?: typeof fetch;
   semonSpendClient?: SemonSpendClient;
   now?: () => number;
   instanceId?: string;
   observeIdentity?: () => IdentityShadowAttribution;
+}
+
+function laneWriteRoute(method: string | undefined, route: string) {
+  if (method === "POST" && route === "/v1/lanes") return { action: "create" };
+  const match = /^\/v1\/lanes\/([^/]+)(?:\/(roster|move|status))?$/.exec(route);
+  if (!match) return undefined;
+  const action = match[2] ?? "update";
+  if ((method === "POST" && (action === "move" || action === "status"))
+    || (method === "PUT" && (action === "roster" || action === "update"))
+    || (method === "PATCH" && action === "update")) {
+    return { action, slug: decodeURIComponent(match[1]!) };
+  }
+  return undefined;
+}
+
+async function denyPrivilegedLaneWrite(store: PlatformStore, method: string | undefined, path: string,
+  readBody: (allowEmpty?: boolean) => Promise<unknown>,
+): Promise<void> {
+  const route = path.split("?", 1)[0]!;
+  if (method === "POST" && isM4LaneWriteRoute(route)) requireLaneOwnerIdentity();
+  const write = laneWriteRoute(method, route);
+  if (!write) return;
+  if (write.action === "create") {
+    const input = record(await readBody(true));
+    if (input && isPrivilegedLane(input.slug, input.role)) requireLaneOwnerIdentity();
+  } else if (write.slug !== undefined) {
+    const current = store.getLaneBySlug(write.slug);
+    const input = write.action === "move" ? {} : record(await readBody(true)) as UpdateLaneInput | undefined;
+    if ((current !== null || write.action === "roster") && laneWriteNeedsOwner(write.slug, current, input ?? {}, write.action === "move")) {
+      requireLaneOwnerIdentity();
+    }
+  }
 }
 
 function identityAudience(instanceId: string | undefined, env: NodeJS.ProcessEnv): string {
@@ -376,10 +417,15 @@ export async function dispatchPlatformRequest(
     ...(options.httpTokenId === undefined ? {} : { tokenId: options.httpTokenId }) };
   const inputs = readouts ?? (options.env === undefined ? defaultReadouts
     : { ...defaultReadouts, readHostMetrics: hostMetricsReader(options.env) });
-  return auditCapabilityWrite(store, method, path, identity, () => {
+  return auditCapabilityWrite(store, method, path, identity, async () => {
     if (identity.tokenId === undefined) parseRequestIdentity(options.headers ?? {}, identity);
+    if (options.loopbackWriteDenied) {
+      await denyPrivilegedLaneWrite(store, method, path, readBody);
+      throw new PlatformApiError(403, "This token cannot access the route over loopback HTTP");
+    }
     if (identity.interface === "mcp" && matchCapabilityWrite(method, path) !== undefined
-      && !mcpWritesEnabled(options.env ?? {})) {
+      && (identity.mcpReadOnly || !mcpWritesEnabled(options.env ?? {}))) {
+      await denyPrivilegedLaneWrite(store, method, path, readBody);
       throw new PlatformApiError(403,
         "Operator MCP writes are disabled by default until verified Manager identity is in place.",
         "mcp_writes_disabled",
@@ -411,6 +457,17 @@ async function dispatch(
   const body = async <T extends object>() => objectBody<T>(await readBody());
 
   if (get && route === "/v1/health") return ok({ ok: true });
+  if (get && route === "/v1/roster/snapshot") {
+    const { etag, body } = store.readRosterSnapshot();
+    const condition = options.headers?.["if-none-match"];
+    const tags = typeof condition === "string" ? condition : condition?.join(",") ?? "";
+    const unchanged = tags.split(",").some((tag) => {
+      const value = tag.trim();
+      return value === "*" || value === etag || value === `W/${etag}`;
+    });
+    return { status: unchanged ? 304 : 200, body: unchanged ? undefined : body,
+      headers: { etag, "cache-control": "private, no-cache" } };
+  }
   if (get && route === "/v1/identity/keys") {
     return ok(store.listIdentityKeys(query.get("lane"), query.get("status")));
   }
@@ -429,6 +486,17 @@ async function dispatch(
     identity.targetLaneId = () => store.getIdentityKey(keyId)?.laneId;
     await readBody(true);
     return ok(store.revokeIdentityKey(keyId));
+  }
+  if (post && isM4LaneWriteRoute(route)) {
+    identity.actor = "unverified";
+    if (m4 === undefined) {
+      throw new M4WritePolicyError("owner_identity_required", "a verified Cloudflare Access owner assertion is required");
+    }
+    const owner = m4.control.verifyLaneOwner(await m4.authenticateLaneOwner?.());
+    identity.actor = owner.email;
+    const result = m4.control.writeLane(route, await body<Record<string, unknown>>(), owner);
+    identity.targetLaneId = () => result.body.id;
+    return result;
   }
   if (m4 !== undefined && post && isM4WriteRoute(route)) {
     identity.actor = "unverified";
@@ -874,7 +942,9 @@ async function dispatch(
   if (route === "/v1/lanes") {
     if (get) return ok(store.listLanes(readLimit(query)));
     if (post) {
-      const result = store.createLane(await body<CreateLaneInput>());
+      const input = await body<CreateLaneInput>();
+      if (isPrivilegedLane(input.slug, input.role)) requireLaneOwnerIdentity();
+      const result = store.createLane(input);
       identity.targetLaneId = () => result.id;
       return created(result);
     }
@@ -932,15 +1002,34 @@ async function dispatch(
       throw error;
     }
   }
-  const lane = /^\/v1\/lanes\/([^/]+)(?:\/(detail|roster|goal|goal\/complete|goal\/self))?$/.exec(route);
+  const laneWrite = laneWriteRoute(method, route);
+  if (laneWrite?.slug !== undefined) {
+    const { slug, action } = laneWrite;
+    if (slug === "checkin" || slug === "nudges") throw new PlatformNotFoundError("route not found");
+    identity.targetLaneId = () => store.getLaneBySlug(slug)?.id;
+    if (action === "move") {
+      const input = await body<MoveLaneInput & { callerThread?: string }>();
+      return ok(store.moveLane(slug, input, () => {
+        const thread = callerThread(input, identity);
+        identity.actor = thread;
+        return { thread, environmentId: identity.environment };
+      }));
+    }
+    const input = await body<UpdateLaneInput>();
+    if (action === "roster") return ok(store.setLaneRoster(slug, input));
+    if (action === "status") {
+      if (input.status === undefined) throw new PlatformValidationError("status is required");
+      return ok(store.updateLane(slug, { status: input.status }));
+    }
+    return ok(store.updateLane(slug, input));
+  }
+  const lane = /^\/v1\/lanes\/([^/]+)(?:\/(detail|goal|goal\/complete|goal\/self))?$/.exec(route);
   const laneAction = lane?.[2];
-  if (lane?.[1] !== undefined && ((laneAction === undefined && (get || put))
+  if (lane?.[1] !== undefined && ((laneAction === undefined && get)
     || (get && (laneAction === "detail" || laneAction === "goal"))
-    || (put && (laneAction === "goal" || laneAction === "roster")) || (post && (laneAction === "goal/complete" || laneAction === "goal/self")))) {
+    || (put && laneAction === "goal") || (post && (laneAction === "goal/complete" || laneAction === "goal/self")))) {
     const slug = decodeURIComponent(lane[1]);
     if (!get) identity.targetLaneId = () => store.getLaneBySlug(slug)?.id;
-    if (put && laneAction === undefined) return ok(store.updateLane(slug, await body<UpdateLaneInput>()));
-    if (put && laneAction === "roster") return ok(store.setLaneRoster(slug, await body<SetLaneRosterInput>()));
     if (laneAction === "goal/self") {
       const input = await body<{ callerThread: string; laneId?: string; laneSlug?: string } & (
         { action: "set" } & Omit<SetGoalInput, "laneId"> | { action: "complete" } & CompleteGoalOptions
@@ -1059,10 +1148,12 @@ async function requestBody(
   return JSON.parse(bytes.toString("utf8")) as unknown;
 }
 
-function reply(response: ServerResponse, status: number, body: unknown): void {
+function reply(response: ServerResponse, status: number, body: unknown, headers?: Record<string, string>): void {
   response.setHeader("content-type", "application/json");
+  for (const [name, value] of Object.entries(headers ?? {})) response.setHeader(name, value);
   response.statusCode = status;
-  response.end(`${JSON.stringify(body)}\n`);
+  if (status === 304) response.end();
+  else response.end(Buffer.isBuffer(body) ? body : `${JSON.stringify(body)}\n`);
 }
 
 function sqliteStatus(error: Error): number | undefined {
@@ -1446,11 +1537,16 @@ export async function startPlatformApiServer({
       const result = await dispatchPlatformRequest(
         store, request.method, path, shadow.readBody, {
           control, authenticate: async (decisionWrite) => authenticate(await requestAccess(), decisionWrite),
+          authenticateLaneOwner: async () => {
+            const claims = await requestAccess();
+            return claims && claims.email && !claims.common_name
+              ? { email: claims.email, ...(claims.sub === undefined ? {} : { sub: claims.sub }) } : undefined;
+          },
           headers: request.headersDistinct, decisionRecorded: () => decisionOutbox?.wake(),
         }, readouts, { headers: request.headersDistinct, env, semonFetch, semonSpendClient, now,
           instanceId: identityAudience(instanceId, env), observeIdentity: shadow.observeIdentity },
       );
-      reply(response, result.status, result.body);
+      reply(response, result.status, result.body, result.headers);
     } catch (error) {
       if (error instanceof DecisionReplayError) {
         return reply(response, 409, { ...apiError(error).payload(),
@@ -1513,16 +1609,19 @@ export async function startPlatformApiServer({
           }
           const path = request.url ?? "/";
           const access = loopbackAccess(request.method, path);
-          if (access === "socket-only" || !token.scopes.includes(access)) {
+          const denied = access === "socket-only" || !token.scopes.includes(access);
+          const route = path.split("?", 1)[0]!;
+          if (denied && laneWriteRoute(request.method, route) === undefined
+            && !(request.method === "POST" && isM4LaneWriteRoute(route))) {
             throw new PlatformApiError(403, "This token cannot access the route over loopback HTTP");
           }
           const shadow = shadowRequest(request, path);
           const result = await dispatchPlatformRequest(
             store, request.method, path, shadow.readBody, undefined, readouts,
-            { httpTokenId: token.id, env, semonFetch, semonSpendClient, now,
+            { httpTokenId: token.id, headers: request.headersDistinct, loopbackWriteDenied: denied, env, semonFetch, semonSpendClient, now,
               instanceId: identityAudience(instanceId, env), observeIdentity: shadow.observeIdentity },
           );
-          reply(response, result.status, result.body);
+          reply(response, result.status, result.body, result.headers);
         } catch (error) {
           response.setHeader("Connection", "close");
           const failure = apiError(error);
@@ -1576,6 +1675,8 @@ export interface PlatformApiTransport {
   tokenFile?: string | undefined;
 }
 
+export const rosterSnapshotMaxBytes = 40_960;
+
 export class PlatformApiClient {
   readonly socketPath: string;
   readonly #http: { hostname: string; port: number; token: string } | undefined;
@@ -1589,13 +1690,57 @@ export class PlatformApiClient {
     }
   }
 
+  private target() {
+    const http = this.#http;
+    // Keep bearer tokens on a direct loopback connection.
+    return http === undefined ? { socketPath: this.socketPath }
+      : { hostname: http.hostname, port: http.port, agent: false as const };
+  }
+
+  requestRosterSnapshot(etag?: string): Promise<Buffer | null> {
+    return new Promise((resolve, reject) => {
+      const signal = AbortSignal.timeout(5_000);
+      const connectionError = (error: Error) => reject(signal.aborted ? new Error("roster snapshot request timed out") : error);
+      const headers = {
+        ...(this.#http === undefined ? {} : { authorization: `Bearer ${this.#http.token}` }),
+        ...(etag === undefined ? {} : { "if-none-match": etag }),
+      };
+      const request = httpRequest({ ...this.target(), method: "GET", path: "/v1/roster/snapshot", headers, signal }, (response) => {
+        switch (response.statusCode) {
+          case 304:
+            response.resume();
+            resolve(null);
+            return;
+          case 200:
+            break;
+          default:
+            reject(new Error(`roster snapshot returned HTTP ${response.statusCode ?? 500}`));
+            response.destroy();
+            return;
+        }
+        const chunks: Buffer[] = [];
+        let bytes = 0;
+        response.once("error", connectionError);
+        response.on("data", (chunk: Buffer) => {
+          bytes += chunk.length;
+          if (bytes > rosterSnapshotMaxBytes) {
+            reject(new Error(`roster snapshot exceeds ${rosterSnapshotMaxBytes} bytes`));
+            response.destroy();
+          } else chunks.push(chunk);
+        });
+        response.once("end", () => {
+          if (bytes <= rosterSnapshotMaxBytes) resolve(Buffer.concat(chunks, bytes));
+        });
+      });
+      request.once("error", connectionError);
+      request.end();
+    });
+  }
+
   request<T = unknown>(method: Method, path: string, body?: unknown, callerHeaders?: Record<string, string>): Promise<T> {
     return new Promise((resolve, reject) => {
       const encoded = body === undefined ? undefined : JSON.stringify(body);
       const http = this.#http;
-      // Keep bearer tokens on the direct loopback connection even when the global agent uses a proxy.
-      const transport = http === undefined ? { socketPath: this.socketPath }
-        : { hostname: http.hostname, port: http.port, agent: false as const };
       const headers = { ...(http === undefined ? callerHeaders : { authorization: `Bearer ${http.token}` }), ...(encoded === undefined ? {} : {
         "content-type": "application/json",
         "content-length": Buffer.byteLength(encoded),
@@ -1604,7 +1749,7 @@ export class PlatformApiClient {
         503, "Could not reach the Ostrom loopback HTTP API", "platform_unavailable",
         "Check OSTROM_API_URL and whether the platform daemon is listening.",
       ));
-      const request = httpRequest({ ...transport, method, path, headers }, (response) => {
+      const request = httpRequest({ ...this.target(), method, path, headers }, (response) => {
         let text = "";
         response.setEncoding("utf8");
         response.on("data", (chunk: string) => { text += chunk; });

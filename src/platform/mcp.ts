@@ -16,6 +16,7 @@ const protocolVersions = [protocolVersion, "2026-07-28"];
 const tools = mcpToolDefinitions("operator");
 const operators = new Map(capabilities.flatMap((entry) =>
   "tool" in entry.mcp ? [[entry.mcp.tool, entry] as const] : []));
+const laneWriteTools = new Set(["lane_create", "lane_update", "lane_set", "lane_move"]);
 
 type RpcId = string | number | null;
 type JsonObject = Record<string, unknown>;
@@ -129,6 +130,7 @@ export function createOperatorMcpHandler({
   }
   const writesEnabled = mcpWritesEnabled(env);
   const headers = platformCallerHeaders("mcp", env);
+  if (!writesEnabled) headers["x-ostrom-mcp-read-only"] = "1";
   const callerThread = headers["x-ostrom-caller-thread"];
   const socket = socketPath ?? defaultPlatformSocketPath(env);
   const remote = apiUrl !== undefined || store || socketPath !== undefined || local ? undefined : remoteTransport(socket, env, ssh);
@@ -157,29 +159,33 @@ export function createOperatorMcpHandler({
       case "tools/call": {
         const entry = typeof params?.name === "string" ? operators.get(params.name) : undefined;
         if (!entry) return rpcError(rawId, -32602, "Unknown tool", { error: "Unknown tool", code: "invalid_params", fix: "Choose a tool from tools/list." });
-        if (!writesEnabled && entry.mode === "write") return result(content({
+        const args = params?.arguments === undefined ? {} : object(params.arguments);
+        const issue = args === undefined ? undefined : invalidValue(args, entry.inputSchema, "arguments");
+        // Valid roster requests reach the platform so it can report the owner-only rule.
+        const checkLanePolicy = laneWriteTools.has(entry.name) && args !== undefined && issue === undefined;
+        if (!writesEnabled && entry.mode === "write" && !checkLanePolicy) return result(content({
           error: "Operator MCP writes are disabled by default until verified Manager identity is in place.",
           code: "mcp_writes_disabled",
           fix: "Use ostrom CLI for writes, or set OSTROM_MCP_WRITES=1 once verified caller identity is enabled.",
         }, true));
-        const args = params?.arguments === undefined ? {} : object(params.arguments);
         if (!args) return rpcError(rawId, -32602, "Invalid tool arguments", { error: "Invalid tool arguments", code: "invalid_params", fix: "Pass arguments as a JSON object." });
         if (callerIdentityFields.some((key) => Object.hasOwn(args, key))) {
           const failure = new PlatformApiError(403, "caller identity fields are supplied by the authenticated session",
             "caller_identity_forbidden", "Remove identity fields from the tool arguments.");
           return rpcError(rawId, -32602, failure.message, failure.payload());
         }
-        const issue = invalidValue(args, entry.inputSchema, "arguments");
         if (issue !== undefined) return rpcError(rawId, -32602, issue, { error: issue, code: "invalid_params", fix: "Match the tool input schema." });
         try {
-          if (entry.permission === "lane_owner" && callerThread === undefined) {
+          if (entry.permission === "lane_owner" && entry.name !== "lane_move" && callerThread === undefined) {
             throw new PlatformApiError(403, "authenticated caller thread is required", "caller_identity_required",
               "Start Ostrom from the registered lane owner’s T3 session.");
           }
           if (remote !== undefined) {
             // Send the same validated call to the remote operator MCP over SSH stdin.
             // Reusing its handler keeps self writes and audit attribution identical to local calls.
-            const response = remote(["--json", "mcp", "--local"], `${JSON.stringify(rpc)}\n`, callerThread ?? "");
+            const response = remote(["--json", "mcp", "--local"], `${JSON.stringify(rpc)}\n`, callerThread ?? "",
+              { callerEnvironment: entry.name === "lane_move" ? headers["x-ostrom-caller-environment"] : undefined,
+                mcpReadOnly: !writesEnabled && entry.mode === "write" });
             if (response.status !== 0) {
               throw new PlatformApiError(503, response.stderr.trim() || "Remote Ostrom MCP failed", "remote_unavailable",
                 "Check SSH access and the installed Ostrom version on the platform host.");

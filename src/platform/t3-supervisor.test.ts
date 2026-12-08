@@ -12,6 +12,7 @@ import { loadToken, saveToken, T3McpClient } from "../connectors/t3/index.ts";
 import type { T3MilestoneEvent, T3MilestoneName } from "../connectors/t3/index.ts";
 import { runPlatformCli } from "./cli.ts";
 import { loadPlatformHosts } from "./config.ts";
+import { createServerWritePolicyConfig, verifyOwnerActor } from "./m4-write-policy.ts";
 import { evaluatePolicyAndHealth, readPlatformHealth } from "./policy-observer.ts";
 import { PlatformStore, t3AgentId } from "./store.ts";
 import type { T3ThreadSnapshot } from "./store.ts";
@@ -487,7 +488,9 @@ test("full T3 reconciles propose lane owners and active-only lists cannot establ
   await reconcileT3HostOnce(client, store, mock.host);
   assert.equal(store.getLaneBySlug("blog")?.ownerAgentId, null);
   assert.equal(decisions().length, 1);
-  store.updateLane("blog", { ownerAgentId: id("old") });
+  const email = "owner@example.test";
+  store.moveLane("blog", { to: "t3:owner-sync/env-owner-sync/old" },
+    verifyOwnerActor({ email }, createServerWritePolicyConfig({ ownerEmails: [email] }).ownerEmails));
   threads.splice(0, 1, next);
   await reconcileT3HostOnce(client, store, mock.host, { activeOnly: true });
   assert.equal(store.getLaneBySlug("blog")?.ownerAgentId, id("old"));

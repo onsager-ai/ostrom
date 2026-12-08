@@ -1332,11 +1332,67 @@ ${operatorAuditIndexesAndTriggers}
       }
     }
   },
+  (db: DatabaseSync) => {
+    if (!db.prepare("PRAGMA table_info(lane)").all().some((row) => row["name"] === "owner_harness")) {
+      const indexes = db.prepare("SELECT sql FROM sqlite_schema WHERE type = 'index' AND tbl_name = 'lane' AND sql IS NOT NULL").all();
+      db.exec(`
+        CREATE TABLE lane_next (
+          id TEXT PRIMARY KEY,
+          slug TEXT NOT NULL UNIQUE,
+          name TEXT NOT NULL,
+          status TEXT NOT NULL CHECK (status IN ('active', 'paused', 'archived')),
+          owner_agent_id TEXT REFERENCES agent(id),
+          priority_rank INTEGER NOT NULL,
+          created_at TEXT NOT NULL,
+          updated_at TEXT NOT NULL,
+          owner_host TEXT,
+          owner_env_id TEXT,
+          owner_thread_id TEXT,
+          role TEXT NOT NULL DEFAULT 'lane' CHECK (role IN ('chief_pm', 'coordinator', 'lane', 'observer')),
+          parked_reason TEXT,
+          project_paths_json TEXT NOT NULL DEFAULT '[]' CHECK (json_valid(project_paths_json)),
+          repositories_json TEXT NOT NULL DEFAULT '[]' CHECK (json_valid(repositories_json)),
+          silent_threshold_hours REAL CHECK (silent_threshold_hours IS NULL OR silent_threshold_hours > 0),
+          owner_harness TEXT CHECK (owner_harness IN ('claude', 'codex', 'antigravity'))
+        ) STRICT;
+        INSERT INTO lane_next (rowid, id, slug, name, status, owner_agent_id, priority_rank, created_at, updated_at,
+          owner_host, owner_env_id, owner_thread_id, role, parked_reason, project_paths_json, repositories_json, silent_threshold_hours)
+        SELECT rowid, id, slug, name, status, owner_agent_id, priority_rank, created_at, updated_at,
+          owner_host, owner_env_id, owner_thread_id, role, parked_reason, project_paths_json, repositories_json, silent_threshold_hours
+        FROM lane;
+        DROP TABLE lane;
+        ALTER TABLE lane_next RENAME TO lane;
+      `);
+      for (const index of indexes) db.exec(index["sql"] as string);
+    }
+    db.exec(`
+      CREATE UNIQUE INDEX IF NOT EXISTS lane_active_owner_unique
+      ON lane(owner_env_id, owner_thread_id)
+      WHERE status = 'active' AND owner_env_id IS NOT NULL AND owner_thread_id IS NOT NULL;
+      CREATE TABLE IF NOT EXISTS lane_owner_history (
+        id TEXT PRIMARY KEY,
+        lane_id TEXT NOT NULL REFERENCES lane(id),
+        host TEXT,
+        env_id TEXT,
+        thread_id TEXT,
+        moved_at TEXT NOT NULL,
+        moved_by TEXT NOT NULL,
+        generation INTEGER NOT NULL
+      ) STRICT;
+      CREATE INDEX IF NOT EXISTS lane_owner_history_by_lane_time ON lane_owner_history(lane_id, moved_at DESC, id DESC);
+      CREATE TABLE IF NOT EXISTS roster_meta (
+        id INTEGER PRIMARY KEY CHECK (id = 1),
+        generation INTEGER NOT NULL CHECK (generation >= 1),
+        as_of TEXT NOT NULL
+      ) STRICT;
+    `);
+    db.prepare("INSERT OR IGNORE INTO roster_meta (id, generation, as_of) VALUES (1, 1, ?)").run(new Date().toISOString());
+  },
 ];
 
 // Read the version with the writer lock held so simultaneous opens cannot apply the same migration.
 export function migrate(db: DatabaseSync): void {
-  // Rebuilding decision in migration 19 temporarily removes the parent of goal and decision_event.
+  // Rebuilding a parent table temporarily removes the target of incoming references.
   // SQLite requires disabling FK enforcement before the transaction. Check the whole schema before commit.
   db.exec("PRAGMA foreign_keys = OFF; BEGIN IMMEDIATE");
   try {

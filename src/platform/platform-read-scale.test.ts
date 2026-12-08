@@ -43,12 +43,13 @@ test("policy evaluation and lane detail handle populated run and PR history", (t
   t.after(() => store.close());
   store.upsertT3HostState({ hostId: "east", label: "East", mcpUrl: "http://east.test", originNamespace: "east",
     connectionState: "connected" });
-  const lane = store.createLane({ slug: "platform", name: "Platform" });
-  for (let i = 0; i < 2_000; i++) {
+  store.upsertAgent({ id: "agent-1999", label: "Agent 1999", role: "worker", status: "idle",
+    hostId: "east", connectorKind: "t3", externalRef: "environment/thread-1999" });
+  const lane = store.createLane({ slug: "platform", name: "Platform", ownerAgentId: "agent-1999" });
+  for (let i = 0; i < 1_999; i++) {
     store.upsertAgent({ id: `agent-${i}`, label: `Agent ${i}`, role: "worker", status: "idle",
       hostId: "east", connectorKind: "t3", externalRef: `environment/thread-${i}`, laneId: i === 0 ? lane.id : null });
   }
-  const ownedLane = store.updateLane(lane.slug, { ownerAgentId: "agent-1999" });
   for (let i = 0; i < 5_000; i++) {
     seedRun(store, `agent-${2 + i % 1_997}`, `history-${i}`, "completed", { startedAt: at(-i - 20) });
   }
@@ -78,7 +79,7 @@ test("policy evaluation and lane detail handle populated run and PR history", (t
   const start = performance.now();
   const health = evaluatePolicyAndHealth(store, { now });
   const evaluated = performance.now();
-  const detail = readLaneDetail(store, ownedLane, new Date(now));
+  const detail = readLaneDetail(store, lane, new Date(now));
   const detailed = performance.now();
   t.diagnostic(`evaluatePolicyAndHealth ${(evaluated - start).toFixed(1)} ms, readLaneDetail ${(detailed - evaluated).toFixed(1)} ms`);
   assert(evaluated - start < 500, "policy evaluation should take less than 500 ms");
