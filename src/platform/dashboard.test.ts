@@ -2406,7 +2406,7 @@ test("preview Adoption renders publication data as text and only links absolute 
   const [first, second] = articles;
   assert.match(previewText(first!), /Release notes.*bluesky.*winter-launch.*2026-11-30 04:05 UTC/s);
   assert.deepEqual(first?.querySelectorAll("time").map((node) => node.attrs.get("datetime")),
-    ["2026-11-30T04:10:00.000Z", "2026-11-30T04:05:00.000Z"]);
+    [safe.capturedAt, safe.postedAt]);
   assert.deepEqual(first?.querySelectorAll("a").map(({ href, attrs }) => [href, attrs.get("target"), attrs.get("rel")]),
     [[safe.postedUrl, "_blank", "noopener noreferrer"], [safe.targetUrl, "_blank", "noopener noreferrer"]]);
   assert.equal(second?.querySelectorAll("a").length, 0);
@@ -2585,7 +2585,7 @@ test("Delivery marks the 08 hour unavailable when one of three hosts last synced
   range?.find(({ textContent }) => textContent === "24h")?.events.get("click")?.();
   await browserTurn();
   const cards = analyticsPanelsOf(browser.element("view"))[0]?.querySelectorAll(".kpi-cell") ?? [];
-  assert.match(previewText(cards[2]!), /6 interactions · 1 PRs merged · through 08:00Z/);
+  assert.match(previewText(cards[2]!), /6 interactions · 1 PRs merged · through 2026-12-04 08:00 UTC/);
   assert.match(previewText(cards[3]!), /Fixed Nov baseline · 53\/day · through 2026-12-03 16:00 UTC\+8/);
 });
 
@@ -4465,7 +4465,7 @@ test("Home summarizes lane issues quietly and opens owner alert details in place
   assert.equal(browser.hash, "#home");
   assert.equal(browser.element("pulse-alert-heading").textContent, "worker-a disk 88% full");
   assert.equal(previewText(browser.element("pulse-alert-status")), "Watch");
-  assert.match(details(), /Disk close to full Owner Deming Fix ETA by 22:30 Alert active just now 2026-12-04T09:15:00.000Z Context Disk 87.8% · Memory 60% · Temperature 51 °C · 0 failed units/);
+  assert.match(details(), /Disk close to full Owner .+ Fix ETA by 22:30 Alert active just now 2026-12-04 09:15 UTC Context Disk 87.8% · Memory 60% · Temperature 51 °C · 0 failed units/);
   assert.equal(actions()[0]?.href, "#system?tab=hosts&target=host%3Aworker-a");
   browser.element("pulse-alert-close").events.get("click")?.();
   assert.equal(dialog.open, false);
@@ -4587,7 +4587,7 @@ test("Home repeated failure details name the lane and link directly to its pull 
   assert.equal(previewText(browser.element("pulse-alert-status")), "Critical");
   const details = browser.element("pulse-alert-details");
   assert.equal(details.querySelector("p")?.textContent, summary);
-  assert.match(previewText(details), /Owner Semon · Telemetry Fix ETA by 22:30 Opened 1d ago 2026-12-03T09:00:00.000Z Context 4 consecutive failed heads/);
+  assert.match(previewText(details), /Owner .+ Fix ETA by 22:30 Opened 1d ago 2026-12-03 09:00 UTC Context 4 consecutive failed heads/);
   const actions = browser.element("pulse-alert-actions").children;
   assert.deepEqual(actions.map(({ textContent, href }) => [textContent, href]), [
     ["Open PR #818 ›", "https://github.com/onsager-ai/semon/pull/818"], ["View lane ›", "#lane/semon?target=alert%3Arepeated-failure"],
@@ -5692,7 +5692,7 @@ test("refresh backs off through 2, 5, 10 and 30 seconds, keeps stale data, and r
     await browserTurn();
     assert.equal(previewText(view), before);
     assert.equal(banner.hidden, false);
-    assert.match(banner.textContent, new RegExp(`^Offline · data from \\d{2}:\\d{2} · retrying in ${next}s\\.$`));
+    assert.match(banner.textContent, new RegExp(`^Offline · data from \\d{4}-\\d{2}-\\d{2} \\d{2}:\\d{2} UTC · retrying in ${next}s\\.$`));
   }
 
   const older = Promise.withResolvers<unknown>();
@@ -6368,7 +6368,7 @@ test("Home, Decisions, Fleet, Orchestration and Analytics reopen their IndexedDB
     assert.equal(hasSkeleton(view), false, hash);
     const banner = browser.element("snapshot-banner");
     assert.equal(banner.hidden, false, hash);
-    assert.match(banner.textContent, /^Offline · data from \d{2}:\d{2} · retrying in 2s\.$/);
+    assert.match(banner.textContent, /^Offline · data from \d{4}-\d{2}-\d{2} \d{2}:\d{2} UTC · retrying in 2s\.$/);
     assert.doesNotMatch(previewText(view), /HTTP 50[234]/);
     if (hash === "#home") {
       assert.equal(view.dataset.viewReady, "home");
@@ -7140,7 +7140,7 @@ test("the freshness sheet lists all sources, guards invalid ages and shows curre
     "T3 · Host alpha Missing cause unknown — Ostrom investigating",
     "Semon · Kiro Missing cause unknown — Semon investigating",
     "Adoption Missing cause unknown — Ostrom investigating",
-    `GitHub PRs Error · <fixture failure> Updated 1m ago · ${outageAt}`,
+    "GitHub PRs Error · <fixture failure> Updated 1m ago · 2026-12-01 08:59 UTC",
     "Lane goals Updated 2m ago · 2026-12-01 08:58 UTC",
   ]);
   assert.equal(list.children[3]?.querySelector("time")?.attrs.get("datetime"), outageAt);

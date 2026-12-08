@@ -1607,7 +1607,8 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
       timeZone: activeTimeZone(), calendar: "iso8601", numberingSystem: "latn", hourCycle: "h23",
       year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", timeZoneName: "shortOffset",
     }).formatToParts(new Date(iso)).map(({ type, value }) => [type, value]));
-    const offset = parts.timeZoneName.replace(/^(GMT|UTC)/, "UTC").replace(/−/g, "-");
+    const offset = parts.timeZoneName.replace(/−/g, "-")
+      .replace(/^(?:GMT|UTC)(?:[+-]0(?::00)?)?$/, "UTC").replace(/^GMT/, "UTC");
     return `${parts.year}-${parts.month}-${parts.day} ${parts.hour}:${parts.minute} ${offset}`;
   }
   function timeElement(value, label = timestamp(value), className = "") {
@@ -4502,7 +4503,7 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
     return `Exact-priced only · ${factory.todaySpendDate ?? zoneDay(now, zone)} ${zone} so far`;
   }
   function todaySpendBadge(comparison, zone) {
-    if (!Number.isFinite(comparison?.priorUsd)) return pill("No prior day");
+    if (!Number.isFinite(comparison?.priorUsd)) return null;
     const sameTime = comparison.mode === "same_time_yesterday";
     const suffix = sameTime ? " vs same time yesterday" : " vs full day yesterday";
     const badge = analyticsDelta(comparison.currentUsd, comparison.priorUsd, { lowerIsBetter: true, suffix })
@@ -6939,15 +6940,16 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
       el("span", " · live update unavailable"));
   }
 
-  function savedSemonAnalytics(path, unavailable) {
+  const semonAnalyticsPath = () => viewerPath("/v1/semon/analytics");
+  function savedSemonAnalytics(unavailable, path = semonAnalyticsPath()) {
     const hit = cachedSnapshot(path);
     return { data: hit?.data ?? null, unavailable, observedAt: hit?.cachedAt ?? null, missing: !unavailable && hit?.data === null };
   }
   async function readSemonAnalytics() {
-    const path = viewerPath("/v1/semon/analytics");
+    const path = semonAnalyticsPath();
     if (cacheOnly) {
       optimisticFeedRead = !cacheOffline;
-      return savedSemonAnalytics(path, cacheOffline);
+      return savedSemonAnalytics(cacheOffline, path);
     }
     try {
       const data = await readLive(path);
@@ -6959,7 +6961,7 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
         return { data: null, unavailable: false, observedAt: null, missing: true };
       }
       await hydrated;
-      return savedSemonAnalytics(path, true);
+      return savedSemonAnalytics(true, path);
     }
   }
 
@@ -7265,7 +7267,7 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
         bulletin.remove();
       }
       renderTasks(semon, result.health);
-    }, "Loading…", () => renderTasks(savedSemonAnalytics(path, true)));
+    }, "Loading…", () => renderTasks(savedSemonAnalytics(true)));
   }
   function isOwnerAlert({ ruleCode, detail }) {
     return !["goal_stale", "pr_green_ci", "digest_reminder"].includes(ruleCode)
@@ -8233,7 +8235,7 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
     if (build?.sha) version.title = build.sha;
     const versionCard = group("section", "band", el("h2", "Version", "section-heading"),
       group("div", "lineup", version, ...(isoTime(build?.committedAt)
-        ? [note(timeElement(build.committedAt, spendDay(Date.parse(build.committedAt))))] : [])));
+        ? [note(timeElement(build.committedAt, `· ${spendDay(Date.parse(build.committedAt))}`))] : [])));
     target.replaceChildren(availabilityCard, versionCard);
   }
 
