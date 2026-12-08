@@ -1395,6 +1395,45 @@ ${operatorAuditIndexesAndTriggers}
       db.exec("ALTER TABLE lane ADD COLUMN lane_group TEXT");
     }
   },
+  `
+    CREATE TABLE IF NOT EXISTS lane_inbox (
+      id TEXT PRIMARY KEY,
+      sender_lane_id TEXT NOT NULL REFERENCES lane(id),
+      sender_lane_slug TEXT NOT NULL,
+      sender_role TEXT NOT NULL,
+      target_lane_id TEXT NOT NULL REFERENCES lane(id),
+      target_lane_slug TEXT NOT NULL,
+      target_role TEXT NOT NULL,
+      kind TEXT NOT NULL,
+      re_id TEXT,
+      eta TEXT,
+      wb_msg_id TEXT NOT NULL UNIQUE,
+      body_sha256 TEXT NOT NULL,
+      client_request_id TEXT NOT NULL,
+      body TEXT,
+      status TEXT NOT NULL DEFAULT 'queued' CHECK (status IN ('queued', 'leased', 'acked', 'dead')),
+      attempts INTEGER NOT NULL DEFAULT 0 CHECK (attempts >= 0),
+      lease_owner TEXT,
+      leased_at TEXT,
+      lease_expires_at TEXT,
+      last_error TEXT,
+      t3_receipt_id TEXT,
+      queued_at_t3 TEXT,
+      created_at TEXT NOT NULL,
+      updated_at TEXT NOT NULL,
+      acked_at TEXT,
+      body_pruned_at TEXT,
+      CHECK (status <> 'acked' OR acked_at IS NOT NULL),
+      UNIQUE (sender_lane_id, client_request_id)
+    ) STRICT;
+    CREATE INDEX IF NOT EXISTS idx_lane_inbox_router_queue ON lane_inbox(status, created_at ASC, id ASC);
+    CREATE INDEX IF NOT EXISTS idx_lane_inbox_target_status ON lane_inbox(target_lane_slug, status, created_at ASC, id ASC);
+    CREATE INDEX IF NOT EXISTS idx_lane_inbox_retention ON lane_inbox(body_pruned_at, status, acked_at, queued_at_t3, updated_at);
+    CREATE TABLE IF NOT EXISTS lane_inbox_seq (
+      lane_id TEXT PRIMARY KEY REFERENCES lane(id),
+      next_seq INTEGER NOT NULL CHECK (next_seq >= 1)
+    ) STRICT;
+  `,
 ];
 
 // Read the version with the writer lock held so simultaneous opens cannot apply the same migration.

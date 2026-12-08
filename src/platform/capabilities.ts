@@ -632,6 +632,15 @@ export const capabilities: readonly Capability[] = [
   capability("CAP-110", "owner_lane_group", "Lanes", "write", "verified_owner",
     "Change a lane group using a verified Cloudflare Access owner assertion.", ownerOnly,
     { method: "POST", path: "/v1/m4/lanes/:slug/group" }, plannedUi, schema({ slug: str, group: nullable(str) }, ["slug", "group"]), ownerOnly),
+  capability("CAP-111", "message_send", "Messages", "write", "lane_owner",
+    "Send a durable lane inbox message.", cli("message send", 0, "to kind re eta client-request-id body", "message send --to <lane-slug> --kind <kind> [--re <id>] [--eta <ISO-8601>] [--client-request-id <key>] [--body <text>]", { remote: true }),
+    { method: "POST", path: "/v1/messages/send", writeAudit: "audit_log" }, plannedUi, schema({ to: str, kind: str, reId: str, eta: str, clientRequestId: str, body: str }, ["to", "kind", "body"])),
+  capability("CAP-112", "message_ack", "Messages", "write", "lane_owner",
+    "Acknowledge a lane inbox message.", cli("message ack", 1, "", "message ack <id>", { remote: true }),
+    { method: "POST", path: "/v1/messages/:id/ack", writeAudit: "audit_log" }, plannedUi, schema({ id: str }, ["id"])),
+  capability("CAP-113", "message_list", "Messages", "read", "authenticated_reader",
+    "List lane inbox messages.", cli("message list", 0, "inbox unread lane status limit", "message list [--inbox] [--unread] [--lane <slug>] [--status queued|leased|acked|dead] [--limit <N>]", { remote: true }),
+    { method: "GET", path: "/v1/messages" }, plannedUi, schema({ inbox: bool, unread: bool, lane: str, status: choice(["queued", "leased", "acked", "dead"]), limit: positiveInt })),
 ];
 
 interface LifecycleCommand {

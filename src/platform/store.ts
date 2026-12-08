@@ -9,6 +9,9 @@ import type { T3ThreadListItem } from "../connectors/t3/index.ts";
 import type { DispatchFields, FailureReason, HandbackFields } from "../pilot/wire.ts";
 import { adoptionCaptureTime, isAdoptionCount, isAdoptionDay, isAdoptionPublicationUrl, offsetDay } from "./adoption.ts";
 import { getDecision as readDecision, listDecisions as readDecisions } from "./decisions-store.ts";
+import { assertGroupMessageAllowed, evaluateStoreGroupMessagePolicy, isDelegatedWorkerThread } from "./group-policy.ts";
+import { ackLaneInboxMessage as ackInboxRow, enqueueLaneInboxMessage as enqueueInboxRow, leaseNextLaneInboxMessage as leaseInboxRow, listLaneInboxMessages as listInboxRows, pruneExpiredLaneInboxBodies as pruneInboxBodies, recordLaneInboxQueuedReceipt as recordInboxReceipt, releaseLaneInboxLease as releaseInboxLease } from "./lane-inbox.ts";
+import type { EnqueueLaneInboxInput, EnqueueLaneInboxResult, LaneInboxLeaseKey, LaneInboxMessage, LeaseLaneInboxInput, ListLaneInboxFilter } from "./lane-inbox.ts";
 import { isAdoptionPackage, isAdoptionRepository, isAdoptionRequestPath, isAdoptionSlug, isBlueskyActor, isBlueskyHandle, isBlueskyPostUri, isTrackedRepository, loadPlatformDisplayConfig, type PlatformDisplayConfig } from "./config.ts";
 import { CONNECTOR_DAY_MS, CONNECTOR_MAX_TTL_DAYS, CONNECTOR_MIN_TTL_DAYS, sha256Hex } from "./connector-protocol.ts";
 import { controlModelRules } from "./control-model-rules.ts";
@@ -1560,6 +1563,49 @@ export class PlatformStore {
 
   close(): void {
     this.db.close();
+  }
+
+  private laneInboxReader() {
+    return {
+      get: <T>(sql: string, ...args: SQLInputValue[]) => this.get<T>(sql, ...args),
+      all: <T>(sql: string, ...args: SQLInputValue[]) => this.all<T>(sql, ...args),
+      run: (sql: string, ...args: SQLInputValue[]) => this.db.prepare(sql).run(...args),
+      exec: (sql: string) => this.db.exec(sql),
+    };
+  }
+
+  enqueueLaneInboxMessage(input: EnqueueLaneInboxInput): EnqueueLaneInboxResult {
+    const now = this.clock();
+    if (isDelegatedWorkerThread(input.callerThread)) throw new PlatformForbiddenError("Delegated workers cannot send lane inbox messages");
+    assertGroupMessageAllowed(evaluateStoreGroupMessagePolicy(this, {
+      channel: "ostrom_message_send", sender: { env: input.callerEnvironment, thread: input.callerThread }, target: { laneSlug: input.to },
+      kind: input.kind, reId: input.reId, eta: input.eta, allowCorrelatedChiefStatusEta: true,
+      nowMs: (now instanceof Date ? now : new Date(now)).getTime(),
+    }));
+    return enqueueInboxRow(this.laneInboxReader(), input, (now instanceof Date ? now : new Date(now)).toISOString());
+  }
+
+  ackLaneInboxMessage(id: string, callerEnvironment: string, callerThread: string): LaneInboxMessage {
+    const lane = this.db.prepare("SELECT id FROM lane WHERE status='active' AND owner_env_id=? AND owner_thread_id=?").get(callerEnvironment, callerThread) as { id: string } | undefined;
+    if (!lane) throw new PlatformForbiddenError("Caller is not an enrolled lane owner");
+    const now = this.clock();
+    return ackInboxRow(this.laneInboxReader(), id, lane.id, (now instanceof Date ? now : new Date(now)).toISOString());
+  }
+
+  listLaneInboxMessages(filter: ListLaneInboxFilter): LaneInboxMessage[] {
+    return listInboxRows(this.laneInboxReader(), filter);
+  }
+
+  pruneExpiredLaneInboxBodies(nowIso: string): number {
+    return pruneInboxBodies(this.laneInboxReader(), nowIso);
+  }
+
+  leaseNextLaneInboxMessage(input: LeaseLaneInboxInput): LaneInboxMessage | null { return leaseInboxRow(this.laneInboxReader(), input); }
+  recordLaneInboxQueuedReceipt(input: LaneInboxLeaseKey): void {
+    const now = this.clock(); recordInboxReceipt(this.laneInboxReader(), input, (now instanceof Date ? now : new Date(now)).toISOString());
+  }
+  releaseLaneInboxLease(input: LaneInboxLeaseKey): void {
+    const now = this.clock(); releaseInboxLease(this.laneInboxReader(), input, (now instanceof Date ? now : new Date(now)).toISOString());
   }
 
   recordCapabilityWriteAudit(input: RecordCapabilityWriteAuditInput): CapabilityWriteAuditEntry {

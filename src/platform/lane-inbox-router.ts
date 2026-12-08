@@ -1,0 +1,60 @@
+import { T3InboxRateLimitError, T3InboxRouterClient } from "../connectors/t3/mcp-client.ts";
+import { loopbackT3Url, readLocalT3Token } from "./t3-local-adapter.ts";
+import { evaluateStoreGroupMessagePolicy, parseRosterSnapshot } from "./group-policy.ts";
+import { formatLaneInboxDeliveryMessage } from "./lane-inbox.ts";
+import type { PlatformStore } from "./store.ts";
+
+export interface LaneInboxRouterClient { sendQueuedMessage(args: { environmentId: string; threadId: string; message: string; mode: "queue"; clientRequestId: string }, meta: { inboxId: string }, signal?: AbortSignal): Promise<{ receiptId?: string; messageId?: string; delivery?: string }> }
+export interface LaneInboxRouterConfig { t3Url?: string; tokenPath: string; leaseOwner?: string; leaseTtlMs?: number; maxAttempts?: number; clientFactory?: () => Promise<LaneInboxRouterClient> | LaneInboxRouterClient; }
+export function startLaneInboxRouter(store: PlatformStore, config: LaneInboxRouterConfig, intervalMs = 5_000) {
+  const abort = new AbortController(); const paused = new Set<string>(); const inflight = new Map<string, Set<Promise<void>>>();
+  let running: Promise<void> | undefined; let dirty = false;
+  const leaseOwner = config.leaseOwner ?? `router_${process.pid}`;
+  async function createClient(): Promise<LaneInboxRouterClient> {
+    if (config.clientFactory) return await config.clientFactory();
+    const token = await readLocalT3Token(config.tokenPath);
+    return new T3InboxRouterClient({ mcpUrl: new URL("/mcp", loopbackT3Url(config.t3Url ?? "http://127.0.0.1:8787")).href }, token);
+  }
+  async function drainOnce(): Promise<void> {
+    const now = new Date().toISOString(); store.pruneExpiredLaneInboxBodies(now);
+    const snapshot = parseRosterSnapshot(store.readRosterSnapshot().body); if (!snapshot) return;
+    const client = await createClient(); const skipped = new Set<string>();
+    while (!abort.signal.aborted) {
+      const row = store.leaseNextLaneInboxMessage({ leaseOwner, leaseTtlMs: config.leaseTtlMs ?? 60_000, pausedLaneSlugs: [...paused], skippedLaneSlugs: [...skipped], maxAttempts: config.maxAttempts ?? 5, now: new Date().toISOString() });
+      if (!row) return;
+      const done = (async () => {
+        let current = parseRosterSnapshot(store.readRosterSnapshot().body);
+        let decision = evaluateStoreGroupMessagePolicy(store, { channel: "router_queue_send", expectedRosterGeneration: snapshot.generation,
+          sender: { laneSlug: row.senderLaneSlug }, target: { laneSlug: row.targetLaneSlug }, kind: row.kind, reId: row.reId, eta: row.eta, allowCorrelatedChiefStatusEta: true });
+        if (decision.reason === "roster_generation_changed") {
+          current = parseRosterSnapshot(store.readRosterSnapshot().body);
+          if (current) decision = evaluateStoreGroupMessagePolicy(store, { channel: "router_queue_send", expectedRosterGeneration: current.generation,
+            sender: { laneSlug: row.senderLaneSlug }, target: { laneSlug: row.targetLaneSlug }, kind: row.kind, reId: row.reId, eta: row.eta, allowCorrelatedChiefStatusEta: true });
+        }
+        if (!decision.allow) { store.releaseLaneInboxLease({ id: row.id, leaseOwner, countAttempt: false, error: decision.reason }); skipped.add(row.targetLaneSlug); return; }
+        const target = current?.lanes.find((lane) => lane.id === row.targetLaneSlug);
+        const sender = current?.lanes.find((lane) => lane.id === row.senderLaneSlug);
+        if (!target?.env || !target.thread || !sender) { store.releaseLaneInboxLease({ id: row.id, leaseOwner, countAttempt: false, error: "target_endpoint_missing" }); skipped.add(row.targetLaneSlug); return; }
+        const fromRef = sender.env && sender.thread ? `${sender.env}/${sender.thread}` : `lane:${sender.id}`;
+        try {
+          const receipt = await client.sendQueuedMessage({ environmentId: target.env, threadId: target.thread,
+            message: formatLaneInboxDeliveryMessage(row, fromRef), mode: "queue", clientRequestId: `${row.senderLaneSlug}:${row.clientRequestId}` }, { inboxId: row.id }, abort.signal);
+          const receiptId = receipt.receiptId ?? receipt.messageId;
+          if (!receiptId || !["queued", "started"].includes(receipt.delivery ?? "") && !receipt.receiptId) throw new Error("T3 did not accept queued delivery");
+          store.recordLaneInboxQueuedReceipt({ id: row.id, leaseOwner, receiptId, queuedAtT3: new Date().toISOString() });
+        } catch (error) {
+          store.releaseLaneInboxLease({ id: row.id, leaseOwner, countAttempt: !(error instanceof T3InboxRateLimitError), error: error instanceof Error ? error.message : "T3 delivery failed", maxAttempts: config.maxAttempts ?? 5 });
+        }
+      })();
+      let laneInflight = inflight.get(row.targetLaneSlug); if (!laneInflight) inflight.set(row.targetLaneSlug, laneInflight = new Set());
+      laneInflight.add(done); await done; laneInflight.delete(done); if (!laneInflight.size) inflight.delete(row.targetLaneSlug);
+    }
+  }
+  function wake(): void {
+    if (abort.signal.aborted) return;
+    if (running) { dirty = true; return; }
+    running = drainOnce().catch((error) => console.error("Lane inbox drain failed", error)).finally(() => { running = undefined; if (dirty && !abort.signal.aborted) { dirty = false; wake(); } });
+  }
+  const timer = setInterval(wake, intervalMs); timer.unref(); wake();
+  return { wake, pauseLane(slug: string) { paused.add(slug); }, resumeLane(slug: string) { paused.delete(slug); wake(); }, async waitForLaneSettled(slug: string) { await Promise.all([...(inflight.get(slug) ?? [])]); }, async close() { clearInterval(timer); abort.abort(); await running; } };
+}

@@ -631,6 +631,27 @@ async function execute(call: Call, command: string, operand: string, flags: Map<
         evidence: parseJson(optional("evidence"), "evidence"), options: parseJson(optional("options"), "options"),
         laneId: await laneId(), expiresAt: optional("expires-at"),
       }) };
+    case "message send": {
+      const callerThread = env["T3CODE_THREAD_ID"]?.trim();
+      if (!callerThread) throw new UsageError("T3CODE_THREAD_ID is required for message send");
+      const authoredBody = optional("body") ?? await text(stdin);
+      return { data: await call("POST", "/v1/messages/send", {
+        to: required("to"), kind: required("kind"), body: authoredBody,
+        ...(optional("re") === undefined ? {} : { reId: optional("re") }),
+        ...(optional("eta") === undefined ? {} : { eta: optional("eta") }),
+        ...(optional("client-request-id") === undefined ? {} : { clientRequestId: optional("client-request-id") }),
+      }) };
+    }
+    case "message ack": {
+      const callerThread = env["T3CODE_THREAD_ID"]?.trim();
+      if (!callerThread) throw new UsageError("T3CODE_THREAD_ID is required for message ack");
+      return { data: await call("POST", `/v1/messages/${encodeURIComponent(operand)}/ack`, {}) };
+    }
+    case "message list":
+      return { data: await call("GET", withQuery("/v1/messages", {
+        inbox: flags.has("--inbox") ? "true" : undefined, unread: flags.has("--unread") ? "true" : undefined,
+        lane: optional("lane"), status: optional("status"), limit: optional("limit"),
+      })) };
     case "decision resolve": {
       const status = optional("status") ?? "resolved";
       if (status !== "resolved" && status !== "retracted") throw new UsageError("--status must be resolved or retracted");
@@ -1460,14 +1481,22 @@ async function runCli(argv: readonly string[], program: "ostrom" | "ostrom-platf
       decisionSelfRequest = { action: "resolve", id: operand, callerThread: sessionThread, status, note: optional("note") };
     }
     if (remote !== undefined) {
+      let remoteArgv = argv;
+      let remoteSession = command === "message send" || command === "message ack" || command === "message list" ? sessionThread : undefined;
+      let remoteHeaders = command === "message send" || command === "message ack" || command === "message list"
+        ? { callerEnvironment: headers["x-ostrom-caller-environment"] } : undefined;
+      if (command === "message send" && !flags.has("--body")) {
+        const bodyText = await text(stdin);
+        remoteArgv = [...argv, "--body", bodyText];
+      }
       const result = feedRequest !== undefined
         ? remote([...(json ? ["--json"] : []), feedRequest.command, "--stdin-json"], `${JSON.stringify(feedRequest.body)}\n`)
         : decisionSelfRequest !== undefined
         ? remote([...(json ? ["--json"] : []), "decision-self", "--stdin-json"], `${JSON.stringify(decisionSelfRequest)}\n`)
         : ownerRequest === undefined
-          ? remote(argv, "", command === "decision link-goal" || command === "friction add" || command === "friction update"
-            || command === "lane set" || command === "lane move" ? sessionThread : undefined,
-            command === "lane move" ? { callerEnvironment: headers["x-ostrom-caller-environment"] } : undefined)
+          ? remote(remoteArgv, "", command === "decision link-goal" || command === "friction add" || command === "friction update"
+            || command === "lane set" || command === "lane move" ? sessionThread : remoteSession,
+            command === "lane move" ? { callerEnvironment: headers["x-ostrom-caller-environment"] } : remoteHeaders)
           : remote([...(json ? ["--json"] : []), "goal-self", "--stdin-json"], `${JSON.stringify(ownerRequest)}\n`);
       stdout.write(result.stdout);
       stderr.write(result.stderr);

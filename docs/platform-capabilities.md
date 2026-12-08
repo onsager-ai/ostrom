@@ -6,10 +6,10 @@ Generated from `src/platform/capabilities.ts` by `npm run docs:capabilities`.
 
 | Interface | Coverage | Scoped rows |
 | --- | ---: | ---: |
-| CLI | 70/70 | 40 |
-| Operator MCP | 59/59 | 51 |
-| HTTP API | 107/107 | 3 |
-| UI | 54/93 | 17 |
+| CLI | 73/73 | 40 |
+| Operator MCP | 62/62 | 51 |
+| HTTP API | 110/110 | 3 |
+| UI | 54/96 | 17 |
 
 The external OAuth MCP listener serves five sanitized, read-only tools. The operator MCP uses the private socket, an explicit database, the configured SSH transport, or authenticated loopback HTTP.
 Operator MCP serves read-only tools by default and gates write tools behind `OSTROM_MCP_WRITES=1` until verified Manager identity is in place.
@@ -168,6 +168,9 @@ To roll back to a v51 daemon, stop the daemon and back up the database. Run `DEL
 | CAP-108 | Lanes | `owner_lane_move` | write | `verified_owner` | Move a lane using a verified Cloudflare Access owner assertion. | E01 | E01 | `POST /v1/m4/lanes/:slug/move` | planned_p2 |
 | CAP-109 | Lanes | `owner_lane_status` | write | `verified_owner` | Change a lane status using a verified Cloudflare Access owner assertion. | E01 | E01 | `POST /v1/m4/lanes/:slug/status` | planned_p2 |
 | CAP-110 | Lanes | `owner_lane_group` | write | `verified_owner` | Change a lane group using a verified Cloudflare Access owner assertion. | E01 | E01 | `POST /v1/m4/lanes/:slug/group` | planned_p2 |
+| CAP-111 | Messages | `message_send` | write | `lane_owner` | Send a durable lane inbox message. | `message send --to <lane-slug> --kind <kind> [--re <id>] [--eta <ISO-8601>] [--client-request-id <key>] [--body <text>]` | `message_send` | `POST /v1/messages/send` | planned_p2 |
+| CAP-112 | Messages | `message_ack` | write | `lane_owner` | Acknowledge a lane inbox message. | `message ack <id>` | `message_ack` | `POST /v1/messages/:id/ack` | planned_p2 |
+| CAP-113 | Messages | `message_list` | read | `authenticated_reader` | List lane inbox messages. | `message list [--inbox] [--unread] [--lane <slug>] [--status queued\|leased\|acked\|dead] [--limit <N>]` | `message_list` | `GET /v1/messages` | planned_p2 |
 
 ## External OAuth MCP tools
 
