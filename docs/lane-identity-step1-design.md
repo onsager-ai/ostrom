@@ -120,6 +120,14 @@ Return `ETag: "ostrom-roster-v1-<generation>"` and `Cache-Control: private, no-c
 
 Recommended client timeout is `5s`; cache hits should be served in under `5 ms`.
 
+### CLI transport
+
+Sync clients use `ostrom roster snapshot [--if-none-match <etag>]`, which reuses Ostrom's existing host socket or remote routing and authentication, without separate client credentials. The request timeout is `5s`, and the response body has a hard maximum of `40 KB` (`40,960` bytes).
+
+On HTTP `200`, write the exact response body bytes to `stdout`, unchanged and without an envelope or JSON re-serialization, then exit `0`. On HTTP `304`, write nothing to `stdout` and exit `3`. Usage or argument errors write a one-line error to `stderr`, nothing to `stdout`, and exit `2`. Any other error, including an HTTP error, timeout, transport error, or oversized response body, writes a one-line error to `stderr`, nothing to `stdout`, and exits `1`.
+
+The CLI need not write the ETag to `stdout`. Given its last accepted `generation`, the caller derives `--if-none-match` as `"ostrom-roster-v1-<generation>"`, matching the server's strong ETag.
+
 ### Memory and payload size budget
 
 For about 20 lanes, expect approximately 7–9 KB uncompressed and 2.5 KB gzipped. At 20 lanes with all per-lane caps full (5 previous threads, 16 paths, 16 repositories), the payload ceiling remains under 40 KB.
