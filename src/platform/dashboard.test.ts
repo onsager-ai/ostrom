@@ -3420,7 +3420,9 @@ function operationsFixture() {
     if (path.startsWith("/v1/decisions?")) return [decision];
     if (path === "/v1/health/summary") return health;
     if (path === "/v1/dashboard" || path.startsWith("/v1/dashboard?")) return {
-      ...health, generatedAt: new Date().toISOString(), spend: { windows: [], planSpend: null }, waits: [], policyAlerts: [],
+      generatedAt: new Date().toISOString(), spend: { windows: [], planSpend: null }, waits: [], sourceFreshness,
+      hosts: health.hosts, agents: health.agents, activeRuns: health.activeRuns, stalledRuns: health.stalledRuns,
+      pendingOwnerDecisions: health.pendingOwnerDecisions, githubPrs: health.githubPrs,
     };
     if (path === "/v1/prs?state=open&limit=200") return linked.filter(({ state }) => state === "open");
     if (path.startsWith("/v1/prs?openOrSince=")) return linked;
@@ -3636,7 +3638,7 @@ test("Analytics panels load independently and Cost retains only the current quer
   const cost = panels.get("cost")!;
   const body = cost.querySelector(".panel-body")!;
   const date = cost.querySelector(".custom-bar")!.querySelector("input")!;
-  const values = () => body.querySelectorAll(".kpi-cell").slice(0, 4).map((cell) => cell.querySelector(".kpi-val")?.textContent);
+  const values = () => body.querySelectorAll(".kpi-val").slice(0, 4).map(({ textContent }) => textContent);
   const refresh = () => browser.element("refresh-view").events.get("click")?.();
   date.focus();
   editField(date, "2026-11-24");
@@ -4260,7 +4262,7 @@ test("Home shows when nothing needs the owner and puts today's viewer-local inte
   const browser = await previewFunctions(true, (path) => {
     if (path.startsWith("/v1/decisions?") || path === "/v1/lanes" || path === "/v1/goals") return [];
     if (path.startsWith("/v1/dashboard?")) return { ...Object(fixture.responseFor("/v1/dashboard")),
-      generatedAt: asOf, sourceFreshness: [], budgets: [], policyAlerts: [],
+      generatedAt: asOf, hosts: [], sourceFreshness: [], budgets: [], policyAlerts: [],
       availability: { window24h: { uptimePct: 99.9 } } };
     if (path.startsWith("/v1/factory?")) return { series: [
       { bucket: "2026-12-02", ownerInteractions: 98, completedGoals: 1, mergedPrs: 3, costPerGoalDone: 2 },
@@ -4656,7 +4658,7 @@ test("Home summarizes lane issues quietly and opens owner alert details in place
   ], alerts: [{ host: "worker-a", name: "DiskUsageWarning", severity: "warning", summary: "Disk close to full", startsAt: asOf,
     detail: { fixBy: "22:30" } }] };
   const browser = await previewFunctions(true, (path) => {
-    if (path === "/v1/dashboard") return { ...Object(fixture.responseFor(path)), hostMetrics, sourceFreshness,
+    if (path === "/v1/dashboard") return { ...Object(fixture.responseFor(path)), hosts: [], hostMetrics, sourceFreshness,
       agents: [], stalledRuns: [], activeRuns: [], waits: [],
       displayConfig: { hostAlertOwner: "Deming" } };
     if (path === "/v1/health/summary") return { ...fixture.health, hostMetrics, sourceFreshness,
@@ -5291,7 +5293,7 @@ test("Lane Detail paints only the panel whose projection changed while a fleet d
       for (const source of order) {
         pending[source]!.resolve();
         await browserTurn();
-        for (const id of source === "digest" ? ["weekly-goal", "policy-alerts"] : [source]) expected[id]!++;
+        for (const id of source === "digest" ? ["weekly-goal", "policy-alerts"] : [source]) expected[id] = expected[id]! + 1;
         assert.deepEqual(panelCounts(panels), expected, source);
         assert.deepEqual(mountedPanels(view), panels);
         assert.equal(dialog.open, true);

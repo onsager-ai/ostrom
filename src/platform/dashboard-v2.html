@@ -1848,7 +1848,7 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
     return hit;
   }
   async function read(path, payload, decisionWrite = false) {
-    if (payload?.signal instanceof AbortSignal) {
+    if (typeof AbortSignal === "function" && payload?.signal instanceof AbortSignal) {
       return cacheOnly ? readCached(path) : readLive(path, { signal: payload.signal });
     }
     if (payload !== undefined || !cacheOnly) return readLive(path, { payload, decisionWrite });
@@ -2076,12 +2076,13 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
       const seq = ++state.seq;
       state.controller?.abort();
       const controller = state.controller = new AbortController();
+      const needsLoading = state.status !== "loading" || state.renderedProjection !== undefined;
       if (state.queryKey !== queryKey) {
         state.queryKey = queryKey;
         state.lastGood = state.renderedProjection = undefined;
         if (seed !== undefined) update(seed);
       }
-      if (state.lastGood === undefined && state.status !== "loading") body.replaceChildren(loading());
+      if (state.lastGood === undefined && needsLoading) body.replaceChildren(loading());
       status(state.lastGood === undefined ? "loading" : "updating");
       const accepts = () => seq === state.seq && current();
       try {
@@ -2392,6 +2393,7 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
       }
       function failLoad(load, error, isRenderError) {
         failures.push({ load, error, isRenderError });
+        if (load.panel) markPartial();
         const offline = !isRenderError &&
           (navigator.onLine === false || error?.offline || !error?.status || [502, 503, 504].includes(error.status));
         if (offline) snapshot.offline = true;
@@ -4226,6 +4228,7 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
     const sourceDrill = targetId === "freshness" || targetId?.startsWith("source:");
     const freshness = createPanel("source-freshness", { title: "Source Freshness",
       container: drillTarget(el("section", "", "band"), "freshness"),
+      project: ({ sources }) => sources,
       render: (sources) => sources.length ? [group("ul", "freshness-sources", ...sources.map((source) =>
         freshnessRow(freshnessAge(source, Date.now()), source.source, targetId === `source:${source.key}`)))] : [note("Source freshness unavailable.")],
     });
@@ -4343,7 +4346,7 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
       policy.update(policyProjection(health, policy.state.lastGood?.digest, policy.state.lastGood?.linked), false);
       waits.update(waitProjection(health, waits.state.lastGood?.digest), false);
       linkedPrs.update(prProjection(health, linkedPrs.state.lastGood?.linked), false);
-      if (!sourceDrill) freshness.update([...extractFreshness([health]).values()]);
+      if (!sourceDrill) freshness.update({ sources: [...extractFreshness([health]).values()] });
     } });
     registerPanelLoad(hosts, key, async (reads, signal) => {
       const data = await primary(reads, signal);
@@ -4369,7 +4372,8 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
     if (sourceDrill) registerPanelLoad(freshness, key, async (reads, signal) => {
       const sources = await Promise.allSettled([primary(reads, signal), digest(reads, signal),
         panelRead(reads, viewerPath("/v1/dashboard"), signal), panelRead(reads, factoryPath({ range: "7d" }), signal)]);
-      return [...extractFreshness(sources.flatMap((result) => result.status === "fulfilled" ? [result.value] : [])).values()];
+      const panelFreshness = sources.flatMap((result) => result.status === "fulfilled" ? [result.value] : []);
+      return { sources: [...extractFreshness(panelFreshness).values()], panelFreshness };
     }, { target: null });
   }
 
@@ -5404,7 +5408,7 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
     const slots = analyticsTabs.map(() => el("div", "", "analytics-control-slot"));
     const qualityControls = group("div", "lineup analytics-quality-filter");
     const tabs = [];
-    const containers = analyticsTabs.map(([label, question], index) => {
+    const containers = analyticsTabs.map(([label], index) => {
       const id = `analytics-${label.toLowerCase()}`;
       const tab = button("", () => selectTab(index, true), "analytics-tab");
       tab.id = `${id}-tab`;
@@ -7793,7 +7797,7 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
       const { goal: latest, currentWeekGoal } = detail;
       const current = latest && !latest.completedAt && currentWeekGoal?.completedAt && latest.weekStart > currentWeekGoal.weekStart
         ? latest : currentWeekGoal ?? latest;
-      const goal = current ?? digest?.sections.lanes.find(({ id }) => id === lane.id)?.goal;
+      const goal = current ?? digest?.sections.lanes.find(({ id }) => id === detail.lane.id)?.goal;
       const alerts = scopeAlerts(detail, health, digest);
       return { digest, model: { goal, status: goalStatus(goal, alerts), steps: laneSteps(goal, laneDecisions(detail, health), alerts) } };
     }
