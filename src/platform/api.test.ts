@@ -863,14 +863,14 @@ test("health and dashboard retain live work and cap recent agents across a large
   const { client, store } = await fixture(t, () => clock);
   const lanes = ["first", "second", "third"].map((slug) => store.createLane({ id: slug, slug, name: slug }));
   const connector = { connectorKind: "t3", hostId: "fixture-host" } as const;
-  const addAgent = (id: string, laneId: string, status: Parameters<typeof store.upsertAgent>[0]["status"] = "idle",
+  const addAgent = (id: string, laneId: string | null, status: Parameters<typeof store.upsertAgent>[0]["status"] = "idle",
     role: Parameters<typeof store.upsertAgent>[0]["role"] = "worker") =>
     store.upsertAgent({ ...connector, id, laneId, status, role, externalRef: `fixture-env/${id}`, label: id });
   const required = [
     addAgent("owner", "first", "idle", "manager"), addAgent("active-manager", "first", "active", "manager"),
     addAgent("active", "first", "active"), addAgent("waiting", "second", "waiting"), addAgent("open-wait", "third"),
   ];
-  addAgent("ancient-manager", "first", "idle", "manager");
+  addAgent("ancient-manager", null, "idle", "manager");
   clock = recent;
   required.push(addAgent("manager", "first", "idle", "manager"),
     addAgent("chief", "second", "idle", "chief_pm"), addAgent("sentinel", "third", "idle", "sentinel"));

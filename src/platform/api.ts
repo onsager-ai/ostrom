@@ -720,7 +720,7 @@ async function dispatch(
         },
       };
     }) : (() => {
-      const { budgets, mapper } = cachedRead(store, "/v1/health/live-spend-inputs", new URLSearchParams(), () => ({
+      const { budgets, mapper } = cachedRead(store, "health:live-spend-inputs", new URLSearchParams(), () => ({
         budgets: store.listBudgets(), mapper: createScopeLaneMapper(store),
       }));
       const report = bundle.today;
