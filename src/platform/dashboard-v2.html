@@ -2858,7 +2858,7 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
   function digestWindowLabel(window, time = Date.now()) {
     if (window === "weekly") return "weekly";
     const at = Date.parse(`${utcDay(time)}T${window.slice(0, 5)}:00Z`);
-    return timestamp(at).slice(11);
+    return timestamp(at).slice(11).replace(/Z$/, " UTC");
   }
   let digestWindow = defaultDigestWindow();
   let digestWindowExplicit = false;
@@ -4415,7 +4415,7 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
     phoneCopy.setAttribute("aria-label", "Copy Markdown");
     setCopyButtons(true);
     const windows = responsiveSegments("digest-window-menu", "Digest window",
-      ["01:00Z", "13:00Z", "weekly"].map((value) => [value, value]), digestWindow, (value) => {
+      ["01:00Z", "13:00Z", "weekly"].map((value) => [value, digestWindowLabel(value)]), digestWindow, (value) => {
         if (value === digestWindow) return;
         digestWindowExplicit = value !== defaultDigestWindow();
         digestWindow = value;
@@ -4428,10 +4428,10 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
       project: ({ window, generatedAt, summary, markdown }) => ({ window, generatedAt, summary, markdown }),
       render: (report, body) => {
         markdown = report.markdown;
-        hints[3].textContent = report.window;
+        hints[3].textContent = digestWindowLabel(report.window, Date.parse(report.generatedAt) || Date.now());
         const reader = group("details", "", el("summary", "View full digest"), el("pre", markdown, "digest-markdown"));
         reader.open = body.querySelector("details")?.open ?? false;
-        return [group("p", "muted", el("span", `${report.window === "weekly" ? "Weekly" : report.window} digest · `),
+        return [group("p", "muted", el("span", `${digestWindowLabel(report.window, Date.parse(report.generatedAt) || Date.now())} digest · `),
           ...(report.generatedAt ? [age(report.generatedAt, "generated "), el("span", " · ")] : []),
           el("span", report.summary || "Summary unavailable")), reader];
       },
@@ -5040,10 +5040,9 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
       : null;
     const unitCost = (label, key, priorKey, missingReason, options = {}) => {
       const amount = rangeSpend === null ? null : spend[key];
-      const detail = amount == null ? [rangeSpend === null ? "" : missingReason, rangeObservation].filter(Boolean).join(" · ")
-        : `Exact-priced spend · ${rangeScope}`;
-      const display = Number.isFinite(rangeSpend) && amount == null ? "—" : spendMoney(amount);
-      return kpi(label, display, detail, { ...options, badge: periodBadge(amount, key, priorKey) });
+      const detail = amount == null ? inlineDetails(rangeSpend === null ? "" : missingReason, rangeObservation())
+        : rangeScope("Exact-priced spend");
+      return kpi(label, spendMoney(amount), detail, { ...options, badge: periodBadge(amount, key, priorKey) });
     };
     return [
       analyticsKpis(
@@ -7642,6 +7641,7 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
     });
     topbarMenu(filters.picker);
     overview.append(group("div", "fleet-strip", status, filters.desktop), catalog);
+    const bulletin = drillTarget(el("div"), "announcements");
     const tasks = group("section", "band stack task-board");
     const renderTasks = tasksBoard(tasks, entry);
     body.append(bulletin, overview, tasks);
