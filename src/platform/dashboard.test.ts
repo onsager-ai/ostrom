@@ -8558,7 +8558,9 @@ test("spend views preserve each backing source's observation time and availabili
             assert.match(charts[0]!, /Exact-priced only · UTC · rollup paused/);
             assert.match(charts[1]!, /as of 2026-12-04 11:20 UTC/);
             assert.match(health, /Today .*as of 2026-12-04 10:20 UTC, rollup paused(?: · stale)? \$52\.65/);
-            const breakdowns = previewText(cost.querySelector(".analytics-grid")!);
+            const costWithoutFreshnessSources = cost.cloneNode(true) as HTMLElement;
+            costWithoutFreshnessSources.querySelector(".freshness-sources")?.remove();
+            const breakdowns = previewText(costWithoutFreshnessSources);
             assert.match(breakdowns, /Spend by Lane .*as of 2026-12-04 13:40 UTC/);
             assert.doesNotMatch([kpis, ...charts, breakdowns].join(" "), /12:20 UTC|14:19 UTC/);
             assert.match(health, /Semon · Codex Updated .*14:19 UTC/);
