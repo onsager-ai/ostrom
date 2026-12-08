@@ -60,7 +60,7 @@ function seedSemonAnalytics(store: PlatformStore, now: Date) {
   store.recordSemonAnalyticsSync(snapshots, [], generatedAt);
 }
 
-export function seedPreview(store: PlatformStore, now: Date) {
+export function seedPreview(store: PlatformStore, now: Date, { ownerDecision = true } = {}) {
   const observedAt = now.toISOString();
   const day = observedAt.slice(0, 10);
   const startedAt = new Date(now.getTime() - 360_000).toISOString();
@@ -146,10 +146,12 @@ export function seedPreview(store: PlatformStore, now: Date) {
   store.createAnnouncementAsOwner("documentation-manager", {
     title: "Mobile QA is ready", body: "The browser checks are ready for review.", priority: "info",
   });
-  store.createDecision({ id: "mobile-release", title: "Approve the mobile release", laneId: "release-engineering",
-    authority: "owner", category: "release", urgency: "blocking_today", requestedBy: "release-engineering-manager",
-    recommendation: "Roll out the mobile candidate after the browser checks pass.",
-    evidence: { actionUrl: "https://example.test/release", actionLabel: "Open release", source: "fixture-thread:12" } });
+  if (ownerDecision) {
+    store.createDecision({ id: "mobile-release", title: "Approve the mobile release", laneId: "release-engineering",
+      authority: "owner", category: "release", urgency: "blocking_today", requestedBy: "release-engineering-manager",
+      recommendation: "Roll out the mobile candidate after the browser checks pass.",
+      evidence: { actionUrl: "https://example.test/release", actionLabel: "Open release", source: "fixture-thread:12" } });
+  }
 
   const repository = "example-org/release";
   store.recordGitHubPrCheck(repository, 12, { headSha: "a".repeat(40), isDraft: false,
