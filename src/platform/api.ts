@@ -22,6 +22,7 @@ import { defaultLocalT3Url, readPrivateConnectorFile } from "./connector-state.t
 import { readControlModelHealth, recordControlModelEvaluation } from "./control-model-health.ts";
 import { controlModelWindowMs } from "./control-model-rules.ts";
 import { startDecisionOutbox } from "./decision-outbox.ts";
+import { decisionAuditMismatch, decisionReadRoute } from "./decisions-routes.ts";
 import { startLaneInboxRouter } from "./lane-inbox-router.ts";
 import type { LaneInboxStatus } from "./lane-inbox.ts";
 import { generateOwnerDigest, isDigestWindow } from "./digest.ts";
@@ -53,7 +54,7 @@ import { SemonPricingPilotValidationError } from "./spend.ts";
 import { semonDashboardPlanSpend, semonPlanSpend, SemonDigestCostValidationError } from "./spend-digest-cost.ts";
 import { DecisionExpiredError, DecisionReplayError, DecisionStateError, M4AuditWriteError, PlatformConflictError, PlatformForbiddenError, PlatformNotFoundError, PlatformValidationError, calendarZone, decodeRouteParam, factoryWindow, isPrivilegedLane, laneWriteNeedsOwner, requireLaneOwnerIdentity, validateSpendFilter } from "./store.ts";
 import type {
-  AnswerDecisionInput, CompleteGoalOptions, CreateDecisionInput, CreateLaneInput, DecisionFilter, PlatformStore,
+  AnswerDecisionInput, CompleteGoalOptions, CreateDecisionInput, CreateLaneInput, PlatformStore,
   MoveLaneInput, PrReadFilter, RecordFrictionInput, SetGoalInput, SupersedeDecisionInput, UpdateLaneInput, UpsertBudgetInput,
 } from "./store.ts";
 import { startTelegramLoopback, type TelegramLoopbackOptions } from "./telegram-loopback.ts";
@@ -63,7 +64,7 @@ import { controlModelRuleIds, dashboardSpendWindows, spendWindow } from "./types
 import type {
   AdoptionCapture, AdoptionPublishedPostCapture, AnalyticsSummaryResponse, FactoryRangeOptions, FactoryResponse, FrictionKind, FrictionStatus, SpendRollup, SpendSummaryFilter,
   GitHubMergedPrInput, OwnerInteractionRollupInput, SyncDigestRemindersInput, UpdateFrictionInput,
-  AddCheckpointInput, CapabilityInterface, CreateAnnouncementInput, DecisionAudit, EtaDoneInput, EtaEstimateInput, EtaStartInput,
+  AddCheckpointInput, CapabilityInterface, CreateAnnouncementInput, EtaDoneInput, EtaEstimateInput, EtaStartInput,
   IdentityShadowAttribution,
 } from "./types.ts";
 
@@ -287,11 +288,7 @@ function etaBody<T extends object>(value: unknown, ...fields: (keyof T)[]): T {
   return input;
 }
 
-export function decisionAuditMismatch(audit: Pick<DecisionAudit, "active" | "action">, expected: "approved" | "deferred"): string | undefined {
-  if (!audit.active) return "Decision audit is inactive (retracted)";
-  if (audit.action !== expected) return `Decision audit action is '${audit.action}', expected '${expected}'`;
-  return undefined;
-}
+export { decisionAuditMismatch };
 
 function feedLimit(query: URLSearchParams): number | undefined {
   const limit = query.get("limit");
@@ -969,14 +966,11 @@ async function dispatch(
     identity.actor = thread;
     return ok(result);
   }
+  if (get) {
+    const response = decisionReadRoute(store, route, query, readLimit);
+    if (response !== undefined) return response;
+  }
   if (route === "/v1/decisions") {
-    if (get) {
-      const ids = query.getAll("ids").flatMap((batch) => batch.split(","));
-      if (ids.includes("")) throw new PlatformValidationError("ids must be a comma-separated list of decision IDs");
-      query.delete("ids");
-      const filter = { ...Object.fromEntries(query), limit: readLimit(query) } as DecisionFilter;
-      return ok(store.listDecisions(ids.length === 0 ? filter : { ...filter, ids }));
-    }
     if (post) {
       const input = await body<CreateDecisionInput>();
       identity.targetLaneId = () => input.laneId;
@@ -1002,27 +996,11 @@ async function dispatch(
     identity.actor = thread;
     return ok(result);
   }
-  const auditId = get ? /^\/v1\/decisions\/audit\/([^/]+)$/.exec(route)?.[1] : undefined;
-  if (auditId !== undefined) {
-    const audit = store.verifyDecisionAudit(decodeURIComponent(auditId));
-    if (audit === null) throw new PlatformNotFoundError("decision audit not found");
-    const expected = query.get("expected_action");
-    if (expected === null) return ok(audit);
-    if (expected !== "approved" && expected !== "deferred") throw new PlatformValidationError("invalid expected_action");
-    const reason = decisionAuditMismatch(audit, expected);
-    return ok({ ...audit, valid: reason === undefined, ...(reason === undefined ? {} : { reason }) });
-  }
   const decision = /^\/v1\/decisions\/([^/]+)(?:\/(verify|answer|decide|supersede|follow-up-goal))?$/.exec(route);
   if (decision?.[1] !== undefined) {
     const id = decodeURIComponent(decision[1]);
     const action = decision[2];
     if (post) identity.targetLaneId = () => store.getDecision(id)?.laneId;
-    if (get && action === "verify") return ok(store.verifyDecision(id));
-    if (get && action === undefined) {
-      const entry = store.getDecision(id);
-      if (entry === null) throw new PlatformNotFoundError(`decision ${id} not found`);
-      return ok(entry);
-    }
     if (post && (action === "answer" || action === "decide")) {
       const input = await body<AnswerDecisionInput>();
       return ok(store.answerDecision(id, identity.interface === "mcp" ? { ...input, decidedBy: callerActor(identity) } : input));
