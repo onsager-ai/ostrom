@@ -1662,7 +1662,7 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
   const snapshots = new Map();
   const snapshotPaths = new Set([
     "/v1/adoption", "/v1/adoption/detail", "/v1/analytics/summary", "/v1/control-model/health", "/v1/decisions", "/v1/digest", "/v1/factory", "/v1/friction",
-    "/v1/announcements", "/v1/checkpoints",
+    "/v1/checkpoints",
     "/v1/dashboard", "/v1/goals", "/v1/health/summary", "/v1/hosts", "/v1/lanes", "/v1/prs", "/v1/reminders", "/v1/semon/analytics", "/v1/spend/summary",
   ]);
   const decisionsPath = "/v1/decisions?status=all&authority=owner";
@@ -3850,10 +3850,9 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
     const tiles = el("section", "", "pulse-tiles");
     tiles.setAttribute("aria-label", "Delivery and spend");
     const lanes = el("div", "", "pulse-lane-panel");
-    const announcement = el("div", "", "pulse-announcements");
     left.append(stats);
     right.append(tiles, lanes);
-    pulse.append(hero, grid, announcement);
+    pulse.append(hero, grid);
     let factory;
     let deliveryData;
     let directory;
@@ -3886,17 +3885,6 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
       lanes.hidden = !desktop;
       renderOverview();
     }, "Loading lanes…");
-    let previousAnnouncements;
-    function renderAnnouncements(feed) {
-      const key = feedRenderKey(feed);
-      if (sameData(previousAnnouncements, key)) return true;
-      previousAnnouncements = key;
-      announcement.hidden = !feed.items.length && !feed.unavailable;
-      announcement.replaceChildren(...(announcement.hidden ? [] : [announcementStrip(feed)]));
-      return true;
-    }
-    load(announcement, () => readFeed(announcementsPath, true), renderAnnouncements, "Loading announcements…",
-      () => renderAnnouncements(savedFeed(announcementsPath, true)));
     load(hero, (reads) => Promise.all([sharedRead(reads, dashboardPath), sharedRead(reads, decisionsPath)]), (data) => {
       overview = data;
       renderOverview();
@@ -4951,6 +4939,7 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
   function semonNotConnected(dashboard, result, digest) {
     const data = result.data;
     return !result.unavailable && !dashboard?.hasSemonDigest && !digest
+      && !dashboard?.sourceFreshness?.some(({ group }) => group === "semon")
       && !data?.snapshots?.length && !data?.tasks && !data?.spend && !data?.checkpoints && !data?.completeness && !data?.pilotAttempts;
   }
   function liveSemonSpend(semonResult, notConnected) {
@@ -5056,7 +5045,7 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
         kpi("Pricing Coverage", pricedShare === null ? "Unavailable" : percent(pricedShare), Number.isFinite(coverage)
           ? inlineDetails("Of all digest tokens priced by any method", exactShare, digestLabel())
           : pricedShare === null ? "" : rangeScope("Of all recorded steps priced"), { badge: pricedShare === null ? null : pricingBadge })),
-      ...(notConnected || semonResult.unavailable || semonResult.data
+      ...(notConnected || semonResult.unavailable || (!semonResult.missing && semonResult.data)
         ? [liveSemonSpend(semonResult, notConnected)] : []),
       analyticsMetaNote(factory.granularity === "day" && factory.timeZone !== "UTC" && factory.spendTimeZone === "UTC"
         ? dailySpendUtcNote : bucketZoneLabel(factory)),
@@ -7427,12 +7416,13 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
     return { data: hit?.data ?? null, unavailable, observedAt: hit?.cachedAt ?? null, missing: !unavailable && hit?.data === null };
   }
   async function readSemonAnalytics(failLoad = false, signal) {
+    const path = semonAnalyticsPath();
     if (cacheOnly) {
       optimisticFeedRead = !cacheOffline;
       return savedSemonAnalytics(cacheOffline, path);
     }
     try {
-      const data = await readLive(semonAnalyticsPath, { signal });
+      const data = await readLive(path, { signal });
       return { data, unavailable: false, observedAt: null, missing: false };
     } catch (error) {
       signal?.throwIfAborted();
@@ -7443,7 +7433,7 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
       }
       await hydrated;
       if (failLoad) throw error;
-      return savedSemonAnalytics(true);
+      return savedSemonAnalytics(true, path);
     }
   }
 
@@ -7641,12 +7631,10 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
     });
     topbarMenu(filters.picker);
     overview.append(group("div", "fleet-strip", status, filters.desktop), catalog);
-    const bulletin = drillTarget(el("div"), "announcements");
     const tasks = group("section", "band stack task-board");
     const renderTasks = tasksBoard(tasks, entry);
-    body.append(bulletin, overview, tasks);
+    body.append(overview, tasks);
     let directory = [];
-    let announcements;
     let taskSnapshot;
 
     function render(focusQuiet = false) {
@@ -7689,26 +7677,11 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
     }
     load(catalog, () => readLaneDirectory(), (result) => {
       entries = result.entries;
-      const directoryChanged = !sameData(directory, result.directory);
       directory = result.directory;
       health = result.health;
       render();
-      if (announcements && directoryChanged) renderAnnouncements(announcements);
       if (taskSnapshot) renderTasks(taskSnapshot, health);
     });
-    function renderAnnouncements(feed) {
-      announcements = feed;
-      bulletin.hidden = !feed.items.length && !feed.unavailable;
-      bulletin.replaceChildren(...(bulletin.hidden ? [] : [announcementsCard(feed, directory)]));
-      return true;
-    }
-    load(bulletin, () => readFeed(announcementsPath, true), renderAnnouncements, "Loading announcements…",
-      (_error, _unavailable, shown) => {
-        const saved = savedFeed(announcementsPath, true);
-        if (shown || saved.items.length) renderAnnouncements(saved);
-        else bulletin.replaceChildren(loadError("Announcements unavailable right now."));
-        return true;
-      });
     function renderTaskSnapshot(result) {
       taskSnapshot = result;
       renderTasks(result, health);

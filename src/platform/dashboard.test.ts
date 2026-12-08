@@ -4521,8 +4521,8 @@ test("Home fills six compact metric tiles using already fetched data", async () 
   const view = browser.element("view");
   const pulse = view.querySelector(".pulse");
   assert(pulse);
-  assert.deepEqual(pulse.children.map(({ className }) => className), ["pulse-hero", "pulse-desktop-grid", "pulse-announcements"]);
-  assert.equal(pulse.querySelector(".pulse-announcements")?.hidden, true);
+  assert.deepEqual(pulse.children.map(({ className }) => className), ["pulse-hero", "pulse-desktop-grid"]);
+  assert.equal(pulse.querySelector(".pulse-announcements"), undefined);
   assert.equal(pulse.querySelector(".pulse-col-left")?.children.at(-1)?.className, "pulse-stats");
   assert.equal(pulse.querySelector(".pulse-hero")?.querySelector("h2")?.textContent, "Nothing needs you");
   const tiles = () => pulse.querySelectorAll(".pulse-stat-tile");
@@ -4713,12 +4713,11 @@ test("desktop Home shows open alerts and a sorted Lane Summary from loaded entri
   assert.match(html, /\.pulse-lanes \{ display: none/);
 });
 
-test("Home shares its reads and keeps decisions and alerts usable when delivery, PRs, or announcements fail", async () => {
+test("Home shares its reads and keeps decisions and alerts usable when delivery or PRs fail", async () => {
   const fixture = operationsFixture();
   const cases = [
     ["/v1/factory?range=7d", ".pulse-tiles"],
     ["/v1/prs?state=open&limit=200", ".pulse-lane-panel"],
-    ["/v1/announcements?limit=20", ".pulse-announcements"],
   ] as const;
   for (const [failedPath, selector] of cases) {
     let failing = true;
@@ -4766,11 +4765,9 @@ test("Home shares its reads and keeps decisions and alerts usable when delivery,
 
 test("Home paints on mobile while Factory is pending and keeps those panels if Factory fails", async () => {
   const fixture = operationsFixture();
-  const { feeds } = populatedFeedFixture();
   const factory = Promise.withResolvers<{ ok: false; status: number }>();
   const browser = await previewFunctions(true, (path) => {
     if (path === "/v1/dashboard") return { ...Object(fixture.responseFor(path)), hosts: fixture.health.hosts };
-    if (path === "/v1/announcements?limit=20") return feeds[path];
     return fixture.responseFor(path);
   }, { hash: "#home", mobile: true,
     respond: (path) => path === "/v1/factory?range=7d" ? factory.promise : undefined });
@@ -4780,14 +4777,12 @@ test("Home paints on mobile while Factory is pending and keeps those panels if F
   const hero = view.querySelector(".pulse-hero");
   const alerts = view.querySelector(".pulse-problems-btn");
   const lanes = view.querySelectorAll(".pulse-stat-tile").find((tile) => previewText(tile).includes("Active & blocked lanes"));
-  const announcements = view.querySelector(".announcement-strip");
   const tiles = view.querySelector(".pulse-tiles");
-  assert(hero && alerts && lanes && announcements && tiles);
+  assert(hero && alerts && lanes && tiles);
   assert.equal(view.dataset.viewReady, "home");
   assert.match(previewText(hero), /1 thing needs you.*Approve cutover/);
   assert.match(previewText(alerts), /East sign-in expired/);
   assert.match(previewText(lanes), /Active & blocked lanes 1/);
-  assert.match(previewText(announcements), /1 active announcement/);
   assert(hasSkeleton(tiles));
   assert.equal(browser.element("sync-line").hidden, false);
   const decision = hero.querySelector(".pulse-decision-title");
@@ -4799,23 +4794,20 @@ test("Home paints on mobile while Factory is pending and keeps those panels if F
   assert.equal(hero.querySelector(".pulse-decision-title"), decision);
   assert.equal(view.querySelector(".pulse-problems-btn"), alerts);
   assert(view.querySelectorAll(".pulse-stat-tile").includes(lanes));
-  assert.equal(view.querySelector(".announcement-strip"), announcements);
   assert.match(browser.element("snapshot-banner").textContent, /Some panels are unavailable · retrying in 2s/);
   assert.equal(browser.element("sync-line").hidden, true);
 });
 
-test("Lanes stays usable during simultaneous announcements and Semon outages", async () => {
+test("Lanes stays usable during Semon outages", async () => {
   const fixture = operationsFixture();
   const browser = await previewFunctions(true, fixture.responseFor, {
     hash: "#lanes",
-    respond: (path) => path === "/v1/semon/analytics" || path.startsWith("/v1/announcements?")
-      ? { ok: false, status: 502 } : undefined,
+    respond: (path) => path === "/v1/semon/analytics" ? { ok: false, status: 502 } : undefined,
   });
   await browserTurn();
   const view = browser.element("view");
   assert.equal(view.dataset.viewReady, "lanes");
   assert(view.querySelector(".fleet-card"));
-  assert.match(previewText(view), /Announcements unavailable right now/);
   assert.match(previewText(view), /Task summary unavailable right now/);
   assert.match(browser.element("snapshot-banner").textContent, /Some panels are unavailable/);
 });
