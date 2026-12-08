@@ -5289,7 +5289,7 @@ test("Lane Detail paints only the panel whose projection changed while a fleet d
       assert.equal(checkpointsPanel.classList.contains("band-group"), true);
       assert.equal(checkpointsPanel.querySelector(".panel-body")?.classList.contains("band"), true);
       assert.equal(checkpointsPanel.querySelector(".panel-controls")?.querySelector(".analytics-range-btn")?.isConnected, true);
-      assert.equal(checkpointsPanel.querySelector(".panel-body")?.querySelector(".analytics-range-btn"), null);
+      assert.equal(checkpointsPanel.querySelector(".panel-body")?.querySelector(".analytics-range-btn"), undefined);
       const opener = index === 0 ? history : inspect;
       const dialog = browser.element(index === 0 ? "fleet-lane-sheet" : "session-inspector");
       opener.focus();
