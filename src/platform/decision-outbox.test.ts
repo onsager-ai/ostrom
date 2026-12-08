@@ -561,7 +561,7 @@ test("inbox retraction correlates to the legacy audit and reports a dead inbox w
   store.recordOwnerDecision(id, "retract", owner, token("retract"), reason, origin, null, { deliveryPath: "inbox" });
   const retractionAuditId = store.verifyDecisionAudit(original.audit_id)?.retracted_audit_id;
   assert(retractionAuditId);
-  const producerPending = db.prepare(v55PendingDecisionDeliveries).all() as { audit_id: string }[];
+  const producerPending = store.pendingDecisionDeliveries();
   assert(producerPending.some(({ audit_id }) => audit_id === original.audit_id));
   assert(!producerPending.some(({ audit_id }) => audit_id === retractionAuditId));
   const config = { threadId: null, environmentId: null, tokenPath: "unused", t3Url: "http://127.0.0.1:1" };
