@@ -9769,7 +9769,7 @@ test("Analytics Health warns on stale spend and displays its historical values a
   assert.match(observation?.textContent ?? "", /observed 30d ago/);
 });
 
-test("Analytics Health keeps recent cached today spend quiet", async (t) => {
+test("Analytics Health labels cached today spend stale beside healthy weekly spend", async (t) => {
   const cachedAt = "2026-12-05T12:00:00.000Z";
   const now = new Date(Date.parse(cachedAt) + 60_001).toISOString();
   const fixture = analyticsFixture(t, now);
@@ -9784,12 +9784,13 @@ test("Analytics Health keeps recent cached today spend quiet", async (t) => {
   await browserTurn();
   const cost = analyticsPanelsOf(browser.element("view"))[4]!.querySelectorAll(".band")[1]!;
   const [exact, plan] = cost.querySelectorAll(".health-money-row");
-  assert.match(previewText(exact!), /\$12\.00 in 7d · \$3\.00 today · \$6\.00\/PR/);
-  assert.match(previewText(plan!), /\$20\.00 in 7d · \$7\.00 today · \$10\.00\/PR/);
+  assert.match(previewText(exact!), /\$12\.00 in 7d · \$3\.00 today \(stale\) · \$6\.00\/PR/);
+  assert.match(previewText(plan!), /\$20\.00 in 7d · \$7\.00 today \(stale\) · \$10\.00\/PR/);
   for (const row of [exact, plan]) {
     const pill = row?.querySelector(".pill");
-    assert.notEqual(pill?.textContent, "stale");
+    assert.equal(pill?.textContent, "stale");
+    assert(pill.classList.contains("warn"));
   }
-  assert.doesNotMatch(previewText(cost), /refresh failed|cached observation/);
+  assert.match(previewText(cost), /Today's live Semon spend refresh failed\. Showing a cached observation \(1m old\)/);
   assert.equal(cost.querySelector("time")?.getAttribute("datetime"), now);
 });
