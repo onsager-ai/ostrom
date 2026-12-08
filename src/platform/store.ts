@@ -41,7 +41,7 @@ import { TelegramStore, type TelegramDeliveryStatus } from "./telegram-store.ts"
 import {
   adoptionDeltaFields, adoptionPageViewDeltaFields, adoptionPostDeltaFields, agentRoles, agentStatuses, budgetPeriods, budgetScopes, connectorKinds, decisionAuthorities,
   decisionCategories, decisionQuickActions, decisionStatuses, decisionUrgencies, factoryGranularities, factoryRanges, frictionKinds, frictionStatuses,
-  dashboardSpendWindows, isSemonKey, laneRoles, laneStatuses, runStatuses, spendSources, spendWindow,
+  dashboardSpendWindows, isSemonKey, laneHarnesses, laneRoles, laneStatuses, runStatuses, spendSources, spendWindow,
   announcementPriorities, checkpointKinds, controlModelRuleIds, etaBasis, etaWaitReasons,
   identityShadowStatuses,
 } from "./types.ts";
@@ -255,10 +255,32 @@ function operatorAuditFromRow(row: OperatorAuditRow): OperatorAuditEntry {
   return { ...row, detail: JSON.parse(row.detail) as OperatorAuditDetail };
 }
 
-type LaneOwner = Pick<Lane, "ownerAgentId" | "ownerHost" | "ownerEnvId" | "ownerThreadId">;
+type LaneOwner = Pick<Lane, "ownerAgentId" | "ownerHost" | "ownerEnvId" | "ownerThreadId" | "ownerHarness">;
 export type SetLaneRosterInput = Partial<Omit<Lane, "id" | "slug" | "createdAt" | "updatedAt">>;
 export type CreateLaneInput = SetLaneRosterInput & Pick<Lane, "slug" | "name"> & { id?: string };
-export type UpdateLaneInput = SetLaneRosterInput;
+export type UpdateLaneInput = SetLaneRosterInput & { slug?: string };
+type LaneMoveCaller = { thread: string; environmentId?: string | undefined };
+export type MoveLaneInput = { to: string; harness?: NonNullable<Lane["ownerHarness"]> };
+type RosterMeta = { generation: number; as_of: string };
+type PreviousLaneThread = { env: string; thread: string; moved_at: string };
+type RosterSnapshot = { etag: string; body: Buffer };
+
+export function isPrivilegedLane(slug: unknown, role: unknown): boolean {
+  return slug === "chief-of-staff" || slug === "coordinator" || role === "chief_pm" || role === "coordinator";
+}
+
+export function requireLaneOwnerIdentity(owner?: VerifiedOwnerActor): void {
+  if (!isVerifiedOwnerActor(owner)) {
+    throw new M4WritePolicyError("owner_identity_required", "a verified Cloudflare Access owner assertion is required on an owner lane route");
+  }
+}
+
+export function laneWriteNeedsOwner(slug: string, current: Lane | null, input: UpdateLaneInput, move = false): boolean {
+  if (current === null) return !move && isPrivilegedLane(slug, input.role);
+  const changesRole = input.role !== undefined && input.role !== current.role;
+  return (isPrivilegedLane(slug, current.role) && (move || changesRole || input.status !== undefined))
+    || (changesRole && isPrivilegedLane(slug, input.role));
+}
 type LaneCheckinOptions = {
   now?: Date;
   silentHours?: number;
@@ -274,12 +296,13 @@ export function t3AgentId(hostId: string, environmentId: string, threadId: strin
   return JSON.stringify(["t3", hostId, environmentId, threadId]);
 }
 
-function laneOwner({ ownerAgentId, ownerHost, ownerEnvId, ownerThreadId }: SetLaneRosterInput): LaneOwner | undefined {
+function laneOwner({ ownerAgentId, ownerHost, ownerEnvId, ownerThreadId, ownerHarness = null }: SetLaneRosterInput): LaneOwner | undefined {
   if (ownerAgentId != null) nonEmpty(ownerAgentId, "ownerAgentId");
   if (ownerHost === undefined && ownerEnvId === undefined && ownerThreadId === undefined) {
     if (ownerAgentId === undefined) return undefined;
     const parts = ownerAgentId === null ? null : parseT3OwnerParts(ownerAgentId);
-    return { ownerAgentId, ownerHost: parts?.[0] ?? null, ownerEnvId: parts?.[1] ?? null, ownerThreadId: parts?.[2] ?? null };
+    return { ownerAgentId, ownerHost: parts?.[0] ?? null, ownerEnvId: parts?.[1] ?? null, ownerThreadId: parts?.[2] ?? null,
+      ownerHarness: ownerAgentId === null ? null : ownerHarness };
   }
 
   nonEmpty(ownerHost, "ownerHost");
@@ -293,7 +316,11 @@ function laneOwner({ ownerAgentId, ownerHost, ownerEnvId, ownerThreadId }: SetLa
   if (ownerAgentId !== undefined && (parts === null || t3AgentId(...parts) !== id)) {
     throw new PlatformValidationError("ownerAgentId must match ownerHost, ownerEnvId and ownerThreadId");
   }
-  return { ownerAgentId: ownerAgentId ?? id, ownerHost, ownerEnvId, ownerThreadId };
+  return { ownerAgentId: ownerAgentId ?? id, ownerHost, ownerEnvId, ownerThreadId, ownerHarness };
+}
+
+function rosterText(value: string, limit: number): string {
+  return value.length <= limit ? value : Array.from(value).slice(0, limit).join("");
 }
 
 export type SetGoalInput = OptionalFields<Omit<Goal, "updatedAt" | "completedAt">, "id" | "metricUnit" | "metricCurrent" | "metricSource" | "weekStart" | "weeklyPlan" | "approvedDecisionId"> & { metricSource?: string | null };
@@ -601,7 +628,7 @@ const observedCheckSql = `ci.rollup_state != 'error' AND (ci.merged_checked_at I
 
 const laneColumns = `id, slug, name, status, owner_agent_id AS ownerAgentId,
   priority_rank AS priorityRank, created_at AS createdAt, updated_at AS updatedAt,
-  role, owner_host AS ownerHost, owner_env_id AS ownerEnvId, owner_thread_id AS ownerThreadId,
+  role, owner_host AS ownerHost, owner_env_id AS ownerEnvId, owner_thread_id AS ownerThreadId, owner_harness AS ownerHarness,
   parked_reason AS parkedReason, project_paths_json AS projectPathsJson, repositories_json AS repositoriesJson,
   silent_threshold_hours AS silentThresholdHours`;
 type LaneRow = Omit<Lane, "projectPaths" | "repositories"> & { projectPathsJson: string; repositoriesJson: string };
@@ -776,10 +803,11 @@ function positiveHours(value: unknown, field: string): void {
 }
 
 function validateLaneRoster(input: SetLaneRosterInput): void {
-  const { name, status, role, priorityRank, parkedReason, projectPaths, repositories, silentThresholdHours } = input;
+  const { name, status, role, priorityRank, parkedReason, projectPaths, repositories, silentThresholdHours, ownerHarness } = input;
   if (name !== undefined) nonEmpty(name, "name");
   if (status !== undefined) choice(status, laneStatuses, "status");
   if (role !== undefined) choice(role, laneRoles, "role");
+  if (ownerHarness != null) choice(ownerHarness, laneHarnesses, "ownerHarness");
   if (priorityRank !== undefined) number(priorityRank, "priorityRank", { integer: true });
   optionalText(parkedReason, "parkedReason");
   for (const [field, items] of Object.entries({ projectPaths, repositories })) {
@@ -1340,6 +1368,7 @@ export interface OwnerLogDecisionLink {
 }
 
 export class PlatformStore {
+  private rosterSnapshot: RosterSnapshot | undefined;
   private readonly t3LaneOwnerLists = new Map<string, {
     environmentId: string; threads: readonly T3LaneOwnerThread[]; completeThreadList: boolean;
   }>();
@@ -2855,7 +2884,10 @@ export class PlatformStore {
   }
 
   createLane(input: CreateLaneInput): Lane {
-    pathIdentifier(input.slug, "lane slug");
+    if (typeof input.slug !== "string" || input.slug !== input.slug.trim()
+      || !/^[a-z0-9](?:[a-z0-9-]{0,62}[a-z0-9])?$/.test(input.slug)) {
+      throw new PlatformValidationError("lane slug must be 1 to 64 lowercase letters, digits or hyphens and start and end with a letter or digit");
+    }
     if (input.slug === "checkin" || input.slug === "nudges") {
       throw new PlatformValidationError("lane slug is reserved");
     }
@@ -2867,14 +2899,17 @@ export class PlatformStore {
     const owner = laneOwner(input);
     const time = this.now();
     return this.transaction(() => {
+      this.assertActiveOwnerAvailable(status, owner);
       this.registerRosterOwner(owner, input.name, role);
-      return laneFromRow(this.write<LaneRow>(`INSERT INTO lane (id, slug, name, status, owner_agent_id, priority_rank,
+      const lane = laneFromRow(this.write<LaneRow>(`INSERT INTO lane (id, slug, name, status, owner_agent_id, priority_rank,
         created_at, updated_at, role, owner_host, owner_env_id, owner_thread_id, parked_reason, project_paths_json,
-        repositories_json, silent_threshold_hours)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING ${laneColumns}`,
+        repositories_json, silent_threshold_hours, owner_harness)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING ${laneColumns}`,
       id, input.slug, input.name, status, owner?.ownerAgentId ?? null, priorityRank, time, time, role,
       owner?.ownerHost ?? null, owner?.ownerEnvId ?? null, owner?.ownerThreadId ?? null,
-      parkedReason, JSON.stringify(projectPaths), JSON.stringify(repositories), silentThresholdHours));
+      parkedReason, JSON.stringify(projectPaths), JSON.stringify(repositories), silentThresholdHours, owner?.ownerHarness ?? null));
+      this.bumpRoster(time);
+      return lane;
     });
   }
 
@@ -2884,34 +2919,127 @@ export class PlatformStore {
     return row === null ? null : laneFromRow(row);
   }
 
-  updateLane(slug: string, input: UpdateLaneInput): Lane {
+  updateLane(slug: string, input: UpdateLaneInput, owner?: VerifiedOwnerActor): Lane {
     pathIdentifier(slug, "lane slug");
-    validateLaneRoster(input);
     return this.transaction(() => {
       const current = this.getLaneBySlug(slug);
       if (current === null) throw new PlatformNotFoundError(`lane ${slug} not found`);
+      if (laneWriteNeedsOwner(slug, current, input)) requireLaneOwnerIdentity(owner);
+      if (input.slug !== undefined && input.slug !== slug) {
+        throw new PlatformValidationError("lane slug is immutable");
+      }
+      if ([input.ownerHost, input.ownerEnvId, input.ownerThreadId, input.ownerAgentId, input.ownerHarness]
+        .some((value) => value !== undefined)) {
+        throw new PlatformValidationError("use ostrom lane move to change lane ownership");
+      }
+      validateLaneRoster(input);
       const { name = current.name, status = current.status, role = current.role, priorityRank = current.priorityRank,
         parkedReason = current.parkedReason, projectPaths = current.projectPaths, repositories = current.repositories,
         silentThresholdHours = current.silentThresholdHours } = input;
-      const owner = laneOwner(input);
-      this.registerRosterOwner(owner, name, role);
-      const { ownerAgentId, ownerHost, ownerEnvId, ownerThreadId } = owner ?? current;
-      return laneFromRow(this.write<LaneRow>(`UPDATE lane SET name = ?, status = ?, role = ?, priority_rank = ?,
-        owner_agent_id = ?, owner_host = ?, owner_env_id = ?, owner_thread_id = ?, parked_reason = ?,
+      if (status !== current.status) this.assertActiveOwnerAvailable(status, current, current.id);
+      const time = this.now();
+      const lane = laneFromRow(this.write<LaneRow>(`UPDATE lane SET name = ?, status = ?, role = ?, priority_rank = ?, parked_reason = ?,
         project_paths_json = ?, repositories_json = ?, silent_threshold_hours = ?, updated_at = ?
         WHERE slug = ? RETURNING ${laneColumns}`,
-      name, status, role, priorityRank, ownerAgentId, ownerHost, ownerEnvId, ownerThreadId, parkedReason,
-      JSON.stringify(projectPaths), JSON.stringify(repositories), silentThresholdHours, this.now(), slug));
+      name, status, role, priorityRank, parkedReason,
+      JSON.stringify(projectPaths), JSON.stringify(repositories), silentThresholdHours, time, slug));
+      if (name !== current.name || status !== current.status || role !== current.role || parkedReason !== current.parkedReason
+        || !isDeepStrictEqual(projectPaths, current.projectPaths) || !isDeepStrictEqual(repositories, current.repositories)) {
+        this.bumpRoster(time);
+      }
+      return lane;
     });
   }
 
-  setLaneRoster(slug: string, input: SetLaneRosterInput): Lane {
+  setLaneRoster(slug: string, input: UpdateLaneInput, owner?: VerifiedOwnerActor): Lane {
     return this.transaction(() => {
-      if (this.getLaneBySlug(slug) !== null) return this.updateLane(slug, input);
+      if (this.getLaneBySlug(slug) !== null) return this.updateLane(slug, input, owner);
+      if (isPrivilegedLane(slug, input.role)) requireLaneOwnerIdentity(owner);
+      if (input.slug !== undefined && input.slug !== slug) throw new PlatformValidationError("lane slug must match the route");
       const { name } = input;
       nonEmpty(name, "name");
       return this.createLane({ ...input, id: newId("lane"), slug, name });
     });
+  }
+
+  moveLane(slug: string, input: MoveLaneInput, caller: VerifiedOwnerActor | (() => LaneMoveCaller)): Lane {
+    return this.transaction(() => {
+      const lane = this.getLaneBySlug(slug);
+      if (!lane) throw new PlatformNotFoundError(`lane ${slug} not found`);
+      let movedBy: string;
+      if (isVerifiedOwnerActor(caller)) {
+        movedBy = caller.email;
+      } else {
+        if (isPrivilegedLane(lane.slug, lane.role)) requireLaneOwnerIdentity();
+        const { thread, environmentId } = caller();
+        nonEmpty(thread, "caller thread");
+        const matches = (candidate: Lane) => candidate.ownerThreadId === thread
+          && (environmentId === undefined || candidate.ownerEnvId === environmentId);
+        if (!matches(lane)) {
+          const chiefs = this.all<LaneRow>(`SELECT ${laneColumns} FROM lane WHERE status = 'active'
+            AND (slug = 'chief-of-staff' OR role = 'chief_pm')`).map(laneFromRow);
+          if (!chiefs.some(matches)) {
+            throw new PlatformForbiddenError("only the current lane owner, active Chief of Staff, or verified owner can move this lane");
+          }
+        }
+        movedBy = thread;
+      }
+      const { to, harness } = input;
+      const target = typeof to === "string"
+        ? /^t3:([a-zA-Z0-9][a-zA-Z0-9._-]*)\/([a-zA-Z0-9][a-zA-Z0-9._:-]*)\/([a-zA-Z0-9][a-zA-Z0-9._:-]*)$/.exec(to) : null;
+      if (target === null || target[0] !== to) throw new PlatformValidationError("move target must be t3:<host>/<env>/<thread>");
+      if (harness !== undefined) choice(harness, laneHarnesses, "harness");
+      const ownerHost = target[1]!;
+      const ownerEnvId = target[2]!;
+      const ownerThreadId = target[3]!;
+      const owner = { ownerHost, ownerEnvId, ownerThreadId, ownerAgentId: t3AgentId(ownerHost, ownerEnvId, ownerThreadId),
+        ownerHarness: harness ?? null };
+      this.assertActiveOwnerAvailable(lane.status, owner, lane.id);
+      const time = this.now();
+      const { generation } = this.get<RosterMeta>("SELECT generation FROM roster_meta WHERE id = 1")!;
+      const nextGeneration = generation + 1;
+      this.db.prepare(`INSERT INTO lane_owner_history (id, lane_id, host, env_id, thread_id, moved_at, moved_by, generation)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?)`).run(String(nextGeneration).padStart(16, "0"), lane.id,
+        lane.ownerHost, lane.ownerEnvId, lane.ownerThreadId, time, movedBy, nextGeneration);
+      this.registerRosterOwner(owner, lane.name, lane.role);
+      const updated = laneFromRow(this.write<LaneRow>(`UPDATE lane SET owner_host = ?, owner_env_id = ?, owner_thread_id = ?,
+        owner_agent_id = ?, owner_harness = ?, updated_at = ? WHERE id = ? RETURNING ${laneColumns}`,
+      ownerHost, ownerEnvId, ownerThreadId, owner.ownerAgentId, owner.ownerHarness, time, lane.id));
+      this.bumpRoster(time);
+      return updated;
+    });
+  }
+
+  private assertActiveOwnerAvailable(status: LaneStatus, owner: LaneOwner | undefined, laneId = ""): void {
+    if (status !== "active" || !owner || owner.ownerEnvId === null || owner.ownerThreadId === null) return;
+    const collision = this.get<{ slug: string }>(`SELECT slug FROM lane WHERE status = 'active'
+      AND owner_env_id = ? AND owner_thread_id = ? AND id <> ?`, owner.ownerEnvId, owner.ownerThreadId, laneId);
+    if (collision) throw new PlatformConflictError(`this thread already owns active lane ${collision.slug}`);
+  }
+
+  private bumpRoster(time: string): void {
+    this.db.prepare("UPDATE roster_meta SET generation = generation + 1, as_of = ? WHERE id = 1").run(time);
+    this.rosterSnapshot = undefined;
+  }
+
+  readRosterSnapshot(): RosterSnapshot {
+    if (this.rosterSnapshot !== undefined) return this.rosterSnapshot;
+    return this.rosterSnapshot = this.transaction(() => {
+      const { generation, as_of } = this.get<RosterMeta>("SELECT generation, as_of FROM roster_meta WHERE id = 1")!;
+      const history = this.db.prepare(`SELECT env_id AS env, thread_id AS thread, moved_at FROM lane_owner_history
+        WHERE lane_id = ? AND env_id IS NOT NULL AND thread_id IS NOT NULL ORDER BY moved_at DESC, id DESC LIMIT 5`);
+      const lanes = this.all<LaneRow>(`SELECT ${laneColumns} FROM lane ORDER BY slug`).map((row) => {
+        const lane = laneFromRow(row);
+        const active = lane.status === "active";
+        return { id: lane.slug, name: rosterText(lane.name, 120), state: active ? "active" : "parked", role: lane.role,
+          host: lane.ownerHost, env: lane.ownerEnvId, thread: lane.ownerThreadId, harness: active ? lane.ownerHarness : null,
+          previous_threads: history.all(lane.id) as PreviousLaneThread[],
+          paths: lane.projectPaths.slice(0, 16).map((value) => rosterText(value, 256)),
+          repos: lane.repositories.slice(0, 16).map((value) => rosterText(value, 128)) };
+      });
+      return { etag: `"ostrom-roster-v1-${generation}"`,
+        body: Buffer.from(JSON.stringify({ schema: "ostrom-roster/v1", generation, as_of, generated_at: as_of, lanes })) };
+    }, "read");
   }
 
   private registerRosterOwner(owner: LaneOwner | undefined, label: string, role: Lane["role"]): void {
@@ -3176,7 +3304,7 @@ export class PlatformStore {
         const decision = this.createDecision({
           laneId: lane.id, authority: "chief_pm", category: "routine", urgency: "digest",
           requestedBy: "ostrom:t3-supervisor", title: `Proposed roster owner update for ${lane.slug}`,
-          recommendation: `Verify the proposed owner, then update the roster explicitly via authenticated PUT /v1/lanes/${lane.slug} if appropriate.`,
+          recommendation: `Verify the proposed owner, then use ostrom lane move ${lane.slug} if appropriate.`,
           evidence: { kind: "roster_owner_proposal", laneSlug: lane.slug, previousOwnerAgentId: lane.ownerAgentId,
             proposedOwnerAgentId: nextOwnerAgent, proposedHostId: nextAgent.hostId, proposedExternalRef: nextAgent.externalRef,
             matchedTitle, reason },
@@ -3188,11 +3316,11 @@ export class PlatformStore {
   }
 
   updateLaneStatus(id: string, status: LaneStatus): Lane {
-    choice(status, laneStatuses, "status");
-    const row = this.get<LaneRow>(`UPDATE lane SET status = ?, updated_at = ?
-      WHERE id = ? RETURNING ${laneColumns}`, status, this.now(), id);
-    if (row === null) throw new PlatformNotFoundError(`lane ${id} not found`);
-    return laneFromRow(row);
+    return this.transaction(() => {
+      const lane = this.getLaneById(id);
+      if (lane === null) throw new PlatformNotFoundError(`lane ${id} not found`);
+      return this.updateLane(lane.slug, { status });
+    });
   }
 
   setGoal(input: SetGoalInput): Goal {

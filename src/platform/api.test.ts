@@ -20,10 +20,12 @@ import { startPlatformDashboard } from "./dashboard.ts";
 import type { generateOwnerDigest } from "./digest.ts";
 import type { SourceFreshness } from "./freshness.ts";
 import type { HostMetricsReadout } from "./host-metrics.ts";
+import { createHttpToken } from "./http-tokens.ts";
 import type { readLaneDetail } from "./lane-detail.ts";
 import type { readPlatformHealth } from "./policy-observer.ts";
 import { fixtureAccess, fixtureEnvironment, fixturePairCode, fixtureProject, fixtureProvider, fixtureThread, mockT3 } from "./m4-adapter.fixture.ts";
 import { createServerWritePolicyConfig, verifyOwnerActor } from "./m4-write-policy.ts";
+import { createOperatorMcpHandler } from "./mcp.ts";
 import type { OrchestratorHost } from "./orchestrator-adapter.ts";
 import { pilotAttemptFixture, pilotHost, pilotReport } from "./pilot-attempts.fixture.ts";
 import { datedAuditFixture } from "./quality-audits.fixture.ts";
@@ -861,11 +863,13 @@ test("health and dashboard retain live work and cap recent agents across a large
   const recent = new Date(now - 60_000).toISOString();
   let clock = old;
   const { client, store } = await fixture(t, () => clock);
-  const lanes = ["first", "second", "third"].map((slug) => store.createLane({ id: slug, slug, name: slug }));
   const connector = { connectorKind: "t3", hostId: "fixture-host" } as const;
   const addAgent = (id: string, laneId: string | null, status: Parameters<typeof store.upsertAgent>[0]["status"] = "idle",
     role: Parameters<typeof store.upsertAgent>[0]["role"] = "worker") =>
     store.upsertAgent({ ...connector, id, laneId, status, role, externalRef: `fixture-env/${id}`, label: id });
+  addAgent("owner", null, "idle", "manager");
+  const lanes = [store.createLane({ id: "first", slug: "first", name: "first", ownerAgentId: "owner" }),
+    ...["second", "third"].map((slug) => store.createLane({ id: slug, slug, name: slug }))];
   const required = [
     addAgent("owner", "first", "idle", "manager"), addAgent("active-manager", "first", "active", "manager"),
     addAgent("active", "first", "active"), addAgent("waiting", "second", "waiting"), addAgent("open-wait", "third"),
@@ -876,7 +880,6 @@ test("health and dashboard retain live work and cap recent agents across a large
   required.push(addAgent("manager", "first", "idle", "manager"),
     addAgent("chief", "second", "idle", "chief_pm"), addAgent("sentinel", "third", "idle", "sentinel"));
   clock = old;
-  store.updateLane("first", { ownerAgentId: "owner" });
   store.upsertT3HostState({ hostId: connector.hostId, label: "Fixture host", mcpUrl: "http://127.0.0.1/mcp",
     originNamespace: null, connectionState: "connected" });
   store.recordT3Wait({ hostId: connector.hostId, threadId: "open-wait", requestId: "fixture-wait",
@@ -1577,18 +1580,17 @@ test("registry, policy, friction, budget, agent, and run endpoints use the same 
   const agent = store.upsertAgent({ id: "manager", role: "manager", laneId: lane.id, connectorKind: "t3",
     hostId: "host", externalRef: "external-agent", label: "Manager", status: "idle" });
   const lanePath = "/v1/lanes/platform";
-  const update = { name: "Platform Work", status: "paused", ownerAgentId: agent.id, priorityRank: 5 };
-  const updatedLane = await client.request<Lane>("PUT", lanePath, update);
+  const update = { name: "Platform Work", status: "paused", priorityRank: 5 };
+  const updatedLane = await client.request<Lane>("PATCH", lanePath, update);
   assert.deepEqual(updatedLane, { ...lane, ...update, updatedAt: updatedLane.updatedAt });
   assert.deepEqual(await client.request("GET", lanePath), { ...updatedLane, goal });
-  const cleared = await client.request<Lane>("PUT", lanePath, { ownerAgentId: null });
-  assert.deepEqual(cleared, { ...updatedLane, ownerAgentId: null, updatedAt: cleared.updatedAt });
+  await assert.rejects(client.request("PUT", lanePath, { ownerAgentId: null }), { status: 400, message: /ostrom lane move/ });
   for (const invalid of [{ name: " " }, { status: "blocked" }, { ownerAgentId: "" }, { ownerAgentId: "missing" },
     { priorityRank: 0.5 }, { priorityRank: null }]) {
     await assert.rejects(client.request("PUT", lanePath, invalid), { status: 400 });
   }
   await assert.rejects(client.request("PUT", "/v1/lanes/missing", update), { status: 404 });
-  assert.deepEqual(await client.request("GET", lanePath), { ...cleared, goal });
+  assert.deepEqual(await client.request("GET", lanePath), { ...updatedLane, goal });
   const run = store.upsertRun({ id: "run", agentId: agent.id, laneId: lane.id, connectorKind: "t3", hostId: "host",
     externalRunRef: "external-run", status: "completed" });
   assert.deepEqual(await client.request("GET", "/v1/agents"), [agent]);
@@ -1627,10 +1629,13 @@ test("lane detail returns scoped live records, joined PR checks and a bounded ti
   const { client, store } = await fixture(t, undefined, { OSTROM_LANE_REPO_ALIASES: '{"crawlab":["crawlab-pro","crawlab-docs"]}' });
   const now = new Date();
   const at = (hoursAgo: number) => new Date(now.getTime() - hoursAgo * 3_600_000).toISOString();
-  const lane = store.createLane({ slug: "crawlab", name: "Crawlab" });
-  const other = store.createLane({ slug: "other", name: "Other" });
   const host = { hostId: "fixture-host", label: "Fixture host", mcpUrl: "https://fixture.example/mcp",
     originNamespace: null, connectionState: "connected" as const };
+  const manager = { id: "manager", role: "manager", connectorKind: "t3", hostId: host.hostId,
+    externalRef: "environment/owner-thread", label: "Lane Manager", status: "active", lastSeenAt: at(1) } as const;
+  store.upsertAgent(manager);
+  const lane = store.createLane({ slug: "crawlab", name: "Crawlab", ownerAgentId: manager.id });
+  const other = store.createLane({ slug: "other", name: "Other" });
   const pr = (threadId: string, repository: string, number: number): T3PrInput => ({
     hostId: host.hostId, threadId, prHost: "github.com", repository, number,
     url: `https://github.com/${repository}/pull/${number}`, source: "manual", state: "open", watching: true,
@@ -1641,8 +1646,7 @@ test("lane detail returns scoped live records, joined PR checks and a bounded ti
   const merged: T3PrInput = { ...pr("foreign-thread", "org/crawlab-docs", 3), state: "merged" };
   const snapshots: T3ThreadSnapshot[] = [{
     threadId: "owner-thread",
-    agent: { id: "manager", role: "manager", connectorKind: "t3", hostId: host.hostId,
-      externalRef: "environment/owner-thread", label: "Lane Manager", status: "active", lastSeenAt: at(1) },
+    agent: manager,
     runs: [{ id: "owner-run", agentId: "manager", connectorKind: "t3", hostId: host.hostId,
       externalRunRef: "private-owner-run", status: "running", model: "openai/gpt-6.2-sol", startedAt: at(1) }],
     prs: [ownerPr, pr("owner-thread", "org/crawlab-pro", alias.number)],
@@ -1669,7 +1673,6 @@ test("lane detail returns scoped live records, joined PR checks and a bounded ti
     externalRunRef: "private-older-run", status: "running", startedAt: at(4) });
   store.upsertRun({ id: "lane-a-run", agentId: "foreign", laneId: lane.id, connectorKind: "t3", hostId: host.hostId,
     externalRunRef: "private-tied-run", status: "running", startedAt: at(3) });
-  const ownedLane = store.updateLane(lane.slug, { ownerAgentId: "manager" });
   const goalInput = { statement: "Ship the first update", metricName: "Releases", metricTarget: 1 };
   store.setGoalAsOwner(lane.slug, "owner-thread", goalInput);
   const completed = store.completeGoalAsOwner(lane.slug, "owner-thread", { metricCurrent: 1 }).goal;
@@ -1700,7 +1703,7 @@ test("lane detail returns scoped live records, joined PR checks and a bounded ti
   const path = "/v1/lanes/%63rawlab/detail";
   type Detail = ReturnType<typeof readLaneDetail>;
   const detail = await client.request<Detail>("GET", path);
-  assert.deepEqual(detail.lane, ownedLane);
+  assert.deepEqual(detail.lane, lane);
   assert.deepEqual(detail.goal, current);
   assert.deepEqual(detail.goalHistory, [current, completed]);
   assert.deepEqual(detail.prs.map(({ number }) => number).sort((a, b) => a - b), [3, 9, 12]);
@@ -2191,6 +2194,177 @@ function m4Get(socketPath: string, assertion?: string) {
   const headers = assertion === undefined ? {} : { "cf-access-jwt-assertion": assertion };
   return async <T = unknown>(path: string) => m4Response<T>(await rawRequest(socketPath, "GET", path, headers));
 }
+
+test("privileged lane creation, moves and status changes require verified Access on the owner lane routes", async (t) => {
+  const directory = mkdtempSync(join(tmpdir(), "ostrom-lane-auth-"));
+  const socketPath = join(directory, "api.sock");
+  const tokenRegistry = join(directory, "tokens.json");
+  const token = createHttpToken(tokenRegistry, "fixture-writer", "read,lane-write").token;
+  const store = PlatformStore.open(":memory:");
+  const email = "owner@example.test";
+  const access = fixtureAccess();
+  const env = { ...access.env, OSTROM_M4_OWNER_EMAILS: email, OSTROM_MCP_WRITES: "1", XDG_STATE_HOME: directory };
+  const api = await startPlatformApiServer({ store, socketPath, env, fetchAccessJwks: access.options.fetchJwks,
+    httpListen: "127.0.0.1:0", httpTokensFile: tokenRegistry });
+  t.after(async () => { await api.close(); store.close(); rmSync(directory, { recursive: true, force: true }); });
+  const dashboardOrigin = "https://dashboard.example.test";
+  const dashboard = await startPlatformDashboard({ socketPath, publicUrl: dashboardOrigin, cfAccess: access.options });
+  t.after(() => dashboard.close());
+  const assertion = access.assertion(email, { sub: "fixture-subject" });
+  const client = new PlatformApiClient(socketPath);
+  const ownerRequired = { status: 403, code: "owner_identity_required" };
+  const ownerHeaders = { "cf-access-jwt-assertion": assertion };
+  const socketHeaders = { "x-ostrom-caller-thread": "actor-thread", "x-ostrom-caller-environment": "example-env" };
+  const mcpEnv = { ...env, T3CODE_THREAD_ID: "actor-thread" };
+  const enabledMcp = createOperatorMcpHandler({ socketPath, env: mcpEnv });
+  const defaultMcp = createOperatorMcpHandler({ socketPath, env: { ...mcpEnv, OSTROM_MCP_WRITES: undefined } });
+  async function rejectsMcp(name: string, args: object) {
+    for (const mcp of [enabledMcp, defaultMcp]) {
+      const result = await mcp({ jsonrpc: "2.0", id: 1, method: "tools/call",
+        params: { name, arguments: args } }) as { result: { isError: boolean; content: { text: string }[] } };
+      assert.equal(result.result.isError, true);
+      assert.equal(JSON.parse(result.result.content[0]!.text).code, ownerRequired.code);
+    }
+  }
+  async function denied(method: "POST" | "PUT" | "PATCH", path: string, input: object) {
+    await assert.rejects(client.request(method, path, input, socketHeaders), ownerRequired);
+    const response = await fetch(new URL(path, api.httpUrl!), { method,
+      headers: { authorization: `Bearer ${token}`, "content-type": "application/json", ...socketHeaders, ...ownerHeaders },
+      body: JSON.stringify(input) });
+    assert.equal(response.status, 403);
+    assert.equal((await response.json() as { code: string }).code, ownerRequired.code);
+  }
+  function dashboardRequest(method: "GET" | "POST", path: string, headers: OutgoingHttpHeaders, raw?: string) {
+    return new Promise<{ status: number | undefined; headers: import("node:http").IncomingHttpHeaders; body: Buffer }>((resolve, reject) => {
+      const outgoing = request(new URL(path, dashboard.url), { method, headers: {
+        ...ownerHeaders, host: new URL(dashboardOrigin).host, ...headers,
+        ...(raw === undefined ? {} : { "content-length": Buffer.byteLength(raw) }),
+      } }, (response) => {
+        const chunks: Buffer[] = [];
+        response.on("data", (chunk: Buffer) => chunks.push(chunk));
+        response.once("error", reject);
+        response.once("end", () => resolve({ status: response.statusCode, headers: response.headers, body: Buffer.concat(chunks) }));
+      });
+      outgoing.once("error", reject);
+      outgoing.end(raw);
+    });
+  }
+  async function dashboardOwner(path: string, input: object, status: number) {
+    const response = await dashboardRequest("POST", path, { origin: dashboardOrigin,
+      "content-type": "application/json", "sec-fetch-site": "same-origin" }, JSON.stringify(input));
+    assert.equal(response.status, status, response.body.toString());
+    return JSON.parse(response.body.toString()) as Lane;
+  }
+  for (const [slug, role] of [["chief-of-staff", "lane"], ["coordinator", "observer"],
+    ["authority-lane", "chief_pm"], ["relay-lane", "coordinator"]] as const) {
+    const input = { slug, role, name: slug, ownerHost: "example-host", ownerEnvId: "example-env", ownerThreadId: slug + "-old" };
+    await denied("POST", "/v1/lanes", input);
+    await denied("PUT", `/v1/lanes/${slug}/roster`, input);
+    await rejectsMcp("lane_create", input);
+    await rejectsMcp("lane_set", input);
+    assert.equal(store.getLaneBySlug(slug), null);
+    await denied("POST", "/v1/m4/lanes", input);
+    for (const invalid of ["forged", access.assertion("other@example.test"), access.assertion(email, { common_name: "fixture-service" })]) {
+      const response = await rawPost(socketPath, "/v1/m4/lanes", JSON.stringify(input), undefined, { "cf-access-jwt-assertion": invalid });
+      assert.equal(response.status, 403);
+      assert.equal((response.data as { code: string }).code, ownerRequired.code);
+    }
+    assert.equal((await dashboardOwner("/v1/m4/lanes", input, 201)).role, role);
+    const move = { to: `t3:example-host/example-env/${slug}-new`, harness: "codex" };
+    await denied("POST", `/v1/lanes/${slug}/move`, move);
+    await denied("POST", `/v1/m4/lanes/${slug}/move`, move);
+    await rejectsMcp("lane_move", { slug, ...move });
+    await assert.rejects(client.request("POST", `/v1/lanes/${slug}/move`, move, {
+      ...ownerHeaders, "x-ostrom-caller-thread": input.ownerThreadId,
+    }), ownerRequired);
+    assert.equal((await dashboardOwner(`/v1/m4/lanes/${slug}/move`, move, 200)).ownerThreadId, slug + "-new");
+    for (const status of ["paused", "archived", "active"] as const) {
+      await denied("POST", `/v1/lanes/${slug}/status`, { status });
+      await denied("PATCH", `/v1/lanes/${slug}`, { status });
+      await denied("PUT", `/v1/lanes/${slug}/roster`, { status });
+      await denied("POST", `/v1/m4/lanes/${slug}/status`, { status });
+      await rejectsMcp("lane_update", { slug, status });
+      await rejectsMcp("lane_set", { slug, status });
+      assert.equal((await dashboardOwner(`/v1/m4/lanes/${slug}/status`, { status }, 200)).status, status);
+    }
+  }
+  const result = await dashboardRequest("GET", "/v1/roster/snapshot", { "accept-encoding": "gzip" });
+  const etag = result.headers.etag!;
+  assert.equal(result.status, 200);
+  assert.equal(result.headers["cache-control"], "private, no-cache");
+  assert.equal(result.headers["content-encoding"], undefined);
+  assert.deepEqual(result.body, store.readRosterSnapshot().body);
+  const conditional = await dashboardRequest("GET", "/v1/roster/snapshot", { "if-none-match": etag });
+  assert.equal(conditional.status, 304);
+  assert.equal(conditional.headers.etag, etag);
+  assert.equal(conditional.headers["cache-control"], "private, no-cache");
+  assert.equal(conditional.body.length, 0);
+  assert(store.listCapabilityWriteAudit().some(({ capabilityId, actor, outcome }) =>
+    capabilityId === "CAP-108" && actor === email && outcome === "succeeded"));
+});
+
+test("ordinary lane moves use the current owners and a live Chief of Staff assignment", async (t) => {
+  const { store, client } = await fixture(t);
+  const owner = (thread: string) => ({ ownerHost: "example-host", ownerEnvId: "example-env", ownerThreadId: thread });
+  store.createLane({ slug: "example", name: "Example", ...owner("lane-thread") });
+  const chief = store.createLane({ slug: "chief-of-staff", name: "Chief of Staff", ...owner("chief-thread") });
+  const path = "/v1/lanes/example/move";
+  const input = { to: "t3:new-host/new-env/new-thread", harness: "antigravity" };
+  await assert.rejects(client.request("POST", path, { ...input, callerThread: "other-thread" }), { status: 403 });
+  await assert.rejects(client.request("POST", path, input, { "x-ostrom-caller-thread": "lane-thread",
+    "x-ostrom-caller-environment": "other-env" }), { status: 403 });
+  for (const to of ["http:host/env/thread", "t3:/env/thread", "t3:host//thread", "t3:host/env/",
+    "t3:host/env/thread/extra", "t3:host/env/thread\n", "t3:host/env/thread?option=1", "t3:host/env/.."]) {
+    await assert.rejects(client.request("POST", path, { to, callerThread: "lane-thread" }), { status: 400 });
+  }
+  await assert.rejects(client.request("POST", path, { ...input, harness: "other", callerThread: "lane-thread" }), { status: 400 });
+  await assert.rejects(client.request("POST", path, { to: "t3:another-host/example-env/chief-thread",
+    callerThread: "lane-thread" }), { status: 409 });
+  const snapshot = store.readRosterSnapshot();
+  const moved = await client.request<Lane>("POST", path, { ...input, callerThread: "lane-thread" });
+  assert.equal(moved.ownerHarness, "antigravity");
+  assert.deepEqual([moved.ownerHost, moved.ownerEnvId, moved.ownerThreadId], ["new-host", "new-env", "new-thread"]);
+  assert.notEqual(store.readRosterSnapshot().etag, snapshot.etag);
+  await assert.rejects(client.request("POST", path, { ...input, callerThread: "lane-thread" }), { status: 403 });
+  const byChief = await client.request<Lane>("POST", path, { to: "t3:third-host/third-env/third-thread" }, {
+    "x-ostrom-caller-thread": "chief-thread", "x-ostrom-caller-environment": "example-env",
+  });
+  assert.equal(byChief.ownerHarness, null);
+  const email = "owner@example.test";
+  const verified = verifyOwnerActor({ email }, createServerWritePolicyConfig({ ownerEmails: [email] }).ownerEmails);
+  store.moveLane(chief.slug, { to: "t3:example-host/example-env/new-chief" }, verified);
+  await assert.rejects(client.request("POST", path, { ...input, callerThread: "chief-thread" }), { status: 403 });
+  assert.equal((await client.request<Lane>("POST", path, { ...input, callerThread: "new-chief" })).ownerThreadId, "new-thread");
+  store.updateLane(chief.slug, { status: "paused" }, verified);
+  await assert.rejects(client.request("POST", path, { ...input, callerThread: "new-chief" }), { status: 403 });
+  const authorityChief = store.createLane({ slug: "authority-chief", name: "Authority Chief", role: "chief_pm",
+    ...owner("authority-chief-thread") });
+  const byAuthorityChief = await client.request<Lane>("POST", path, { to: "t3:fourth-host/fourth-env/fourth-thread" }, {
+    "x-ostrom-caller-thread": "authority-chief-thread", "x-ostrom-caller-environment": "example-env",
+  });
+  assert.equal(byAuthorityChief.ownerThreadId, "fourth-thread");
+  store.updateLane(authorityChief.slug, { status: "paused" }, verified);
+  await assert.rejects(client.request("POST", path, { ...input, callerThread: "authority-chief-thread" }), { status: 403 });
+  assert(store.listCapabilityWriteAudit().some(({ capabilityId, actor, outcome }) =>
+    capabilityId === "CAP-105" && actor === "lane-thread" && outcome === "succeeded"));
+});
+
+test("lane creation validates slugs and both update routes freeze the slug and owner fields", async (t) => {
+  const { client } = await fixture(t);
+  for (const slug of ["", "Alpha", "a_b", "-a", "a-", "a.b", "a b", "a\n", "a".repeat(65)]) {
+    await assert.rejects(client.request("POST", "/v1/lanes", { slug, name: "Example" }), { status: 400 });
+  }
+  for (const slug of ["a", `a${"-".repeat(62)}z`]) {
+    assert.equal((await client.request<Lane>("POST", "/v1/lanes", { slug, name: "Example" })).slug, slug);
+  }
+  for (const method of ["PATCH", "PUT"] as const) {
+    await assert.rejects(client.request(method, "/v1/lanes/a", { slug: "other" }), { status: 400, message: /immutable/ });
+    for (const field of ["ownerHost", "ownerEnvId", "ownerThreadId", "ownerAgentId", "ownerHarness"]) {
+      await assert.rejects(client.request(method, "/v1/lanes/a", { [field]: null }), { status: 400, message: /ostrom lane move/ });
+    }
+    await assert.rejects(client.request(method, "/v1/lanes/a", { role: "chief_pm" }), { status: 403, code: "owner_identity_required" });
+  }
+});
 
 async function confirmed(
   post: ReturnType<typeof m4Post>, action: string, body: object,

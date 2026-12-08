@@ -89,7 +89,7 @@ test("roster upserts share owner resolution, validation and write audit across C
     "--silent-hours", "36.5");
   assert.deepEqual(created, {
     id: created.id, slug: "fixture-lane", name: "Fixture Lane", status: "active", role: "lane",
-    priorityRank: 4, ...owner, ownerAgentId: t3AgentId(owner.ownerHost, owner.ownerEnvId, owner.ownerThreadId),
+    priorityRank: 4, ...owner, ownerAgentId: t3AgentId(owner.ownerHost, owner.ownerEnvId, owner.ownerThreadId), ownerHarness: null,
     parkedReason: null, projectPaths: ["/fixture/project-a", "/fixture/project-b"], repositories: ["fixture/org-a", "fixture/org-b"],
     silentThresholdHours: 36.5, createdAt: created.createdAt, updatedAt: created.createdAt,
   });
@@ -100,15 +100,14 @@ test("roster upserts share owner resolution, validation and write audit across C
 
   const second = coordinates("fixture-thread-2");
   const secondId = t3AgentId(second.ownerHost, second.ownerEnvId, second.ownerThreadId);
-  assert.deepEqual(await mcp<Lane>("lane_set", { slug: created.slug, ownerAgentId: secondId }), {
-    ...parked, ...second, ownerAgentId: secondId,
-  });
-  assert.deepEqual(await client.request<Lane>("PUT", path, { ...second, ownerAgentId: secondId }), store.getLaneBySlug(created.slug));
+  const denied = await call("lane_set", { slug: created.slug, ownerAgentId: secondId });
+  assert.equal(denied.result?.isError, true);
+  assert.match(JSON.parse(denied.result!.content[0]!.text).error, /ostrom lane move/);
+  await assert.rejects(client.request("PUT", path, { ...second, ownerAgentId: secondId }), { status: 400, message: /ostrom lane move/ });
   assert.equal((await mcp<Lane>("lane_set", { slug: "fixture-mcp", name: "MCP fixture", role: "observer" })).role, "observer");
 
-  const cleared = await mcp<Lane>("lane_set", { slug: created.slug, ownerAgentId: null, parkedReason: null, silentThresholdHours: null });
-  assert.deepEqual(cleared, { ...parked, ownerAgentId: null, ownerHost: null, ownerEnvId: null, ownerThreadId: null,
-    parkedReason: null, silentThresholdHours: null });
+  const cleared = await mcp<Lane>("lane_set", { slug: created.slug, parkedReason: null, silentThresholdHours: null });
+  assert.deepEqual(cleared, { ...parked, parkedReason: null, silentThresholdHours: null });
   await client.request("PUT", path, { parkedReason: "Paused", silentThresholdHours: 12 });
   assert.deepEqual(await cliJson<Lane>("lane", "set", created.slug, "--parked-reason", "none", "--silent-hours", "default",
     "--project-paths", "", "--repositories", ""), { ...cleared, projectPaths: [], repositories: [] });
@@ -157,7 +156,7 @@ test("check-in reports activity and owner work and joins thread context on both 
     undefined, { readHostMetrics, build: unknownBuild, readAvailability: availabilityReader({}), readQualityAudits: async () => ({ status: "unconfigured", audits: [] }) })).body as T;
 
   setClock(40);
-  store.setLaneRoster("fixture-chief", { name: "Fixture Chief PM", role: "chief_pm", priorityRank: 100, ...coordinates(context.threadId) });
+  store.createLane({ slug: "fixture-chief", name: "Fixture Chief PM", role: "chief_pm", priorityRank: 100, ...coordinates(context.threadId) });
   const lane = store.setLaneRoster("fixture-checkin", { name: "Fixture Check-in", ...coordinates("fixture-thread-1") });
   store.setLaneRoster("fixture-parked", { name: "Fixture Parked", status: "archived", priorityRank: -2 });
   const custom = store.setLaneRoster("fixture-custom", { name: "Fixture Custom", priorityRank: 2, silentThresholdHours: 48,
@@ -340,7 +339,7 @@ test("peers render as a deterministic seven-column table on all three interfaces
   store.setLaneRoster("fixture-a", { name: "Fixture paused", status: "paused", priorityRank: 1, parkedReason: "Wait | later",
     projectPaths: ["/fixture/hidden"], repositories: ["fixture/parked"] });
   store.setLaneRoster("fixture-b", { name: "Fixture archived", status: "archived", priorityRank: 2, parkedReason: "Archived" });
-  store.setLaneRoster("fixture-chief", { name: "Fixture Chief PM", role: "chief_pm", priorityRank: 100 });
+  store.createLane({ slug: "fixture-chief", name: "Fixture Chief PM", role: "chief_pm", priorityRank: 100 });
   const expected: PeersMarkdownResponse = {
     generatedAt: now.toISOString(), laneCount: 4, activeCount: 2, parkedCount: 2,
     markdown: [
@@ -370,7 +369,7 @@ test("the nudge feed selects silent active lanes with routable owners and no liv
   const recent = store.setLaneRoster("fixture-recent", { name: "Fixture Recent", ...coordinates("fixture-thread-recent") });
   const busy = store.setLaneRoster("fixture-busy", { name: "Fixture Busy", ...coordinates("fixture-thread-busy") });
   store.setLaneRoster("fixture-unowned", { name: "Fixture Unowned" });
-  store.setLaneRoster("fixture-chief", { name: "Fixture Chief PM", role: "chief_pm", ...coordinates("fixture-thread-chief") });
+  store.createLane({ slug: "fixture-chief", name: "Fixture Chief PM", role: "chief_pm", ...coordinates("fixture-thread-chief") });
   store.setLaneRoster("fixture-observer", { name: "Fixture Observer", role: "observer", ...coordinates("fixture-thread-observer") });
   store.setLaneRoster("fixture-parked", { name: "Fixture Parked", status: "paused", ...coordinates("fixture-thread-parked") });
   store.upsertRun({ id: "fixture-busy-run", agentId: busy.ownerAgentId!, connectorKind: "t3", hostId: busy.ownerHost!,

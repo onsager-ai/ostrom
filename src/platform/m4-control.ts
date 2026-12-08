@@ -13,8 +13,9 @@ import type { ConnectorOwnerAction, ExternalDecisionOperatorAction, OperatorActi
 import { sendDeliveryModes } from "./orchestrator-adapter.ts";
 import type { LifecycleActionRequest, OrchestratorHost, PairingProof } from "./orchestrator-adapter.ts";
 import { OutboundConnectorAdapter, outboundConnectorCapabilities } from "./outbound-connector-adapter.ts";
-import { M4AuditWriteError, PlatformForbiddenError, PlatformNotFoundError, PlatformValidationError, validateHostEndpoint } from "./store.ts";
-import type { PlatformStore, RecordOperatorAuditInput } from "./store.ts";
+import { M4AuditWriteError, PlatformForbiddenError, PlatformNotFoundError, PlatformValidationError, requireLaneOwnerIdentity, validateHostEndpoint } from "./store.ts";
+import type { CreateLaneInput, MoveLaneInput, PlatformStore, RecordOperatorAuditInput } from "./store.ts";
+import type { LaneStatus } from "./types.ts";
 import type { T3OrchestratorAdapter } from "./t3-orchestrator-adapter.ts";
 
 const sessionRoutes = /^\/v1\/m4\/sessions\/(start|send|interrupt|stop|lifecycle)$/;
@@ -25,6 +26,8 @@ const decisionRoute = new RegExp(`^/v1/m4/decisions/(${decisionIdPattern})/(reso
 const confirmations = "/v1/m4/confirmations";
 const confirmationTtlMs = 120_000;
 const pairingStart = "/v1/m4/hosts/pair/start";
+const createLanePath = "/v1/m4/lanes";
+const laneRoutes = /^\/v1\/m4\/lanes\/([^/]+)\/(move|status)$/;
 const confirmationActions = [...operatorActions, ...connectorOwnerActions];
 const connectorOwnerRoutes = {
   "/v1/m4/settings": "credential_ttl_update",
@@ -34,8 +37,12 @@ const connectorOwnerRoutes = {
 const lifecycleActions = ["settle", "unsettle", "archive", "unarchive"] as const satisfies readonly LifecycleActionRequest["action"][];
 
 export function isM4WriteRoute(path: string): boolean {
-  return isM4DecisionWritePath(path) || path === pairingStart || sessionRoutes.test(path)
+  return isM4DecisionWritePath(path) || isM4LaneWriteRoute(path) || path === pairingStart || sessionRoutes.test(path)
     || hostRoutes.test(path) || Object.hasOwn(connectorOwnerRoutes, path);
+}
+
+export function isM4LaneWriteRoute(path: string): boolean {
+  return path === createLanePath || laneRoutes.test(path);
 }
 
 export function isM4DecisionWritePath(path: string): boolean {
@@ -166,6 +173,20 @@ export class M4Control {
     if (identity instanceof M4WritePolicyError) throw identity;
     assertWritePolicyConfigured(this.config);
     return verifyOwnerActor(identity, this.config.ownerEmails);
+  }
+
+  verifyLaneOwner(identity: OwnerIdentity | undefined): VerifiedOwnerActor {
+    return verifyOwnerActor(identity, this.config.ownerEmails);
+  }
+
+  writeLane(route: string, body: Record<string, unknown>, owner: VerifiedOwnerActor) {
+    requireLaneOwnerIdentity(owner);
+    if (route === createLanePath) return { status: 201, body: this.store.createLane(body as CreateLaneInput) };
+    const [, encodedSlug, action] = laneRoutes.exec(route)!;
+    const slug = decodeURIComponent(encodedSlug!);
+    if (action === "move") return { status: 200, body: this.store.moveLane(slug, body as MoveLaneInput, owner) };
+    if (body.status === undefined) throw new PlatformValidationError("status is required");
+    return { status: 200, body: this.store.updateLane(slug, { status: body.status as LaneStatus }, owner) };
   }
 
   async read(hostId: string, resource: string) {
