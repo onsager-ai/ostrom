@@ -2250,7 +2250,10 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
       const current = () => generation === refreshGeneration && !sessionEnded && !lostSession;
       function failLoad(load, error, isRenderError) {
         failures.push({ load, error, isRenderError });
-        const unavailable = navigator.onLine === false || error?.offline ? "Unavailable offline."
+        const offline = !isRenderError &&
+          (navigator.onLine === false || error?.offline || !error?.status || [502, 503, 504].includes(error.status));
+        if (offline) snapshot.offline = true;
+        const unavailable = offline ? "Unavailable offline."
           : `Unavailable — retrying in ${delay / 1000}s.`;
         const handled = load.fail?.(error, unavailable, load.shown);
         if (!load.shown && !handled) load.target?.replaceChildren(loadError(unavailable));
@@ -2289,6 +2292,8 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
       });
       await Promise.allSettled(tasks);
       if (!current()) return;
+      snapshot.offline = snapshot.offline || failures.some(({ error, isRenderError }) => !isRenderError &&
+        (navigator.onLine === false || error?.offline || !error?.status || [502, 503, 504].includes(error.status)));
       const succeeded = failures.length === 0 && !partialFailure;
       if (succeeded) {
         retryIndex = 0;
@@ -4034,6 +4039,8 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
     digestWindowExplicit = hashParams(entry.hash).has("window") && digestWindow !== defaultDigestWindow();
     const markdown = el("pre", "", "digest-markdown");
     let renderedWindow;
+    let frictionPanel;
+    let linkedPrPanel;
     let copying = false;
     let copyTimer;
     const digestStatus = el("span", "Loading digest…", "muted");
@@ -4123,16 +4130,20 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
         drillTarget(band("Source Freshness", sources.length ? group("ul", "freshness-sources",
           ...sources.map((entry) => freshnessRow(freshnessAge(entry, now), entry.source, targetId === `source:${entry.key}`)))
           : note("Source freshness unavailable.")), "freshness"));
+      if (!errors.friction || !frictionPanel) {
+        frictionPanel = opsBand("Open Friction", errors.friction ? [loadError("Friction unavailable right now.")] : frictionRows(friction), "No open friction.");
+      }
+      if (!errors.prs || !linkedPrPanel) {
+        linkedPrPanel = opsBand("Open PRs", [...prRows(prs, "system"), ...(errors.prs ? [loadError("Linked PRs unavailable right now.")] : [])], "No GitHub PRs.");
+      }
       panels[1].replaceChildren(opsBand("Policy Alerts", alertRows(alerts, lanes, health.displayConfig?.repoAliases), "No active policy alerts."),
-        ...(hostAlerts.length ? [drillTarget(opsBand("Host Alerts", hostAlertRows(hostAlerts)), "host-alerts")] : []),
-        opsBand("Open Friction", errors.friction ? [loadError("Friction unavailable right now.")] : frictionRows(friction), "No open friction."));
+        ...(hostAlerts.length ? [drillTarget(opsBand("Host Alerts", hostAlertRows(hostAlerts)), "host-alerts")] : []), frictionPanel);
       panels[2].replaceChildren(opsBand("Stalled Runs", runRows(health.stalledRuns, health.agents, stalledIds), "No stalled runs."),
         opsBand("Open Waits", waitRows(health, lanes), "No open waits."),
-        opsBand("Active Runs", runRows(runs, health.agents, stalledIds), "No active runs."),
-        opsBand("Open PRs", [...prRows(prs, "system"), ...(errors.prs ? [loadError("Linked PRs unavailable right now.")] : [])], "No GitHub PRs."));
+        opsBand("Active Runs", runRows(runs, health.agents, stalledIds), "No active runs."), linkedPrPanel);
       if (output.children[0] !== panels[0]) output.replaceChildren(...panels);
       if (!digest) {
-        digestUnavailable();
+        if (renderedWindow === undefined) digestUnavailable();
         return;
       }
       markdown.textContent = digest.markdown;
