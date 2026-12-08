@@ -7908,9 +7908,8 @@ test("Shanghai Cost keeps prior comparisons on their measured windows", async (t
   const cost = analyticsPanelsOf(browser.element("view"))[1];
   assert(cost && !cost.hidden);
   const badges = () => cost.querySelector(".kpi-grid")!.children.map((cell) => cell.querySelector(".pill"));
-  assert.deepEqual(badges().map((badge) => badge?.textContent), [undefined, undefined, undefined, undefined, "0 pp (7d)"]);
-  assert(!badges().some((badge) => badge?.textContent === "-0 pp (7d)"));
-  assert.equal(badges()[4]?.className.trim(), "pill");
+  assert.deepEqual(badges().map((badge) => badge?.textContent), [undefined, undefined, undefined, undefined, undefined]);
+  assert(!badges().some((badge) => badge?.textContent === "0 pp (7d)" || badge?.textContent === "-0 pp (7d)"));
   const topbar = browser.element("analytics-topbar-controls");
   assert.equal(browser.element("snapshot-age").textContent, "2 sources stale");
   assert.equal(browser.element("snapshot-age").dataset.state, "stale");

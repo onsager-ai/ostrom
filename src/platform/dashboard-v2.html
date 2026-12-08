@@ -1662,7 +1662,7 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
   const snapshots = new Map();
   const snapshotPaths = new Set([
     "/v1/adoption", "/v1/adoption/detail", "/v1/analytics/summary", "/v1/control-model/health", "/v1/decisions", "/v1/digest", "/v1/factory", "/v1/friction",
-    "/v1/checkpoints",
+    "/v1/announcements", "/v1/checkpoints",
     "/v1/dashboard", "/v1/goals", "/v1/health/summary", "/v1/hosts", "/v1/lanes", "/v1/prs", "/v1/reminders", "/v1/semon/analytics", "/v1/spend/summary",
   ]);
   const decisionsPath = "/v1/decisions?status=all&authority=owner";
@@ -3913,7 +3913,7 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
       previous = key;
 
       const { problems, laneIssues } = data;
-      const tone = pending.length || problems.length ? "watch" : "all-clear";
+      const tone = pending.length ? "watch" : "all-clear";
       const headline = pending.length === 1 ? "1 thing needs you"
         : pending.length > 1 ? `${number(pending.length)} things need you` : "Nothing needs you";
       const { goalsDone = "—", prsMerged = "—" } = deliveryData ?? {};
@@ -4944,13 +4944,13 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
   }
   function coverageBadge(current, prior, suffix) {
     if (!Number.isFinite(current) || !Number.isFinite(prior)) return pill("No prior coverage");
-    const change = Math.round((current - prior) * 10) / 10 || 0;
+    const change = Math.round((current - prior) * 10) / 10;
+    if (change === 0) return null;
     return pill(`${change > 0 ? "+" : ""}${number(change)} pp${suffix}`, change > 0 ? "good" : change < 0 ? "warn" : "");
   }
   function semonNotConnected(dashboard, result, digest) {
     const data = result.data;
     return !result.unavailable && !dashboard?.hasSemonDigest && !digest
-      && !dashboard?.sourceFreshness?.some(({ group }) => group === "semon")
       && !data?.snapshots?.length && !data?.tasks && !data?.spend && !data?.checkpoints && !data?.completeness && !data?.pilotAttempts;
   }
   function liveSemonSpend(semonResult, notConnected) {
@@ -5056,7 +5056,7 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
         kpi("Pricing Coverage", pricedShare === null ? "Unavailable" : percent(pricedShare), Number.isFinite(coverage)
           ? inlineDetails("Of all digest tokens priced by any method", exactShare, digestLabel())
           : pricedShare === null ? "" : rangeScope("Of all recorded steps priced"), { badge: pricedShare === null ? null : pricingBadge })),
-      ...(notConnected || semonResult.unavailable || (!semonResult.missing && semonResult.data)
+      ...(notConnected || semonResult.unavailable || semonResult.data
         ? [liveSemonSpend(semonResult, notConnected)] : []),
       analyticsMetaNote(factory.granularity === "day" && factory.timeZone !== "UTC" && factory.spendTimeZone === "UTC"
         ? dailySpendUtcNote : bucketZoneLabel(factory)),
@@ -7703,7 +7703,12 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
       return true;
     }
     load(bulletin, () => readFeed(announcementsPath, true), renderAnnouncements, "Loading announcements…",
-      () => renderAnnouncements(savedFeed(announcementsPath, true)));
+      (_error, _unavailable, shown) => {
+        const saved = savedFeed(announcementsPath, true);
+        if (shown || saved.items.length) renderAnnouncements(saved);
+        else bulletin.replaceChildren(loadError("Announcements unavailable right now."));
+        return true;
+      });
     function renderTaskSnapshot(result) {
       taskSnapshot = result;
       renderTasks(result, health);
