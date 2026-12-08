@@ -54,6 +54,9 @@ else
   done
 fi
 [[ -z "$backup" || "$backup" == /* ]] || fail "SQLite backup path must be absolute"
+if [[ "$mode" == rollback ]] && ! git diff --quiet "$sha" HEAD -- src/platform/migrations.ts && [[ -z "$backup" ]]; then
+  fail "Rollback crosses changes in src/platform/migrations.ts; pass --backup /absolute/path/to/pre-release.bak (restoring it reverts post-cutover writes while preserving them in the pre-rollback safety copy)"
+fi
 database=$(realpath -e -- "$database")
 [[ -f "$database" ]] || fail "Platform SQLite database is missing"
 previous=$(git rev-parse HEAD)
@@ -111,6 +114,9 @@ except (OSError, sqlite3.Error):
 PY
 )
 printf 'Previous SHA %s\nPre-rollback SQLite snapshot %s\n' "$previous" "$snapshot"
+if [[ -n "$backup" ]]; then
+  printf 'Restoring pre-cutover SQLite backup %s (post-cutover writes preserved in %s)\n' "$backup" "$snapshot"
+fi
 check_checkout
 [[ "$(git rev-parse HEAD)" == "$previous" ]] || fail "Checkout changed during backup"
 

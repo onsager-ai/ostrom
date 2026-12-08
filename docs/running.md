@@ -205,10 +205,16 @@ platform host’s SSH alias for a remote rollback.
 node scripts/rollback-ostrom.mjs --sha <40-hex-sha>
 ```
 
-For a rollback across a schema migration, add `--backup /absolute/path/to/pre-release.bak`
+Older binaries refuse a higher `platform_schema_version`, so a release that changes
+`src/platform/migrations.ts` cannot roll back code-only. `scripts/rollback-ostrom.mjs`
+refuses to stop services unless `--backup /absolute/path/to/pre-release.bak` is passed,
 with the pre-release backup on the platform host. The script verifies the backup with
-SQLite’s `quick_check` and stages it before stopping services. It always writes a new
-mode-`0600` safety snapshot first and prints its path and the former SHA.
+SQLite’s `quick_check` and stages it before stopping services. Restoring this backup reverts
+database writes made since cutover; those writes remain in the mode-`0600`
+`platform.sqlite.pre-rollback-<sha>.bak` safety copy. This means schema-changing releases
+have no zero-data-loss live rollback after post-cutover writes have occurred. Prefer rolling
+forward when those writes must be kept. The script prints the safety snapshot path and the
+former SHA.
 
 The script verifies a clean `main` and the target commit’s membership in `origin/main` history.
 It stops the three Ostrom user units, resets the checkout, and applies the staged database if
