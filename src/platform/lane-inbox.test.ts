@@ -7,7 +7,7 @@ import { test } from "node:test";
 import { apiError, dispatchPlatformRequest } from "./api.ts";
 import { runPlatformCli } from "./cli.ts";
 import { startLaneInboxRouter } from "./lane-inbox-router.ts";
-import { formatLaneInboxDeliveryMessage } from "./lane-inbox.ts";
+import { formatLaneInboxDeliveryMessage, SYSTEM_DECISION_OUTBOX_SENDER_SLUG } from "./lane-inbox.ts";
 import { PlatformConflictError, PlatformForbiddenError, PlatformStore, PlatformValidationError } from "./store.ts";
 
 const start = Date.parse("2026-12-08T12:00:00.000Z");
@@ -72,23 +72,50 @@ test("sender-scoped request idempotency preserves sequence and rejects payload c
   } finally { store.close(); }
 });
 
-test("system decision notices are idempotent and route without a fabricated lane sender", async () => {
+test("system decision notices preserve the full outbox key and wire kind through delivery", async () => {
   const { store } = fixture();
-  const input = { targetLaneSlug: "chief", body: "A decision is ready", clientRequestId: "decision:dec_1:approved", wbMsgId: "dec-outbox:1" };
-  const first = store.enqueueSystemDecisionNotice(input);
-  assert.equal(first.message.senderLaneId, null);
-  assert.equal(first.message.senderRole, "system");
-  assert.equal(store.enqueueSystemDecisionNotice(input).deduplicated, true);
-  assert.throws(() => store.enqueueSystemDecisionNotice({ ...input, body: "changed" }), PlatformConflictError);
-  let delivered = "";
-  const router = startLaneInboxRouter(store, { tokenPath: "unused", autoStart: false, now: () => start,
-    clientFactory: () => ({ sendQueuedMessage: async (args) => { delivered = args.message; return { receiptId: "receipt-system" }; } }) });
+  const canonicalKey = `decision:${"d".repeat(128)}:resolve:audit_01234567-89ab-4def-8123-456789abcdef`;
+  const input = { targetLaneSlug: "chief", body: "A decision is ready", clientRequestId: canonicalKey, wbMsgId: "dec-outbox:1" };
+  const deliveries = new Map<string, string>();
+  const router = startLaneInboxRouter(store, {
+    tokenPath: "unused", autoStart: false, now: () => start,
+    clientFactory: () => ({ sendQueuedMessage: async ({ clientRequestId, message }) => {
+      deliveries.set(clientRequestId, message);
+      return { receiptId: "receipt-decision" };
+    } }),
+  });
   try {
+    const first = store.enqueueSystemDecisionNotice(input);
+    assert.equal(first.deduplicated, false);
+    assert.equal(first.message.senderLaneId, null);
+    assert.equal(first.message.senderRole, "system");
+    assert.equal(first.message.clientRequestId, canonicalKey);
+    assert.deepEqual(store.enqueueSystemDecisionNotice(input), { message: first.message, deduplicated: true });
+    assert.deepEqual(store.listLaneInboxMessages({ lane: "chief" }), [first.message]);
+    assert.throws(() => store.enqueueSystemDecisionNotice({ ...input, body: "changed" }), PlatformConflictError);
+
+    send(store, "alpha-thread", "chief", "A decision is requested", { kind: "decision", clientRequestId: "lane-decision" });
     await router.drainOnce();
-    assert.match(delivered, /from=ostrom-decision-outbox/);
-    assert.match(delivered, /-- WB_MSG from=native:ostrom:decision-outbox kind=decision-request/);
-    assert.equal(store.listLaneInboxMessages({ lane: "chief" })[0]?.queuedAtT3, new Date(start).toISOString());
+    const systemDelivery = deliveries.get(`${SYSTEM_DECISION_OUTBOX_SENDER_SLUG}:${canonicalKey}`);
+    const laneDelivery = deliveries.get("alpha:lane-decision");
+    assert.ok(systemDelivery);
+    assert.ok(laneDelivery);
+    assert.match(systemDelivery, /from=ostrom-decision-outbox/);
+    assert.match(systemDelivery, /-- WB_MSG from=native:ostrom:decision-outbox kind=decision sent=/);
+    assert.match(laneDelivery, /-- WB_MSG from=env\/alpha-thread kind=decision-request sent=/);
+    const stored = store.listLaneInboxMessages({ lane: "chief" }).find(({ id }) => id === first.message.id);
+    assert.equal(stored?.queuedAtT3, new Date(start).toISOString());
   } finally { await router.close(); store.close(); }
+});
+
+test("system and ordinary lane inbox messages enforce their own request ID limits", () => {
+  const { store } = fixture();
+  try {
+    assert.throws(() => store.enqueueSystemDecisionNotice({ targetLaneSlug: "chief", body: "Decision", clientRequestId: "x".repeat(257), wbMsgId: "dec-outbox:1" }),
+      (error: unknown) => error instanceof PlatformValidationError && error.message === "client_request_id must be 1 to 256 characters");
+    assert.throws(() => send(store, "alpha-thread", "chief", "Decision", { kind: "decision", clientRequestId: "x".repeat(129) }),
+      (error: unknown) => error instanceof PlatformValidationError && error.message === "client_request_id must be 1 to 128 characters");
+  } finally { store.close(); }
 });
 
 test("leasing skips individual IDs while preserving other rows for the same target", () => {
@@ -234,7 +261,7 @@ test("HTTP inbox routes accept empty ack bodies, reject malformed paths and spoo
         { headers: { ...headers, "x-ostrom-caller-thread": "beta-thread" } }),
       (error: unknown) => error instanceof PlatformValidationError && apiError(error).status === 400,
     );
-    await assert.rejects(dispatchPlatformRequest(store, "POST", "/v1/messages/send", async () => ({ to: "beta", kind: "work_request", body: "spoof", sender: "fake" }), undefined, undefined, { headers }),
+    await assert.rejects(dispatchPlatformRequest(store, "POST", "/v1/messages/send", async () => ({ to: "chief", kind: "decision", body: "spoof", senderLaneSlug: SYSTEM_DECISION_OUTBOX_SENDER_SLUG }), undefined, undefined, { headers }),
       { code: "caller_identity_forbidden" });
   } finally { store.close(); }
 });

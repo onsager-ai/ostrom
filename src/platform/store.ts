@@ -13,6 +13,7 @@ import { adoptionCaptureTime, isAdoptionCount, isAdoptionDay, isAdoptionPublicat
 import { getDecision as readDecision, listDecisions as readDecisions } from "./decisions-store.ts";
 import { assertGroupMessageAllowed, evaluateStoreGroupMessagePolicy, isDelegatedWorkerThread } from "./group-policy.ts";
 import { ackLaneInboxMessage as ackInboxRow, enqueueLaneInboxMessage as enqueueInboxRow, enqueueSystemDecisionNotice as enqueueSystemNoticeRow, leaseNextLaneInboxMessage as leaseInboxRow, listLaneInboxMessages as listInboxRows, pruneExpiredLaneInboxBodies as pruneInboxBodies, recordLaneInboxQueuedReceipt as recordInboxReceipt, releaseLaneInboxLease as releaseInboxLease } from "./lane-inbox.ts";
+import { SYSTEM_DECISION_OUTBOX_SENDER_SLUG } from "./lane-inbox.ts";
 import type { EnqueueLaneInboxInput, EnqueueLaneInboxResult, EnqueueSystemDecisionNoticeInput, LaneInboxLeaseKey, LaneInboxMessage, LeaseLaneInboxInput, ListLaneInboxFilter } from "./lane-inbox.ts";
 import { isAdoptionPackage, isAdoptionRepository, isAdoptionRequestPath, isAdoptionSlug, isBlueskyActor, isBlueskyHandle, isBlueskyPostUri, isTrackedRepository, loadPlatformDisplayConfig, type PlatformDisplayConfig } from "./config.ts";
 import { CONNECTOR_DAY_MS, CONNECTOR_MAX_TTL_DAYS, CONNECTOR_MIN_TTL_DAYS, sha256Hex } from "./connector-protocol.ts";
@@ -32,7 +33,7 @@ import {
   sanitizeClientRequestId, validateConfirmation, validatePairingTokenExpiry,
 } from "./m4-write-policy.ts";
 import type { OperatorAction, OperatorAuditAction, OperatorConfirmation, PolicyErrorCode, ServerWritePolicyConfig, VerifiedDecisionOwner, VerifiedOwnerActor } from "./m4-write-policy.ts";
-import { migrate, parseT3OwnerParts } from "./migrations.ts";
+import { decisionDeliveryStatusRead, migrate, parseT3OwnerParts } from "./migrations.ts";
 import { orchestratorKinds, sendDeliveryModes } from "./orchestrator-adapter.ts";
 import type { HostAccessCeiling, OrchestratorHost, OrchestratorKind, OrchestratorSession, PairingCredential, SendDeliveryMode } from "./orchestrator-adapter.ts";
 import { isOwnerPageAlert } from "./policy-alert-routing.ts";
@@ -151,11 +152,16 @@ const decisionConfirmationTtlMs = 120_000;
 
 type DecisionChallenge = { id: string; event_id: number; expires_at: string };
 type DecisionAuditRow = Omit<DecisionAudit, "actor" | "active"> & { actor_sub: string; actor_email: string };
+export type DecisionDeliveryPath = "legacy" | "inbox";
 export type DecisionDelivery = {
   audit_id: string; client_request_id: string; wb_msg_id: string; decision_id: string; action: DecisionAuditAction;
   actor_sub: string; actor_email: string; confirmed_at: string; note: string | null; decision_sha256: string;
   title: string; answer: string | null;
   retracted_audit_id: string | null; original_wb_msg_id: string | null;
+  delivery_path: DecisionDeliveryPath;
+  inbox_status: LaneInboxMessage["status"] | null;
+  inbox_queued_at_t3: string | null;
+  inbox_attempts: number | null;
 };
 
 type OptionalFields<T, K extends keyof T> = Omit<T, K> & Partial<Pick<T, K>>;
@@ -353,6 +359,7 @@ import type { DecisionFilter } from "./decisions-store.ts";
 export interface OwnerDecisionRecordOptions {
   source?: "dashboard_v2" | "hayek";
   actorLabel?: string;
+  deliveryPath?: DecisionDeliveryPath;
 }
 export interface AnswerDecisionInput {
   status: "approved" | "rejected";
@@ -2202,7 +2209,7 @@ export class PlatformStore {
       const decisionDeliveries = this.write<OwnerActionSloWindow["decisionDeliveries"]>(`SELECT
         count(*) FILTER (WHERE o.delivery_status = 'delivered') AS delivered,
         count(*) FILTER (WHERE o.delivery_status = 'failed') AS failed,
-        count(*) FILTER (WHERE o.delivery_status IN ('pending', 'pending_retry')) AS pending
+        count(*) FILTER (WHERE o.delivery_status IN ('pending', 'pending_retry', 'inbox_pending', 'inbox_retry')) AS pending
         FROM decision_outbox o JOIN decision_audit a ON a.audit_id = o.audit_id
         WHERE a.confirmed_at >= ? AND a.confirmed_at <= ?`, since, until);
       const good = operatorActions.succeeded + decisionDeliveries.delivered;
@@ -2683,7 +2690,7 @@ export class PlatformStore {
 
   recordOwnerDecision(id: string, action: OwnerDecisionAction, actor: VerifiedDecisionOwner,
     token: string, note: string | null, clientOrigin: string, explicitAnswer: string | null = null,
-    { source = "dashboard_v2", actorLabel = actor.email }: OwnerDecisionRecordOptions = {}): Decision {
+    { source = "dashboard_v2", actorLabel = actor.email, deliveryPath = "legacy" }: OwnerDecisionRecordOptions = {}): Decision {
     assertVerifiedOwnerActor(actor);
     return this.transaction(() => {
       const now = this.now();
@@ -2699,7 +2706,9 @@ export class PlatformStore {
       const status: DecisionAuditAction = ({ approve: "approved", defer: "deferred", reject: "rejected", retract: "retracted" } as const)[action];
       const auditId = `audit_${randomUUID()}`;
       const verb = action === "retract" ? "retract" : "resolve";
-      const clientRequestId = `decision:${id}:${verb}:${auditId}`;
+      const clientRequestId = deliveryPath === "legacy"
+        ? `decision:${id}:${verb}:${auditId}`
+        : `decision:${id}:${auditId}`;
       let retracts: string | null = null;
       const answer = action === "approve" ? explicitAnswer ?? decision.recommendation
         : action === "reject" ? explicitAnswer ?? "Rejected" : null;
@@ -2715,8 +2724,9 @@ export class PlatformStore {
         challenge_id, decision_sha256, confirmed_at, client_origin, retracts_audit_id)
         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`).run(auditId, id, actor.sub, actor.email, status, note,
         challenge.id, decisionDigest(decision), now, clientOrigin, retracts);
-      this.db.prepare("INSERT INTO decision_outbox (audit_id, client_request_id, wb_msg_id) VALUES (?, ?, ?)")
-        .run(auditId, clientRequestId, randomUUID());
+      this.db.prepare(`INSERT INTO decision_outbox (audit_id, client_request_id, wb_msg_id, delivery_path, delivery_status)
+        VALUES (?, ?, ?, ?, ?)`).run(auditId, clientRequestId, randomUUID(), deliveryPath,
+        deliveryPath === "inbox" ? "inbox_pending" : "pending");
       if (action === "approve" || action === "defer" || (action === "reject" && source === "hayek")) {
         this.recordOperatorAudit({
           actor: actorLabel, action: action === "reject" ? "decision_resolve" : `decision_${action}`,
@@ -2731,7 +2741,7 @@ export class PlatformStore {
   verifyDecisionAudit(auditId: string): DecisionAudit | null {
     const row = this.get<DecisionAuditRow>(`SELECT a.audit_id, a.decision_id, a.action, a.actor_sub, a.actor_email,
       a.decision_sha256, a.confirmed_at, r.confirmed_at AS retracted_at, r.audit_id AS retracted_audit_id,
-      o.delivery_status, o.wb_msg_id
+      ${decisionDeliveryStatusRead} AS delivery_status, o.wb_msg_id
       FROM decision_audit a JOIN decision_outbox o USING (audit_id)
       LEFT JOIN decision_audit r ON r.retracts_audit_id = a.audit_id WHERE a.audit_id = ?`, auditId);
     if (row === null) return null;
@@ -2742,19 +2752,61 @@ export class PlatformStore {
   pendingDecisionDeliveries(): DecisionDelivery[] {
     return this.all<DecisionDelivery>(`SELECT a.audit_id, o.client_request_id, o.wb_msg_id, a.decision_id, a.action,
       a.actor_sub, a.actor_email, a.confirmed_at, a.note, a.decision_sha256, a.retracts_audit_id AS retracted_audit_id,
-      original.wb_msg_id AS original_wb_msg_id, d.title, json_extract(d.answer_json, '$') AS answer
+      original.wb_msg_id AS original_wb_msg_id, d.title, json_extract(d.answer_json, '$') AS answer,
+      o.delivery_path, inbox.status AS inbox_status, inbox.queued_at_t3 AS inbox_queued_at_t3, inbox.attempts AS inbox_attempts
       FROM decision_outbox o JOIN decision_audit a USING (audit_id)
       JOIN decision d ON d.id = a.decision_id
       LEFT JOIN decision_outbox original ON original.audit_id = a.retracts_audit_id
-      WHERE o.delivery_status IN ('pending', 'pending_retry')
+      LEFT JOIN lane_inbox inbox ON o.delivery_path = 'inbox' AND inbox.wb_msg_id = o.wb_msg_id
+        AND inbox.sender_lane_slug = ? AND inbox.sender_role = 'system' AND inbox.client_request_id = o.client_request_id
+      WHERE o.delivery_status IN ('pending', 'pending_retry', 'inbox_pending', 'inbox_retry')
         AND (original.audit_id IS NULL OR original.delivery_status IN ('delivered', 'failed'))
-      ORDER BY o.rowid`);
+      ORDER BY o.rowid`, SYSTEM_DECISION_OUTBOX_SENDER_SLUG);
   }
 
-  recordDecisionDelivery(auditId: string, accepted: boolean): void {
-    this.db.prepare(`UPDATE decision_outbox SET delivery_status = ?, delivered_at = ?
-      WHERE audit_id = ? AND delivery_status IN ('pending', 'pending_retry')`)
-      .run(accepted ? "delivered" : "pending_retry", accepted ? this.now() : null, auditId);
+  recordDecisionDelivery(auditId: string, accepted: boolean, queuedAtT3?: string): void {
+    this.db.prepare(`UPDATE decision_outbox
+      SET delivery_status = CASE
+        WHEN ? THEN 'delivered'
+        WHEN delivery_path = 'inbox' THEN 'inbox_retry'
+        ELSE 'pending_retry' END,
+        delivered_at = ?
+      WHERE audit_id = ? AND delivery_status IN ('pending', 'pending_retry', 'inbox_pending', 'inbox_retry')
+        AND (NOT ? OR delivery_path = 'legacy' OR ? IS NOT NULL)`)
+      .run(Number(accepted), accepted ? queuedAtT3 ?? this.now() : null, auditId, Number(accepted), queuedAtT3 ?? null);
+  }
+
+  recordDecisionInboxFailure({ decision_id, audit_id, inbox_attempts }: DecisionDelivery): string | undefined {
+    return this.transaction(() => {
+      const result = this.db.prepare(`UPDATE decision_outbox SET delivery_status = 'failed'
+        WHERE audit_id = ? AND delivery_status IN ('inbox_pending', 'inbox_retry')`).run(audit_id);
+      if (result.changes === 0) return undefined;
+      const summary = `Decision ${decision_id} audit ${audit_id} inbox delivery failed after ${inbox_attempts} attempts`;
+      this.recordPolicyEvent({
+        ruleCode: "decision_delivery_failed",
+        summary,
+        detail: { decisionId: decision_id, auditId: audit_id, attempts: inbox_attempts },
+      });
+      return summary;
+    });
+  }
+
+  recordMissingDecisionDeliveryTarget({ decision_id, audit_id, delivery_path }: DecisionDelivery): string | undefined {
+    return this.transaction(() => {
+      const id = `decision_delivery_missing_target:${audit_id}`;
+      if (this.get("SELECT id FROM policy_event WHERE id = ?", id) !== null) return undefined;
+      const inbox = delivery_path === "inbox";
+      if (inbox) this.recordDecisionDelivery(audit_id, false);
+      const requiredTarget = inbox ? "exactly one active Chief of Staff lane with an enrolled owner" : "the legacy T3 environment and thread";
+      const summary = `Decision ${decision_id} audit ${audit_id} cannot deliver without ${requiredTarget}`;
+      this.recordPolicyEvent({
+        id,
+        ruleCode: "decision_delivery_failed",
+        summary,
+        detail: { decisionId: decision_id, auditId: audit_id, reason: inbox ? "missing_chief_target" : "missing_legacy_target" },
+      });
+      return summary;
+    });
   }
 
   recordDecisionDeliveryMismatch({ decision_id, audit_id }: Pick<DecisionDelivery, "decision_id" | "audit_id">,

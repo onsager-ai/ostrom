@@ -14,7 +14,7 @@ import { sendDeliveryModes } from "./orchestrator-adapter.ts";
 import type { LifecycleActionRequest, OrchestratorHost, PairingProof } from "./orchestrator-adapter.ts";
 import { OutboundConnectorAdapter, outboundConnectorCapabilities } from "./outbound-connector-adapter.ts";
 import { decodeRouteParam, M4AuditWriteError, PlatformForbiddenError, PlatformNotFoundError, PlatformValidationError, requireLaneOwnerIdentity, validateHostEndpoint } from "./store.ts";
-import type { CreateLaneInput, MoveLaneInput, PlatformStore, RecordOperatorAuditInput } from "./store.ts";
+import type { CreateLaneInput, DecisionDeliveryPath, MoveLaneInput, PlatformStore, RecordOperatorAuditInput } from "./store.ts";
 import type { LaneStatus } from "./types.ts";
 import type { T3OrchestratorAdapter } from "./t3-orchestrator-adapter.ts";
 
@@ -138,12 +138,15 @@ export class M4Control {
   private readonly adapter: T3OrchestratorAdapter;
   private readonly config: ServerWritePolicyConfig;
   private readonly hub: ConnectorHub | undefined;
+  private readonly decisionDeliveryPath: DecisionDeliveryPath;
 
-  constructor(store: PlatformStore, adapter: T3OrchestratorAdapter, config: ServerWritePolicyConfig, hub?: ConnectorHub) {
+  constructor(store: PlatformStore, adapter: T3OrchestratorAdapter, config: ServerWritePolicyConfig, hub?: ConnectorHub,
+    decisionDeliveryPath: DecisionDeliveryPath = "legacy") {
     this.store = store;
     this.adapter = adapter;
     this.config = config;
     this.hub = hub;
+    this.decisionDeliveryPath = decisionDeliveryPath;
   }
 
   hostCapabilities(host: OrchestratorHost) {
@@ -312,8 +315,10 @@ export class M4Control {
     if (typeof body.confirmationToken !== "string" || !/^[A-Za-z0-9_-]{43}$/.test(body.confirmationToken)) {
       throw new M4WritePolicyError("confirmation_required", "a valid confirmation token is required");
     }
-    return this.store.recordOwnerDecision(id!, action, owner, body.confirmationToken, body.note?.trim() || null, origin, answer,
-      origin === "hayek" ? { source: "hayek", actorLabel: "owner via hayek" } : undefined);
+    return this.store.recordOwnerDecision(id!, action, owner, body.confirmationToken, body.note?.trim() || null, origin, answer, {
+      deliveryPath: this.decisionDeliveryPath,
+      ...(origin === "hayek" ? { source: "hayek", actorLabel: "owner via hayek" } : {}),
+    });
   }
 
   private writeConnectorControl(action: ConnectorOwnerAction, body: Record<string, unknown>, identity: M4Identity) {
