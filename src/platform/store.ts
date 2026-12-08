@@ -4971,6 +4971,20 @@ export class PlatformStore {
     return rows.map(agentFromRow);
   }
 
+  listLaneMappedAgents(): Pick<Agent, "id" | "laneId" | "hostId" | "externalRef">[] {
+    return this.all<{ id: string; lane_id: string | null; host_id: string; external_ref: string }>(
+      `SELECT id, lane_id, host_id, external_ref FROM agent
+       WHERE lane_id IS NOT NULL
+          OR id IN (SELECT owner_agent_id FROM lane WHERE owner_agent_id IS NOT NULL)
+       ORDER BY id`,
+    ).map((row) => ({
+      id: row.id,
+      laneId: row.lane_id,
+      hostId: row.host_id,
+      externalRef: row.external_ref,
+    }));
+  }
+
   listLaneDetailAgents(lane: Lane): Agent[] {
     return this.all<AgentRow>(`SELECT ${agentColumns} FROM agent WHERE lane_id = ? OR id = ? OR id IN (
       SELECT agent_id FROM run WHERE lane_id = ? AND status IN (${liveRunStatuses}) AND completed_at IS NULL
