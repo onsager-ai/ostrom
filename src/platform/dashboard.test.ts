@@ -937,7 +937,7 @@ test("serves installable dashboard assets before loopback bearer authorization",
   const page = await read(url, "/");
   assert.equal(page.status, 200);
   assert.match(page.body, /<a id="snapshot-age" aria-live="polite" href="#system\?tab=hosts&target=freshness"><\/a>/);
-  assert.match(page.body, /#snapshot-age \{[^}]*min-height: 0;[^}]*font-size: 13px/);
+  assert.match(page.body, /#snapshot-age \{[^}]*min-height: 24px; align-content: center;[^}]*font-size: 13px/);
   assert.match(page.body, /<dialog id="freshness-sheet"/);
   assert.doesNotMatch(page.body, /\.chip\[data-age=/);
   for (const tag of [
