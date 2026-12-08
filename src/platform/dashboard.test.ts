@@ -5280,7 +5280,7 @@ test("Lane Detail paints only the panel whose projection changed while a fleet d
       assert.deepEqual([...panels.keys()].sort(), ids.sort());
       const inspect = controlTestButton(view, "Inspect session");
       const historyPanel = panels.get("session-history")!;
-      assert.equal(historyPanel.tagName.toLowerCase(), "section");
+      assert.equal(historyPanel.tag, "section");
       assert.equal(historyPanel.classList.contains("band-group"), true);
       const history = historyPanel.querySelector("button")!;
       assert.equal(history.getAttribute("aria-haspopup"), "dialog");
