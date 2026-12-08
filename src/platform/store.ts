@@ -5266,11 +5266,11 @@ export class PlatformStore {
     return this.all<T3PrRow>(`SELECT ${t3PrColumns} FROM t3_thread_pr AS pr
       WHERE host_id = coalesce(?, host_id) AND thread_id = coalesce(?, thread_id)
         AND (? IS NULL OR state = ?)
-        AND (? IS NULL OR state = 'open' OR coalesce(last_wake_at, merged_at) >= ?)
+        AND (? IS NULL OR state = 'open' OR last_wake_at >= ? OR merged_at >= ?)
         AND (? IS NULL OR ${lanePrThreadSql})
-      ORDER BY ${since === null ? "" : "(state = 'open') IS TRUE DESC, coalesce(last_wake_at, merged_at) DESC, "}
+      ORDER BY ${since === null ? "" : "(state = 'open') IS TRUE DESC, coalesce(max(last_wake_at, merged_at), last_wake_at, merged_at) DESC, "}
         ${t3PrOrder} LIMIT ? OFFSET ?`,
-    hostId ?? null, threadId ?? null, state ?? null, state ?? null, since, since,
+    hostId ?? null, threadId ?? null, state ?? null, state ?? null, since, since, since,
     lane?.id ?? null, ...lanePrThreadParams(lane), limit ?? -1, offset)
       .map(t3PrFromRow);
   }

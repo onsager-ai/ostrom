@@ -781,6 +781,7 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
   min-width: 44px; min-height: 44px; justify-self: start; color: var(--series-blue); text-align: start;
 }
 .pulse-tiles { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px }
+.pulse-tiles > .load-error { grid-column: 1 / -1 }
 .pulse-tile {
   display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 4px; align-items: end;
   min-height: 88px; padding: 9px 12px; color: var(--pulse-blue);

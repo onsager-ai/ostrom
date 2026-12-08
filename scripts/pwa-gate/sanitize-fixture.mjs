@@ -629,7 +629,10 @@ export function recordedResponse(fixture, requestPath) {
   if (key === "/v1/prs") {
     const state = query.get("state") ?? "all";
     const since = query.get("openOrSince");
-    const time = ({ lastWakeAt, mergedAt }) => lastWakeAt || mergedAt ? Date.parse(lastWakeAt ?? mergedAt) : -Infinity;
+    const time = ({ lastWakeAt, mergedAt }) => Math.max(
+      lastWakeAt ? Date.parse(lastWakeAt) : -Infinity,
+      mergedAt ? Date.parse(mergedAt) : -Infinity,
+    );
     const rows = response.filter((pr) => (state === "all" || pr.state === state)
       && (since === null || pr.state === "open" || time(pr) >= Date.parse(since)));
     if (since !== null) rows.sort((a, b) => Number(b.state === "open") - Number(a.state === "open")

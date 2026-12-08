@@ -1827,9 +1827,9 @@ test("linked PR reads paginate and include open or recently updated PRs", async 
   assert.deepEqual((await list("?state=merged")).map(({ number }) => number), [206, 204]);
   const recent = `openOrSince=${encodeURIComponent(since)}`;
   const rows = await list(`?state=all&${recent}&limit=500`);
-  assert.equal(rows.length, 205);
+  assert.equal(rows.length, 206);
   assert(rows.slice(0, 203).every(({ state }) => state === "open"));
-  assert.deepEqual(rows.slice(203).map(({ number }) => number), [203, 204]);
+  assert.deepEqual(rows.slice(203).map(({ number }) => number), [203, 204, 206]);
   assert.deepEqual(await list(`?${recent}&offset=203&limit=2`), rows.slice(203));
   for (const query of ["?limit=501", "?offset=-1", "?offset=1.5", "?offset=", "?offset=9007199254740992",
     "?openOrSince=invalid", "?openOrSince=2026-02-30T00:00:00Z", `?state=closed&${recent}`]) {
