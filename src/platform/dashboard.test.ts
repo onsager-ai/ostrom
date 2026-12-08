@@ -4068,6 +4068,50 @@ for (const firstSettlesFirst of [false, true]) {
   });
 }
 
+for (const homeSettlesFirst of [true, false]) {
+  test(`cross-route refreshes keep the sync line visible until both settle (${homeSettlesFirst ? "Home" : "Lanes"} first)`, async () => {
+    const held = new Map<string, ReturnType<typeof Promise.withResolvers<object>>>();
+    let holdLanes = false;
+    let holdHome = false;
+    const responseFor = navigationFixture();
+    const browser = await previewFunctions(true, responseFor, {
+      hash: "#lanes",
+      respond: (path) => {
+        if (path.startsWith("/v1/lanes") && holdLanes || path.startsWith("/v1/dashboard") && holdHome) {
+          const request = Promise.withResolvers<object>();
+          held.set(path.startsWith("/v1/lanes") ? "lanes" : "home", request);
+          return request.promise;
+        }
+        return undefined;
+      },
+    });
+    await browserTurn();
+    holdLanes = true;
+    browser.element("refresh-view").events.get("click")?.();
+    await browserTurn();
+    assert.equal(held.has("lanes"), true);
+    assert.equal(browser.element("sync-line").hidden, false);
+
+    holdHome = true;
+    browser.navigate("#home");
+    await browserTurn();
+    assert.equal(held.has("home"), true);
+    assert.equal(browser.element("sync-line").hidden, false);
+
+    const response = (path: string) => ({ ok: true, status: 200, type: "basic",
+      headers: new Headers({ "content-type": "application/json; charset=utf-8", "x-ostrom-cache-scope": accessCacheScope }),
+      json: () => responseFor(path) });
+    const first = homeSettlesFirst ? "home" : "lanes";
+    const second = homeSettlesFirst ? "lanes" : "home";
+    held.get(first)!.resolve(response(first === "home" ? "/v1/dashboard" : "/v1/lanes"));
+    await browserTurn();
+    assert.equal(browser.element("sync-line").hidden, false);
+    held.get(second)!.resolve(response(second === "home" ? "/v1/dashboard" : "/v1/lanes"));
+    await browserTurn();
+    assert.equal(browser.element("sync-line").hidden, true);
+  });
+}
+
 for (const populated of [false, true]) {
   test(`warm Lane Detail paints ${populated ? "populated" : "empty"} checkpoints while live reads are pending`, async () => {
     const { path, responseFor } = populatedCheckpointFixture();

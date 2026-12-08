@@ -1850,6 +1850,7 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
   function endSession(broadcast = true) {
     if (sessionEnded) return;
     sessionEnded = true;
+    pendingSyncLoads = 0;
     ownerLogRefresh = undefined;
     snapshots.clear();
     navigationEntries.clear();
@@ -2004,6 +2005,15 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
   let mountingView;
   let activeView;
   let refreshGeneration = 0;
+  let pendingSyncLoads = 0;
+  function beginSyncLoad() {
+    pendingSyncLoads += 1;
+    if (!sessionEnded) byId("sync-line").hidden = false;
+  }
+  function endSyncLoad() {
+    pendingSyncLoads = Math.max(0, pendingSyncLoads - 1);
+    if (pendingSyncLoads === 0 || sessionEnded) byId("sync-line").hidden = true;
+  }
   let lastRefresh = 0;
   const refreshInterval = 30_000;
   const retryDelays = [2_000, 5_000, 10_000, refreshInterval];
@@ -2487,13 +2497,12 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
   async function refreshView() {
     if (!activeView || sessionEnded) return;
     const snapshot = activeView;
-    snapshot.pendingRefreshes = (snapshot.pendingRefreshes ?? 0) + 1;
     const generation = ++refreshGeneration;
     const banner = byId("snapshot-banner");
     lastRefresh = Date.now();
     scheduleRefresh(refreshInterval);
-    byId("sync-line").hidden = false;
     void snapshot.refreshHealth?.();
+    beginSyncLoad();
     try {
       const failures = [];
       const refreshed = [];
@@ -2586,10 +2595,7 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
       if (snapshot.restore) restorePage(snapshot, true);
       if (succeeded || snapshot.loads.some(({ target, shown }) => target && shown)) landDrill(snapshot);
     } finally {
-      snapshot.pendingRefreshes = Math.max(0, (snapshot.pendingRefreshes ?? 1) - 1);
-      if (snapshot === activeView && snapshot.pendingRefreshes === 0) {
-        byId("sync-line").hidden = true;
-      }
+      endSyncLoad();
       if (generation === refreshGeneration && snapshot.restore) {
         restorePage(snapshot, true);
       }
@@ -9164,7 +9170,6 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
     async function loadPage(from = null, pages = 1, preservePublic = false) {
       const request = ++generation;
       const active = () => request === generation && panel.isConnected && !sessionEnded;
-      byId("sync-line").hidden = false;
       if (from === null && !preservePublic) {
         publicRows = false;
         list.replaceChildren();
@@ -9175,6 +9180,7 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
       errorBox.hidden = true;
       pager.disabled = true;
       const focusPager = document.activeElement === pager;
+      beginSyncLoad();
       try {
         let page = await ownerLogRequest(query(from));
         if (!active()) return;
@@ -9223,8 +9229,8 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
         if (!preservePublic) pager.hidden = true;
         if (focusPager) retry.focus();
       } finally {
+        endSyncLoad();
         if (active()) {
-          byId("sync-line").hidden = true;
           pager.disabled = false;
           results.removeAttribute("aria-busy");
           view.dataset.viewReady = "owner-log";
@@ -9385,9 +9391,9 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
     let restore = selected.restore;
     ownerLogRefresh = async () => {
       if (results.getAttribute("aria-busy") === "true") return;
-      byId("sync-line").hidden = false;
       results.setAttribute("aria-busy", "true");
       results.replaceChildren(skeleton("rows", gaps ? "Loading capture gaps…" : "Loading Owner Log entry…"));
+      beginSyncLoad();
       try {
         const data = await ownerLogRequest(path);
         if (!panel.isConnected || sessionEnded) return;
@@ -9410,8 +9416,8 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
           el("p", ownerLogError(error), "owner-log-card"),
           group("div", "lineup", button("Retry", ownerLogRefresh, "btn-ghost")));
       } finally {
+        endSyncLoad();
         if (panel.isConnected && !sessionEnded) {
-          byId("sync-line").hidden = true;
           results.removeAttribute("aria-busy");
           view.dataset.viewReady = "owner-log";
         }
@@ -9787,7 +9793,7 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
     ownerLogRefresh = undefined;
     clearFreshness();
     byId("snapshot-banner").hidden = true;
-    byId("sync-line").hidden = true;
+    byId("sync-line").hidden = pendingSyncLoads === 0 || sessionEnded;
     updateSnapshotAge();
     if (selected.page === "owner-log") {
       ownerLogView(view, { ...selected, entry, restore: restoreFocus ? { entry, anchor: opener } : undefined });
