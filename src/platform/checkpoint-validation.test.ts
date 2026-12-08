@@ -14,6 +14,7 @@ import { PlatformStore } from "./store.ts";
 import type { AddCheckpointInput } from "./types.ts";
 
 const eta = "2026-12-09T10:00Z";
+const syntheticRef = (ordinal: string) => ["a1b2c3d4", ordinal].join(":");
 
 test("checkpoint summaries recognize explicit and standalone UTC ETAs", () => {
   for (const summary of [`Ready. eta : ${eta}!`, `Expected by ${eta}.`]) {
@@ -34,8 +35,8 @@ test("checkpoint summaries recognize explicit and standalone UTC ETAs", () => {
 test("checkpoint references accept surrounding spaces and validate WB_MSG ordinals", () => {
   assert.equal(validateCheckpointRefId(undefined), null);
   assert.equal(validateCheckpointRefId(" \t "), null);
-  assert.equal(validateCheckpointRefId(" a1b2c3d4:42 "), "a1b2c3d4:42");
-  for (const ref of [null, "none", "NONE", "a1b2c3d4:0", "a1b2c3d4:abc", "a1b2c3d4:01",
+  assert.equal(validateCheckpointRefId(` ${syntheticRef("42")} `), syntheticRef("42"));
+  for (const ref of [null, "none", "NONE", syntheticRef("0"), syntheticRef("abc"), syntheticRef("01"),
     "run: 12", "run:12\n", "run:\u000012", "-- WB_MSG re=none", "x".repeat(121)]) {
     assert.throws(() => validateCheckpointRefId(ref), PlatformValidationError);
   }
@@ -43,7 +44,7 @@ test("checkpoint references accept surrounding spaces and validate WB_MSG ordina
 
 test("checkpoint evidence validates JSON, structured fields, and byte limits", () => {
   assert.deepEqual(validateCheckpointEvidence(undefined), { encoded: null, eta: null });
-  const evidence = { eta, re: "a1b2c3d4:42", wbMsgId: "run:12", sha256: "aB".repeat(32) };
+  const evidence = { eta, re: syntheticRef("42"), wbMsgId: "run:12", sha256: "aB".repeat(32) };
   assert.deepEqual(validateCheckpointEvidence(evidence), { encoded: JSON.stringify(evidence), eta });
   const exactly16KiB = { log: "é".repeat(8187) };
   assert.equal(Buffer.byteLength(validateCheckpointEvidence(exactly16KiB).encoded!), 16_384);
@@ -51,7 +52,7 @@ test("checkpoint evidence validates JSON, structured fields, and byte limits", (
   circular.self = circular;
   for (const invalid of [null, [], "log", 1, Infinity, new Date(), circular, { nested: [NaN] },
     { nested: { value: undefined } }, { log: exactly16KiB.log + "é" }, { eta: 123 }, { eta: "2026-02-30T10:00Z" },
-    { re: "" }, { re: "NONE" }, { re: " run:12" }, { wbMsgId: "a1b2c3d4:0" }, { wbMsgId: "run:\u000012" },
+    { re: "" }, { re: "NONE" }, { re: " run:12" }, { wbMsgId: syntheticRef("0") }, { wbMsgId: "run:\u000012" },
     { sha256: "z".repeat(64) }]) {
     assert.throws(() => validateCheckpointEvidence(invalid), PlatformValidationError);
   }
@@ -105,7 +106,7 @@ test("checkpoint store rejects writes before inserting and appends valid checkpo
     { ...ready, summary: "x".repeat(1001) }, { ...ready, summary: "ETA: 2026-02-30T10:00Z" },
     { ...ready, summary: "ETA: 2026-12-09T10:00+08:00" }, { ...ready, summary: `ETA: ${eta} ETA: ${eta}` },
     { kind: "eta", summary: "Tomorrow" }, { kind: "eta", summary: "ETA: tomorrow", evidence: { eta } },
-    { ...ready, refId: "NONE" }, { ...ready, refId: "a1b2c3d4:0" }, { ...ready, refId: "run:\u000112" },
+    { ...ready, refId: "NONE" }, { ...ready, refId: syntheticRef("0") }, { ...ready, refId: "run:\u000112" },
     { ...ready, evidence: [] }, { ...ready, evidence: Infinity }, { ...ready, evidence: { sha256: "bad" } },
     { ...ready, evidence: { log: "é".repeat(8192) } },
   ];
@@ -116,7 +117,7 @@ test("checkpoint store rejects writes before inserting and appends valid checkpo
   assert.equal(countRows(), 0);
 
   const writes: AddCheckpointInput[] = [
-    { kind: "status", summary: " Ready ", refId: " a1b2c3d4:42 " },
+    { kind: "status", summary: " Ready ", refId: ` ${syntheticRef("42")} ` },
     { kind: "shipped", summary: "Merged", refId: "https://example.com/repos/sample/pull/42" },
     { kind: "eta", summary: "Next update", evidence: { eta }, refId: "run:12" },
     { kind: "eta", summary: `ETA: ${eta}` },
