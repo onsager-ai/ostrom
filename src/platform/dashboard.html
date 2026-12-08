@@ -207,6 +207,19 @@
     return response.json();
   }
 
+  async function readLinkedPrs() {
+    const openOrSince = new Date(Date.now() - 7 * 86_400_000).toISOString();
+    const pageSize = 200;
+    const path = `/v1/prs?openOrSince=${encodeURIComponent(openOrSince)}&limit=${pageSize}`;
+    const prs = [];
+    for (let offset = 0; offset < 5 * pageSize; offset += pageSize) {
+      const page = await read(offset === 0 ? path : `${path}&offset=${offset}`);
+      prs.push(...page);
+      if (page.length < pageSize) break;
+    }
+    return prs;
+  }
+
   function encodeT3Segment(value) {
     return encodeURIComponent(value).replace(/[.!~*'()]/g, (c) => "%" + c.charCodeAt(0).toString(16).toUpperCase());
   }
@@ -757,7 +770,7 @@
         read(`/v1/digest?window=${encodeURIComponent(windowSelect.value)}`),
         read("/v1/health/summary"),
         read("/v1/friction?status=open"),
-        read("/v1/prs"),
+        readLinkedPrs(),
       ]);
       if (requestId !== latestRequest) return;
       currentContext = context({ digest, health, friction, linkedPrs });

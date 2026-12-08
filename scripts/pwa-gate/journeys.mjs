@@ -1412,7 +1412,11 @@ export async function captureJourneys(browser, candidateUrl, output, { viewport,
       }
       if (check === wave3Feeds || check === v32Surfaces) {
         page.on("console", (message) => { if (message.type() === "error") errors.push(message.text()); });
-        page.on("requestfailed", (request) => errors.push(`${request.method()} ${request.url()} failed`));
+        page.on("requestfailed", (request) => {
+          const reason = request.failure()?.errorText;
+          if (reason === "net::ERR_ABORTED" || reason === "cancelled") return;
+          errors.push(`${request.method()} ${request.url()} failed${reason ? ` (${reason})` : ""}`);
+        });
         page.on("response", (response) => {
           if (response.status() >= 400) errors.push(`${response.status()} ${response.url()}`);
         });

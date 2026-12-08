@@ -434,7 +434,9 @@ test("public dashboard enforces proxy headers and keeps the bearer token out of 
   assert(script);
   const windowSelect: { value: string; onchange?: () => void } = { value: "13:00Z" };
   const calls: string[] = [];
-  const authorizationError = runInNewContext(`${script}\nread("/v1/hosts");`, {
+  const prsPath = "/v1/prs?openOrSince=2026-12-01T00%3A00%3A00.000Z&limit=200";
+  const authorizationError = runInNewContext(`Date.now = () => Date.parse("2026-12-08T00:00:00.000Z");
+    ${script}\nread("/v1/hosts");`, {
     location: { hash: "#system", pathname: "/legacy", search: "" },
     history: { replaceState() { assert.fail("proxy navigation hash must survive startup"); } },
     localStorage: { getItem: () => null },
@@ -452,11 +454,11 @@ test("public dashboard enforces proxy headers and keeps the bearer token out of 
     },
   });
   await assert.rejects(authorizationError, { message: "Dashboard authorization failed." });
-  assert.deepEqual(calls, ["/v1/digest?window=13%3A00Z", "/v1/health/summary", "/v1/friction?status=open", "/v1/prs", "/v1/hosts"]);
+  assert.deepEqual(calls, ["/v1/digest?window=13%3A00Z", "/v1/health/summary", "/v1/friction?status=open", prsPath, "/v1/hosts"]);
   assert(windowSelect.onchange);
   windowSelect.value = "weekly";
   windowSelect.onchange();
-  assert.deepEqual(calls.slice(5), ["/v1/digest?window=weekly", "/v1/health/summary", "/v1/friction?status=open", "/v1/prs"]);
+  assert.deepEqual(calls.slice(5), ["/v1/digest?window=weekly", "/v1/health/summary", "/v1/friction?status=open", prsPath]);
 });
 
 test("dashboard decision writes enforce same-origin JSON, the body limit, and owner authentication", async (t) => {
@@ -592,6 +594,25 @@ async function dashboardScript(file = "./dashboard.html"): Promise<string> {
   assert(script);
   return script;
 }
+
+test("legacy dashboard reads linked PRs beyond the first page", async () => {
+  const script = await dashboardScript();
+  const prs = Array.from({ length: 201 }, (_, index) => ({ number: index + 1 }));
+  const calls: string[] = [];
+  const rows = await runInNewContext(`Date.now = () => Date.parse("2026-12-08T00:00:00.000Z");
+    ${script}\nreadLinkedPrs();`, {
+    location: { hash: "" }, localStorage: { getItem: () => null },
+    document: { documentElement: { dataset: {} }, querySelectorAll: () => [], getElementById: () => ({}) },
+    window: { addEventListener() {} }, AbortSignal,
+    async fetch(path: string) {
+      calls.push(path);
+      return { ok: true, json: () => path.endsWith("&offset=200") ? prs.slice(200) : prs.slice(0, 200) };
+    },
+  });
+  const first = "/v1/prs?openOrSince=2026-12-01T00%3A00%3A00.000Z&limit=200";
+  assert.deepEqual(calls, [first, `${first}&offset=200`]);
+  assert.deepEqual(Array.from(rows), prs);
+});
 
 test("Lane Board caps exceptions, keeps lane summaries current, and preserves drill-down state", async () => {
   const script = await dashboardScript();
@@ -3414,10 +3435,13 @@ function operationsFixture() {
     if (path === "/v1/adoption") return { products: [], publishedPosts: { posts: [] }, pageViews: [], publications: [] };
     if (path.startsWith("/v1/decisions?")) return [decision];
     if (path === "/v1/health/summary") return health;
-    if (path === "/v1/dashboard") return {
+    if (path === "/v1/dashboard" || path.startsWith("/v1/dashboard?")) return {
       generatedAt: new Date().toISOString(), spend: { windows: [], planSpend: null }, waits: [], sourceFreshness,
+      hosts: health.hosts, agents: health.agents, activeRuns: health.activeRuns, stalledRuns: health.stalledRuns,
+      pendingOwnerDecisions: health.pendingOwnerDecisions, githubPrs: health.githubPrs,
     };
-    if (path === "/v1/prs") return linked;
+    if (path === "/v1/prs?state=open&limit=200") return linked.filter(({ state }) => state === "open");
+    if (path.startsWith("/v1/prs?openOrSince=")) return linked;
     if (path === "/v1/friction?status=open") return friction;
     if (path === "/v1/lanes") return [lane];
     if (path === "/v1/goals") return [goal];
@@ -3587,6 +3611,187 @@ test("Analytics Quality shows feedback, checkpoint health, daemon alerts and aud
   assert.match(previewText(liveSpend), /Semon API snapshot 2643 · as of 2026-12-04 14:16 UTC.*\$74\.12.*\$52\.65.*96\.4%.*3\.6% unpriced \(360 of 10,360 steps unpriced; below 5% alert cap\)/);
 });
 
+test("Analytics panels load independently and Cost retains only the current query's last good spend", async (t) => {
+  const now = "2026-12-03T09:00:00.000Z";
+  const fixture = analyticsFixture(t, now);
+  const factoryGate = Promise.withResolvers<void>();
+  const semonGate = Promise.withResolvers<void>();
+  const oldRange = Promise.withResolvers<void>();
+  const newRange = Promise.withResolvers<void>();
+  let initial = true;
+  let holdRanges = false;
+  let mode: "priced" | "degraded" | "no goals" = "priced";
+  let failSemon = false;
+  let factoryAmount = 24;
+  const browser = await previewFunctions(true, (path) => {
+    const response = fixture.responseFor(path);
+    if (path === "/v1/semon/analytics" && initial) return semonGate.promise.then(() => response);
+    if (path.startsWith("/v1/factory?")) {
+      const { spend, ownerInteractionsPerUnit, ...factory } = response as FactoryResponse;
+      const pricedUsd = mode === "degraded" ? null : factoryAmount;
+      const result = { ...factory, todayPricedUsd: 8, todayTimeZone: "UTC", todaySpendDate: now.slice(0, 10),
+        ownerInteractionsPerUnit: { ...ownerInteractionsPerUnit, completedGoals: mode === "no goals" ? 0 : ownerInteractionsPerUnit.completedGoals },
+        spend: { ...spend, todayObservedAt: now, observedAt: now, pricedUsd,
+          costPerGoalDone: mode === "priced" ? factoryAmount / 2 : null, costPerMergedPr: pricedUsd === null ? null : pricedUsd / 4,
+          missingReason: mode === "degraded" ? "Unavailable" : mode === "no goals" ? "No goals done in this range" : undefined },
+      };
+      if (initial) return factoryGate.promise.then(() => result);
+      if (holdRanges) return (path.includes("range=30d") ? newRange : oldRange).promise.then(() => result);
+      return result;
+    }
+    if (path.startsWith("/v1/analytics/summary") && mode === "degraded") {
+      const summary = response as AnalyticsSummary;
+      return { ...summary, spend: { ...summary.spend, pricedUsd: null, missingReason: "Unavailable" } };
+    }
+    return response;
+  }, { hash: "#analytics/cost?range=custom", globals: fixture.globals, trackConnections: true,
+    respond: (path) => failSemon && path === "/v1/semon/analytics" ? { ok: false, status: 503 } : undefined });
+  await browserTurn();
+
+  const view = browser.element("view");
+  const panels = mountedPanels(view);
+  assert.deepEqual([...panels.keys()], ["delivery", "cost", "quality", "adoption", "health"]);
+  const cost = panels.get("cost")!;
+  const body = cost.querySelector(".panel-body")!;
+  const date = cost.querySelector(".custom-bar")!.querySelector("input")!;
+  const values = () => body.querySelectorAll(".kpi-val").slice(0, 4).map(({ textContent }) => textContent);
+  const refresh = () => browser.element("refresh-view").events.get("click")?.();
+  date.focus();
+  editField(date, "2026-11-24");
+  assert.equal(panelCounts(panels).adoption, 1);
+  assert.equal(panelCounts(panels).delivery, 0);
+  assert.equal(hasSkeleton(body), true);
+
+  factoryGate.resolve();
+  await browserTurn();
+  assert.equal(panelCounts(panels).delivery, 1);
+  assert.equal(panelCounts(panels).cost, 0);
+  assert.equal(panelCounts(panels).quality, 0);
+  semonGate.resolve();
+  await browserTurn();
+  initial = false;
+  assert.deepEqual(values(), ["$8.00", "$24.00", "$12.00", "$6.00"]);
+  assert.equal(browser.focused, date);
+  assert.equal(date.value, "2026-11-24");
+  assert.equal(date.isConnected, true);
+  const good = panelCounts(panels);
+  const goodKpis = body.querySelector(".kpi-grid");
+
+  mode = "degraded";
+  browser.timers.get(30_000)?.();
+  assert.match(previewText(cost), /Updating…/);
+  await browserTurn();
+  assert.equal(body.querySelector(".kpi-grid"), goodKpis);
+  assert.deepEqual(values(), ["$8.00", "$24.00", "$12.00", "$6.00"]);
+  assert.match(previewText(cost), /Stale · live refresh failed/);
+  assert.deepEqual(panelCounts(panels), good);
+
+  mode = "priced";
+  failSemon = true;
+  refresh();
+  await browserTurn();
+  assert.equal(body.querySelector(".kpi-grid"), goodKpis);
+  assert.match(previewText(cost), /Stale · live refresh failed/);
+  assert.equal(panelCounts(panels).cost, good.cost);
+  assert.equal(browser.focused, date);
+  assert.equal(date.value, "2026-11-24");
+
+  failSemon = false;
+  mode = "no goals";
+  refresh();
+  await browserTurn();
+  assert.deepEqual(values(), ["$8.00", "$24.00", "—", "$6.00"]);
+  assert.match(previewText(body), /No goals done in this range/);
+  assert.doesNotMatch(previewText(cost), /Stale · live refresh failed/);
+  assert.equal(panelCounts(panels).cost, good.cost! + 1);
+
+  mode = "priced";
+  holdRanges = true;
+  factoryAmount = 48;
+  refresh();
+  const older = browser.calls.filter(({ path }) => path === "/v1/factory?range=7d").at(-1)!;
+  factoryAmount = 36;
+  controlTestButton(cost, "30d").events.get("click")?.();
+  assert.equal(older.options.signal?.aborted, true);
+  assert.equal(mountedPanels(view).get("cost"), cost);
+  assert.equal(cost.querySelector(".panel-body"), body);
+  assert.equal(cost.querySelector(".custom-bar")?.querySelector("input"), date);
+  assert.equal(hasSkeleton(body), true);
+  assert.deepEqual(values(), []);
+
+  newRange.resolve();
+  await browserTurn();
+  assert.deepEqual(values(), ["$8.00", "$36.00", "$18.00", "$9.00"]);
+  const settled = panelCounts(panels);
+  oldRange.resolve();
+  await browserTurn();
+  assert.deepEqual(panelCounts(panels), settled);
+  assert.deepEqual(values(), ["$8.00", "$36.00", "$18.00", "$9.00"]);
+});
+
+test("cold semantic degraded Cost has no stale marker, then recovers and becomes stale when warm", async (t) => {
+  const fixture = analyticsFixture(t);
+  let mode: "degraded" | "healthy" = "degraded";
+  const browser = await previewFunctions(true, (path) => {
+    const response = fixture.responseFor(path);
+    if (path.startsWith("/v1/factory?")) {
+      const { spend, ...factory } = response as FactoryResponse;
+      return { ...factory, spend: { ...spend, pricedUsd: mode === "degraded" ? null : 24,
+        stale: mode === "degraded", missingReason: mode === "degraded" ? "Unavailable" : undefined } };
+    }
+    return response;
+  }, { hash: "#analytics/cost", globals: fixture.globals, trackConnections: true });
+  await browserTurn();
+
+  const cost = mountedPanels(browser.element("view")).get("cost")!;
+  const marker = cost.querySelector(".panel-updating")!;
+  assert.match(previewText(cost), /Metered Spend Unavailable/);
+  assert.doesNotMatch(previewText(cost), /Stale · live refresh failed/);
+  assert.equal(marker.textContent, "");
+
+  mode = "healthy";
+  browser.element("refresh-view").events.get("click")?.();
+  await browserTurn();
+  assert.match(previewText(cost), /Metered Spend \$24\.00/);
+  assert.doesNotMatch(previewText(cost), /Stale · live refresh failed/);
+  assert.equal(marker.textContent, "");
+
+  mode = "degraded";
+  browser.element("refresh-view").events.get("click")?.();
+  await browserTurn();
+  assert.match(previewText(cost), /Stale · live refresh failed/);
+  assert.equal(marker.textContent, "Stale · live refresh failed");
+});
+
+test("cold degraded Cost stays unmarked when Semon analytics is unavailable, then recovers", async (t) => {
+  const fixture = analyticsFixture(t);
+  let degraded = true;
+  const browser = await previewFunctions(true, (path) => {
+    const response = fixture.responseFor(path);
+    if (path.startsWith("/v1/factory?")) {
+      const { spend, ...factory } = response as FactoryResponse;
+      return { ...factory, spend: { ...spend, pricedUsd: degraded ? null : 24,
+        stale: false, missingReason: degraded ? "Unavailable" : undefined } };
+    }
+    return response;
+  }, { hash: "#analytics/cost", globals: fixture.globals, trackConnections: true,
+    respond: (path) => degraded && path.startsWith("/v1/semon/analytics") ? { ok: false, status: 503 } : undefined });
+  await browserTurn();
+
+  const cost = mountedPanels(browser.element("view")).get("cost")!;
+  const marker = cost.querySelector(".panel-updating")!;
+  assert.match(previewText(cost), /Metered Spend Unavailable/);
+  assert.doesNotMatch(previewText(cost), /Stale · live refresh failed/);
+  assert.equal(marker.textContent, "");
+
+  degraded = false;
+  browser.element("refresh-view").events.get("click")?.();
+  await browserTurn();
+  assert.match(previewText(cost), /Metered Spend \$24\.00/);
+  assert.doesNotMatch(previewText(cost), /Stale · live refresh failed/);
+  assert.equal(marker.textContent, "");
+});
+
 test("Analytics shows saved Semon checkpoints and spend during an isolated outage and clears the notices on recovery", async (t) => {
   const { capturedAt, responses } = await v32Recording();
   const fixture = analyticsFixture(t, capturedAt);
@@ -3618,12 +3823,12 @@ test("Analytics shows saved Semon checkpoints and spend during an isolated outag
   assert.match(previewText(checkpoints()), /4\/4 active healthy/);
   unavailable = true;
   await refresh();
-  assert.match(spend(), /Semon API snapshot 2643 · as of .* Showing saved Semon spend · Updated\s+just now\s+· live update unavailable/);
+  assert.match(spend(), /Stale · live refresh failed.*Semon API snapshot 2643 · as of/);
   assert.match(previewText(checkpoints()), /4\/4 active healthy.*Showing saved Semon checkpoints · Updated\s+just now\s+· live update unavailable/);
   assert.equal(checkpoints().querySelector(".pill")?.className, "pill warn");
   now += 61_000;
   browser.timers.get(1000)?.();
-  assert.match(spend(), /Showing saved Semon spend · Updated\s+1m ago/);
+  assert.match(spend(), /Stale · live refresh failed.*Semon API snapshot 2643/);
   assert.match(previewText(checkpoints()), /Showing saved Semon checkpoints · Updated\s+1m ago/);
 
   unavailable = false;
@@ -3633,7 +3838,7 @@ test("Analytics shows saved Semon checkpoints and spend during an isolated outag
   } };
   await refresh();
   assert.match(spend(), /Semon API snapshot 2644/);
-  assert.doesNotMatch(spend(), /Showing saved Semon spend/);
+  assert.doesNotMatch(spend(), /Stale · live refresh failed/);
   assert.equal(checkpoints().querySelector(".pill")?.className.trim(), "pill");
   assert.match(previewText(checkpoints()), /Quiet · 1 source All 1 checkpoint source is quiet \(no recent activity\)/);
   assert.doesNotMatch(previewText(checkpoints()), /Showing saved Semon checkpoints/);
@@ -3810,7 +4015,7 @@ test("a failed checkpoint feed shows an unavailable message while Lane Detail st
   const view = browser.element("view");
   await browserTurn();
   assert.equal(view.dataset.viewReady, "lane-detail");
-  assert.match(previewText(view), /Checkpoints Checkpoints unavailable right now\./);
+  assert.match(previewText(view), /Checkpoints.*Checkpoints unavailable right now\./);
   assert.doesNotMatch(previewText(view), /No checkpoints logged yet\./);
 
   unavailable = false;
@@ -3911,6 +4116,7 @@ test("warm Lane Detail shows saved checkpoint freshness when another endpoint fa
     static override now() { return now; }
   }
   const held = Promise.withResolvers<{ ok: false; status: number }>();
+  const feed = Promise.withResolvers<{ ok: false; status: number }>();
   let revalidating = false;
   const browser = await previewFunctions(true, responseFor, {
     hash: "#lane/platform",
@@ -3935,7 +4141,10 @@ test("warm Lane Detail shows saved checkpoint freshness when another endpoint fa
   assert.doesNotMatch(previewText(optimistic), /live update unavailable/);
   held.resolve({ ok: false, status: 500 });
   await browserTurn();
-  assert.match(previewText(browser.element("snapshot-banner")), /Stale data/);
+  assert.equal(browser.element("sync-line").hidden, false);
+  feed.resolve({ ok: false, status: 502 });
+  await browserTurn();
+  assert.match(previewText(browser.element("snapshot-banner")), /Some panels are unavailable/);
   const saved = view.querySelector(".lane-feed");
   assert(saved);
   assert.match(previewText(saved), savedCheckpointWarning);
@@ -3949,6 +4158,57 @@ test("warm Lane Detail shows saved checkpoint freshness when another endpoint fa
   tick();
   assert.equal(time.textContent, "1m ago");
 });
+
+test("a warm tab keeps saved announcements when the host status and announcements fail", async () => {
+  const { feeds, responseFor } = populatedFeedFixture();
+  let now = Date.now();
+  class FixtureDate extends Date {
+    static override now() { return now; }
+  }
+  const held = Promise.withResolvers<{ ok: false; status: number }>();
+  const feed = Promise.withResolvers<{ ok: false; status: number }>();
+  let revalidating = false;
+  const browser = await previewFunctions(true, responseFor, {
+    hash: "#lanes",
+    globals: { Date: FixtureDate, navigator: { platform: "", onLine: true } },
+    respond: (path) => {
+      if (!revalidating) return;
+      if (path === "/v1/hosts") return held.promise;
+      if (Object.hasOwn(feeds, path)) return feed.promise;
+    },
+  });
+  await browserTurn();
+  browser.navigate("#home");
+  await browserTurn();
+
+  const view = browser.element("view");
+  revalidating = true;
+  browser.navigate("#lanes");
+  await browserTurn();
+  const optimistic = view.querySelector(".lane-feed");
+  assert(optimistic);
+  assert.match(previewText(optimistic), /Review the release/);
+  assert.doesNotMatch(previewText(optimistic), /live update unavailable/);
+  held.resolve({ ok: false, status: 500 });
+  await browserTurn();
+  assert.equal(browser.element("sync-line").hidden, false);
+  feed.resolve({ ok: false, status: 502 });
+  await browserTurn();
+  assert.match(previewText(browser.element("snapshot-banner")), /Some panels are unavailable/);
+  const saved = view.querySelector(".lane-feed");
+  assert(saved);
+  assert.match(previewText(saved), /Showing saved announcements · Updated .+ · live update unavailable/);
+  assert.match(previewText(saved), /Review the release/);
+  const time = saved.querySelector("time[data-at]");
+  assert(time);
+  assert.equal(time.textContent, "just now");
+  now += 61_000;
+  const tick = browser.timers.get(1000);
+  assert(tick);
+  tick();
+  assert.equal(time.textContent, "1m ago");
+});
+
 
 test("a failed checkpoint refresh keeps the last successful checkpoints with a freshness warning", async () => {
   const { path, responseFor } = populatedCheckpointFixture();
@@ -4164,9 +4424,9 @@ test("Home shows when nothing needs the owner and puts today's viewer-local inte
   let rangeSpendAvailable = true;
   const browser = await previewFunctions(true, (path) => {
     if (path.startsWith("/v1/decisions?") || path === "/v1/lanes" || path === "/v1/goals") return [];
-    if (path.startsWith("/v1/dashboard?")) return { generatedAt: asOf, sourceFreshness: [], budgets: [], policyAlerts: [],
+    if (path.startsWith("/v1/dashboard?")) return { ...Object(fixture.responseFor("/v1/dashboard")),
+      generatedAt: asOf, hosts: [], githubPrs: [], sourceFreshness: [], budgets: [], policyAlerts: [],
       availability: { window24h: { uptimePct: 99.9 } } };
-    if (path.startsWith("/v1/health/summary?")) return { ...fixture.health, sourceFreshness: [] };
     if (path.startsWith("/v1/factory?")) return { series: [
       { bucket: "2026-12-02", ownerInteractions: 98, completedGoals: 1, mergedPrs: 3, costPerGoalDone: 2 },
       { bucket: "2026-12-03", ownerInteractions: 99, completedGoals: 2, mergedPrs: 6, costPerGoalDone: 5 },
@@ -4203,7 +4463,7 @@ test("Home shows when nothing needs the owner and puts today's viewer-local inte
   const stats = () => view.querySelectorAll(".pulse-stat-tile");
   assert.deepEqual(stats().map(previewText),
     ["Today's spend Unavailable", "Owner interactions 7 today",
-      "Failing open PRs — GitHub PR checks have not synced yet", "Active & blocked lanes 0 0 blocked",
+      "Failing open PRs 0 all green", "Active & blocked lanes 0 0 blocked",
       "Weekly goals hit — No goals due in this range", "Ostrom uptime 99.9% 24h"]);
   assert.equal(stats()[1]?.href, "#analytics?range=today&target=interactions");
   assert.equal(stats()[5]?.href, "#system?target=uptime");
@@ -4225,7 +4485,7 @@ test("Home fills six compact metric tiles using already fetched data", async () 
   let failing = true;
   const browser = await previewFunctions(true, (path) => {
     const basePath = path.split("?")[0];
-    if (basePath === "/v1/dashboard") return { generatedAt: now, githubPrs: [
+    if (basePath === "/v1/dashboard") return { ...Object(fixture.responseFor("/v1/dashboard")), generatedAt: now, githubPrs: [
       { isDraft: false, rollupState: failing ? "failure" : "success" }, { isDraft: false, rollupState: failing ? "error" : "closed" },
       { isDraft: false, rollupState: "failure", mergedCheckedAt: now },
       { isDraft: true, rollupState: "failure" }, { isDraft: false, rollupState: "closed" },
@@ -4239,13 +4499,14 @@ test("Home fills six compact metric tiles using already fetched data", async () 
     };
     if (basePath === "/v1/decisions") return [{ ...decisionInput, id: "blocking", laneId: fixture.lane.id,
       title: "Review CI", status: "pending", authority: "chief_pm", urgency: "blocking_today", createdAt: now }];
-    return fixture.responseFor(basePath === "/v1/health/summary" ? basePath : path);
+    return fixture.responseFor(path);
   }, { hash: "#home", mobile: true, timeZone: "Asia/Shanghai", globals: { Date: FixedDate } });
   await browserTurn();
   const view = browser.element("view");
   const pulse = view.querySelector(".pulse");
   assert(pulse);
-  assert.deepEqual(pulse.children.map(({ className }) => className), ["pulse-hero", "pulse-desktop-grid"]);
+  assert.deepEqual(pulse.children.map(({ className }) => className), ["pulse-hero", "pulse-desktop-grid", "pulse-announcements"]);
+  assert.equal(pulse.querySelector(".pulse-announcements")?.hidden, true);
   assert.equal(pulse.querySelector(".pulse-col-left")?.children.at(-1)?.className, "pulse-stats");
   assert.equal(pulse.querySelector(".pulse-hero")?.querySelector("h2")?.textContent, "Nothing needs you");
   const tiles = () => pulse.querySelectorAll(".pulse-stat-tile");
@@ -4436,6 +4697,113 @@ test("desktop Home shows open alerts and a sorted Lane Summary from loaded entri
   assert.match(html, /\.pulse-lanes \{ display: none/);
 });
 
+test("Home shares its reads and keeps decisions and alerts usable when delivery, PRs, or announcements fail", async () => {
+  const fixture = operationsFixture();
+  const cases = [
+    ["/v1/factory?range=7d", ".pulse-tiles"],
+    ["/v1/prs?state=open&limit=200", ".pulse-lane-panel"],
+    ["/v1/announcements?limit=20", ".pulse-announcements"],
+  ] as const;
+  for (const [failedPath, selector] of cases) {
+    let failing = true;
+    const browser = await previewFunctions(true, (path) => path === "/v1/dashboard"
+      ? { ...Object(fixture.responseFor(path)), hosts: fixture.health.hosts } : fixture.responseFor(path), {
+      hash: "#home",
+      respond: (path) => failing && path === failedPath ? { ok: false, status: 502 } : undefined,
+    });
+    await browserTurn();
+    const paths = browser.calls.map(({ path }) => path);
+    assert.equal(paths.filter((path) => path.startsWith("/v1/dashboard")).length, 1);
+    assert.equal(paths.filter((path) => path.startsWith("/v1/health/summary")).length, 0);
+    assert.deepEqual(paths.filter((path) => path.startsWith("/v1/decisions")), ["/v1/decisions?status=all&authority=owner"]);
+    assert.deepEqual(paths.filter((path) => path.startsWith("/v1/prs")), ["/v1/prs?state=open&limit=200"]);
+
+    const view = browser.element("view");
+    const hero = view.querySelector(".pulse-hero");
+    const panel = view.querySelector(selector);
+    assert(hero && panel);
+    assert.equal(view.dataset.viewReady, "home");
+    assert.equal(hero.querySelector("h2")?.textContent, "1 thing needs you");
+    assert.equal(hero.querySelector(".pulse-decision-title")?.href, "#decisions/decision/decision");
+    const alerts = view.querySelector(".pulse-problems-btn");
+    assert(alerts);
+    assert.match(previewText(alerts), /East sign-in expired/);
+    alerts.events.get("click")?.();
+    assert.equal(view.querySelector(".pulse-problems")?.hidden, true);
+    assert.match(previewText(panel), /unavailable/i);
+    assert.doesNotMatch(previewText(hero), /unavailable/i);
+    if (selector !== ".pulse-tiles") assert.equal(view.querySelectorAll(".pulse-tile").length, 3);
+    if (selector !== ".pulse-lane-panel") assert(view.querySelector(".pulse-lanes"));
+    const banner = browser.element("snapshot-banner");
+    assert.equal(banner.hidden, false);
+    assert.match(banner.textContent, /Some panels are unavailable · retrying in 2s/);
+    assert(browser.timers.has(2000));
+
+    failing = false;
+    browser.timers.get(2000)?.();
+    await browserTurn();
+    assert.equal(banner.hidden, true);
+    assert.equal(panel.querySelector(".load-error"), undefined);
+    assert.equal(view.querySelector(".announcement-strip"), undefined);
+  }
+});
+
+test("Home paints on mobile while Factory is pending and keeps those panels if Factory fails", async () => {
+  const fixture = operationsFixture();
+  const { feeds } = populatedFeedFixture();
+  const factory = Promise.withResolvers<{ ok: false; status: number }>();
+  const browser = await previewFunctions(true, (path) => {
+    if (path === "/v1/dashboard") return { ...Object(fixture.responseFor(path)), hosts: fixture.health.hosts };
+    if (path === "/v1/announcements?limit=20") return feeds[path];
+    return fixture.responseFor(path);
+  }, { hash: "#home", mobile: true,
+    respond: (path) => path === "/v1/factory?range=7d" ? factory.promise : undefined });
+  await browserTurn();
+
+  const view = browser.element("view");
+  const hero = view.querySelector(".pulse-hero");
+  const alerts = view.querySelector(".pulse-problems-btn");
+  const lanes = view.querySelectorAll(".pulse-stat-tile").find((tile) => previewText(tile).includes("Active & blocked lanes"));
+  const announcements = view.querySelector(".announcement-strip");
+  const tiles = view.querySelector(".pulse-tiles");
+  assert(hero && alerts && lanes && announcements && tiles);
+  assert.equal(view.dataset.viewReady, "home");
+  assert.match(previewText(hero), /1 thing needs you.*Approve cutover/);
+  assert.match(previewText(alerts), /East sign-in expired/);
+  assert.match(previewText(lanes), /Active & blocked lanes 1/);
+  assert.match(previewText(announcements), /1 active announcement/);
+  assert(hasSkeleton(tiles));
+  assert.equal(browser.element("sync-line").hidden, false);
+  const decision = hero.querySelector(".pulse-decision-title");
+
+  factory.resolve({ ok: false, status: 502 });
+  await browserTurn();
+  assert.deepEqual(view.querySelectorAll(".load-error"), [tiles.querySelector(".load-error")]);
+  assert.match(previewText(tiles), /Unavailable/);
+  assert.equal(hero.querySelector(".pulse-decision-title"), decision);
+  assert.equal(view.querySelector(".pulse-problems-btn"), alerts);
+  assert(view.querySelectorAll(".pulse-stat-tile").includes(lanes));
+  assert.equal(view.querySelector(".announcement-strip"), announcements);
+  assert.match(browser.element("snapshot-banner").textContent, /Some panels are unavailable · retrying in 2s/);
+  assert.equal(browser.element("sync-line").hidden, true);
+});
+
+test("Lanes stays usable during simultaneous announcements and Semon outages", async () => {
+  const fixture = operationsFixture();
+  const browser = await previewFunctions(true, fixture.responseFor, {
+    hash: "#lanes",
+    respond: (path) => path === "/v1/semon/analytics" || path.startsWith("/v1/announcements?")
+      ? { ok: false, status: 502 } : undefined,
+  });
+  await browserTurn();
+  const view = browser.element("view");
+  assert.equal(view.dataset.viewReady, "lanes");
+  assert(view.querySelector(".fleet-card"));
+  assert.match(previewText(view), /Announcements unavailable right now/);
+  assert.match(previewText(view), /Task summary unavailable right now/);
+  assert.match(browser.element("snapshot-banner").textContent, /Some panels are unavailable/);
+});
+
 test("Home summarizes lane issues quietly and opens owner alert details in place", async () => {
   const fixture = operationsFixture();
   const asOf = "2026-12-04T09:15:00Z";
@@ -4453,9 +4821,11 @@ test("Home summarizes lane issues quietly and opens owner alert details in place
   ], alerts: [{ host: "worker-a", name: "DiskUsageWarning", severity: "warning", summary: "Disk close to full", startsAt: asOf,
     detail: { fixBy: "22:30" } }] };
   const browser = await previewFunctions(true, (path) => {
-    if (path === "/v1/dashboard") return { ...Object(fixture.responseFor(path)), hostMetrics, sourceFreshness,
+    if (path === "/v1/dashboard") return { ...Object(fixture.responseFor(path)), hosts: [], hostMetrics, sourceFreshness,
+      agents: [], stalledRuns: [], activeRuns: [], waits: [],
       displayConfig: { hostAlertOwner: "Deming" } };
-    if (path === "/v1/health/summary") return { ...fixture.health, hostMetrics, sourceFreshness, agents: [], stalledRuns: [], activeRuns: [], waits: [] };
+    if (path === "/v1/health/summary") return { ...fixture.health, hostMetrics, sourceFreshness,
+      agents: [], stalledRuns: [], activeRuns: [], waits: [] };
     if (path === "/v1/lanes") return [{ ...fixture.lane, ownerAgentId: null }];
     if (path === "/v1/goals") return [{ ...fixture.goal, updatedAt: "2026-12-02T08:00:00Z" }];
     if (path.startsWith("/v1/decisions?")) return [];
@@ -4604,10 +4974,10 @@ test("Home repeated failure details name the lane and link directly to its pull 
   let policyAlerts: object[] = [alert];
   let defaultPolicyOwner: string | undefined = "Coase";
   const browser = await previewFunctions(true, (path) => {
-    if (path === "/v1/dashboard") return { policyAlerts, sourceFreshness: [], displayConfig: { defaultPolicyOwner } };
+    if (path === "/v1/dashboard") return { policyAlerts, sourceFreshness: [], displayConfig: { defaultPolicyOwner },
+      githubPrs: [], agents: [], activeRuns: [], stalledRuns: [], waits: [] };
     if (path === "/v1/lanes") return [lane];
     if (path === "/v1/goals" || path.startsWith("/v1/decisions?")) return [];
-    if (path === "/v1/health/summary") return { ...fixture.health, sourceFreshness: [], agents: [], activeRuns: [], stalledRuns: [], waits: [] };
     if (path.startsWith("/v1/factory?")) return { ...Object(fixture.responseFor(path)),
       series: [{ bucket: "2026-12-04", mergedPrs: 2, completedGoals: 0 }] };
     return fixture.responseFor(path);
@@ -4815,6 +5185,443 @@ test("System renders Classic operations, folds draft and closed PRs, and switche
   assert.deepEqual(browser.clipboard, [find("pre")?.textContent]);
 });
 
+test("Operations reads the next PR page for open and recent closed or merged links", async () => {
+  const { responseFor, health } = operationsFixture();
+  const recent = new Date().toISOString();
+  const pr = (number: number, state = "open") => ({ prHost: "github.com", repository: "example/widgets", number, state,
+    lastWakeAt: recent, ...(state === "merged" ? { mergedAt: recent } : {}) });
+  const fullPage = Array.from({ length: 200 }, (_, index) => pr(index + 1));
+  const secondPage = [pr(205), pr(509, "closed"), pr(510, "merged")];
+  const browser = await previewFunctions(true, (path) => {
+    if (path === "/v1/health/summary") return { ...health, githubPrs: [] };
+    if (path.startsWith("/v1/prs?openOrSince=")) return path.endsWith("&offset=200") ? secondPage : fullPage;
+    if (path.startsWith("/v1/prs?state=open")) return path.endsWith("&offset=200") ? [pr(205)] : fullPage;
+    return responseFor(path);
+  }, { hash: "#system?tab=activity" });
+  await browserTurn();
+
+  const [first, second, ...extra] = browser.calls.map(({ path }) => path).filter((path) => path.startsWith("/v1/prs?"));
+  assert.match(first ?? "", /^\/v1\/prs\?openOrSince=[^&]+&limit=200$/);
+  assert.equal(second, `${first}&offset=200`);
+  assert.deepEqual(extra, []);
+  const view = browser.element("view");
+  const activity = view.querySelectorAll(".system-panel")[2];
+  assert(activity && !activity.hidden);
+  const closed = activity.querySelectorAll("details").find(({ children }) => children[0]?.textContent === "Closed PRs (2)");
+  assert(closed);
+  assert(activity.querySelectorAll("a").some(({ href }) => href === "https://github.com/example/widgets/pull/205"));
+  assert.deepEqual(closed.querySelectorAll("a").map(({ href }) => href),
+    [509, 510].map((number) => `https://github.com/example/widgets/pull/${number}`));
+
+  browser.navigate("#lanes");
+  await browserTurn();
+  assert.equal(view.dataset.viewReady, "lanes");
+  assert.deepEqual(browser.calls.map(({ path }) => path).filter((path) => path.startsWith("/v1/prs?state=open")),
+    ["/v1/prs?state=open&limit=200", "/v1/prs?state=open&limit=200&offset=200"]);
+});
+
+test("Activity excludes stale open links for old closed or merged GitHub PRs", async (t) => {
+  const old = "2026-11-30T00:00:00.000Z";
+  const now = "2026-12-08T00:00:00.000Z";
+  class FixedDate extends Date {
+    static override now() { return Date.parse(now); }
+  }
+  const store = PlatformStore.open(":memory:", { now: () => old });
+  t.after(() => store.close());
+  const hostId = "example";
+  const threadId = "release-thread";
+  const repository = "example/widgets";
+  const prs = [506, 507, 508].map((number) => ({ hostId, threadId, repository, number, prHost: "github.com",
+    url: `https://github.com/${repository}/pull/${number}`, source: "manual", state: "open" as const,
+    watching: false, title: null, headBranch: null, baseBranch: null, isDraft: false }));
+  store.reconcileT3Host({ hostId, label: "Example", mcpUrl: "https://example.test/mcp", originNamespace: null,
+    connectionState: "connected" }, [{ threadId, prs, runs: [], agent: { id: threadId, hostId, role: "worker",
+    connectorKind: "t3", externalRef: `env/${threadId}`, label: "Worker", status: "idle" } }], { observedAt: old });
+  for (const pr of prs) store.recordT3PrWake({ ...pr, outcome: "completed", summary: "Checks passed",
+    occurredAt: old, watchEnded: true });
+  const check = { headSha: null, isDraft: false, totalChecks: 0, failedChecks: 0 };
+  store.recordGitHubPrCheck(repository, 507, { ...check, rollupState: "closed" });
+  store.recordGitHubPrCheck(repository, 508, { ...check, rollupState: "success", mergedChecked: true });
+  const githubPrs = store.listHealthGitHubPrChecks("2026-12-01T00:00:00.000Z");
+  assert.deepEqual(githubPrs, []);
+
+  const { responseFor, health } = operationsFixture();
+  const browser = await previewFunctions(true, (path) => {
+    if (path === "/v1/health/summary") return { ...health, githubPrs };
+    if (path.startsWith("/v1/prs?")) return dispatchPlatformRequest(store, "GET", path, async () => undefined)
+      .then(({ status, body }) => { assert.equal(status, 200); return body; });
+    return responseFor(path);
+  }, { hash: "#system?tab=activity", globals: { Date: FixedDate } });
+  await browserTurn();
+
+  const activity = browser.element("view").querySelectorAll(".system-panel")[2];
+  assert(activity && !activity.hidden);
+  assert.match(previewText(activity), /example\/widgets #506.*unchecked/);
+  assert.doesNotMatch(previewText(activity), /example\/widgets #50[78]/);
+});
+
+test("Activity and Lane Detail stay usable when friction fails, and System retries it", async () => {
+  const { responseFor } = operationsFixture();
+  let frictionUnavailable = true;
+  const browser = await previewFunctions(true, responseFor, { hash: "#system?tab=activity",
+    respond: (path) => frictionUnavailable && path === "/v1/friction?status=open" ? { ok: false, status: 503 } : undefined });
+  await browserTurn();
+
+  const view = browser.element("view");
+  const [, alerts, activity] = view.querySelectorAll(".system-panel");
+  assert(alerts && activity && !activity.hidden);
+  assert.equal(view.dataset.viewReady, "system");
+  const activityText = previewText(activity);
+  for (const label of ["external-run", "Open Waits", "Ship it?", "Route swap"]) assert(activityText.includes(label), label);
+  assert.equal(activity.querySelector(".load-error"), undefined);
+  controlTestButton(view, "Alerts & Friction").events.get("click")?.();
+  assert.equal(alerts.hidden, false);
+  assert.match(previewText(alerts), /Real failure stop/);
+  assert.match(previewText(alerts), /Friction unavailable right now\./);
+  const banner = browser.element("snapshot-banner");
+  assert.match(banner.textContent, /Some panels are unavailable · retrying in 2s/);
+  const retry = browser.timers.get(2000);
+  assert(retry);
+  frictionUnavailable = false;
+  retry();
+  await browserTurn();
+  assert.match(previewText(alerts), /Missing CI signal/);
+  assert.equal(alerts.querySelector(".load-error"), undefined);
+  assert.equal(banner.hidden, true);
+
+  frictionUnavailable = true;
+  browser.navigate("#lane/platform?tab=prs");
+  await browserTurn();
+  assert.equal(view.dataset.viewReady, "lane-detail");
+  assert.match(previewText(view), /Approve cutover.*Friction unavailable right now\..*Route swap/);
+  controlTestButton(view, "Workers & Runs").events.get("click")?.();
+  assert.match(previewText(view), /Active Runs Z Manager/);
+});
+
+test("fresh System Activity renders before friction settles and retries the failed panel", async () => {
+  const { responseFor } = operationsFixture();
+  const frictionPath = "/v1/friction?status=open";
+  const failed = Promise.withResolvers<{ ok: false; status: number }>();
+  const digest = Promise.withResolvers<void>();
+  const prs = Promise.withResolvers<void>();
+  let pending = true;
+  const browser = await previewFunctions(true, (path) => {
+    if (path.startsWith("/v1/digest?")) return digest.promise.then(() => responseFor(path));
+    if (path.startsWith("/v1/prs?")) return prs.promise.then(() => responseFor(path));
+    return responseFor(path);
+  }, {
+    hash: "#system?tab=activity", mobile: true, trackConnections: true,
+    respond: (path) => pending && path === frictionPath ? failed.promise : undefined,
+  });
+  await browserTurn();
+
+  const view = browser.element("view");
+  const [hosts, alerts, activity] = view.querySelectorAll(".system-panel");
+  assert(hosts && alerts && activity && !activity.hidden);
+  assert(browser.calls.some(({ path }) => path === frictionPath));
+  assert.equal(view.dataset.viewReady, "system");
+  assert.match(previewText(activity), /Stalled Runs Z Manager.*Ship it\?.*Active Runs external-run/);
+  assert.match(previewText(activity), /Loading linked PRs…/);
+  assert.match(previewText(hosts), /West/);
+  assert.match(previewText(alerts), /Real failure stop.*Loading friction…/);
+  assert.equal(alerts.querySelector(".load-error"), undefined);
+
+  failed.resolve({ ok: false, status: 503 });
+  pending = false;
+  await browserTurn();
+  assert.equal(activity.hidden, false);
+  assert.match(previewText(activity), /Active Runs external-run/);
+  assert.equal(activity.querySelector(".load-error"), undefined);
+  controlTestButton(view, "Alerts & Friction").events.get("click")?.();
+  assert.equal(alerts.hidden, false);
+  assert.match(previewText(alerts), /Real failure stop.*Friction unavailable right now\./);
+  assert.match(browser.element("snapshot-banner").textContent, /Some panels are unavailable/);
+  controlTestButton(alerts, "Retry").events.get("click")?.();
+  await browserTurn();
+  assert.match(previewText(alerts), /Real failure stop.*Missing CI signal/);
+  assert.equal(alerts.querySelector(".load-error"), undefined);
+  assert.match(previewText(activity), /Loading linked PRs…/);
+
+  prs.resolve();
+  await browserTurn();
+  assert.match(previewText(activity), /Route swap/);
+  assert.match(previewText(view), /Loading digest…/);
+  digest.resolve();
+  await browserTurn();
+  assert.match(previewText(view), /digest · +Summary unavailable/);
+  assert.equal(browser.element("snapshot-banner").hidden, true);
+});
+
+test("fresh Lane Detail renders before friction and checkpoints settle and retries friction", async () => {
+  const { responseFor, goal, occurredAt } = operationsFixture();
+  const frictionPath = "/v1/friction?status=open";
+  const checkpointPath = "/v1/checkpoints?lane=platform&limit=20";
+  const failed = Promise.withResolvers<{ ok: false; status: number }>();
+  const checkpoints = Promise.withResolvers<unknown>();
+  let pending = true;
+  const browser = await previewFunctions(true, (path) => {
+    if (path === "/v1/lanes/platform/detail") return { ...Object(responseFor(path)), goal };
+    if (path === checkpointPath) return checkpoints.promise;
+    return responseFor(path);
+  }, {
+    hash: "#lane/platform?tab=workers", mobile: true, trackConnections: true,
+    respond: (path) => pending && path === frictionPath ? failed.promise : undefined,
+  });
+  await browserTurn();
+
+  const view = browser.element("view");
+  assert(browser.calls.some(({ path }) => path === frictionPath));
+  assert(browser.calls.some(({ path }) => path === checkpointPath));
+  assert.equal(view.dataset.viewReady, "lane-detail");
+  assert.equal(browser.element("page-title").textContent, "Platform");
+  assert.match(previewText(view), /Weekly Goal.*Approve cutover.*Loading friction….*Assigned Agents.*Active Runs Z Manager.*Loading checkpoints…/);
+  const goalPanel = view.querySelector(".weekly-goal");
+  assert(goalPanel);
+  assert(previewText(goalPanel).includes(goal.statement));
+
+  failed.resolve({ ok: false, status: 503 });
+  pending = false;
+  await browserTurn();
+  assert.match(previewText(view), /Friction unavailable right now\..*Active Runs Z Manager.*Loading checkpoints…/);
+  assert.equal(view.querySelector(".weekly-goal"), goalPanel);
+  assert.match(browser.element("snapshot-banner").textContent, /Some panels are unavailable/);
+  controlTestButton(view, "Retry").events.get("click")?.();
+  await browserTurn();
+  assert.match(previewText(view), /Missing CI signal.*Active Runs Z Manager.*Loading checkpoints…/);
+  assert.equal(view.querySelector(".load-error"), undefined);
+
+  checkpoints.resolve([{ kind: "shipped", summary: "Candidate shipped", createdAt: occurredAt }]);
+  await browserTurn();
+  assert.match(previewText(view), /Missing CI signal.*Active Runs Z Manager.*Candidate shipped/);
+  assert.equal(browser.element("snapshot-banner").hidden, true);
+});
+
+function mountedPanels(view: PreviewTestElement) {
+  return new Map(previewNodes(view).flatMap((node) => node.dataset.panelId ? [[node.dataset.panelId, node] as const] : []));
+}
+
+function panelCounts(panels: ReturnType<typeof mountedPanels>) {
+  return Object.fromEntries([...panels].map(([id, node]) => [id, Number(node.dataset.renderCount)]));
+}
+
+test("a superseded Digest result stays hidden behind a modal and only the newest refresh paints", async () => {
+  const { responseFor, goal, lane, occurredAt } = operationsFixture();
+  const first = Promise.withResolvers<void>();
+  const second = Promise.withResolvers<void>();
+  const third = Promise.withResolvers<void>();
+  let digestCalls = 0;
+  const browser = await previewFunctions(true, (path) => {
+    if (!path.startsWith("/v1/digest?")) return responseFor(path);
+    digestCalls += 1;
+    if (digestCalls === 1) return { sections: { lanes: [{ ...lane, goal }], policyAlerts: [
+      { laneId: lane.id, ruleCode: "budget_warning", summary: "Baseline digest", createdAt: occurredAt },
+    ] } };
+    const pending = digestCalls === 2 ? first : digestCalls === 3 ? second : third;
+    return pending.promise.then(() => ({ sections: { lanes: [{ ...lane, goal }], policyAlerts: [
+      { laneId: lane.id, ruleCode: "budget_warning", summary: digestCalls === 2 ? "Superseded alert A"
+        : digestCalls === 3 ? "Current alert B" : "Unflushed alert", createdAt: occurredAt },
+    ] } }));
+  }, { hash: "#lane/platform?tab=workers", mobile: true, trackConnections: true });
+  await browserTurn();
+
+  const view = browser.element("view");
+  assert.match(previewText(view), /Baseline digest/);
+  assert.doesNotMatch(previewText(view), /Superseded alert A|Current alert B/);
+  controlTestButton(view, "Inspect session").events.get("click")?.();
+  const inspector = browser.element("session-inspector");
+  assert.equal(inspector.open, true);
+
+  browser.element("refresh-view").events.get("click")?.();
+  first.resolve();
+  await browserTurn();
+  assert.doesNotMatch(previewText(view), /Superseded alert A/);
+
+  browser.element("refresh-view").events.get("click")?.();
+  await browserTurn();
+  assert.equal(digestCalls, 3);
+  inspector.close();
+  inspector.events.get("close")?.();
+  assert.doesNotMatch(previewText(view), /Superseded alert A|Current alert B/);
+
+  second.resolve();
+  await browserTurn();
+  assert.match(previewText(view), /Current alert B/);
+  assert.doesNotMatch(previewText(view), /Superseded alert A/);
+
+  // A result with no superseding refresh is flushed as soon as the last dialog closes.
+  const alertButton = controlTestButton(view, "Inspect session");
+  alertButton.events.get("click")?.();
+  browser.element("refresh-view").events.get("click")?.();
+  await browserTurn();
+  assert.equal(digestCalls, 4);
+  third.resolve();
+  await browserTurn();
+  assert.doesNotMatch(previewText(view), /Unflushed alert/);
+  inspector.close();
+  inspector.events.get("close")?.();
+  assert.match(previewText(view), /Unflushed alert/);
+});
+
+test("Lane Detail paints only the panel whose projection changed while a fleet dialog is open", async (t) => {
+  const sources = {
+    checkpoints: "/v1/checkpoints?lane=platform",
+    digest: "/v1/digest?",
+    prs: "/v1/prs?openOrSince=",
+    friction: "/v1/friction?status=open",
+  };
+  const permutations = [
+    ["checkpoints", "digest", "prs", "friction"],
+    ["friction", "prs", "digest", "checkpoints"],
+  ] as const;
+  for (const [index, order] of permutations.entries()) {
+    await t.test(order.join(", "), async () => {
+      const { responseFor, goal, lane, occurredAt, health } = operationsFixture();
+      const pending = Object.fromEntries(order.map((key) => [key, Promise.withResolvers<void>()]));
+      let urgency = "blocking_today";
+      const browser = await previewFunctions(true, (path) => {
+        if (path === "/v1/lanes/platform/detail") {
+          return { ...Object(responseFor(path)), decisions: [{ ...health.pendingOwnerDecisions[0], urgency }] };
+        }
+        const source = order.find((key) => path.startsWith(sources[key]));
+        if (!source) return responseFor(path);
+        return pending[source]!.promise.then(() => {
+          if (source === "checkpoints") return [{ kind: "shipped", summary: "Candidate shipped", createdAt: occurredAt }];
+          if (source === "digest") return { sections: {
+            lanes: [{ ...lane, goal }],
+            policyAlerts: [{ laneId: lane.id, ruleCode: "budget_warning", summary: "Digest warning", createdAt: occurredAt }],
+          } };
+          return responseFor(path);
+        });
+      }, { hash: "#lane/platform?tab=workers", mobile: true, trackConnections: true });
+      await browserTurn();
+
+      const view = browser.element("view");
+      const panels = mountedPanels(view);
+      const ids = ["weekly-goal", "decisions", "policy-alerts", "prs", "friction", "assigned-agents", "active-runs",
+        "live-workers", "session-history", "checkpoints", "activity-spend"];
+      assert.deepEqual([...panels.keys()].sort(), ids.sort());
+      const inspect = controlTestButton(view, "Inspect session");
+      const historyPanel = panels.get("session-history")!;
+      assert.equal(historyPanel.tag, "section");
+      assert.equal(historyPanel.classList.contains("band-group"), true);
+      const history = historyPanel.querySelector("button")!;
+      assert.equal(history.getAttribute("aria-haspopup"), "dialog");
+      assert.equal(history.disabled, false);
+      const checkpointsPanel = panels.get("checkpoints")!;
+      assert.equal(checkpointsPanel.classList.contains("band-group"), true);
+      assert.equal(checkpointsPanel.querySelector(".panel-body")?.classList.contains("band"), true);
+      assert.equal(checkpointsPanel.querySelector(".panel-controls")?.querySelector(".analytics-range-btn")?.isConnected, true);
+      assert.equal(checkpointsPanel.querySelector(".panel-body")?.querySelector(".analytics-range-btn"), undefined);
+      const opener = index === 0 ? history : inspect;
+      const dialog = browser.element(index === 0 ? "fleet-lane-sheet" : "session-inspector");
+      opener.focus();
+      opener.events.get("click")?.();
+      assert.equal(dialog.open, true);
+      const dialogFocus = browser.focused;
+      const expected = panelCounts(panels);
+      for (const source of order) {
+        pending[source]!.resolve();
+        await browserTurn();
+        assert.deepEqual(panelCounts(panels), expected, source);
+        assert.deepEqual(mountedPanels(view), panels);
+        assert.equal(dialog.open, true);
+        assert.equal(browser.focused, dialogFocus);
+        assert.equal(controlTestButton(view, "Inspect session"), inspect);
+        assert.equal(historyPanel.querySelector("button"), history);
+      }
+      assert.doesNotMatch(previewText(view), /Digest warning|Candidate shipped/);
+      dialog.close();
+      dialog.events.get("close")?.();
+      for (const id of ["weekly-goal", "policy-alerts", "checkpoints", "friction", "prs"]) expected[id] = expected[id]! + 1;
+      assert.deepEqual(panelCounts(panels), expected);
+      assert.match(previewText(view), /Digest warning.*Missing CI signal.*Route swap.*Candidate shipped/);
+      assert.equal(browser.focused, opener);
+      assert.equal(opener.isConnected, true);
+
+      const checkpointFilter = checkpointsPanel.querySelector(".analytics-range-btn")!;
+      checkpointFilter.focus();
+      browser.timers.get(30_000)?.();
+      await browserTurn();
+      assert.deepEqual(panelCounts(panels), expected, "unchanged primary data");
+      assert.equal(browser.focused, checkpointFilter);
+      assert.equal(checkpointFilter.isConnected, true);
+
+      urgency = "digest";
+      browser.element("refresh-view").events.get("click")?.();
+      await browserTurn();
+      assert.deepEqual(panelCounts(panels), { ...expected, decisions: expected.decisions! + 1 });
+      assert.equal(browser.focused, checkpointFilter);
+      assert.equal(historyPanel.querySelector("button"), history);
+    });
+  }
+});
+
+test("Lane Detail drops an older checkpoint response after the filter changes", async () => {
+  const { responseFor, occurredAt } = operationsFixture();
+  const older = Promise.withResolvers<unknown>();
+  let hold = false;
+  const path = "/v1/checkpoints?lane=platform&limit=20";
+  const browser = await previewFunctions(true, (requested) => {
+    if (requested !== path) return responseFor(requested);
+    return hold ? older.promise : [{ kind: "shipped", summary: "Current checkpoint", createdAt: occurredAt }];
+  }, { hash: "#lane/platform", mobile: true, trackConnections: true });
+  await browserTurn();
+  const panels = mountedPanels(browser.element("view"));
+  const checkpoints = panels.get("checkpoints")!;
+  hold = true;
+  browser.element("refresh-view").events.get("click")?.();
+  const olderRequest = browser.calls.filter((call) => call.path === path).at(-1)!;
+  hold = false;
+  const filter = pickPhoneMenu(checkpoints, "Checkpoint filter", "Shipped");
+  await browserTurn();
+  assert.equal(olderRequest.options.signal?.aborted, true);
+  assert.match(previewText(checkpoints), /Current checkpoint/);
+  const expected = panelCounts(panels);
+  older.resolve([{ kind: "shipped", summary: "Old checkpoint", createdAt: occurredAt }]);
+  await browserTurn();
+  assert.deepEqual(panelCounts(panels), expected);
+  assert.doesNotMatch(previewText(checkpoints), /Old checkpoint/);
+  assert.equal(browser.focused, filter);
+  assert.equal(filter.isConnected, true);
+});
+
+test("Lane Detail updates a live worker's opener in place and falls back when the worker leaves", async () => {
+  const { responseFor, health } = operationsFixture();
+  let label = "Worker initial label";
+  let live = true;
+  const browser = await previewFunctions(true, (path) => path === "/v1/dashboard" ? {
+    ...health, agents: health.agents.map((agent) => agent.id === "worker"
+      ? { ...agent, label, status: live ? "active" : "idle" } : agent),
+  } : responseFor(path), { hash: "#lane/platform?tab=workers", trackConnections: true });
+  await browserTurn();
+  const view = browser.element("view");
+  const worker = view.querySelector(".fleet-worker")!;
+  const inspector = browser.element("session-inspector");
+  worker.focus();
+  worker.events.get("click")?.();
+  assert.equal(inspector.open, true);
+
+  label = "Worker revised label";
+  browser.element("refresh-view").events.get("click")?.();
+  await browserTurn();
+  assert.equal(view.querySelector(".fleet-worker"), worker);
+  assert.match(previewText(worker), /Worker revised label/);
+  inspector.close();
+  inspector.events.get("close")?.();
+  assert.equal(browser.focused, worker);
+
+  worker.events.get("click")?.();
+  live = false;
+  browser.element("refresh-view").events.get("click")?.();
+  await browserTurn();
+  assert.equal(inspector.open, true);
+  assert.equal(worker.isConnected, false);
+  inspector.close();
+  inspector.events.get("close")?.();
+  assert.equal(browser.focused, controlTestButton(view, "Inspect session"));
+});
+
+
 test("Factory reports monthly cap, all budgets, and spend coverage", async () => {
   const { responseFor } = operationsFixture();
   const browser = await previewFunctions(true, responseFor, { hash: "#factory" });
@@ -4844,8 +5651,8 @@ test("Lanes counts tracked and linked PR merges on the viewer's local day", asyn
     "2026-12-03T17:00:00Z", "2026-12-03T18:00:00.001Z"]
     .map((mergedAt, index) => ({ prHost: "github.com", repository, number: index + 1, state: "merged", mergedAt }));
   const browser = await previewFunctions(true, (path) => {
-    if (path === healthPath) return { ...health, mergedPrsToday: [{ repository, number: 3 }, { repository, number: 6 }] };
-    if (path === "/v1/prs") return linked;
+    if (path === healthPath || path === "/v1/dashboard?tz=Asia%2FShanghai") return { ...health, mergedPrsToday: [{ repository, number: 3 }, { repository, number: 6 }] };
+    if (path.startsWith("/v1/prs?openOrSince=")) return linked;
     return responseFor(path);
   }, { hash: "#lanes", timeZone: "Asia/Shanghai", globals: { Date: FixedDate } });
   await browserTurn();
@@ -5002,7 +5809,7 @@ test("Duhem #8 Lanes and Lane detail display readable metric units and key resul
         timeline: [], spend: fixture.health.spend };
     }
     if (path.startsWith("/v1/decisions?")) return [];
-    if (path === "/v1/dashboard") return { generatedAt: checked, waits, sourceFreshness: [] };
+    if (path === "/v1/dashboard") return { ...fixture.health, generatedAt: checked, agents, waits, activeRuns, stalledRuns: [], sourceFreshness: [] };
     if (path === "/v1/health/summary") return { ...fixture.health, agents, waits, activeRuns, stalledRuns: [] };
     return fixture.responseFor(path);
   }, { hash: "#lanes", globals: { Date: FixedDate } });
@@ -5109,8 +5916,8 @@ test("Populated Hayek Lane Detail separates navigation, lane waits, and complete
     const browser = await previewFunctions(true, (path) => {
       if (path === "/v1/lanes/hayek/detail") return { lane, goal: latestGoal, currentWeekGoal, prs: [pr], decisions: [],
         timeline: [{ at: completedAt, summary: "Completed the weekly goal", kind: "goal_completed" }], spend: health.spend };
-      if (path === "/v1/health/summary") return health;
-      if (path === "/v1/prs") return [pr];
+      if (path === "/v1/dashboard") return health;
+      if (path.startsWith("/v1/prs?openOrSince=")) return [pr];
       if (path.startsWith("/v1/decisions?")) return [];
       if (path.startsWith("/v1/digest?")) return { sections: { lanes: [lane], policyAlerts: [] } };
       return fixture.responseFor(path);
@@ -5343,7 +6150,7 @@ test("Home links lane issues to Fleet, which keeps blockers, stale goals, and po
   const health = { ...fixture.health, agents, waits: [waits[1], { ...waits[0], occurredAt: now }], activeRuns: [], stalledRuns: [],
     policyAlerts: alerts, pendingOwnerDecisions: [] };
   const browser = await previewFunctions(true, (path) => {
-    if (path === "/v1/dashboard") return { generatedAt: now, waits, policyAlerts: alerts };
+    if (path === "/v1/dashboard") return { ...health, generatedAt: now };
     if (path === "/v1/health/summary") return health;
     if (path === "/v1/lanes") return lanes;
     if (path === "/v1/goals") return goals;
@@ -5408,7 +6215,7 @@ test("Fleet keeps finished and stale sessions out of the overview and pages thei
   const quiet = { id: "quiet", slug: "quiet", name: "Quiet lane", status: "active" };
   const activeRun = { agentId: worker.id, status: "running", startedAt: today, model: "gpt-6.2-sol" };
   const respond = (path: string) => {
-    if (path === "/v1/health/summary") return { ...health, agents: [worker, stale, ...finished], activeRuns: [activeRun], stalledRuns: [],
+    if (path === "/v1/health/summary" || path === "/v1/dashboard") return { ...health, agents: [worker, stale, ...finished], activeRuns: [activeRun], stalledRuns: [],
       laneAgentCounts: [{ laneId: lane.id, finished: 402, stale: 1 }],
       latestRuns: [activeRun, ...finished.map(({ id, lastSeenAt }) => ({ agentId: id, status: "completed", completedAt: lastSeenAt }))],
       waits: [{ hostId: stale.hostId, threadId: "stale", kind: "approval", occurredAt: old }],
@@ -5416,7 +6223,9 @@ test("Fleet keeps finished and stale sessions out of the overview and pages thei
     };
     if (path === "/v1/lanes") return [lane, quiet];
     if (path.startsWith("/v1/decisions?")) return [];
-    if (path === "/v1/prs") return [{ prHost: "github.com", repository: "org/platform", number: 7, state: "merged", mergedAt: today }];
+    if (path.startsWith("/v1/prs?openOrSince=")) {
+      return [{ prHost: "github.com", repository: "org/platform", number: 7, state: "merged", mergedAt: today }];
+    }
     return responseFor(path);
   };
   const browser = await previewFunctions(true, respond, { hash: "#lanes", globals: { Date: FixtureDate } });
@@ -5731,9 +6540,9 @@ test("refresh backs off through 2, 5, 10 and 30 seconds, keeps stale data, and r
   for (const [current, next] of [[30, 2], [2, 5], [5, 10], [10, 30], [30, 30]] as const) {
     tick(current * 1000);
     await browserTurn();
-    assert.equal(previewText(view), before);
+    assert.equal(previewText(view).replaceAll("Stale · live refresh failed ", ""), before);
     assert.equal(banner.hidden, false);
-    assert.match(banner.textContent, new RegExp(`^Offline · data from \\d{4}-\\d{2}-\\d{2} \\d{2}:\\d{2} UTC · retrying in ${next}s\\.$`));
+    assert.equal(banner.textContent, `Some panels are unavailable · retrying in ${next}s.`);
   }
 
   const older = Promise.withResolvers<unknown>();
@@ -6226,9 +7035,13 @@ const hang = () => new Promise<never>(() => {});
 test("cached snapshots paint tab switches at once, persist only non-Control reads, and revalidate in the background", async () => {
   const fixture = operationsFixture();
   const storage = fakeIndexedDb();
+  let now = Date.now();
+  class FixtureDate extends Date {
+    static override now() { return now; }
+  }
   let hold = false;
   const responseFor = (path: string) => hold ? hang() : path === "/v1/m4/hosts" ? { hosts: [] } : fixture.responseFor(path);
-  const browser = await previewFunctions(true, responseFor, { hash: "#system", globals: { indexedDB: storage.api } });
+  const browser = await previewFunctions(true, responseFor, { hash: "#system", globals: { indexedDB: storage.api, Date: FixtureDate } });
   await browserTurn();
   const view = browser.element("view");
   assert.match(previewText(view), /Hosts/);
@@ -6248,8 +7061,9 @@ test("cached snapshots paint tab switches at once, persist only non-Control read
     assert(Date.now() - record.cachedAt < 60_000);
   }
 
-  // The network now hangs: the System view still paints from memory while revalidation is pending.
+  // The System view can still paint from memory after the PR cutoff advances.
   hold = true;
+  now += 3_600_000;
   browser.navigate("#system");
   assert.equal(browser.element("snapshot-age").textContent, "");
   await browserTurn();
@@ -6258,6 +7072,8 @@ test("cached snapshots paint tab switches at once, persist only non-Control read
   assert.equal(browser.element("sync-line").hidden, false);
   assert.equal(browser.element("snapshot-age").textContent, "2 sources stale");
   assert(browser.calls.filter(({ path }) => path === "/v1/health/summary").length >= 2, "the switch still revalidates");
+  const prReads = browser.calls.map(({ path }) => path).filter((path) => path.startsWith("/v1/prs?openOrSince="));
+  assert.equal(new Set(prReads).size, 2, "the live request uses the new cutoff");
 });
 
 test("only allowlisted dashboard GET paths reach IndexedDB", async () => {
@@ -7455,8 +8271,7 @@ test("Home shows a single lane link when there are only quiet and blocked lanes"
   const browser = await previewFunctions(true, (path) => {
     if (path === "/v1/lanes") return lanes;
     if (path === "/v1/goals") return goals;
-    if (path === "/v1/dashboard") return { sourceFreshness: [] };
-    if (path === "/v1/health/summary") return { ...fixture.health, sourceFreshness: [] };
+    if (path === "/v1/dashboard") return { ...fixture.health, hosts: [], unhealthyHosts: [], sourceFreshness: [], policyAlerts: [] };
     if (path.startsWith("/v1/factory?")) return { ...Object(fixture.responseFor(path)), sourceFreshness: [] };
     if (path.startsWith("/v1/decisions?")) return [];
     return fixture.responseFor(path);
