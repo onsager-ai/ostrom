@@ -1082,7 +1082,7 @@ test("preview gives controls and their groups pill corners and keeps row corners
   assert.match(css, /--radius-row: 10px/);
   for (const [radius, expected] of [
     ["--radius-button", ["button", ".brand", ".nav-btn", ".circle-btn", ".chip", ".link-more", ".back-link", ".subtabs a",
-      ".info-btn > span", ".skel-bar.skel-btn"]],
+      ".info-btn > span", ".skel-bar.skel-btn", ".stale-dot-btn::before"]],
     ["--radius-row", ["summary", ".ops-row a", "a.row", "a.data-row", "a.kpi-cell", ".mrow", ".inbox-item",
       ".cmd-item", ".fleet-item", ".fleet-lane-title", ".fleet-worker", ".fleet-idle-row", ".orchestration-session", ".control-list button",
       ".pulse-row", ".pulse-problems-btn", ".pulse-decision-action", ".pulse-stat-tile", ".pulse-lane-row", ".analytics-menu button", ".settings-nav-item",
@@ -1356,6 +1356,9 @@ const navigationDrills = [
 function navigationFixture() {
   const fixture = operationsFixture();
   return (path: string) => {
+    if (path.split("?")[0] === "/v1/dashboard") return {
+      ...Object(fixture.responseFor(path)), availability: { window24h: { uptimePct: 100 } },
+    };
     if (path === "/v1/m4/hosts") return { hosts: [] };
     if (path === "/v1/m4/audit") return { entries: [] };
     if (path === "/v1/m4/connector-pairings") return { pairings: [] };
@@ -4485,7 +4488,7 @@ test("Home uses observation age for spend and keeps the topbar quiet until a maj
   class FixedDate extends Date { static override now() { return now; } }
   const browser = await previewFunctions(true, (path) => {
     if (path.startsWith("/v1/factory?")) return {
-      ...Object(fixture.responseFor(path)), todayPricedUsd: 12,
+      ...Object(fixture.responseFor(path)), todayPricedUsd: 12, todaySpendDate: observed.slice(0, 10),
       spend: { todayObservedAt: observed, todayStale: true, pricedUsd: null, costPerGoalDone: null },
     };
     if (path === "/v1/dashboard") return {
@@ -4648,16 +4651,16 @@ test("Home fills compact metric tiles and removes the PR tile when checks clear"
 
 test("Home and Analytics Cost keep recorded zero and its observation age separately", async (t) => {
   const now = "2026-12-06T17:00:00.000Z";
-  for (const { name, observedAt, asOf, todayPricedUsd, missing, initialObservedAt, unpaused } of [
+  for (const { name, observedAt, asOf, todayPricedUsd, missing, initialObservedAt, unpaused, homeFreshness = "stale" } of [
     { name: "aged recorded zero from paused rollup", observedAt: "2026-12-06T10:00:00.000Z",
       asOf: "2026-12-06T16:50:00.000Z", todayPricedUsd: 0 },
     { name: "aged recorded zero from unpaused source", observedAt: "2026-12-06T10:00:00.000Z",
       asOf: "2026-12-06T16:50:00.000Z", todayPricedUsd: 0, unpaused: true },
     { name: "fresh zero with stale completeness", observedAt: "2026-12-06T16:45:00.000Z",
-      asOf: "2026-12-06T10:00:00.000Z", todayPricedUsd: 0, missing: null },
+      asOf: "2026-12-06T10:00:00.000Z", todayPricedUsd: 0, missing: null, homeFreshness: "fresh" },
     { name: "same-day replacement retains the estimate and advances the metered clock",
       initialObservedAt: "2026-12-06T10:00:00.000Z", observedAt: "2026-12-06T16:45:00.000Z",
-      asOf: "2026-12-06T16:50:00.000Z", todayPricedUsd: 0, missing: null },
+      asOf: "2026-12-06T16:50:00.000Z", todayPricedUsd: 0, missing: null, homeFreshness: "fresh" },
     { name: "no metered rollup with fresh completeness", observedAt: undefined,
       asOf: "2026-12-06T16:50:00.000Z", todayPricedUsd: null, missing: true },
     { name: "current rollup without buckets or a dashboard estimate", observedAt: "2026-12-06T10:00:00.000Z",
@@ -4744,7 +4747,7 @@ test("Home and Analytics Cost keep recorded zero and its observation age separat
       const observation = observed ? `as of ${observed.slice(0, 16).replace("T", " ")} UTC${suffix}` : "rollup paused";
       assert.equal(previewText(homeSpend), missing ? "Today's spend unavailable Detail ›" : "$0.00 today Detail ›");
       const spendCard = previewNodes(view).find(({ dataset }) => dataset.freshnessSource === "semon:spend");
-      assert.equal(spendCard?.dataset.freshnessState, "stale");
+      assert.equal(spendCard?.dataset.freshnessState, homeFreshness);
       browser.click(homeSpend);
       await browserTurn();
       assert(browser.calls.some(({ path }) => path === "/v1/factory?range=today"));
@@ -8048,6 +8051,7 @@ test("Home alert spacing and the snapshot link support freshness drills and keyb
   const targetNode = (target: string) => previewNodes(browser.element("view")).find(({ dataset }) => dataset.drillTarget === target);
   for (const target of ["freshness"]) {
     const hash = `#system?tab=hosts&target=${encodeURIComponent(target)}`;
+    assert.equal(chip.textContent, "1 data source is delayed");
     assert.equal(chip.getAttribute("href"), hash);
     browser.fireDocument("keydown", { key: "Tab" });
     browser.click(chip);
@@ -8061,7 +8065,7 @@ test("Home alert spacing and the snapshot link support freshness drills and keyb
     browser.click(chip);
     assert.equal(browser.focused, targetNode(target), "Keyboard activation on the same route lands focus again");
     assert.equal(targetNode("freshness")?.querySelector("h2")?.textContent, "Source Freshness");
-    assert.match(targetNode(`source:${key}`)?.querySelector("time")?.textContent ?? "", /ago/);
+    assert.match(previewText(targetNode(`source:${key}`)!), /Codex 3h old/);
     stale = false;
     back.events.get("click")?.();
     await browserTurn();

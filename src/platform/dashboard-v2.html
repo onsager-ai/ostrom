@@ -71,7 +71,8 @@ h2, h3 { font-size: 14px; line-height: 1.25; font-weight: 650; letter-spacing: -
 button, input, textarea, select { font: inherit; color: inherit }
 input, textarea, select { font-size: 16px }
 button { padding: 0; background: none; border: 0; cursor: pointer }
-button, .brand, .nav-btn, .circle-btn, .circle-btn::before, .icon-btn::before, .chip, .link-more, .back-link, .subtabs a, .info-btn > span, .skel-bar.skel-btn {
+button, .brand, .nav-btn, .circle-btn, .circle-btn::before, .icon-btn::before, .chip, .link-more, .back-link, .subtabs a, .info-btn > span, .skel-bar.skel-btn,
+.stale-dot-btn::before {
   border-radius: var(--radius-button);
 }
 summary, .ops-row a, a.row, a.data-row, a.kpi-cell, .mrow, .inbox-item, .cmd-item,
@@ -294,7 +295,7 @@ html[data-input-modality="keyboard"] .page-title:focus { outline: none }
 .band-group { display: grid; gap: 8px; min-width: 0 }
 .card-freshness { min-width: 0; font-size: 15px; overflow-wrap: anywhere }
 .stale-dot-btn { display: inline-grid; place-items: center; width: 44px; height: 44px; color: var(--amber) }
-.stale-dot-btn::before { content: ""; width: 9px; height: 9px; border-radius: 50%; background: currentColor }
+.stale-dot-btn::before { content: ""; width: 9px; height: 9px; background: currentColor }
 .stale-dot-detail { color: var(--muted); padding: 0 8px 8px }
 .stale-dot-detail a { display: inline-flex; align-items: center; min-height: 44px; color: var(--series-blue) }
 .band-title, .sh, .grp-l { margin-inline: 4px }
@@ -2424,7 +2425,11 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
       : timestamp === null || entry.status === "missing" ? "missing"
       : now - timestamp > threshold ? "stale" : "fresh";
     const stale = ["stale", "error", "missing"].includes(status);
-    const cause = status === "stale" && /\bwithin\b/i.test(entry.cause ?? "") ? null : entry.cause;
+    let cause = entry.cause;
+    if (status === "stale" && (!cause || /\bwithin\b/i.test(cause))) {
+      cause = entry.group === "quality"
+        ? `Latest audit is ${Math.floor((now - timestamp) / dayMs)}d old (exceeds 7d limit)` : null;
+    }
     return { ...entry, timestamp, relative, status, cause, stale };
   }
   const isStaleFeed = ({ stale }) => stale;
@@ -4679,11 +4684,11 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
   }
 
   const spendStaleAfterMs = 30 * 60 * 1000;
-  const staleSpend = (at, now = Date.now()) => freshnessAge({ group: "spend", lastSuccessAt: at }, now).status === "stale";
   function spendObservationLabel(spend, at = spend?.observedAt, now = Date.now()) {
     const label = isoTime(at) ? `as of ${timestamp(at)}` : "";
     const paused = spend?.rollupPaused ? (label ? ", rollup paused" : "rollup paused") : "";
-    const stale = staleSpend(at, now) ? " · stale" : "";
+    const delayed = freshnessAge({ group: "spend", lastSuccessAt: at }, now).status === "stale";
+    const stale = spend?.stale === true || delayed ? (label || paused ? " · stale" : "Stale") : "";
     return label + paused + stale;
   }
   function spendObservation(spend, at = spend?.observedAt, now = Date.now()) {
@@ -5064,7 +5069,7 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
           `${methodShares.unpriced.toLocaleString("en-US", { maximumFractionDigits: 2 })}% unpriced`,
         ]),
       ].join(" · ") : "";
-      const observation = spendObservationLabel({ ...estimate, stale: window.stale }, usdEst === null ? null : observedAt, now);
+      const observation = spendObservationLabel(estimate, usdEst === null ? null : observedAt, now);
       const heading = el("h3", [spendWindowLabel(window), observation].filter(Boolean).join(" · "));
       if (usdEst !== null && isoTime(observedAt)) heading.title = isoTime(observedAt);
       return group("div", "rollup-window", heading,
@@ -5169,7 +5174,7 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
     const spendZone = factory.spendTimeZone ?? factory.timeZone ?? activeTimeZone();
     const rangeLabel = factory.range === "today" ? "Today" : factory.range === "custom" ? "selected range" : factory.range;
     const now = Date.now();
-    const todayObservation = () => spendObservation(spend, spend.todayObservedAt ?? null, now);
+    const todayObservation = () => spendObservation({ ...spend, stale: spend.todayStale ?? spend.stale }, spend.todayObservedAt ?? null, now);
     const rangeObservation = () => spendObservation(spend, spend.observedAt, now);
     const rangeScope = (label) => inlineDetails(label, rangeLabel, spendZone, rangeObservation());
     const digestLabel = () => digest && spendObservation(estimate, digest.generatedAtUtc ?? null, now);
@@ -5897,7 +5902,7 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
     }, {
       project: ({ panelFreshness, summarySpend, ...projection }) => ({ ...projection, compare: state.compare }),
       degraded: ({ factory: { spend }, summarySpend, semonResult }, lastGood) =>
-        semonResult.unavailable || staleSpend(spend.observedAt) || staleSpend(summarySpend?.observedAt)
+        semonResult.unavailable || spend.stale === true || summarySpend?.stale === true
         || (Number.isFinite(lastGood?.factory.spend.pricedUsd)
           && [spend, summarySpend].some((value) => value?.pricedUsd === null && value.missingReason === "Unavailable")),
     });

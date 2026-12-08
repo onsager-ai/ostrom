@@ -573,9 +573,11 @@ async function capture(browser, label, url, states, visual = true) {
       if (flow === "home" && label === "candidate") {
         const reads = (path) => homeRequests.filter(({ pathname }) => pathname.endsWith(path));
         const prs = reads("/v1/prs");
-        if (reads("/v1/health/summary").length || reads("/v1/dashboard").length !== 1 || reads("/v1/decisions").length !== 1
+        const decisionAuthorities = reads("/v1/decisions").map(({ searchParams }) => searchParams.get("authority")).sort();
+        if (reads("/v1/health/summary").length || reads("/v1/dashboard").length !== 1
+          || decisionAuthorities.join(",") !== "chief_pm,owner"
           || prs.length !== 1 || prs[0].searchParams.get("state") !== "open" || prs[0].searchParams.get("limit") !== "200") {
-          throw new Error("Home should read dashboard and decisions once and request only bounded open PRs");
+          throw new Error("Home should read dashboard once, decisions once per authority, and only bounded open PRs");
         }
       }
       await page.evaluate(async () => {
