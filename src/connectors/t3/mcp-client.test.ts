@@ -220,7 +220,7 @@ test("rejects disallowed tools and pending request actions before HTTP", async (
   await assert.rejects(client.callTool("t3_pending_request", { threadId: "thread-1", action: "respond" }), T3ReadOnlyPolicyError);
   // @ts-expect-error Inherited object properties are outside the typed allowlist.
   await assert.rejects(client.callTool("toString", {}), T3ReadOnlyPolicyError);
-  assert.deepEqual(requests, []);
+  assert.equal(requests.length, 0);
 });
 
 const queuedSend = {
@@ -235,7 +235,7 @@ test("inbox router permits only a reconstructed queued send and audits its recei
   const client = new T3InboxRouterClient(target, "mock-token", { auditSend: (entry) => audit.push(entry), now: () => Date.parse("2026-11-27T00:00:00.000Z") });
   const result = await client.sendQueuedMessage({ ...queuedSend, freshContext: true } as never, { inboxId: " inbox-1 " }).catch((error) => error);
   assert(result instanceof T3InboxSendPolicyError);
-  assert.deepEqual(requests, []);
+  assert.equal(requests.length, 0);
   const receipt = await client.sendQueuedMessage(queuedSend, { inboxId: "inbox-1" });
   assert.deepEqual(receipt, { threadId: "thread-1", messageId: "receipt-1", delivery: "queued" });
   assert.deepEqual(requests[0]?.params.arguments, queuedSend);

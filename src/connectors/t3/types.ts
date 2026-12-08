@@ -49,7 +49,7 @@ export interface T3McpDiscoverResult {
 }
 
 interface T3EnvironmentArgs {
-  environmentId?: string;
+  environmentId?: string | undefined;
 }
 
 interface T3ThreadArgs extends T3EnvironmentArgs {
