@@ -1496,8 +1496,10 @@ async function runCli(argv: readonly string[], program: "ostrom" | "ostrom-platf
         const bodyText = await text(stdin);
         remoteArgv = [...argv, "--body", bodyText];
       }
+      const checkpointEnvironment = feedRequest?.command === "checkpoint-self" ? headers["x-ostrom-caller-environment"] : undefined;
       const result = feedRequest !== undefined
-        ? remote([...(json ? ["--json"] : []), feedRequest.command, "--stdin-json"], `${JSON.stringify(feedRequest.body)}\n`)
+        ? remote([...(json ? ["--json"] : []), feedRequest.command, "--stdin-json"], `${JSON.stringify(feedRequest.body)}\n`,
+          checkpointEnvironment === undefined ? undefined : feedRequest.body.callerThread, { callerEnvironment: checkpointEnvironment })
         : decisionSelfRequest !== undefined
         ? remote([...(json ? ["--json"] : []), "decision-self", "--stdin-json"], `${JSON.stringify(decisionSelfRequest)}\n`)
         : ownerRequest === undefined

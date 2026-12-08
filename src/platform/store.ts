@@ -10,6 +10,7 @@ import type { DispatchFields, FailureReason, HandbackFields } from "../pilot/wir
 import { PlatformConflictError, PlatformForbiddenError, PlatformNotFoundError, PlatformValidationError } from "./errors.ts";
 export { PlatformConflictError, PlatformForbiddenError, PlatformNotFoundError, PlatformValidationError } from "./errors.ts";
 import { adoptionCaptureTime, isAdoptionCount, isAdoptionDay, isAdoptionPublicationUrl, offsetDay } from "./adoption.ts";
+import { validateCheckpointWriteInput } from "./checkpoint-validation.ts";
 import { getDecision as readDecision, listDecisions as readDecisions } from "./decisions-store.ts";
 import { assertGroupMessageAllowed, evaluateStoreGroupMessagePolicy, isDelegatedWorkerThread } from "./group-policy.ts";
 import { ackLaneInboxMessage as ackInboxRow, enqueueLaneInboxMessage as enqueueInboxRow, enqueueSystemDecisionNotice as enqueueSystemNoticeRow, leaseNextLaneInboxMessage as leaseInboxRow, listLaneInboxMessages as listInboxRows, pruneExpiredLaneInboxBodies as pruneInboxBodies, recordLaneInboxQueuedReceipt as recordInboxReceipt, releaseLaneInboxLease as releaseInboxLease } from "./lane-inbox.ts";
@@ -3547,7 +3548,9 @@ export class PlatformStore {
     });
   }
 
-  assertLaneOwnerThread(slug: string, callerThread: string, { laneId, laneSlug }: GoalLaneReference = {}): Lane {
+  assertLaneOwnerThread(
+    slug: string, callerThread: string, { laneId, laneSlug }: GoalLaneReference = {}, exact = false,
+  ): Lane {
     nonEmpty(callerThread, "callerThread");
     if (callerThread !== callerThread.trim()) throw new PlatformValidationError("callerThread must be trimmed");
     const lane = this.getLaneBySlug(slug);
@@ -3560,19 +3563,20 @@ export class PlatformStore {
     const ref = owner.externalRef;
     const slash = ref.indexOf("/");
     const threadId = slash >= 0 ? ref.slice(slash + 1) : ref;
-    if (callerThread !== threadId && callerThread !== ref) {
+    if (callerThread !== ref && (exact || callerThread !== threadId)) {
       throw new PlatformForbiddenError(`callerThread does not match the owner of lane ${slug}`);
     }
     return lane;
   }
 
-  laneForOwnerThread(callerThread: string): Lane {
+  laneForOwnerThread(callerThread: string, exact = false): Lane {
     nonEmpty(callerThread, "callerThread");
     if (callerThread !== callerThread.trim()) throw new PlatformValidationError("callerThread must be trimmed");
     const matches = this.listLanes().filter((lane) => {
       const owner = lane.ownerAgentId === null ? null : this.getAgent(lane.ownerAgentId);
       if (owner === null) return false;
       const ref = owner.externalRef;
+      if (exact) return callerThread === ref;
       const slash = ref.indexOf("/");
       const threadId = slash >= 0 ? ref.slice(slash + 1) : ref;
       return callerThread === threadId || callerThread === ref;
@@ -3581,22 +3585,21 @@ export class PlatformStore {
     return matches[0]!;
   }
 
-  addCheckpointAsOwner(callerThread: string, { kind, summary, evidence, refId, laneSlug }: AddCheckpointInput & { laneSlug?: string }): LaneCheckpoint {
+  addCheckpointAsOwner(callerThread: string, input: AddCheckpointInput & { laneSlug?: string; callerEnvironment?: string | undefined }): LaneCheckpoint {
     return this.transaction(() => {
-      const lane = laneSlug === undefined ? this.laneForOwnerThread(callerThread)
-        : this.assertLaneOwnerThread(laneSlug, callerThread);
-      choice(kind, checkpointKinds, "kind");
-      nonEmpty(summary, "summary");
-      const trimmedSummary = summary.trim();
-      if (trimmedSummary.length > 1000) throw new PlatformValidationError("summary must be at most 1000 characters");
-      optionalText(refId, "refId");
-      const ref = refId?.trim() || null;
-      if (ref !== null && ref.length > 120) throw new PlatformValidationError("refId must be at most 120 characters");
+      const { callerEnvironment, laneSlug } = input;
+      const { kind, summary, refId, evidenceJson } = validateCheckpointWriteInput(callerThread, input, callerEnvironment);
+      // Legacy calls without an environment can match a bare thread ID.
+      const qualified = callerThread.includes("/");
+      const exact = callerEnvironment !== undefined || qualified;
+      const ownerRef = callerEnvironment !== undefined && !qualified
+        ? `${callerEnvironment}/${callerThread}` : callerThread;
+      const lane = laneSlug === undefined ? this.laneForOwnerThread(ownerRef, exact)
+        : this.assertLaneOwnerThread(laneSlug, ownerRef, {}, exact);
       const id = newId("chk");
       const createdAt = this.now();
       this.db.prepare(`INSERT INTO lane_checkpoints (id, lane_id, kind, summary, evidence_json, ref_id, actor_thread, created_at)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?)`).run(id, lane.id, kind, trimmedSummary,
-        evidence === undefined ? null : encode(evidence, "evidence"), ref, callerThread, createdAt);
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?)`).run(id, lane.id, kind, summary, evidenceJson, refId, callerThread, createdAt);
       return checkpointFromRow(this.write<CheckpointRow>(`SELECT ${checkpointColumns}
         FROM lane_checkpoints c JOIN lane l ON l.id = c.lane_id WHERE c.id = ?`, id));
     });

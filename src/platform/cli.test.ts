@@ -302,7 +302,7 @@ for (const transport of ["db", "socket", "ssh"]) {
     const store = PlatformStore.open(db);
     for (const slug of ["author", "reader"]) {
       const owner = store.upsertAgent({ id: `${slug}-owner`, role: "manager", connectorKind: "t3", hostId: "east",
-        externalRef: `thread-${slug}`, label: "Manager", status: "active" });
+        externalRef: `env-a/thread-${slug}`, label: "Manager", status: "active" });
       store.createLane({ slug, name: slug, ownerAgentId: owner.id });
     }
     const multiOwner = store.upsertAgent({ id: "multi-owner", role: "manager", connectorKind: "t3", hostId: "east",
@@ -325,15 +325,25 @@ for (const transport of ["db", "socket", "ssh"]) {
     const ssh = (args: string[], input: string) => {
       assert.equal(transport, "ssh");
       assert.equal(args.at(-2), "fixture-target");
-      const words = [...args.at(-1)!.matchAll(/'([^']*)'/g)].map(([, word]) => word!);
+      let invocation = args.at(-1)!;
+      const remoteEnv: NodeJS.ProcessEnv = {};
+      if (sent.length === 0) {
+        const identityPrefix = "T3CODE_THREAD_ID='thread-author' T3CODE_ENVIRONMENT_ID='env-a' ";
+        assert(invocation.startsWith(identityPrefix));
+        invocation = invocation.slice(identityPrefix.length);
+        remoteEnv.T3CODE_THREAD_ID = "thread-author";
+        remoteEnv.T3CODE_ENVIRONMENT_ID = "env-a";
+      }
+      const words = [...invocation.matchAll(/'([^']*)'/g)].map(([, word]) => word!);
       assert.equal(words.shift(), "ostrom-platform");
       sent.push(words.join(" "));
       return spawnSync(process.execPath, [
         fileURLToPath(new URL("./cli.ts", import.meta.url)), "--db", db, ...words,
-      ], { input, encoding: "utf8", env: {} });
+      ], { input, encoding: "utf8", env: remoteEnv });
     };
     const invoke = (callerThread: string, ...args: string[]) => cli([...prefix, "--json", ...args], undefined, runOstromCli,
-      { env: { ...env, T3CODE_THREAD_ID: callerThread }, ssh });
+      { env: { ...env, T3CODE_THREAD_ID: callerThread,
+        T3CODE_ENVIRONMENT_ID: callerThread === "thread-author" ? "env-a" : undefined }, ssh });
     const run = async <T>(callerThread: string, ...args: string[]): Promise<T> => {
       const result = await invoke(callerThread, ...args);
       assert.equal(result.code, 0, result.stderr);

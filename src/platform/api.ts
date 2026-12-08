@@ -911,9 +911,10 @@ async function dispatch(
   }
   if (post && route === "/v1/checkpoints/self") {
     const input = await body<AddCheckpointInput & { callerThread: string; laneSlug?: string }>();
+    if (Object.hasOwn(input, "callerEnvironment")) throw new PlatformApiError(403, "caller identity fields are supplied by the authenticated session", "caller_identity_forbidden");
     if (identity.boundLaneSlug !== undefined && input.laneSlug !== undefined && input.laneSlug !== identity.boundLaneSlug) throw new PlatformApiError(403, "This token cannot write checkpoints for another lane");
     const thread = callerThread(input, identity);
-    const result = store.addCheckpointAsOwner(thread, input);
+    const result = store.addCheckpointAsOwner(thread, { ...input, callerEnvironment: identity.environment });
     identity.targetLaneId = () => result.laneId;
     identity.actor = thread;
     return created(result);
