@@ -5,11 +5,11 @@ import type { GroupMessagePolicyRequest, RosterLaneRecord } from "./group-policy
 import { PlatformForbiddenError } from "./store.ts";
 
 const lanes: RosterLaneRecord[] = [
-  { id: "chief", state: "active", role: "chief_pm", env: "env-1", thread: "thread-chief-1111aaaa", previous_threads: [{ thread: "thread-chief-0000bbbb", moved_at: "2026-11-28T00:00:00Z" }] },
-  { id: "alpha", state: "active", role: "manager", env: "env-1", thread: "thread-alpha-2222cccc" },
-  { id: "beta", state: "active", role: "manager", env: "env-1", thread: "thread-beta-3333dddd", group: "background" },
-  { id: "gamma", state: "active", role: "manager", env: "env-1", thread: "thread-gamma-4444eeee", group: "background" },
-  { id: "parked", state: "parked", role: "manager", env: "env-1", thread: "thread-parked-5555ffff" },
+  { id: "chief", state: "active", role: "chief_pm", env: "env-1", thread: "thread-chief-1111zzzz", previous_threads: [{ thread: "thread-chief-0000yyyy", moved_at: "2026-11-28T00:00:00Z" }] },
+  { id: "alpha", state: "active", role: "manager", env: "env-1", thread: "thread-alpha-2222wwww" },
+  { id: "beta", state: "active", role: "manager", env: "env-1", thread: "thread-beta-3333vvvv", group: "background" },
+  { id: "gamma", state: "active", role: "manager", env: "env-1", thread: "thread-gamma-4444uuuu", group: "background" },
+  { id: "parked", state: "parked", role: "manager", env: "env-1", thread: "thread-parked-5555tttt" },
   { id: "staging", state: "active", role: "manager", env: "env-1", thread: "thread-staging", group: "staging" },
 ] as const;
 const roster = (generation = 7, useLanes: readonly RosterLaneRecord[] = lanes) => ({ schema: "ostrom-roster/v1", generation, as_of: "old", lanes: useLanes });
@@ -30,11 +30,11 @@ test("group defaults, parsing, identity resolution, and delegated worker recogni
   assert.equal(parseRosterSnapshot("{"), null);
   assert.equal(parseRosterSnapshot({ ...roster(), schema: "wrong" }), null);
   assert.equal(resolveLaneBySlug(lanes, " alpha ")?.id, "alpha");
-  assert.equal(resolveActiveLaneByIdentity(lanes, { thread: "thread-alpha-2222cccc" })?.id, "alpha");
-  assert.equal(resolveActiveLaneByIdentity(lanes, { thread: "thread-alpha-2222cccc", env: "wrong" }), null);
-  assert.equal(resolveActiveLaneByIdentity([...lanes, { ...lanes[1]!, id: "ambiguous", env: "env-2" }], { thread: "thread-alpha-2222cccc" }), null);
+  assert.equal(resolveActiveLaneByIdentity(lanes, { thread: "thread-alpha-2222wwww" })?.id, "alpha");
+  assert.equal(resolveActiveLaneByIdentity(lanes, { thread: "thread-alpha-2222wwww", env: "wrong" }), null);
+  assert.equal(resolveActiveLaneByIdentity([...lanes, { ...lanes[1]!, id: "ambiguous", env: "env-2" }], { thread: "thread-alpha-2222wwww" }), null);
   assert.equal(isDelegatedWorkerThread("thread:delegated-task:123"), true);
-  assert.equal(isDelegatedWorkerThread("thread-alpha-2222cccc"), false);
+  assert.equal(isDelegatedWorkerThread("thread-alpha-2222wwww"), false);
 });
 
 test("malformed group values fail closed while absent and blank groups default", () => {
