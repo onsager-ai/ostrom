@@ -36,7 +36,7 @@ export const callerIdentityFields = ["callerThread", "caller_thread", "decidedBy
 export type ExceptionId = keyof typeof scopedExceptions;
 interface ScopedException { exception: ExceptionId; reason: string }
 type Digit = 0 | 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9;
-export type CapabilityId = `CAP-0${Exclude<Digit, 0>}` | `CAP-${1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9}${Digit}` | `CAP-10${Digit}`;
+export type CapabilityId = `CAP-0${Exclude<Digit, 0>}` | `CAP-${1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9}${Digit}` | `CAP-1${Digit}${Digit}`;
 export type CapabilityMethod = "GET" | "POST" | "PUT" | "PATCH" | "DELETE";
 type Permission = "public_status" | "authenticated_reader" | "lane_owner" | "lane_writer" | "operator_socket" | "verified_owner" | "hayek_service_token";
 

@@ -6,10 +6,10 @@ Generated from `src/platform/capabilities.ts` by `npm run docs:capabilities`.
 
 | Interface | Coverage | Scoped rows |
 | --- | ---: | ---: |
-| CLI | 70/70 | 39 |
-| Operator MCP | 59/59 | 50 |
-| HTTP API | 106/106 | 3 |
-| UI | 54/92 | 17 |
+| CLI | 70/70 | 40 |
+| Operator MCP | 59/59 | 51 |
+| HTTP API | 106/106 | 4 |
+| UI | 54/92 | 18 |
 
 The external OAuth MCP listener serves five sanitized, read-only tools. The operator MCP uses the private socket, an explicit database, the configured SSH transport, or authenticated loopback HTTP.
 Operator MCP serves read-only tools by default and gates write tools behind `OSTROM_MCP_WRITES=1` until verified Manager identity is in place.
@@ -139,7 +139,7 @@ To roll back to a v51 daemon, stop the daemon and back up the database. Run `DEL
 | CAP-79 | M4 Owner Controls | `m4_archive_session` | write | `verified_owner` | Archive session. | E01 | E01 | `POST /v1/m4/sessions/lifecycle` | Archive |
 | CAP-80 | M4 Owner Controls | `m4_unarchive_session` | write | `verified_owner` | Unarchive session. | E01 | E01 | `POST /v1/m4/sessions/lifecycle` | planned_p2 |
 | CAP-81 | Decisions | `decision_link_goal` | write | `operator_socket` | Link or clear a decision’s follow-up goal. | `decision link-goal <id> --goal <goal-id\|none>` | `decision_link_goal` | `POST /v1/decisions/:id/follow-up-goal` | planned_p2 |
-| CAP-82 | Lanes | `lane_set` | write | `operator_socket` | Create or update a lane in the organization roster. Owner flags apply on creation. Path and repository lists use commas. | `lane set <slug> [--name TEXT] [--status active\|paused\|archived] [--role lane\|observer]`<br>`         [--owner-agent ID\|none] [--owner-host H] [--owner-env-id E] [--owner-thread-id T] [--owner-harness HARNESS]`<br>`         [--priority N] [--parked-reason TEXT\|none] [--project-paths LIST] [--repositories LIST] [--silent-hours N\|default]` | `lane_set` | `PUT /v1/lanes/:slug/roster` | planned_p2 |
+| CAP-82 | Lanes | `lane_set` | write | `operator_socket` | Create or update a lane in the organization roster. Owner flags apply on creation. Path and repository lists use commas. | `lane set <slug> [--name TEXT] [--status active\|paused\|archived] [--role lane\|observer]`<br>`         [--owner-agent ID\|none] [--owner-host H] [--owner-env-id E] [--owner-thread-id T] [--owner-harness HARNESS]`<br>`         [--group NAME\|none] [--priority N] [--parked-reason TEXT\|none] [--project-paths LIST] [--repositories LIST] [--silent-hours N\|default]` | `lane_set` | `PUT /v1/lanes/:slug/roster` | planned_p2 |
 | CAP-83 | Lanes | `lane_checkin` | read | `authenticated_reader` | Read lane activity, goals, checkpoints, open owner items, and thread context. OSTROM_SILENT_LANE_HOURS defaults to 24. | `lane checkin [--silent-hours N] [--include-parked] [--limit N]` | `lane_checkin` | `GET /v1/lanes/checkin` | planned_p2 |
 | CAP-84 | Lanes | `roster_render_peers` | read | `authenticated_reader` | Render the roster as a peers.md table. | `roster peers [--limit N]` | `roster_render_peers` | `GET /v1/roster/peers` | planned_p2 |
 | CAP-85 | Lanes | `lane_nudge_candidates` | read | `authenticated_reader` | List silent lanes with a registered owner thread and no active runs. | `lane nudges [--silent-hours N] [--limit N]` | `lane_nudge_candidates` | `GET /v1/lanes/nudges` | planned_p2 |
@@ -167,6 +167,7 @@ To roll back to a v51 daemon, stop the daemon and back up the database. Run `DEL
 | CAP-107 | Lanes | `owner_lane_create` | write | `verified_owner` | Create a lane using a verified Cloudflare Access owner assertion. | E01 | E01 | `POST /v1/m4/lanes` | planned_p2 |
 | CAP-108 | Lanes | `owner_lane_move` | write | `verified_owner` | Move a lane using a verified Cloudflare Access owner assertion. | E01 | E01 | `POST /v1/m4/lanes/:slug/move` | planned_p2 |
 | CAP-109 | Lanes | `owner_lane_status` | write | `verified_owner` | Change a lane status using a verified Cloudflare Access owner assertion. | E01 | E01 | `POST /v1/m4/lanes/:slug/status` | planned_p2 |
+| CAP-110 | Lanes | `owner_lane_group` | write | `verified_owner` | Change a lane group using a verified Cloudflare Access owner assertion. | E01 | E01 | `POST /v1/m4/lanes/:slug/group` | planned_p2 |
 
 ## External OAuth MCP tools
 
