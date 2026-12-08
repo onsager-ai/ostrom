@@ -1398,7 +1398,7 @@ ${operatorAuditIndexesAndTriggers}
   `
     CREATE TABLE IF NOT EXISTS lane_inbox (
       id TEXT PRIMARY KEY,
-      sender_lane_id TEXT NOT NULL REFERENCES lane(id),
+      sender_lane_id TEXT REFERENCES lane(id),
       sender_lane_slug TEXT NOT NULL,
       sender_role TEXT NOT NULL,
       target_lane_id TEXT NOT NULL REFERENCES lane(id),
@@ -1424,7 +1424,8 @@ ${operatorAuditIndexesAndTriggers}
       acked_at TEXT,
       body_pruned_at TEXT,
       CHECK (status <> 'acked' OR acked_at IS NOT NULL),
-      UNIQUE (sender_lane_id, client_request_id)
+      CHECK ((sender_role = 'system' AND sender_lane_id IS NULL) OR (sender_role <> 'system' AND sender_lane_id IS NOT NULL)),
+      UNIQUE (sender_lane_slug, client_request_id)
     ) STRICT;
     CREATE INDEX IF NOT EXISTS idx_lane_inbox_router_queue ON lane_inbox(status, created_at ASC, id ASC);
     CREATE INDEX IF NOT EXISTS idx_lane_inbox_target_status ON lane_inbox(target_lane_slug, status, created_at ASC, id ASC);

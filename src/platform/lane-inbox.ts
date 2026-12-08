@@ -4,17 +4,20 @@ import { PlatformConflictError, PlatformForbiddenError, PlatformNotFoundError, P
 import { isValidUtcIsoTimestamp, mapInboxKindToNativeKind } from "./group-policy.ts";
 
 export type LaneInboxStatus = "queued" | "leased" | "acked" | "dead";
+export const SYSTEM_DECISION_OUTBOX_SENDER_SLUG = "ostrom-decision-outbox" as const;
+export const SYSTEM_DECISION_OUTBOX_FROM = "native:ostrom:decision-outbox" as const;
 export interface LaneInboxMessage {
-  id: string; senderLaneId: string; senderLaneSlug: string; senderRole: string; targetLaneId: string; targetLaneSlug: string; targetRole: string;
+  id: string; senderLaneId: string | null; senderLaneSlug: string; senderRole: string; targetLaneId: string; targetLaneSlug: string; targetRole: string;
   kind: string; reId: string | null; eta: string | null; wbMsgId: string; bodySha256: string; clientRequestId: string; body: string | null;
   status: LaneInboxStatus; attempts: number; leaseOwner: string | null; leasedAt: string | null; leaseExpiresAt: string | null; lastError: string | null;
   t3ReceiptId: string | null; queuedAtT3: string | null; createdAt: string; updatedAt: string; ackedAt: string | null; bodyPrunedAt: string | null;
 }
-export interface EnqueueLaneInboxInput { callerEnvironment: string; callerThread: string; to: string; kind: string; body: string; reId?: string; eta?: string; clientRequestId?: string; nowMs?: number; }
+export interface EnqueueLaneInboxInput { callerEnvironment: string; callerThread: string; to: string; kind: string; body: string; reId?: string | undefined; eta?: string | undefined; clientRequestId?: string | undefined; nowMs?: number | undefined; }
+export interface EnqueueSystemDecisionNoticeInput { targetLaneSlug: string; body: string; clientRequestId: string; wbMsgId: string; reId?: string | undefined; nowMs?: number | undefined; }
 export interface EnqueueLaneInboxResult { message: LaneInboxMessage; deduplicated: boolean; }
-export interface ListLaneInboxFilter { inbox?: boolean; unread?: boolean; lane?: string; status?: LaneInboxStatus; limit?: number; callerEnvironment?: string; callerThread?: string; }
-export interface LeaseLaneInboxInput { leaseOwner: string; leaseTtlMs: number; pausedLaneSlugs: readonly string[]; maxAttempts: number; now: string; skippedLaneSlugs?: readonly string[]; skippedIds?: readonly string[]; }
-export interface LaneInboxLeaseKey { id: string; leaseOwner: string; receiptId?: string; queuedAtT3?: string; error?: string; countAttempt?: boolean; maxAttempts?: number; }
+export interface ListLaneInboxFilter { inbox?: boolean | undefined; unread?: boolean | undefined; lane?: string | undefined; status?: LaneInboxStatus | undefined; limit?: number | undefined; callerEnvironment?: string | undefined; callerThread?: string | undefined; }
+export interface LeaseLaneInboxInput { leaseOwner: string; leaseTtlMs: number; pausedLaneSlugs: readonly string[]; maxAttempts: number; now: string; skippedLaneSlugs?: readonly string[] | undefined; skippedIds?: readonly string[] | undefined; }
+export interface LaneInboxLeaseKey { id: string; leaseOwner: string; receiptId?: string | undefined; queuedAtT3?: string | undefined; error?: string | undefined; countAttempt?: boolean | undefined; maxAttempts?: number | undefined; }
 interface Reader { get<T>(sql: string, ...args: SQLInputValue[]): T | null; all<T>(sql: string, ...args: SQLInputValue[]): T[]; run(sql: string, ...args: SQLInputValue[]): { changes: number | bigint }; exec(sql: string): void; }
 const columns = `id, sender_lane_id AS senderLaneId, sender_lane_slug AS senderLaneSlug, sender_role AS senderRole, target_lane_id AS targetLaneId,
  target_lane_slug AS targetLaneSlug, target_role AS targetRole, kind, re_id AS reId, eta, wb_msg_id AS wbMsgId, body_sha256 AS bodySha256,
@@ -45,7 +48,7 @@ export function enqueueLaneInboxMessage(db: Reader, input: EnqueueLaneInboxInput
   const digest = createHash("sha256").update(body, "utf8").digest("hex");
   db.exec("BEGIN IMMEDIATE");
   try {
-    const existing = db.get<LaneInboxMessage>(`SELECT ${columns} FROM lane_inbox WHERE sender_lane_id = ? AND client_request_id = ?`, sender.id, requestId);
+    const existing = db.get<LaneInboxMessage>(`SELECT ${columns} FROM lane_inbox WHERE sender_lane_slug = ? AND client_request_id = ?`, sender.slug, requestId);
     if (existing) {
       if (existing.targetLaneSlug !== to || existing.kind !== kind || existing.reId !== reId || existing.eta !== (eta ?? null) || existing.bodySha256 !== digest) throw new PlatformConflictError("client_request_id already used for another message");
       db.exec("COMMIT"); return { message: existing, deduplicated: true };
@@ -56,6 +59,34 @@ export function enqueueLaneInboxMessage(db: Reader, input: EnqueueLaneInboxInput
     db.run(`INSERT INTO lane_inbox(id,sender_lane_id,sender_lane_slug,sender_role,target_lane_id,target_lane_slug,target_role,kind,re_id,eta,wb_msg_id,body_sha256,client_request_id,body,status,created_at,updated_at)
       VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,'queued',?,?)`, id,sender.id,sender.slug,sender.role,target.id,target.slug,target.role,kind,reId,eta ?? null,wbMsgId,digest,requestId,body,now,now);
     if (reId !== null) db.run(`UPDATE lane_inbox SET status='acked', acked_at=?, updated_at=?, lease_owner=NULL, leased_at=NULL, lease_expires_at=NULL WHERE target_lane_id=? AND (id=? OR wb_msg_id=?) AND status IN ('queued','leased') AND acked_at IS NULL`, now,now,sender.id,reId,reId);
+    const row = db.get<LaneInboxMessage>(`SELECT ${columns} FROM lane_inbox WHERE id=?`, id)!;
+    db.exec("COMMIT"); return { message: row, deduplicated: false };
+  } catch (error) { db.exec("ROLLBACK"); throw error; }
+}
+export function enqueueSystemDecisionNotice(db: Reader, input: EnqueueSystemDecisionNoticeInput, now: string): EnqueueLaneInboxResult {
+  const targetSlug = input.targetLaneSlug.trim();
+  const requestId = input.clientRequestId.trim();
+  const wbMsgId = input.wbMsgId.trim();
+  const reId = input.reId === undefined ? null : input.reId.trim();
+  const body = stripAuthoredFooters(input.body.trim());
+  if (!targetSlug) throw new PlatformValidationError("target lane must be non-empty");
+  if (!requestId || requestId.length > 128) throw new PlatformValidationError("client_request_id must be 1 to 128 characters");
+  if (!wbMsgId || wbMsgId.length > 128) throw new PlatformValidationError("wb_msg_id must be 1 to 128 characters");
+  if (reId !== null && !reId) throw new PlatformValidationError("re must be non-empty");
+  if (!body || Buffer.byteLength(body, "utf8") > 65_536) throw new PlatformValidationError("Message body must be non-empty and at most 65536 UTF-8 bytes");
+  const target = db.get<{ id: string; slug: string; role: string }>("SELECT id,slug,role FROM lane WHERE slug=? AND status='active'", targetSlug);
+  if (!target) throw new PlatformNotFoundError("Target lane not found");
+  const digest = createHash("sha256").update(body, "utf8").digest("hex");
+  db.exec("BEGIN IMMEDIATE");
+  try {
+    const existing = db.get<LaneInboxMessage>(`SELECT ${columns} FROM lane_inbox WHERE sender_lane_slug=? AND client_request_id=?`, SYSTEM_DECISION_OUTBOX_SENDER_SLUG, requestId);
+    if (existing) {
+      if (existing.targetLaneSlug !== targetSlug || existing.kind !== "decision" || existing.reId !== reId || existing.wbMsgId !== wbMsgId || existing.bodySha256 !== digest) throw new PlatformConflictError("client_request_id already used for another message");
+      db.exec("COMMIT"); return { message: existing, deduplicated: true };
+    }
+    const id = `msg_${randomBytes(6).toString("hex")}`;
+    db.run(`INSERT INTO lane_inbox(id,sender_lane_id,sender_lane_slug,sender_role,target_lane_id,target_lane_slug,target_role,kind,re_id,eta,wb_msg_id,body_sha256,client_request_id,body,status,created_at,updated_at)
+      VALUES (?,NULL,?,'system',?,?,?,'decision',?,NULL,?,?,?,?,'queued',?,?)`, id,SYSTEM_DECISION_OUTBOX_SENDER_SLUG,target.id,target.slug,target.role,reId,wbMsgId,digest,requestId,body,now,now);
     const row = db.get<LaneInboxMessage>(`SELECT ${columns} FROM lane_inbox WHERE id=?`, id)!;
     db.exec("COMMIT"); return { message: row, deduplicated: false };
   } catch (error) { db.exec("ROLLBACK"); throw error; }

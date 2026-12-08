@@ -33,6 +33,7 @@ export interface GroupMessagePolicyRequest {
   channel: MessageChannel; snapshot: unknown; fetchedAtMs?: number | null | undefined; nowMs?: number | undefined; maxAgeMs?: number | undefined; maxClockSkewMs?: number | undefined;
   configuredGroups?: readonly string[] | undefined; chiefAllowedKinds?: readonly string[] | undefined; expectedRosterGeneration?: number | undefined; callerKind?: CallerKind | undefined;
   verifiedChiefDirectAuthority?: boolean | undefined;
+  systemOrigin?: "owner_decision_outbox" | undefined;
   sender: { laneSlug?: string | null | undefined; env?: string | null | undefined; thread?: string | null | undefined };
   target: { laneSlug?: string | null | undefined; env?: string | null | undefined; thread?: string | null | undefined };
   kind?: string | null | undefined;
@@ -206,6 +207,10 @@ export function evaluateGroupMessagePolicy(request: GroupMessagePolicyRequest): 
   if (!target.env || !target.thread) return deny("target_endpoint_missing");
   if (!isConfiguredGroup(targetGroup!, configured)) return deny("unknown_group_denied");
   if (targetGroup !== "background" && target.role !== "chief_pm") return deny("target_not_inbox_eligible");
+  if (request.systemOrigin === "owner_decision_outbox") {
+    if (mapInboxKindToNativeKind(request.kind) !== "decision-request") return deny("chief_intake_kind_denied");
+    return decision(true, "router_queue_allowed", null, target, freshness.generation);
+  }
   if (!sender || sender.state !== "active") return deny("unenrolled_sender_denied");
   if (sender.id === target.id) return deny("self_send_denied");
   if (!isConfiguredGroup(senderGroup!, configured)) return deny("unknown_group_denied");

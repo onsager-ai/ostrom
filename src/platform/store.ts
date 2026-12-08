@@ -10,8 +10,8 @@ import type { DispatchFields, FailureReason, HandbackFields } from "../pilot/wir
 import { adoptionCaptureTime, isAdoptionCount, isAdoptionDay, isAdoptionPublicationUrl, offsetDay } from "./adoption.ts";
 import { getDecision as readDecision, listDecisions as readDecisions } from "./decisions-store.ts";
 import { assertGroupMessageAllowed, evaluateStoreGroupMessagePolicy, isDelegatedWorkerThread } from "./group-policy.ts";
-import { ackLaneInboxMessage as ackInboxRow, enqueueLaneInboxMessage as enqueueInboxRow, leaseNextLaneInboxMessage as leaseInboxRow, listLaneInboxMessages as listInboxRows, pruneExpiredLaneInboxBodies as pruneInboxBodies, recordLaneInboxQueuedReceipt as recordInboxReceipt, releaseLaneInboxLease as releaseInboxLease } from "./lane-inbox.ts";
-import type { EnqueueLaneInboxInput, EnqueueLaneInboxResult, LaneInboxLeaseKey, LaneInboxMessage, LeaseLaneInboxInput, ListLaneInboxFilter } from "./lane-inbox.ts";
+import { ackLaneInboxMessage as ackInboxRow, enqueueLaneInboxMessage as enqueueInboxRow, enqueueSystemDecisionNotice as enqueueSystemNoticeRow, leaseNextLaneInboxMessage as leaseInboxRow, listLaneInboxMessages as listInboxRows, pruneExpiredLaneInboxBodies as pruneInboxBodies, recordLaneInboxQueuedReceipt as recordInboxReceipt, releaseLaneInboxLease as releaseInboxLease } from "./lane-inbox.ts";
+import type { EnqueueLaneInboxInput, EnqueueLaneInboxResult, EnqueueSystemDecisionNoticeInput, LaneInboxLeaseKey, LaneInboxMessage, LeaseLaneInboxInput, ListLaneInboxFilter } from "./lane-inbox.ts";
 import { isAdoptionPackage, isAdoptionRepository, isAdoptionRequestPath, isAdoptionSlug, isBlueskyActor, isBlueskyHandle, isBlueskyPostUri, isTrackedRepository, loadPlatformDisplayConfig, type PlatformDisplayConfig } from "./config.ts";
 import { CONNECTOR_DAY_MS, CONNECTOR_MAX_TTL_DAYS, CONNECTOR_MIN_TTL_DAYS, sha256Hex } from "./connector-protocol.ts";
 import { controlModelRules } from "./control-model-rules.ts";
@@ -1583,6 +1583,15 @@ export class PlatformStore {
       nowMs: input.nowMs ?? Date.parse(nowIso),
     }));
     return enqueueInboxRow(this.laneInboxReader(), input, nowIso);
+  }
+
+  enqueueSystemDecisionNotice(input: EnqueueSystemDecisionNoticeInput): EnqueueLaneInboxResult {
+    const nowIso = input.nowMs === undefined ? this.now() : new Date(input.nowMs).toISOString();
+    assertGroupMessageAllowed(evaluateStoreGroupMessagePolicy(this, {
+      channel: "router_queue_send", systemOrigin: "owner_decision_outbox", sender: {}, target: { laneSlug: input.targetLaneSlug },
+      kind: "decision", reId: input.reId, nowMs: input.nowMs ?? Date.parse(nowIso),
+    }));
+    return enqueueSystemNoticeRow(this.laneInboxReader(), input, nowIso);
   }
 
   ackLaneInboxMessage(id: string, callerEnvironment: string, callerThread: string): LaneInboxMessage {

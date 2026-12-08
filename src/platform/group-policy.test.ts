@@ -151,6 +151,17 @@ test("router rechecks generation, endpoint, enrollment, group and eligibility", 
   reason(evaluateGroupMessagePolicy({ ...req("router_queue_send", { laneSlug: "alpha" }, { laneSlug: "beta" }), snapshot: restored }), "target_not_inbox_eligible");
 });
 
+test("owner decision outbox bypass is limited to router decision notices", () => {
+  const system = (channel: "router_queue_send" | "direct_t3_send" | "ostrom_message_send", target: string, kind = "decision") =>
+    evaluateGroupMessagePolicy(req(channel, {}, { laneSlug: target }, { systemOrigin: "owner_decision_outbox", kind }));
+  assert.equal(system("router_queue_send", "chief").allow, true);
+  assert.equal(system("router_queue_send", "beta").allow, true);
+  reason(system("router_queue_send", "chief", "status"), "chief_intake_kind_denied");
+  reason(system("router_queue_send", "alpha"), "target_not_inbox_eligible");
+  reason(system("direct_t3_send", "chief"), "unenrolled_sender_denied");
+  reason(system("ostrom_message_send", "chief"), "unenrolled_sender_denied");
+});
+
 test("unavailable and malformed rosters fail closed outside verified Chief direct sends", () => {
   for (const snapshot of [null, "{", { ...roster(), schema: "bad" }]) {
     for (const channel of ["direct_t3_send", "ostrom_message_send", "router_queue_send"] as const) {

@@ -72,6 +72,25 @@ test("sender-scoped request idempotency preserves sequence and rejects payload c
   } finally { store.close(); }
 });
 
+test("system decision notices are idempotent and route without a fabricated lane sender", async () => {
+  const { store } = fixture();
+  const input = { targetLaneSlug: "chief", body: "A decision is ready", clientRequestId: "decision:dec_1:approved", wbMsgId: "dec-outbox:1" };
+  const first = store.enqueueSystemDecisionNotice(input);
+  assert.equal(first.message.senderLaneId, null);
+  assert.equal(first.message.senderRole, "system");
+  assert.equal(store.enqueueSystemDecisionNotice(input).deduplicated, true);
+  assert.throws(() => store.enqueueSystemDecisionNotice({ ...input, body: "changed" }), PlatformConflictError);
+  let delivered = "";
+  const router = startLaneInboxRouter(store, { tokenPath: "unused", autoStart: false, now: () => start,
+    clientFactory: () => ({ sendQueuedMessage: async (args) => { delivered = args.message; return { receiptId: "receipt-system" }; } }) });
+  try {
+    await router.drainOnce();
+    assert.match(delivered, /from=ostrom-decision-outbox/);
+    assert.match(delivered, /-- WB_MSG from=native:ostrom:decision-outbox kind=decision-request/);
+    assert.equal(store.listLaneInboxMessages({ lane: "chief" })[0]?.queuedAtT3, new Date(start).toISOString());
+  } finally { await router.close(); store.close(); }
+});
+
 test("leasing skips individual IDs while preserving other rows for the same target", () => {
   const { store } = fixture();
   try {

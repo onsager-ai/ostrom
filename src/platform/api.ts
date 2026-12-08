@@ -22,6 +22,7 @@ import { readControlModelHealth, recordControlModelEvaluation } from "./control-
 import { controlModelWindowMs } from "./control-model-rules.ts";
 import { startDecisionOutbox } from "./decision-outbox.ts";
 import { startLaneInboxRouter } from "./lane-inbox-router.ts";
+import type { LaneInboxStatus } from "./lane-inbox.ts";
 import { generateOwnerDigest, isDigestWindow } from "./digest.ts";
 import { GoalDriftConfigError, GoalDriftJudgeError, runGoalDriftAudit } from "./goal-drift.ts";
 import {
@@ -468,8 +469,9 @@ async function dispatch(
   if (get && route === "/v1/messages") {
     const limit = query.has("limit") ? readLimit(query) : 50;
     const status = query.get("status") ?? undefined;
-    if (status !== undefined && !["queued", "leased", "acked", "dead"].includes(status)) throw new PlatformValidationError("invalid message status");
-    return ok(store.listLaneInboxMessages({ inbox: querySwitch(query, "inbox"), unread: querySwitch(query, "unread"), lane: query.get("lane") ?? undefined, status: status as never, limit, callerEnvironment: identity.environment, callerThread: identity.thread }));
+    const validStatus: LaneInboxStatus | undefined = status === "queued" || status === "leased" || status === "acked" || status === "dead" ? status : undefined;
+    if (status !== undefined && validStatus === undefined) throw new PlatformValidationError("invalid message status");
+    return ok(store.listLaneInboxMessages({ inbox: querySwitch(query, "inbox"), unread: querySwitch(query, "unread"), lane: query.get("lane") ?? undefined, status: validStatus, limit, callerEnvironment: identity.environment, callerThread: identity.thread }));
   }
   if (post && route === "/v1/messages/send") {
     const input = await body<Record<string, unknown>>();

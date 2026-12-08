@@ -1,11 +1,11 @@
 import { T3InboxRateLimitError, T3InboxRouterClient } from "../connectors/t3/mcp-client.ts";
 import { loopbackT3Url, readLocalT3Token } from "./t3-local-adapter.ts";
 import { evaluateStoreGroupMessagePolicy, parseRosterSnapshot } from "./group-policy.ts";
-import { formatLaneInboxDeliveryMessage } from "./lane-inbox.ts";
+import { formatLaneInboxDeliveryMessage, SYSTEM_DECISION_OUTBOX_FROM, SYSTEM_DECISION_OUTBOX_SENDER_SLUG } from "./lane-inbox.ts";
 import type { PlatformStore } from "./store.ts";
 
-export interface LaneInboxRouterClient { sendQueuedMessage(args: { environmentId: string; threadId: string; message: string; mode: "queue"; clientRequestId: string }, meta: { inboxId: string }, signal?: AbortSignal): Promise<{ receiptId?: string; messageId?: string; delivery?: string }> }
-export interface LaneInboxRouterConfig { t3Url?: string; tokenPath: string; leaseOwner?: string; leaseTtlMs?: number; maxAttempts?: number; clientFactory?: () => Promise<LaneInboxRouterClient> | LaneInboxRouterClient; now?: () => number; autoStart?: boolean; }
+export interface LaneInboxRouterClient { sendQueuedMessage(args: { environmentId: string; threadId: string; message: string; mode: "queue"; clientRequestId: string }, meta: { inboxId: string }, signal?: AbortSignal): Promise<{ receiptId?: string | undefined; messageId?: string | undefined; delivery?: string | undefined }> }
+export interface LaneInboxRouterConfig { t3Url?: string | undefined; tokenPath: string; leaseOwner?: string | undefined; leaseTtlMs?: number | undefined; maxAttempts?: number | undefined; clientFactory?: (() => Promise<LaneInboxRouterClient> | LaneInboxRouterClient) | undefined; now?: (() => number) | undefined; autoStart?: boolean | undefined; }
 export function startLaneInboxRouter(store: PlatformStore, config: LaneInboxRouterConfig, intervalMs = 5_000) {
   const abort = new AbortController(); const paused = new Set<string>(); const inflight = new Map<string, Set<Promise<void>>>();
   let running: Promise<void> | undefined; let dirty = false; let timer: ReturnType<typeof setInterval> | undefined;
@@ -24,19 +24,20 @@ export function startLaneInboxRouter(store: PlatformStore, config: LaneInboxRout
       const row = store.leaseNextLaneInboxMessage({ leaseOwner, leaseTtlMs: config.leaseTtlMs ?? 60_000, pausedLaneSlugs: [...paused], skippedIds: [...skippedIds], maxAttempts: config.maxAttempts ?? 5, now: nowIso() });
       if (!row) return;
       const done = (async () => {
+        const isSystemDecision = row.senderRole === "system" && row.senderLaneSlug === SYSTEM_DECISION_OUTBOX_SENDER_SLUG && row.senderLaneId === null;
         let current = parseRosterSnapshot(store.readRosterSnapshot().body);
         let decision = evaluateStoreGroupMessagePolicy(store, { channel: "router_queue_send", expectedRosterGeneration: snapshot.generation,
-          sender: { laneSlug: row.senderLaneSlug }, target: { laneSlug: row.targetLaneSlug }, kind: row.kind, reId: row.reId, eta: row.eta, allowCorrelatedChiefStatusEta: true });
+          ...(isSystemDecision ? { systemOrigin: "owner_decision_outbox" as const, sender: {} } : { sender: { laneSlug: row.senderLaneSlug } }), target: { laneSlug: row.targetLaneSlug }, kind: row.kind, reId: row.reId, eta: row.eta, allowCorrelatedChiefStatusEta: true });
         if (decision.reason === "roster_generation_changed") {
           current = parseRosterSnapshot(store.readRosterSnapshot().body);
           if (current) decision = evaluateStoreGroupMessagePolicy(store, { channel: "router_queue_send", expectedRosterGeneration: current.generation,
-            sender: { laneSlug: row.senderLaneSlug }, target: { laneSlug: row.targetLaneSlug }, kind: row.kind, reId: row.reId, eta: row.eta, allowCorrelatedChiefStatusEta: true });
+            ...(isSystemDecision ? { systemOrigin: "owner_decision_outbox" as const, sender: {} } : { sender: { laneSlug: row.senderLaneSlug } }), target: { laneSlug: row.targetLaneSlug }, kind: row.kind, reId: row.reId, eta: row.eta, allowCorrelatedChiefStatusEta: true });
         }
         if (!decision.allow) { store.releaseLaneInboxLease({ id: row.id, leaseOwner, countAttempt: false, error: decision.reason }); skippedIds.add(row.id); return; }
         const target = current?.lanes.find((lane) => lane.id === row.targetLaneSlug);
         const sender = current?.lanes.find((lane) => lane.id === row.senderLaneSlug);
-        if (!target?.env || !target.thread || !sender) { store.releaseLaneInboxLease({ id: row.id, leaseOwner, countAttempt: false, error: "target_endpoint_missing" }); skippedIds.add(row.id); return; }
-        const fromRef = sender.env && sender.thread ? `${sender.env}/${sender.thread}` : `lane:${sender.id}`;
+        if (!target?.env || !target.thread || (!isSystemDecision && !sender)) { store.releaseLaneInboxLease({ id: row.id, leaseOwner, countAttempt: false, error: "target_endpoint_missing" }); skippedIds.add(row.id); return; }
+        const fromRef = isSystemDecision ? SYSTEM_DECISION_OUTBOX_FROM : sender?.env && sender.thread ? `${sender.env}/${sender.thread}` : `lane:${sender?.id}`;
         try {
           const receipt = await client.sendQueuedMessage({ environmentId: target.env, threadId: target.thread,
             message: formatLaneInboxDeliveryMessage(row, fromRef), mode: "queue", clientRequestId: `${row.senderLaneSlug}:${row.clientRequestId}` }, { inboxId: row.id }, abort.signal);
