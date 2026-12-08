@@ -2225,6 +2225,14 @@ test("ordinary lane moves use the current owners and a live Chief of Staff assig
   assert.equal((await client.request<Lane>("POST", path, { ...input, callerThread: "new-chief" })).ownerThreadId, "new-thread");
   store.updateLane(chief.slug, { status: "paused" }, verified);
   await assert.rejects(client.request("POST", path, { ...input, callerThread: "new-chief" }), { status: 403 });
+  const authorityChief = store.createLane({ slug: "authority-chief", name: "Authority Chief", role: "chief_pm",
+    ...owner("authority-chief-thread") });
+  const byAuthorityChief = await client.request<Lane>("POST", path, { to: "t3:fourth-host/fourth-env/fourth-thread" }, {
+    "x-ostrom-caller-thread": "authority-chief-thread", "x-ostrom-caller-environment": "example-env",
+  });
+  assert.equal(byAuthorityChief.ownerThreadId, "fourth-thread");
+  store.updateLane(authorityChief.slug, { status: "paused" }, verified);
+  await assert.rejects(client.request("POST", path, { ...input, callerThread: "authority-chief-thread" }), { status: 403 });
   assert(store.listCapabilityWriteAudit().some(({ capabilityId, actor, outcome }) =>
     capabilityId === "CAP-105" && actor === "lane-thread" && outcome === "succeeded"));
 });

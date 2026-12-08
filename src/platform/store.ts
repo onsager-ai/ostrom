@@ -2975,8 +2975,9 @@ export class PlatformStore {
         const matches = (candidate: Lane) => candidate.ownerThreadId === thread
           && (environmentId === undefined || candidate.ownerEnvId === environmentId);
         if (!matches(lane)) {
-          const chief = this.getLaneBySlug("chief-of-staff");
-          if (chief?.status !== "active" || !matches(chief)) {
+          const chiefs = this.all<LaneRow>(`SELECT ${laneColumns} FROM lane WHERE status = 'active'
+            AND (slug = 'chief-of-staff' OR role = 'chief_pm')`).map(laneFromRow);
+          if (!chiefs.some(matches)) {
             throw new PlatformForbiddenError("only the current lane owner, active Chief of Staff, or verified owner can move this lane");
           }
         }
