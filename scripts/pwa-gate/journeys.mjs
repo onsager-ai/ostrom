@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { join } from "node:path";
+import { pathToFileURL } from "node:url";
 
 const MAX_POLLING_PAYLOAD_BYTES = 500_000;
 const internalTitle = "Approve the mobile release";
@@ -1325,6 +1326,144 @@ async function keyboardDrillBack(page, { phone }) {
   }
 }
 
+async function sharedOwnerChecks() {
+  const sharedChecks = process.env.PWA_GATE_SHARED_UI;
+  fixture(sharedChecks, "Run the PWA gate with its pinned Onsager shared UI checks");
+  return import(pathToFileURL(sharedChecks).href);
+}
+
+async function ownerTopbarFreshness(page, { phone }, state) {
+  const { assertTopbarFreshness } = await sharedOwnerChecks();
+  const bar = page.getByRole("banner");
+  // The System picker is the visible title on phones. The heading is clipped to 1 px.
+  const titleSelector = phone && new URL(page.url()).hash === "#system?tab=hosts"
+    ? ".system-picker .analytics-picker-btn" : "#page-title";
+  const title = bar.locator(titleSelector);
+  const chip = bar.locator("#snapshot-age");
+  await chip.waitFor();
+  const { text, clientWidth, scrollWidth } = await chip.evaluate((node) => ({
+    text: node.textContent.trim(), clientWidth: node.clientWidth, scrollWidth: node.scrollWidth,
+  }));
+  state.freshness = {
+    text, clientWidth, scrollWidth, titleSelector,
+    titleBox: await title.boundingBox(),
+    chipBox: await chip.boundingBox(),
+  };
+  // Stale snapshots use a source summary in the same chip. The helper checks
+  // standalone labels above main, leaving metric and source times in content.
+  // The PWA shell update button can also appear above main.
+  const updatedText = new RegExp(`^(?!Updated · reload$)(?:Updated(?:\\s|…)|${RegExp.escape(text)}$)`, "iu");
+  await assertTopbarFreshness(page, {
+    bar, updatedText, titleSelector, freshnessSelector: "#snapshot-age",
+  });
+}
+
+async function ownerRefreshProgress(page, { completionOrder }, state) {
+  const { assertRefreshProgress } = await sharedOwnerChecks();
+  // Both views read hosts as part of refresh. Capture one request per navigation
+  // and release the preview response with its original cache-scope header.
+  const hostsUrl = new URL("/v1/hosts", page.url()).href;
+  const response = await page.request.get(hostsUrl, { timeout: 4_000 });
+  fixture(response.ok(), `Preview fixture GET /v1/hosts returned HTTP ${response.status()}`);
+  const reply = { response };
+  const progress = "#sync-line";
+  await page.locator(progress).waitFor({ state: "hidden" });
+  state.refresh = { completionOrder, settled: [] };
+  async function finishHosts(request, surface) {
+    const response = await request.response();
+    assert(response?.ok(), `UI-14 the held ${surface} hosts response must complete successfully`);
+    assert.equal(await response.finished(), null);
+    state.refresh.settled.push(surface);
+  }
+  await assertRefreshProgress(page, {
+    progress,
+    bar: page.getByRole("banner"),
+    edge: "topbar-bottom",
+    completionOrder,
+    first: {
+      url: hostsUrl,
+      reply,
+      async start() {
+        await page.locator('#mobile-nav a[href="#lanes"]').click();
+        await page.waitForURL((url) => url.hash === "#lanes");
+      },
+      async settled(request) {
+        await finishHosts(request, "lanes");
+        await page.waitForURL((url) => url.hash === "#home");
+        assert.equal(await view(page, "lanes").count(), 0, "The superseded Lanes refresh must not render");
+      },
+    },
+    second: {
+      url: hostsUrl,
+      reply,
+      async start() {
+        await page.locator('#mobile-nav a[href="#home"]').click();
+        await at(page, "#home");
+        await link(page.locator(".pulse-decisions"), internalTitle).waitFor();
+      },
+      settled: (request) => finishHosts(request, "home"),
+    },
+  });
+}
+
+async function ownerContent(page) {
+  const { assertOwnerContent } = await sharedOwnerChecks();
+  const announcements = await fixtureJson(page, "/v1/announcements?limit=20");
+  const markdown = "Private candidate handoff";
+  const file = "notes/mobile-candidate-handoff";
+  const seeded = announcements.find(({ body }) => body?.includes(`**${markdown}**`) && body.includes(file));
+  fixture(seeded?.id && seeded.title, "Preview needs a private announcement with Markdown and a file reference");
+  const digest = await fixtureJson(page, "/v1/digest");
+  fixture(digest.markdown?.startsWith("# Owner Digest"), "Preview needs a raw Markdown digest");
+  await assertOwnerContent(page, {
+    announcements: page.locator('.announcement-strip, [data-drill-target="announcements"], a[href^="#announcements"]'),
+    title: seeded.title,
+    sentinels: [seeded.id, markdown, file, "# Owner Digest"],
+  });
+}
+
+async function ownerStatusIcon(page) {
+  const { assertStatusIcon } = await sharedOwnerChecks();
+  const pending = await fixtureDecisions(page);
+  const attentionMessage = pending.length === 1 ? "1 thing needs you" : `${pending.length} things need you`;
+  const decisions = (url) => url.pathname === "/v1/decisions" && url.searchParams.get("authority") === "owner";
+  const noDecisions = (route) => route.fulfill({ json: [] });
+  await page.locator("#sync-line").waitFor({ state: "hidden" });
+  await page.route(decisions, noDecisions);
+  try {
+    await page.clock.fastForward(30_000);
+    const status = page.locator(".pulse-verdict");
+    await heading(status, "Nothing needs you").waitFor();
+    await assertStatusIcon(page, {
+      status,
+      warning: 'svg.pulse-status:has(path[d="M12 3 2 21h20z M12 9v5m0 3h.01"])',
+      attentionMessage,
+      async showAttention() {
+        await page.unroute(decisions, noDecisions);
+        await page.clock.fastForward(30_000);
+      },
+    });
+  } finally {
+    await page.unroute(decisions, noDecisions);
+  }
+}
+
+const sharedOwnerJourneys = [
+  ["ui-25-freshness-home", "#home", ownerTopbarFreshness],
+  ["ui-25-freshness-lanes", "#lanes", ownerTopbarFreshness],
+  ["ui-25-freshness-system", "#system?tab=hosts", ownerTopbarFreshness],
+  ...["older-first", "newer-first"].flatMap((completionOrder) => [
+    [`ui-14-refresh-progress-${completionOrder}`, "#home", ownerRefreshProgress,
+      { completionOrder, reducedMotion: "no-preference" }],
+    [`ui-14-refresh-progress-${completionOrder}-reduced`, "#home", ownerRefreshProgress,
+      { completionOrder, reducedMotion: "reduce" }],
+  ]),
+  ["ui-19-owner-content-home", "#home", ownerContent],
+  ["ui-19-owner-content-lanes", "#lanes", ownerContent],
+  ["ui-19-owner-content-digest", "#system?tab=digest", ownerContent],
+  ["ui-05-status-icon", "#home", ownerStatusIcon],
+];
+
 const journeys = [
   ["filter-persistence", "#home", filterPersistence],
   ["home-drillins", "#home", homeDrillins],
@@ -1386,10 +1525,14 @@ export async function captureJourneys(browser, candidateUrl, output, { viewport,
     timeZone, calendar: "iso8601", year: "numeric", month: "2-digit", day: "2-digit",
   }).format(now);
 
-  for (const [name, hash, check] of journeys) {
+  const scheduled = viewport.width === 390 ? journeys.concat(sharedOwnerJourneys) : journeys;
+  for (const [name, hash, check, options] of scheduled) {
     if (check === keyboardDrillBack ? ![390, 1440].includes(viewport.width) : viewport.width === 1440) continue;
     if (!phone && ["phone-chrome", "mobile-controls"].includes(name)) continue;
     const state = { name, browser: browserName, ...viewport, day, timeZone, status: "setup-error" };
+    const { completionOrder, ...contextOptions } = options ?? {};
+    const controlledRefresh = check === ownerRefreshProgress || check === ownerStatusIcon;
+    if (options?.reducedMotion) state.reducedMotion = options.reducedMotion;
     results.push(state);
     let context;
     let page;
@@ -1401,7 +1544,8 @@ export async function captureJourneys(browser, candidateUrl, output, { viewport,
         timezoneId: timeZone,
         locale: "en-US",
         baseURL: app.origin,
-        ...(name === "owner-decision-expiry" ? { serviceWorkers: "block" } : {}),
+        ...(name === "owner-decision-expiry" || controlledRefresh ? { serviceWorkers: "block" } : {}),
+        ...contextOptions,
       });
       page = await context.newPage();
       page.setDefaultTimeout(4_000);
@@ -1421,12 +1565,13 @@ export async function captureJourneys(browser, candidateUrl, output, { viewport,
           if (response.status() >= 400) errors.push(`${response.status()} ${response.url()}`);
         });
       }
-      await page.clock.setFixedTime(now);
+      if (check === ownerStatusIcon) await page.clock.install({ time: now });
+      else await page.clock.setFixedTime(now);
       const response = await page.goto(new URL(hash, app).href, { timeout: 8_000 });
       if (!response?.ok()) throw new Error(`Preview navigation returned HTTP ${response?.status()}`);
       state.status = "product-failure";
-      await at(page, hash);
-      await check(page, { day, now, timeZone, phone }, state);
+      await at(page, hash, hash.slice(1).split("?")[0]);
+      await check(page, { day, now, timeZone, phone, completionOrder }, state);
       assert.deepEqual(errors, []);
       state.status = "passed";
     } catch (error) {

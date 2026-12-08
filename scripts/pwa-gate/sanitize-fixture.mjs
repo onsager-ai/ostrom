@@ -123,7 +123,8 @@ const announcement = {
   authorLaneName: scalar(laneName.accept, (value, context, row) => laneName.redact(value, context, { id: row.authorLaneId })),
   priority: choices("info", "action"), scopeLanes: [laneSlug], readByLaneSlugs: [laneSlug],
   title: literal("Approve the mobile release", "Review release notes"),
-  body: literal("Roll out the mobile candidate after the browser checks pass.", "The browser checks are ready for review."),
+  body: literal("Roll out the mobile candidate after the browser checks pass.",
+    "**Private candidate handoff**\n\nSee `notes/mobile-candidate-handoff` before wake."),
   evidence: feedEvidence, expiresAt: date, createdAt: date, readCount: receiptCount, targetLaneCount: receiptCount, readByCaller: flag,
 };
 const agent = {
