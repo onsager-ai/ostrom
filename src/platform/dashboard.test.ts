@@ -4391,8 +4391,8 @@ test("Duhem #3 Home opens Delivery and Cost on Today in the viewer time zone", a
   assert.equal(goals.querySelector("strong")?.textContent, "0");
   assert.equal(prs.href, "#analytics?range=today&target=prs-merged");
   assert.equal(prs.querySelector("strong")?.textContent, "2");
-  const cost = view.querySelector(".pulse-tile-cost");
-  assert.equal(previewText(cost!), "Cost per goal unavailable ›");
+  assert(view.querySelector(".pulse-spend-row"));
+  assert.equal(view.querySelector(".pulse-tile-cost"), undefined);
   browser.click(goals);
   await browserTurn();
   const delivery = analyticsPanelsOf(view)[0]!;
@@ -4543,7 +4543,6 @@ test("Home shows when nothing needs the owner and puts today's viewer-local inte
     static override now() { return Date.parse(asOf); }
   }
   let todayInteractions: number | null = 7;
-  let rangeSpendAvailable = true;
   const browser = await previewFunctions(true, (path) => {
     if (path.startsWith("/v1/decisions?") || path === "/v1/lanes" || path === "/v1/goals") return [];
     if (path.startsWith("/v1/dashboard?")) return { ...Object(fixture.responseFor("/v1/dashboard")),
@@ -4553,7 +4552,7 @@ test("Home shows when nothing needs the owner and puts today's viewer-local inte
       { bucket: "2026-12-02", ownerInteractions: 98, completedGoals: 1, mergedPrs: 3, costPerGoalDone: 2 },
       { bucket: "2026-12-03", ownerInteractions: 99, completedGoals: 2, mergedPrs: 6, costPerGoalDone: 5 },
       { bucket: "2026-12-04", ownerInteractions: todayInteractions, completedGoals: 3, mergedPrs: 9, costPerGoalDone: 4 },
-    ], spend: { pricedUsd: rangeSpendAvailable ? 25.08 : null, costPerGoalDone: rangeSpendAvailable ? 4.18 : null },
+    ], todayPricedUsd: 4.18,
     ciVerifiedMergeRate: { rate: 0.98 } };
     return fixture.responseFor(path);
   }, { hash: "#overview", timeZone: "Asia/Shanghai", mobile: true, finePointer: true, globals: { Date: FixedDate } });
@@ -4573,10 +4572,11 @@ test("Home shows when nothing needs the owner and puts today's viewer-local inte
   assert.equal(view.querySelector(".pulse-areas"), undefined);
   const tiles = view.querySelector(".pulse-tiles");
   assert(tiles);
-  assert.match(previewText(tiles), /Goals done today 3 .*PRs merged today 9 .*Cost per goal done \(7d\) \$4\.18/);
+  assert.match(previewText(tiles), /Goals done today 3 .*PRs merged today 9 .*\$4\.18 today Detail ›/);
+  assert.equal(tiles.querySelector(".pulse-tile-cost"), undefined);
   assert.deepEqual(tiles.querySelectorAll("a").filter(({ href }) => href?.startsWith("#analytics")).map(({ href }) => href), [
     "#analytics?range=today&target=goals-done", "#analytics?range=today&target=prs-merged",
-    "#analytics/cost?range=today&target=spend", "#analytics/cost?target=cost-per-goal",
+    "#analytics/cost?range=today&target=spend",
   ]);
   for (const tile of tiles.querySelectorAll(".pulse-tile")) {
     assert.equal(tile.querySelector("svg")?.attrs.get("viewBox"), "0 0 88 28");
@@ -4589,12 +4589,11 @@ test("Home shows when nothing needs the owner and puts today's viewer-local inte
   assert.equal(stats()[2]?.href, "#system?target=uptime");
   assert(browser.calls.some(({ path }) => path === "/v1/factory?range=7d&tz=Asia%2FShanghai"));
   todayInteractions = null;
-  rangeSpendAvailable = false;
   browser.element("refresh-view").events.get("click")?.();
   await browserTurn();
   assert.equal(previewText(stats()[0]!), "Owner interactions — today");
-  const costTile = view.querySelector(".pulse-tile-cost");
-  assert.equal(previewText(costTile!), "Cost per goal unavailable · pricing match pending ›");
+  assert(view.querySelector(".pulse-spend-row"));
+  assert.equal(view.querySelector(".pulse-tile-cost"), undefined);
 });
 
 test("Home fills compact metric tiles and removes the PR tile when checks clear", async () => {
@@ -5031,11 +5030,12 @@ test("Home summarizes lane issues quietly and opens owner alert details in place
   assert.match(previewText(view), /Hosts.*worker-a.*Disk 88\.8%.*Host Alerts.*DiskUsageWarning/);
   browser.navigate("#home");
   await browserTurn();
-  const cost = view.querySelector(".pulse-tile-cost");
-  assert(cost);
-  browser.click(cost);
+  const spend = view.querySelector(".pulse-spend-row");
+  assert(spend);
+  assert.equal(view.querySelector(".pulse-tile-cost"), undefined);
+  browser.click(spend);
   await browserTurn();
-  assert.equal(browser.hash, "#analytics/cost?target=cost-per-goal");
+  assert.equal(browser.hash, "#analytics/cost?range=today&target=spend");
   assert.equal(analyticsTabsOf(view)[1]?.attrs.get("aria-selected"), "true");
 });
 
@@ -9489,12 +9489,13 @@ test("rollup spend views label paused figures with their UTC observation time", 
       }
       return data;
     };
-    for (const [hash, selector] of [["#home", ".pulse-tile-cost"], ["#analytics/cost", ".kpi-grid"],
+    for (const [hash, selector] of [["#home", ".pulse-spend-row"], ["#analytics/cost", ".kpi-grid"],
       ["#factory", ".stat-row"], ["#lane/platform?tab=activity", ".subtabs"]] as const) {
       const browser = await previewFunctions(true, responses, { hash });
       await browserTurn();
       const view = browser.element("view");
       assert(view.querySelector(selector), hash);
+      if (hash === "#home") assert.equal(view.querySelector(".pulse-tile-cost"), undefined);
       const text = previewText(view);
       assert.equal(text.includes("as of 2026-12-06 05:50 UTC, rollup paused"), rollupPaused && hash !== "#home", hash);
     }
@@ -9534,15 +9535,8 @@ test("spend views preserve each backing source's observation time and availabili
         if (hash === "#home") {
           const todayTile = view.querySelector(".pulse-spend-row");
           assert(todayTile, text || browser.element("snapshot-banner").textContent);
-          const today = previewText(todayTile);
-          const goal = previewText(view.querySelector(".pulse-tile-cost")!);
-          if (unequal) {
-            assert.equal(today, "$52.65 today Detail ›");
-            assert.equal(goal, "Cost per goal done (7d) $52.65 ›");
-          } else {
-            assert.equal(today, "Today's spend unavailable Detail ›");
-            assert.equal(goal, "Cost per goal unavailable · pricing match pending ›");
-          }
+          assert.equal(view.querySelector(".pulse-tile-cost"), undefined);
+          assert.equal(previewText(todayTile), unequal ? "$52.65 today Detail ›" : "Today's spend unavailable Detail ›");
         } else if (hash.startsWith("#analytics")) {
           const cost = analyticsPanelsOf(view)[1];
           assert(cost, text || browser.element("snapshot-banner").textContent);

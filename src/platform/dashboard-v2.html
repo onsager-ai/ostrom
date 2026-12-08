@@ -830,7 +830,7 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
   min-width: 44px; min-height: 44px; justify-self: start; color: var(--series-blue); text-align: start;
 }
 .pulse-tiles { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px }
-.pulse-tiles > :is(.load-error, .pulse-tile-cost, :has(> .pulse-spend-row)) { grid-column: 1 / -1 }
+.pulse-tiles > :is(.load-error, :has(> .pulse-spend-row)) { grid-column: 1 / -1 }
 .pulse-tile {
   display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 4px; align-items: end;
   min-height: 88px; padding: 9px 12px; color: var(--pulse-blue);
@@ -845,7 +845,6 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
 .pulse-spend-row { border: 0; background: none }
 .pulse-spend-copy { display: flex; flex-wrap: wrap; align-items: baseline; column-gap: 6px; min-width: 0; overflow-wrap: anywhere }
 .pulse-detail { color: var(--series-blue); white-space: nowrap }
-.pulse-tile-cost { color: var(--muted); overflow-wrap: anywhere }
 .pulse-tile-label { grid-column: 1 / -1; color: var(--ink); font-weight: 600 }
 .pulse-tile strong { font-size: 24px; line-height: 1.1; letter-spacing: -.025em }
 .pulse-tile-reason { grid-column: 1 / -1; color: var(--muted); font-size: 15px }
@@ -2638,6 +2637,7 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
         }
         if (!current() || (load.panel && value === undefined)) return;
         const focused = document.activeElement;
+        const focusAnchor = !snapshot.restore && anchorFor(focused);
         try {
           load.render(value, markPartial);
         } catch (error) {
@@ -2656,7 +2656,7 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
           snapshot.offline = false;
           updateSnapshotAge();
         }
-        if (!snapshot.restore && focused?.isConnected === false) restoreAnchor(anchorFor(focused));
+        if (focusAnchor && focused.isConnected === false) restoreAnchor(focusAnchor);
       });
       await Promise.allSettled(tasks);
       if (!current()) return;
@@ -3894,9 +3894,7 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
   }
   function pulseDelivery(factory, now) {
     const today = factory.series.find(({ bucket }) => bucket === zoneDay(now, activeTimeZone()));
-    const cost = factory.spend?.costPerGoalDone ?? null;
-    return { goalsDone: number(today?.completedGoals), prsMerged: number(today?.mergedPrs), cost,
-      hasRangeSpend: Number.isFinite(factory.spend?.pricedUsd),
+    return { goalsDone: number(today?.completedGoals), prsMerged: number(today?.mergedPrs),
       spend: todayMetered(factory, now), spendAt: factory.spend?.todayObservedAt,
       interactions: ["Owner interactions", number(today?.ownerInteractions), "today", "#analytics?range=today&target=interactions"],
       goalsSeries: factory.series.slice(-7).map(({ completedGoals }) => completedGoals),
@@ -3979,11 +3977,7 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
       el("strong", Number.isFinite(data.spend) ? `${spendMoney(data.spend)} today` : "Today's spend unavailable"),
       ...(unpriced > 5 ? [el("span", "some usage not yet priced", "muted")] : [])), el("span", "Detail ›", "pulse-detail"));
     const spendCard = homeFreshnessCard(spend, spendFreshness(dashboard, data.spendAt ?? window?.observedAt));
-    const hasCost = data.hasRangeSpend && Number.isFinite(data.cost);
-    const cost = link("", "#analytics/cost?target=cost-per-goal", "pulse-metric-row pulse-tile-cost");
-    if (hasCost) cost.append(el("span", "Cost per goal done (7d)"), el("strong", `${spendMoney(data.cost)} ›`, "pulse-detail"));
-    else cost.append(el("span", data.hasRangeSpend ? "Cost per goal unavailable ›" : "Cost per goal unavailable · pricing match pending ›"));
-    return [spendCard, cost];
+    return [spendCard];
   }
 
   function overviewView(target, { entry }) {
@@ -9818,9 +9812,19 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
     breadcrumbs.replaceChildren(...trail, crumbCurrent);
     updateBackButton();
   }
-  function anchorFor(node) {
+  function routeHref(node) {
     const href = node?.getAttribute?.("href");
     return href?.startsWith("#") ? href : undefined;
+  }
+  function freshnessLinks(href) {
+    return [...view.querySelectorAll("a[data-freshness-link]")].filter((link) => routeHref(link) === href);
+  }
+  function anchorFor(node) {
+    const href = routeHref(node);
+    if (href && node.dataset?.freshnessLink !== undefined) {
+      return { href, index: freshnessLinks(href).indexOf(node) };
+    }
+    return href;
   }
   function rememberPage(trigger, pointer = false) {
     const entry = currentPage();
@@ -9834,7 +9838,8 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
   function restoreAnchor(anchor) {
     if (!anchor) return false;
     let destination = anchor === snapshotAge ? (snapshotAge.textContent ? snapshotAge : undefined)
-      : [...view.querySelectorAll("a"), byId("hosts")].find((link) => anchorFor(link) === anchor);
+      : typeof anchor === "string" ? [...view.querySelectorAll("a"), byId("hosts")].find((link) => routeHref(link) === anchor)
+      : freshnessLinks(anchor.href)[anchor.index];
     if (destination?.dataset.freshnessLink !== undefined && destination.closest("[hidden]")) {
       destination = [...view.querySelectorAll(".card-freshness")].find((card) => !card.hidden && card.contains(destination))
         ?.querySelector(".stale-dot-btn");
@@ -10029,7 +10034,7 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
   window.addEventListener("click", (event) => {
     if (event.defaultPrevented || event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
     const trigger = event.target.closest?.("a");
-    const hash = anchorFor(trigger);
+    const hash = routeHref(trigger);
     if (!hash) return;
     event.preventDefault();
     if (trigger.getAttribute("aria-disabled") === "true") return;

@@ -50,7 +50,6 @@ async function pick(page, label, option, desktop = page) {
 
 function tile(page, name) {
   if (name === "Today's spend") return page.locator(".pulse-spend-row");
-  if (name === "Cost per goal done (7d)") return page.locator(".pulse-tile-cost");
   return page.locator(".pulse-tile, .pulse-stat-tile").filter({ has: page.getByText(name, { exact: true }) });
 }
 
@@ -300,7 +299,9 @@ async function requireTodayRange(page, phone) {
 async function deliveryToday(page, { day, timeZone, phone }) {
   const goals = tile(page, "Goals done today");
   const prs = tile(page, "PRs merged today");
-  const cost = tile(page, "Cost per goal done (7d)");
+  const tiles = page.locator(".pulse-tiles");
+  const spendRow = page.locator(".pulse-tiles .pulse-spend-row");
+  const spendCard = page.locator(".pulse-tiles > :has(> .pulse-spend-row), .pulse-tiles > .pulse-spend-row").first();
   const factory = await fixtureJson(page, `/v1/factory?range=today&tz=${encodeURIComponent(timeZone)}`);
   const { completedGoals, mergedPrs } = factory.ownerInteractionsPerUnit;
   fixture(Number.isInteger(completedGoals) && Number.isInteger(mergedPrs),
@@ -309,12 +310,21 @@ async function deliveryToday(page, { day, timeZone, phone }) {
   assert.equal(Number(goalCount.replaceAll(",", "")), completedGoals, "Home should show today's goals done");
   assert.equal(Number(prCount.replaceAll(",", "")), mergedPrs, "Home should show today's PRs merged");
 
-  const [goalBox, prBox, costBox] = await Promise.all([goals.boundingBox(), prs.boundingBox(), cost.boundingBox()]);
-  assert(goalBox && prBox && costBox, "Both delivery tiles and the compact cost row should be visible");
+  await spendRow.waitFor();
+  assert.match(await spendRow.locator("strong").innerText(), /^\$[\d,.]+ today$/);
+  await spendRow.getByText("Detail ›", { exact: true }).waitFor();
+  assert.equal(await spendRow.getAttribute("href"), "#analytics/cost?range=today&target=spend");
+  assert.equal(await page.locator(".pulse-tile-cost").count(), 0);
+  assert.equal(await page.locator("#view").getByText("Cost per goal done (7d)").count(), 0);
+  const [goalBox, prBox, spendBox, tilesBox] = await Promise.all([
+    goals.boundingBox(), prs.boundingBox(), spendCard.boundingBox(), tiles.boundingBox(),
+  ]);
+  assert(goalBox && prBox && spendBox && tilesBox, "Both delivery tiles and the compact Spend row should be visible");
   assert.equal(goalBox.y, prBox.y, "Goals and PRs should share the first row");
-  assert(costBox.y >= goalBox.y + goalBox.height && costBox.height < goalBox.height, "Cost belongs below delivery as a compact row");
-  assert.equal(costBox.x, goalBox.x, "Cost should span both columns");
-  assert(Math.abs(costBox.x + costBox.width - prBox.x - prBox.width) < 1, "Cost should span both columns");
+  assert(spendBox.y >= goalBox.y + goalBox.height && spendBox.height < goalBox.height,
+    "Spend belongs below delivery as a compact row");
+  assert(Math.abs(spendBox.x - tilesBox.x) <= 1 && Math.abs(spendBox.x + spendBox.width - tilesBox.x - tilesBox.width) <= 1,
+    "Spend should span the full delivery grid");
 
   await goals.click();
   await view(page, "analytics").waitFor();
@@ -569,7 +579,18 @@ async function sourceFreshness(page, { now, phone }) {
   const card = page.locator('.pulse-tiles [data-freshness-source="github:prs"]');
   const dot = card.locator(".stale-dot-btn");
   const details = card.getByRole("link", { name: "Source freshness ›" });
+  const chip = page.locator("#snapshot-age");
+  const settled = () => page.locator("#sync-line").waitFor({ state: "hidden" });
+  const silent = async () => {
+    await chip.waitFor({ state: "hidden" });
+    assert.equal(await chip.textContent(), "");
+    assert.equal(await chip.getAttribute("data-state"), "fresh");
+  };
   await dot.waitFor();
+  await settled();
+  await silent();
+  assert.equal(await page.locator(`.pulse-stats a[data-freshness-link][href="${hash}"]`).count(), 1,
+    "The same freshness destination should also appear in the Home stats");
   assert.equal(await card.getAttribute("data-freshness-state"), "stale");
   assert.match(await dot.getAttribute("aria-label"), /GitHub PRs data is .* old/);
   const bounds = await dot.boundingBox();
@@ -626,6 +647,34 @@ async function sourceFreshness(page, { now, phone }) {
   await pressBack(page, "browser", "Home");
   await at(page, "#home");
   await dot.and(page.locator(":focus")).waitFor();
+
+  let majorityStale = false;
+  await page.route((url) => url.pathname === "/v1/dashboard" || url.pathname === "/v1/factory", async (route) => {
+    const response = await route.fetch();
+    const json = await response.json();
+    const status = majorityStale ? "stale" : "fresh";
+    const observedAt = new Date(now.getTime() - (majorityStale ? 30 * 86_400_000 : 0)).toISOString();
+    json.sourceFreshness = json.sourceFreshness.map((source) => ({
+      ...source, lastSuccessAt: observedAt, status, stale: majorityStale, error: null,
+    }));
+    if (json.spend) Object.assign(json.spend, { observedAt, todayObservedAt: observedAt });
+    await route.fulfill({ response, json });
+  });
+  async function reloadHome() {
+    await page.reload();
+    await at(page, "#home");
+    await page.locator(".pulse-spend-row").waitFor();
+    await settled();
+  }
+  await reloadHome();
+  await silent();
+  assert.equal(await page.locator('#view .stale-dot-btn:visible').count(), 0);
+
+  majorityStale = true;
+  await reloadHome();
+  await chip.waitFor();
+  assert.equal(await chip.getAttribute("data-state"), "stale");
+  assert.match(await chip.innerText(), /^\d+ data sources are delayed$/);
 }
 
 async function phoneChrome(page) {
@@ -1255,7 +1304,6 @@ async function homeDrillins(page, { phone }) {
   for (const [name, key, target, params] of [
     ["Goals done today", "analytics", "goals-done", { range: "today" }],
     ["PRs merged today", "analytics", "prs-merged", { range: "today" }],
-    ["Cost per goal done (7d)", "analytics", "cost-per-goal", {}],
     ["Today's spend", "analytics", "spend", { range: "today" }],
     ["Owner interactions", "analytics", "interactions", { range: "today" }],
     ["Failing open PRs", "analytics", "failing-prs", { filter: "failing" }],
@@ -1377,8 +1425,11 @@ async function ownerRefreshProgress(page, { completionOrder }, state) {
     await captures[0].promise;
     await progress.waitFor();
     const bounds = await progress.boundingBox();
+    const topbarBounds = await page.locator(".topbar").boundingBox();
+    assert(bounds && topbarBounds, "Sync line and topbar should be visible");
     assert.equal(bounds.x, 0);
-    assert.equal(bounds.y, 0);
+    assert(Math.abs((bounds.y + bounds.height) - (topbarBounds.y + topbarBounds.height)) <= 1,
+      `Sync line bottom (${bounds.y + bounds.height}) should equal topbar bottom (${topbarBounds.y + topbarBounds.height})`);
     assert.equal(bounds.width, page.viewportSize().width);
     assert.equal(bounds.height, 2);
     const style = await progress.evaluate((node) => ({
@@ -1545,7 +1596,7 @@ export async function captureJourneys(browser, candidateUrl, output, { viewport,
         timezoneId: timeZone,
         locale: "en-US",
         baseURL: app.origin,
-        ...(name === "owner-decision-expiry" || controlledRefresh ? { serviceWorkers: "block" } : {}),
+        ...(name === "owner-decision-expiry" || check === sourceFreshness || controlledRefresh ? { serviceWorkers: "block" } : {}),
         ...contextOptions,
       });
       page = await context.newPage();
