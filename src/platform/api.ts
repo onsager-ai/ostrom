@@ -947,9 +947,10 @@ async function dispatch(
   if (route === "/v1/lanes") {
     if (get) return ok(store.listLanes(readLimit(query)));
     if (post) {
-      const input = await body<CreateLaneInput>();
+      const input = await body<CreateLaneInput & { callerThread?: string }>();
       if (isPrivilegedLane(input.slug, input.role)) requireLaneOwnerIdentity();
-      const result = store.createLane(input);
+      const thread = input.group === undefined ? undefined : callerThread(input, identity);
+      const result = store.createLane(input, undefined, thread === undefined ? undefined : { thread });
       identity.targetLaneId = () => result.id;
       return created(result);
     }
@@ -1020,13 +1021,15 @@ async function dispatch(
         return { thread, environmentId: identity.environment };
       }));
     }
-    const input = await body<UpdateLaneInput>();
-    if (action === "roster") return ok(store.setLaneRoster(slug, input));
+    const input = await body<UpdateLaneInput & { callerThread?: string }>();
+    const thread = input.group === undefined ? undefined : callerThread(input, identity);
+    const caller = thread === undefined ? undefined : { thread };
+    if (action === "roster") return ok(store.setLaneRoster(slug, input, undefined, caller));
     if (action === "status") {
       if (input.status === undefined) throw new PlatformValidationError("status is required");
       return ok(store.updateLane(slug, { status: input.status }));
     }
-    return ok(store.updateLane(slug, input));
+    return ok(store.updateLane(slug, input, undefined, caller));
   }
   const lane = /^\/v1\/lanes\/([^/]+)(?:\/(detail|goal|goal\/complete|goal\/self))?$/.exec(route);
   const laneAction = lane?.[2];

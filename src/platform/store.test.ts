@@ -902,6 +902,41 @@ test("worst-case roster snapshot stays under its byte ceiling and keeps routing 
   }
 });
 
+test("lane groups validate identifiers, update the roster ETag and serialize additively", (t) => {
+  const { store, db } = disk(t);
+  const lane = store.createLane({ slug: "grouped", name: "Grouped" });
+  const meta = () => db.prepare("SELECT generation FROM roster_meta WHERE id = 1").get()?.["generation"];
+  const initialGeneration = Number(meta());
+  const initialSnapshot = JSON.parse(store.readRosterSnapshot().body.toString()) as { lanes: Array<Record<string, unknown>> };
+  assert.equal(Object.hasOwn(initialSnapshot.lanes[0]!, "group"), false);
+  for (const group of ["foreground", "background", "pilot-1", null]) {
+    store.updateLane(lane.slug, { group }, rosterOwner());
+  }
+  const before = store.readRosterSnapshot();
+  const beforeGeneration = Number(meta());
+  const changed = store.updateLane(lane.slug, { group: "background" }, rosterOwner());
+  const after = store.readRosterSnapshot();
+  assert.equal(changed.group, "background");
+  assert.equal(Number(meta()), beforeGeneration + 1);
+  assert.notEqual(after.etag, before.etag);
+  assert.equal((JSON.parse(after.body.toString()) as { lanes: Array<Record<string, unknown>> }).lanes[0]!.group, "background");
+  assert(Number(meta()) > initialGeneration);
+  for (const group of ["", "Background", "bad group", "x".repeat(65)]) {
+    assert.throws(() => store.updateLane(lane.slug, { group }, rosterOwner()), PlatformValidationError);
+  }
+});
+
+test("only an active Chief or verified owner can change ordinary lane groups", (t) => {
+  const { store } = disk(t);
+  store.createLane({ slug: "chief-of-staff", name: "Chief", ownerHost: "host", ownerEnvId: "env", ownerThreadId: "chief-thread" });
+  const lane = store.createLane({ slug: "ordinary", name: "Ordinary" });
+  assert.throws(() => store.updateLane(lane.slug, { group: "background" }, undefined, { thread: "ordinary-thread" }), PlatformForbiddenError);
+  assert.equal(store.updateLane(lane.slug, { group: "background" }, undefined, { thread: "chief-thread" }).group, "background");
+  const privileged = store.createLane({ slug: "coordinator", name: "Coordinator", role: "coordinator" }, rosterOwner());
+  assert.throws(() => store.updateLane(privileged.slug, { group: "background" }, undefined, { thread: "chief-thread" }), /Cloudflare Access owner assertion/);
+  assert.equal(store.updateLane(privileged.slug, { group: "background" }, rosterOwner()).group, "background");
+});
+
 test("roster snapshots cache exact bytes, bound fields and preserve five prior threads without time filtering", (t) => {
   let now = "2026-01-01T00:00:00Z";
   const store = memory(t, () => now);

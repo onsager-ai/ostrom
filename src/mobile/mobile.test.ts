@@ -318,7 +318,7 @@ test("Pulse shows active lanes and their current weekly goals", (): void => {
   const active: Lane = {
     id: "lane-id", slug: "platform", name: "Platform", status: "active",
     ownerAgentId: null, createdAt: timestamp, updatedAt: timestamp, priorityRank: 1,
-    role: "lane", ownerHost: null, ownerEnvId: null, ownerThreadId: null, ownerHarness: null, parkedReason: null,
+    role: "lane", ownerHost: null, ownerEnvId: null, ownerThreadId: null, ownerHarness: null, group: null, parkedReason: null,
     projectPaths: [], repositories: [], silentThresholdHours: null,
   };
   const paused: Lane = { ...active, id: "paused-id", slug: "paused", status: "paused" };
@@ -347,7 +347,7 @@ test("Analytics populates Spend, Throughput, Quality and Adoption as its only ta
   const lane: LaneDto = {
     id: "platform-id", slug: "platform", name: "Platform", status: "active", ownerAgentId: null,
     createdAt: timestamp, updatedAt: timestamp, priorityRank: 1,
-    role: "lane", ownerHost: null, ownerEnvId: null, ownerThreadId: null, ownerHarness: null, parkedReason: null,
+    role: "lane", ownerHost: null, ownerEnvId: null, ownerThreadId: null, ownerHarness: null, group: null, parkedReason: null,
     projectPaths: [], repositories: [], silentThresholdHours: null,
   };
   const input: Parameters<typeof buildAnalyticsViewModel>[0] = {

@@ -89,7 +89,7 @@ test("roster upserts share owner resolution, validation and write audit across C
     "--silent-hours", "36.5");
   assert.deepEqual(created, {
     id: created.id, slug: "fixture-lane", name: "Fixture Lane", status: "active", role: "lane",
-    priorityRank: 4, ...owner, ownerAgentId: t3AgentId(owner.ownerHost, owner.ownerEnvId, owner.ownerThreadId), ownerHarness: null,
+    priorityRank: 4, ...owner, ownerAgentId: t3AgentId(owner.ownerHost, owner.ownerEnvId, owner.ownerThreadId), ownerHarness: null, group: null,
     parkedReason: null, projectPaths: ["/fixture/project-a", "/fixture/project-b"], repositories: ["fixture/org-a", "fixture/org-b"],
     silentThresholdHours: 36.5, createdAt: created.createdAt, updatedAt: created.createdAt,
   });

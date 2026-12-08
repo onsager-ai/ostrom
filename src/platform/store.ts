@@ -267,6 +267,8 @@ export type SetLaneRosterInput = Partial<Omit<Lane, "id" | "slug" | "createdAt" 
 export type CreateLaneInput = SetLaneRosterInput & Pick<Lane, "slug" | "name"> & { id?: string };
 export type UpdateLaneInput = SetLaneRosterInput & { slug?: string };
 type LaneMoveCaller = { thread: string; environmentId?: string | undefined };
+type LaneGroupCaller = { thread: string };
+type LaneGroupCaller = { thread: string };
 export type MoveLaneInput = { to: string; harness?: NonNullable<Lane["ownerHarness"]> };
 type RosterMeta = { generation: number; as_of: string };
 type PreviousLaneThread = { env: string; thread: string; moved_at: string };
@@ -285,7 +287,7 @@ export function requireLaneOwnerIdentity(owner?: VerifiedOwnerActor): void {
 export function laneWriteNeedsOwner(slug: string, current: Lane | null, input: UpdateLaneInput, move = false): boolean {
   if (current === null) return !move && isPrivilegedLane(slug, input.role);
   const changesRole = input.role !== undefined && input.role !== current.role;
-  return (isPrivilegedLane(slug, current.role) && (move || changesRole || input.status !== undefined))
+  return (isPrivilegedLane(slug, current.role) && (move || changesRole || input.status !== undefined || input.group !== undefined))
     || (changesRole && isPrivilegedLane(slug, input.role));
 }
 type LaneCheckinOptions = {
@@ -643,7 +645,7 @@ const laneColumns = `id, slug, name, status, owner_agent_id AS ownerAgentId,
   priority_rank AS priorityRank, created_at AS createdAt, updated_at AS updatedAt,
   role, owner_host AS ownerHost, owner_env_id AS ownerEnvId, owner_thread_id AS ownerThreadId, owner_harness AS ownerHarness,
   parked_reason AS parkedReason, project_paths_json AS projectPathsJson, repositories_json AS repositoriesJson,
-  silent_threshold_hours AS silentThresholdHours`;
+  silent_threshold_hours AS silentThresholdHours, lane_group AS "group"`;
 type LaneRow = Omit<Lane, "projectPaths" | "repositories"> & { projectPathsJson: string; repositoriesJson: string };
 
 function laneFromRow({ projectPathsJson, repositoriesJson, ...lane }: LaneRow): Lane {
@@ -830,6 +832,10 @@ function validateLaneRoster(input: SetLaneRosterInput): void {
     }
   }
   if (silentThresholdHours != null) positiveHours(silentThresholdHours, "silentThresholdHours");
+  if (input.group !== undefined && input.group !== null
+    && (typeof input.group !== "string" || !/^[a-z0-9][a-z0-9_-]{0,63}$/.test(input.group))) {
+    throw new PlatformValidationError("group must be null or a lowercase identifier token of at most 64 characters");
+  }
 }
 
 function validateWeekStart(week: unknown): void {
@@ -2901,7 +2907,7 @@ export class PlatformStore {
     };
   }
 
-  createLane(input: CreateLaneInput): Lane {
+  createLane(input: CreateLaneInput, owner?: VerifiedOwnerActor, caller?: LaneGroupCaller): Lane {
     if (typeof input.slug !== "string" || input.slug !== input.slug.trim()
       || !/^[a-z0-9](?:[a-z0-9-]{0,62}[a-z0-9])?$/.test(input.slug)) {
       throw new PlatformValidationError("lane slug must be 1 to 64 lowercase letters, digits or hyphens and start and end with a letter or digit");
@@ -2914,6 +2920,7 @@ export class PlatformStore {
       projectPaths = [], repositories = [], silentThresholdHours = null } = input;
     nonEmpty(id, "id");
     validateLaneRoster(input);
+    if (input.group !== undefined) this.requireLaneGroupAuthority(input.slug, role, owner, caller);
     const owner = laneOwner(input);
     const time = this.now();
     return this.transaction(() => {
@@ -2921,11 +2928,11 @@ export class PlatformStore {
       this.registerRosterOwner(owner, input.name, role);
       const lane = laneFromRow(this.write<LaneRow>(`INSERT INTO lane (id, slug, name, status, owner_agent_id, priority_rank,
         created_at, updated_at, role, owner_host, owner_env_id, owner_thread_id, parked_reason, project_paths_json,
-        repositories_json, silent_threshold_hours, owner_harness)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING ${laneColumns}`,
+        repositories_json, silent_threshold_hours, owner_harness, lane_group)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING ${laneColumns}`,
       id, input.slug, input.name, status, owner?.ownerAgentId ?? null, priorityRank, time, time, role,
       owner?.ownerHost ?? null, owner?.ownerEnvId ?? null, owner?.ownerThreadId ?? null,
-      parkedReason, JSON.stringify(projectPaths), JSON.stringify(repositories), silentThresholdHours, owner?.ownerHarness ?? null));
+      parkedReason, JSON.stringify(projectPaths), JSON.stringify(repositories), silentThresholdHours, owner?.ownerHarness ?? null, input.group ?? null));
       this.bumpRoster(time);
       return lane;
     });
@@ -2937,12 +2944,13 @@ export class PlatformStore {
     return row === null ? null : laneFromRow(row);
   }
 
-  updateLane(slug: string, input: UpdateLaneInput, owner?: VerifiedOwnerActor): Lane {
+  updateLane(slug: string, input: UpdateLaneInput, owner?: VerifiedOwnerActor, caller?: LaneGroupCaller): Lane {
     pathIdentifier(slug, "lane slug");
     return this.transaction(() => {
       const current = this.getLaneBySlug(slug);
       if (current === null) throw new PlatformNotFoundError(`lane ${slug} not found`);
       if (laneWriteNeedsOwner(slug, current, input)) requireLaneOwnerIdentity(owner);
+      if (input.group !== undefined) this.requireLaneGroupAuthority(slug, input.role ?? current.role, owner, caller);
       if (input.slug !== undefined && input.slug !== slug) {
         throw new PlatformValidationError("lane slug is immutable");
       }
@@ -2953,31 +2961,40 @@ export class PlatformStore {
       validateLaneRoster(input);
       const { name = current.name, status = current.status, role = current.role, priorityRank = current.priorityRank,
         parkedReason = current.parkedReason, projectPaths = current.projectPaths, repositories = current.repositories,
-        silentThresholdHours = current.silentThresholdHours } = input;
+        silentThresholdHours = current.silentThresholdHours, group = current.group } = input;
       if (status !== current.status) this.assertActiveOwnerAvailable(status, current, current.id);
       const time = this.now();
       const lane = laneFromRow(this.write<LaneRow>(`UPDATE lane SET name = ?, status = ?, role = ?, priority_rank = ?, parked_reason = ?,
-        project_paths_json = ?, repositories_json = ?, silent_threshold_hours = ?, updated_at = ?
+        project_paths_json = ?, repositories_json = ?, silent_threshold_hours = ?, lane_group = ?, updated_at = ?
         WHERE slug = ? RETURNING ${laneColumns}`,
       name, status, role, priorityRank, parkedReason,
-      JSON.stringify(projectPaths), JSON.stringify(repositories), silentThresholdHours, time, slug));
+      JSON.stringify(projectPaths), JSON.stringify(repositories), silentThresholdHours, group, time, slug));
       if (name !== current.name || status !== current.status || role !== current.role || parkedReason !== current.parkedReason
-        || !isDeepStrictEqual(projectPaths, current.projectPaths) || !isDeepStrictEqual(repositories, current.repositories)) {
+        || group !== current.group || !isDeepStrictEqual(projectPaths, current.projectPaths) || !isDeepStrictEqual(repositories, current.repositories)) {
         this.bumpRoster(time);
       }
       return lane;
     });
   }
 
-  setLaneRoster(slug: string, input: UpdateLaneInput, owner?: VerifiedOwnerActor): Lane {
+  setLaneRoster(slug: string, input: UpdateLaneInput, owner?: VerifiedOwnerActor, caller?: LaneGroupCaller): Lane {
     return this.transaction(() => {
-      if (this.getLaneBySlug(slug) !== null) return this.updateLane(slug, input, owner);
+      if (this.getLaneBySlug(slug) !== null) return this.updateLane(slug, input, owner, caller);
       if (isPrivilegedLane(slug, input.role)) requireLaneOwnerIdentity(owner);
       if (input.slug !== undefined && input.slug !== slug) throw new PlatformValidationError("lane slug must match the route");
       const { name } = input;
       nonEmpty(name, "name");
-      return this.createLane({ ...input, id: newId("lane"), slug, name });
+      return this.createLane({ ...input, id: newId("lane"), slug, name }, owner, caller);
     });
+  }
+
+  private requireLaneGroupAuthority(slug: string, role: Lane["role"], owner?: VerifiedOwnerActor, caller?: LaneGroupCaller): void {
+    if (isVerifiedOwnerActor(owner)) return;
+    if (isPrivilegedLane(slug, role)) requireLaneOwnerIdentity(owner);
+    const thread = caller?.thread;
+    const chief = thread === undefined ? null : this.get<LaneRow>(`SELECT ${laneColumns} FROM lane
+      WHERE status = 'active' AND (slug = 'chief-of-staff' OR role = 'chief_pm') AND owner_thread_id = ? LIMIT 1`, thread);
+    if (!chief) throw new PlatformForbiddenError("only a verified owner or active Chief of Staff can change a lane group");
   }
 
   moveLane(slug: string, input: MoveLaneInput, caller: VerifiedOwnerActor | (() => LaneMoveCaller)): Lane {
@@ -3064,6 +3081,7 @@ export class PlatformStore {
         const active = lane.status === "active";
         return { id: lane.slug, name: rosterText(lane.name, 120), state: active ? "active" : "parked", role: lane.role,
           host: lane.ownerHost, env: lane.ownerEnvId, thread: lane.ownerThreadId, harness: active ? lane.ownerHarness : null,
+          ...(lane.group === null ? {} : { group: lane.group }),
           previous_threads: history.all(lane.id) as PreviousLaneThread[],
           paths: lane.projectPaths.slice(0, 16).map((value) => rosterText(value, 256)),
           repos: lane.repositories.slice(0, 16).map((value) => rosterText(value, 128)) };

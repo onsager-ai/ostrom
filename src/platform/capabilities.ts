@@ -146,7 +146,7 @@ const etaTaskFields = { lane: str, taskId: str };
 const etaEstimateFields = { ...etaTaskFields, estMin: { ...positiveInt, maximum: Number.MAX_SAFE_INTEGER } };
 const laneCreateFields = { id: str, slug: str, name: str, status: choice(laneStatuses), role: choice(laneRoles),
   priorityRank: integer, ownerAgentId: nullable(str), ownerHost: str, ownerEnvId: str, ownerThreadId: str,
-  ownerHarness: nullable(choice(laneHarnesses)), parkedReason: nullable(str),
+  ownerHarness: nullable(choice(laneHarnesses)), group: nullable(str), parkedReason: nullable(str),
   projectPaths: list(str), repositories: list(str), silentThresholdHours: nullable(positiveNumber) };
 const laneMoveFields = { slug: str, to: str, harness: choice(laneHarnesses) };
 
@@ -502,11 +502,11 @@ export const capabilities: readonly Capability[] = [
     schema({ id: str, goalId: nullable(str) }, ["id", "goalId"]), { destructive: true, idempotent: true }),
   capability("CAP-82", "lane_set", "Lanes", "write", "operator_socket",
     "Create or update a lane in the organization roster. Owner flags apply on creation. Path and repository lists use commas.",
-    cli("lane set", 1, "name status role owner-agent owner-host owner-env-id owner-thread-id owner-harness priority parked-reason project-paths repositories silent-hours",
-      "lane set <slug> [--name TEXT] [--status active|paused|archived] [--role lane|observer]\n         [--owner-agent ID|none] [--owner-host H] [--owner-env-id E] [--owner-thread-id T] [--owner-harness HARNESS]\n         [--priority N] [--parked-reason TEXT|none] [--project-paths LIST] [--repositories LIST] [--silent-hours N|default]", { remote: true }),
+    cli("lane set", 1, "name status role owner-agent owner-host owner-env-id owner-thread-id owner-harness group caller-thread priority parked-reason project-paths repositories silent-hours",
+      "lane set <slug> [--name TEXT] [--status active|paused|archived] [--role lane|observer]\n         [--owner-agent ID|none] [--owner-host H] [--owner-env-id E] [--owner-thread-id T] [--owner-harness HARNESS]\n         [--group NAME|none] [--priority N] [--parked-reason TEXT|none] [--project-paths LIST] [--repositories LIST] [--silent-hours N|default]", { remote: true }),
     { method: "PUT", path: "/v1/lanes/:slug/roster" }, plannedUi,
     schema({ slug: str, name: str, status: choice(laneStatuses), role: choice(laneRoles), ownerAgentId: nullable(str),
-      ownerHost: str, ownerEnvId: str, ownerThreadId: str, ownerHarness: nullable(choice(laneHarnesses)), priorityRank: integer, parkedReason: nullable({ type: "string" }),
+      ownerHost: str, ownerEnvId: str, ownerThreadId: str, ownerHarness: nullable(choice(laneHarnesses)), group: nullable(str), priorityRank: integer, parkedReason: nullable({ type: "string" }),
       projectPaths: list(str), repositories: list(str), silentThresholdHours: nullable(positiveNumber) }, ["slug"])),
   capability("CAP-83", "lane_checkin", "Lanes", "read", "authenticated_reader",
     "Read lane activity, goals, checkpoints, open owner items, and thread context. OSTROM_SILENT_LANE_HOURS defaults to 24.",
@@ -629,6 +629,9 @@ export const capabilities: readonly Capability[] = [
     "Change a lane status using a verified Cloudflare Access owner assertion.",
     ownerOnly, { method: "POST", path: "/v1/m4/lanes/:slug/status" }, plannedUi,
     schema({ slug: str, status: choice(laneStatuses) }, ["slug", "status"]), ownerOnly),
+  capability("CAP-110", "owner_lane_group", "Lanes", "write", "verified_owner",
+    "Change a lane group using a verified Cloudflare Access owner assertion.", ownerOnly,
+    { method: "POST", path: "/v1/m4/lanes/:slug/group" }, plannedUi, schema({ slug: str, group: nullable(str) }, ["slug", "group"]), ownerOnly),
 ];
 
 interface LifecycleCommand {
