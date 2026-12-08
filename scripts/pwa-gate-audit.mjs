@@ -53,7 +53,9 @@ const flows = [
           await signIn.getAttribute("target") !== "_blank") throw new Error("Missing external sign-in action");
       await page.locator('#snapshot-age[data-state="fresh"]').waitFor({ state: "attached" });
       if (await page.locator("#snapshot-age").textContent()) throw new Error("The topbar must stay quiet when most sources are fresh");
-      await page.locator('.pulse-tiles [data-freshness-source="github:prs"][data-freshness-state="stale"] .stale-dot-btn').waitFor();
+      const githubFreshness = page.locator('.pulse-tiles [data-freshness-source="github:prs"][data-freshness-state="stale"]');
+      await githubFreshness.getByRole("button", { name: /GitHub PRs data is .* old/ })
+        .and(githubFreshness.locator('button.stale-dot-btn[type="button"]')).waitFor();
       await page.locator('.pulse-tiles [data-freshness-source="semon:spend"][data-freshness-state="fresh"]').waitFor();
     } else {
       await hero.locator('.pulse-decision-action[href="https://example.test/release"][target="_blank"]').waitFor();
