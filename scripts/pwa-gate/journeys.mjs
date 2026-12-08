@@ -189,7 +189,7 @@ async function replyDraftAndReturn(page) {
     "Canceling a draft should leave the fixture decision unchanged");
 }
 
-async function ownerDecisionExpiry(page, { now }) {
+async function ownerDecisionExpiry(page, { now, timeZone }) {
   const decisionsPath = "/v1/decisions?status=all&authority=owner";
   const decisions = await fixtureJson(page, decisionsPath);
   const original = Array.isArray(decisions) && decisions.find(({ title }) => title === internalTitle);
@@ -218,7 +218,11 @@ async function ownerDecisionExpiry(page, { now }) {
   const detail = page.locator(".inbox-pane");
   const due = detail.locator(`summary time[datetime="${expiresAt}"]`);
   await due.waitFor();
-  assert.equal(await due.innerText(), `Due ${expiresAt.replace("T", " ").slice(0, 16)} UTC`);
+  const local = new Intl.DateTimeFormat("sv-SE", {
+    timeZone, year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", hourCycle: "h23",
+  }).format(Date.parse(expiresAt));
+  assert((await due.innerText()).startsWith(`Due ${local} UTC`));
+  assert.equal(await due.getAttribute("title"), expiresAt);
   const layout = () => assertFeedLayout(page, ".inbox-pane", "h2, h3, p, summary, .metadata, .acts, .confirm-strip, button, textarea");
   await layout();
 
@@ -362,7 +366,7 @@ async function costFromHome(page, { phone }) {
   const byLane = page.locator("#analytics-cost .band, #analytics-cost .analytics-card").filter({
     has: heading(page, "Spend by Lane"),
   });
-  await byLane.getByText(/\d{4}-\d{2}-\d{2} UTC.*daily averages over the prior 7 UTC days/).waitFor();
+  await byLane.getByText(/as of \d{4}-\d{2}-\d{2} \d{2}:\d{2} UTC.*daily averages over the prior 7 UTC days/).waitFor();
   await pressBack(page, "browser");
   await at(page, "#home");
 }
@@ -431,19 +435,36 @@ async function assertFeedLayout(page, selector, elements = "article, p, strong, 
 }
 
 async function wave3Feeds(page, { phone }) {
-  const strip = page.locator('.announcement-strip[href="#lanes?target=announcements"]');
+  const lanes = tile(page, "Active & blocked lanes");
   const lane = page.locator('.fleet-card[href="#lane/release-engineering"]');
   const laneHash = "#lane/release-engineering";
+  const announcements = await fixtureJson(page, "/v1/announcements?limit=20");
+  fixture(Array.isArray(announcements) && announcements.length > 0, "Preview needs an agent announcement");
 
-  async function openBulletin() {
-    await strip.waitFor();
+  async function assertAnnouncementsHidden() {
+    const ownerView = page.locator("#view");
+    assert.equal(await ownerView.locator(".announcement-strip, [data-drill-target=announcements], a[href^=\"#announcements\"]").count(), 0);
+    assert.equal(await ownerView.getByText("Pulled by lanes on wake", { exact: true }).count(), 0);
+    for (const { body } of announcements) {
+      if (body) {
+        assert.equal(await ownerView.getByText(body, { exact: true }).count(), 0,
+          `Announcement body should not appear on Home or Lanes: ${body}`);
+      }
+    }
+  }
+
+  async function openLanes() {
+    await lanes.waitFor();
+    await assertAnnouncementsHidden();
     if (phone) await openHomeAlerts(page);
     await page.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight));
-    await strip.click({ trial: true });
+    await lanes.click({ trial: true });
     const originY = await page.evaluate(() => window.scrollY);
-    assert(!phone || originY > 2, `Home should be scrolled at the announcement strip (scrollY ${originY})`);
-    await strip.click();
+    assert(!phone || originY > 2, `Home should be scrolled at the lanes tile (scrollY ${originY})`);
+    await lanes.click();
     await at(page, "#lanes");
+    await assertAnnouncementsHidden();
+    if (!await lane.isVisible()) await pick(page, "Lane filter", "All lanes", page.locator(".fleet-filter"));
     return originY;
   }
 
@@ -458,22 +479,11 @@ async function wave3Feeds(page, { phone }) {
     if (kind === "browser") await pressBack(page, "browser");
     else await pressBack(page, "app", "Home");
     await at(page, "#home");
-    await strip.waitFor();
+    await lanes.waitFor();
     if (kind === "browser") await page.waitForFunction((y) => Math.abs(window.scrollY - y) <= 2, originY);
   }
 
-  assert.match(await strip.innerText(), /2 active announcements.*Action/s);
-  const appOriginY = await openBulletin();
-  const bulletin = heading(page, "Announcements").locator("..");
-  await bulletin.getByText("Pulled by lanes on wake", { exact: true }).waitFor();
-  for (const [scope, readership] of [["Documentation", "1/1 lanes read"], ["All lanes", "1/4 lanes read"]]) {
-    await bulletin.locator("article .lineup")
-      .filter({ has: page.getByText(scope, { exact: true }) })
-      .filter({ has: page.getByText(readership, { exact: true }) })
-      .waitFor();
-  }
-  await assertFeedLayout(page, ".lane-feed");
-
+  const appOriginY = await openLanes();
   await openLane();
   const checkpoints = page.locator(".lane-feed").filter({ has: page.getByText("Checkpoints", { exact: true }) });
   const filters = checkpoints.getByRole("group", { name: "Checkpoint filter" });
@@ -521,7 +531,7 @@ async function wave3Feeds(page, { phone }) {
   await status.waitFor({ state: "hidden" });
 
   await returnHome("app", appOriginY);
-  const browserOriginY = await openBulletin();
+  const browserOriginY = await openLanes();
   await openLane();
   await returnHome("browser", browserOriginY);
   await page.evaluate(() => window.scrollTo(0, 0));
@@ -556,7 +566,7 @@ async function sourceFreshness(page, { now, phone }) {
   const hash = `#system?tab=hosts&target=${encodeURIComponent(target)}`;
   const chip = page.locator("#snapshot-age");
   await chip.waitFor();
-  assert.equal(await chip.evaluate((node) => Boolean(node.closest(".topbar"))), false);
+  assert.equal(await chip.evaluate((node) => Boolean(node.closest(".topbar-title-group"))), true);
   const stale = view(page, "system").locator(`[data-drill-target=${JSON.stringify(target)}]`);
   const highlighted = stale.and(page.locator('[data-drill-highlight="true"]'));
   const tap = (locator) => phone ? locator.tap() : locator.click();
@@ -784,7 +794,14 @@ async function navigationRule(page, { phone }) {
       const overflow = await page.evaluate(() => {
         const root = document.documentElement;
         if (root.scrollWidth > root.clientWidth + 1) return "document";
-        const controls = document.querySelectorAll(".topbar, .topbar button, #breadcrumbs, #breadcrumbs a, .inline-header button, .filter-panel input, .filter-panel select, .inspector-head button");
+        const topbar = document.querySelector(".topbar");
+        const heading = topbar.querySelector(".topbar-heading").getBoundingClientRect();
+        const age = topbar.querySelector("#snapshot-age").getBoundingClientRect();
+        const header = topbar.getBoundingClientRect();
+        if (age.height && (age.top < header.top - 1 || age.bottom > header.bottom + 1
+          || age.top >= heading.bottom - 1 || age.bottom <= heading.top + 1 || age.left < heading.right - 1)) return "freshness line";
+        if (window.scrollY === 0 && document.querySelector("#view").getBoundingClientRect().top < header.bottom - 1) return "view under header";
+        const controls = document.querySelectorAll(".topbar, .topbar button, .topbar a, #breadcrumbs, .inline-header button, .filter-panel input, .filter-panel select, .inspector-head button");
         for (const item of controls) {
           const rect = item.getBoundingClientRect();
           if (!rect.width || !rect.height) continue;
@@ -917,6 +934,8 @@ async function mobileControls(page, { phone }) {
       clipped: title.scrollHeight > title.clientHeight + 1 || title.scrollWidth > title.clientWidth + 1,
       fits: backRect.width >= 44 && titleRect.left >= backRect.right - 1 && titleRect.right <= barRect.right,
       controls: [...topbar.querySelectorAll("button, a, select")].filter((node) => node.getClientRects().length).map(({ id }) => id),
+      snapshotActionsVisible: getComputedStyle(document.querySelector(".snapshot-actions")).display !== "none",
+      snapshotAgeVisible: document.querySelector("#snapshot-age").getClientRects().length > 0,
     };
   });
   assert(titleLayout.text === "Release Engineering", "Lane title should retain its full text on phones");
@@ -926,6 +945,8 @@ async function mobileControls(page, { phone }) {
   assert(inspect?.width >= 44 && inspect?.height >= 44);
   assert(titleLayout.fits, "Lane title should fit beside Back");
   assert.deepEqual(titleLayout.controls, ["back-btn"]);
+  assert.equal(titleLayout.snapshotActionsVisible, false, "Desktop snapshot actions should be hidden on phones");
+  assert.equal(titleLayout.snapshotAgeVisible, false, "Freshness link should be hidden on lane detail on phones");
   await pick(page, "Checkpoint filter", "Shipped");
   const checkpoints = page.locator(".lane-feed").filter({ has: page.getByText("Checkpoints", { exact: true }) });
   await checkpoints.getByText("Complete mobile QA", { exact: true }).waitFor();

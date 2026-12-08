@@ -16,6 +16,8 @@ import type { OperatorAction, PolicyErrorCode, VerifiedOwnerActor } from "./m4-w
 import { decisionReadView } from "./migrations.ts";
 import { readPlatformHealth } from "./policy-observer.ts";
 import { pilotAttemptFixture, pilotHost, pilotReport, pilotSha } from "./pilot-attempts.fixture.ts";
+import { semonSpendV2Fixture } from "./semon-api.fixture.ts";
+import { parseSemonSpendV2 } from "./semon-api.ts";
 import { semonDigestCost, semonDigestCostWithEstimates } from "./spend-digest-cost.fixture.ts";
 import { emptySemonPricingPilot, semonPricingPilot } from "./spend.fixture.ts";
 import { unavailableSpendSource } from "./spend.ts";
@@ -2989,7 +2991,7 @@ test("Today compares completed local hours and a lagging host does not erase obs
   store.upsertSpendRollup(spend);
   const summary = store.readAnalyticsSummary({ range: "today", tz: "Asia/Shanghai" });
   assert.equal(summary.delivery.priorRange?.from, "2026-12-01T16:00:00.000Z");
-  assert.equal(summary.delivery.priorRange?.to, "2026-12-02T09:00:00.000Z");
+  assert.equal(summary.delivery.priorRange?.to, "2026-12-02T08:20:00.000Z");
   assert.equal(summary.delivery.priorRange?.series.length, today.series.length);
   assert.equal(summary.delivery.completeDelta?.comparisonBasis, "same_time_yesterday");
   assert.equal(summary.delivery.completeDelta?.completeHours, 16);
@@ -3001,6 +3003,42 @@ test("Today compares completed local hours and a lagging host does not erase obs
   const localDays = store.readFactoryMetricsForRange({ range: "7d", tz: "Asia/Shanghai" });
   assert.equal(localDays.series.at(-1)?.ownerInteractions !== null, true);
   assert.equal(localDays.ownerInteractionsPerUnit.decisionPrompts !== null, true);
+});
+
+test("Today cost ratios and repository counts use the clipped prior local day", async (t) => {
+  const cases = [
+    ["Asia/Shanghai", "2026-12-07T18:30:00Z", "2026-12-07T16:00:00Z", "2026-12-06T16:00:00Z", "2026-12-06T18:30:00Z"],
+    ["America/Los_Angeles", "2026-12-08T04:30:00Z", "2026-12-07T08:00:00Z", "2026-12-06T08:00:00Z", "2026-12-07T04:30:00Z"],
+    ["America/Los_Angeles", "2026-11-02T07:30:00Z", "2026-11-01T07:00:00Z", "2026-10-31T07:00:00Z", "2026-11-01T07:00:00Z"],
+    ["UTC", "2026-12-08T04:30:00Z", "2026-12-08T00:00:00Z", "2026-12-07T00:00:00Z", "2026-12-07T04:30:00Z"],
+  ] as const;
+  for (const [tz, at, start, priorStart, priorEnd] of cases) await t.test(`${tz} at ${at}`, (t) => {
+    let now: string = priorStart;
+    const store = memory(t, () => now);
+    for (const [name, addedAt] of [["before", priorStart], ["boundary", priorEnd], ["current", at]] as const) {
+      now = addedAt;
+      const lane = store.createLane({ slug: name, name });
+      store.setGoal({ laneId: lane.id, statement: "Finish a goal", metricName: "Goals", metricTarget: 1 });
+      store.completeGoal(lane.id);
+      store.upsertGitHubMergedPrs([{ repository: `org/${name}`, number: 1, mergedAt: addedAt }]);
+    }
+    const options = { range: "today", ...(tz === "UTC" ? {} : { tz }) };
+    const day = calendarZone(tz).day(Date.parse(at));
+    const report = parseSemonSpendV2(semonSpendV2Fixture(at, { range: "today", granularity: "hour", tz, windowDay: day, todayUsd: 17 }));
+    const summary = store.readAnalyticsSummary(options, at, { today: report, requested: report });
+    const prior = summary.delivery.priorRange;
+    assert(prior);
+    assert.equal(summary.from, new Date(start).toISOString());
+    assert.equal(prior.from, new Date(priorStart).toISOString());
+    assert.equal(prior.to, new Date(priorEnd).toISOString());
+    assert.equal(prior.series.reduce((sum, bucket) => sum + bucket.mergedPrs, 0), 1);
+    assert.equal(prior.series.reduce((sum, bucket) => sum + bucket.completedGoals, 0), 1);
+    assert.deepEqual(summary.cost.todayCompare, { currentUsd: 4, priorUsd: 3, mode: "same_time_yesterday" });
+    assert.equal(summary.cost.completeDelta?.priorCostPerMergedPr, 3);
+    assert.equal(summary.cost.completeDelta?.priorCostPerGoalDone, 3);
+    assert.equal(summary.delivery.mergedPrsByRepo.find(({ repository }) => repository === "org/before")?.prior, 1);
+    assert.equal(summary.delivery.mergedPrsByRepo.find(({ repository }) => repository === "org/boundary")?.prior ?? 0, 0);
+  });
 });
 
 test("a host synced at 07:56 keeps the 08 hour out of hourly owner totals", (t) => {
@@ -3416,7 +3454,7 @@ test("Shanghai Cost compares paired UTC spend days and matching completed hours 
   assert.equal(sevenDays.todayTimeZone, "Asia/Shanghai");
   assert.equal(today.todayTimeZone, "Asia/Shanghai");
   assert.deepEqual(store.readAnalyticsSummary(options).cost.todayCompare,
-    { currentUsd: 6, priorUsd: 12, mode: "same_time_yesterday" });
+    { currentUsd: 12, priorUsd: 30, mode: "yesterday" });
 
   // Full hours for just the current range leave the prior range on UTC daily rollups.
   store.upsertSpendRollup({ ...rollup, buckets: utcHours("2026-11-27T16:00:00Z", "2026-12-04T03:00:00Z")
@@ -3432,6 +3470,7 @@ test("Shanghai Cost compares paired UTC spend days and matching completed hours 
   assert.equal(local.delivery.priorRange?.spendTimeZone, "Asia/Shanghai");
   assert.deepEqual(local.cost.completeDelta, { completeDays: 6, pricedUsd: 144, priorPricedUsd: 288,
     costPerGoalDone: null, costPerMergedPr: 144, priorCostPerGoalDone: null, priorCostPerMergedPr: null, pricedShare: 1, priorPricedShare: 1 });
+  assert.deepEqual(local.cost.todayCompare, { currentUsd: 11, priorUsd: 11, mode: "same_time_yesterday" });
 });
 
 test("today spend falls back to the UTC daily bucket when local hourly spend is absent", (t) => {

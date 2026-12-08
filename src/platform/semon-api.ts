@@ -548,7 +548,7 @@ function summarizeTasks(store: PlatformStore, report: SemonTasks) {
   };
 }
 
-export function readSemonAnalytics(store: PlatformStore, liveSpend?: SemonSpendV2 | null) {
+export function readSemonAnalytics(store: PlatformStore, liveSpend?: SemonSpendV2 | null, stale = false) {
   const snapshots = store.listSemonAnalyticsSnapshots();
   const payload = (endpoint: SemonEndpoint): unknown =>
     JSON.parse(snapshots.find((snapshot) => snapshot.endpoint === endpoint)?.payloadJson ?? "null");
@@ -561,6 +561,7 @@ export function readSemonAnalytics(store: PlatformStore, liveSpend?: SemonSpendV
   const checkpointReport = rawCheckpoints === null ? null : parseSemonAnalytics("checkpoints", rawCheckpoints);
   const rawSpend = liveSpend === undefined ? payload("spend") : null;
   const spendReport = rawSpend === null ? liveSpend ?? null : parseSemonAnalytics("spend", rawSpend);
+  const window = spendReport?.schema === "semon-analytics-spend/v2" ? spendReport.window : null;
   return {
     snapshots: snapshots.filter(({ endpoint }) => liveSpend === undefined || endpoint !== "spend").map(metadata),
     completeness: report === null ? null : {
@@ -575,6 +576,9 @@ export function readSemonAnalytics(store: PlatformStore, liveSpend?: SemonSpendV
     spend: spendReport === null ? null : {
       schema: spendReport.schema, dateUtc: spendReport.date_utc, generatedAt: spendReport.generated_at_utc,
       snapshot: spendReport.snapshot, totals: spendReport.totals, pricingCoverage: spendReport.pricing_coverage,
+      ...(window && { window: { range: window.range, tz: window.tz, from_date: window.from_date, to_date: window.to_date,
+        current: window.current, prior_comparable: window.prior_comparable } }),
+      ...(stale && { stale }),
     },
     parity: store.listSemonParitySamples({ limit: 10 }),
   };
