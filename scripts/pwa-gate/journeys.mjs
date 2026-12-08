@@ -435,19 +435,31 @@ async function assertFeedLayout(page, selector, elements = "article, p, strong, 
 }
 
 async function wave3Feeds(page, { phone }) {
-  const strip = page.locator('.announcement-strip[href="#lanes?target=announcements"]');
+  const lanes = tile(page, "Active & blocked lanes");
   const lane = page.locator('.fleet-card[href="#lane/release-engineering"]');
   const laneHash = "#lane/release-engineering";
+  const announcements = await fixtureJson(page, "/v1/announcements?limit=20");
+  fixture(Array.isArray(announcements) && announcements.length > 0, "Preview needs an agent announcement");
 
-  async function openBulletin() {
-    await strip.waitFor();
+  async function assertAnnouncementsHidden() {
+    const ownerView = page.locator("#view");
+    assert.equal(await ownerView.locator(".announcement-strip, [data-drill-target=announcements]").count(), 0);
+    assert.equal(await ownerView.getByText("Pulled by lanes on wake", { exact: true }).count(), 0);
+    for (const { title } of announcements) assert.equal(await ownerView.getByText(title, { exact: true }).count(), 0);
+  }
+
+  async function openLanes() {
+    await lanes.waitFor();
+    await assertAnnouncementsHidden();
     if (phone) await openHomeAlerts(page);
     await page.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight));
-    await strip.click({ trial: true });
+    await lanes.click({ trial: true });
     const originY = await page.evaluate(() => window.scrollY);
-    assert(!phone || originY > 2, `Home should be scrolled at the announcement strip (scrollY ${originY})`);
-    await strip.click();
+    assert(!phone || originY > 2, `Home should be scrolled at the lanes tile (scrollY ${originY})`);
+    await lanes.click();
     await at(page, "#lanes");
+    await assertAnnouncementsHidden();
+    if (!await lane.isVisible()) await pick(page, "Lane filter", "All lanes", page.locator(".fleet-filter"));
     return originY;
   }
 
@@ -462,22 +474,11 @@ async function wave3Feeds(page, { phone }) {
     if (kind === "browser") await pressBack(page, "browser");
     else await pressBack(page, "app", "Home");
     await at(page, "#home");
-    await strip.waitFor();
+    await lanes.waitFor();
     if (kind === "browser") await page.waitForFunction((y) => Math.abs(window.scrollY - y) <= 2, originY);
   }
 
-  assert.match(await strip.innerText(), /2 active announcements.*Action/s);
-  const appOriginY = await openBulletin();
-  const bulletin = heading(page, "Announcements").locator("..");
-  await bulletin.getByText("Pulled by lanes on wake", { exact: true }).waitFor();
-  for (const [scope, readership] of [["Documentation", "1/1 lanes read"], ["All lanes", "1/4 lanes read"]]) {
-    await bulletin.locator("article .lineup")
-      .filter({ has: page.getByText(scope, { exact: true }) })
-      .filter({ has: page.getByText(readership, { exact: true }) })
-      .waitFor();
-  }
-  await assertFeedLayout(page, ".lane-feed");
-
+  const appOriginY = await openLanes();
   await openLane();
   const checkpoints = page.locator(".lane-feed").filter({ has: page.getByText("Checkpoints", { exact: true }) });
   const filters = checkpoints.getByRole("group", { name: "Checkpoint filter" });
@@ -525,7 +526,7 @@ async function wave3Feeds(page, { phone }) {
   await status.waitFor({ state: "hidden" });
 
   await returnHome("app", appOriginY);
-  const browserOriginY = await openBulletin();
+  const browserOriginY = await openLanes();
   await openLane();
   await returnHome("browser", browserOriginY);
   await page.evaluate(() => window.scrollTo(0, 0));
@@ -560,7 +561,7 @@ async function sourceFreshness(page, { now, phone }) {
   const hash = `#system?tab=hosts&target=${encodeURIComponent(target)}`;
   const chip = page.locator("#snapshot-age");
   await chip.waitFor();
-  assert.equal(await chip.evaluate((node) => Boolean(node.closest(".topbar"))), false);
+  assert.equal(await chip.evaluate((node) => Boolean(node.closest(".topbar-title-group"))), true);
   const stale = view(page, "system").locator(`[data-drill-target=${JSON.stringify(target)}]`);
   const highlighted = stale.and(page.locator('[data-drill-highlight="true"]'));
   const tap = (locator) => phone ? locator.tap() : locator.click();
@@ -788,7 +789,13 @@ async function navigationRule(page, { phone }) {
       const overflow = await page.evaluate(() => {
         const root = document.documentElement;
         if (root.scrollWidth > root.clientWidth + 1) return "document";
-        const controls = document.querySelectorAll(".topbar, .topbar button, #breadcrumbs, #breadcrumbs a, .inline-header button, .filter-panel input, .filter-panel select, .inspector-head button");
+        const topbar = document.querySelector(".topbar");
+        const heading = topbar.querySelector(".topbar-heading").getBoundingClientRect();
+        const age = topbar.querySelector("#snapshot-age").getBoundingClientRect();
+        const header = topbar.getBoundingClientRect();
+        if (age.height && (age.top < heading.bottom - 1 || age.bottom > header.bottom + 1)) return "freshness line";
+        if (window.scrollY === 0 && document.querySelector("#view").getBoundingClientRect().top < header.bottom - 1) return "view under header";
+        const controls = document.querySelectorAll(".topbar, .topbar button, .topbar a, #breadcrumbs, .inline-header button, .filter-panel input, .filter-panel select, .inspector-head button");
         for (const item of controls) {
           const rect = item.getBoundingClientRect();
           if (!rect.width || !rect.height) continue;

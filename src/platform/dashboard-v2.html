@@ -129,20 +129,35 @@ button, a, summary, [role="button"], [role="tab"] { -webkit-tap-highlight-color:
 .app.collapsed .sidebar :is(.rail-label, .nav-badge) { display: none }
 .app.collapsed .sidebar { padding-inline: 3px }
 .app.collapsed .sidebar :is(.brand, .nav-btn, .copy-btn) { justify-content: center; padding-inline: 0; width: 100% }
+.app > div {
+  --topbar-content-height: 44px;
+  --topbar-height: calc(max(env(safe-area-inset-top, 0px), 10px) + var(--topbar-content-height) + 8px);
+}
+@media (width > 720px) {
+  /* Breadcrumb links and phone title pickers leave 15px for the freshness line below their 44px targets. */
+  .app > div:has(.breadcrumbs .crumb-link) { --topbar-content-height: 59px }
+}
 .topbar {
   position: sticky; top: 0; z-index: 10; display: flex; align-items: center; justify-content: space-between; gap: 8px;
+  min-height: var(--topbar-height);
   padding: max(env(safe-area-inset-top, 0px), 10px) calc(20px + env(safe-area-inset-right)) 8px calc(20px + env(safe-area-inset-left));
   background: var(--canvas); border-bottom: none;
 }
 .lineup, .topbar-left, .snapshot-actions { display: flex; align-items: center; gap: 8px; min-width: 0 }
 .lineup { flex-wrap: wrap }
 .topbar-left { flex: 1 1 auto; gap: 6px; min-height: 44px }
-.snapshot-tools {
-  display: flex; justify-content: space-between; align-items: center; gap: 8px;
-  margin-inline: max(20px, calc((100% - 1160px) / 2));
+.topbar-title-group { display: flex; flex-direction: column; min-width: 0 }
+.topbar-heading { display: flex; align-items: center; gap: 6px; min-width: 0 }
+.snapshot-actions { flex: none }
+.sync-line {
+  position: absolute; left: 0; right: 0; bottom: 0; height: 2px; pointer-events: none; overflow: hidden;
+  background: linear-gradient(90deg, var(--line) 30%, var(--series-blue) 50%, var(--line) 70%) 0 0 / 200% 100%;
+  animation: skel-shimmer 1.6s linear infinite;
 }
-.snapshot-actions { flex: none; margin-inline-start: auto }
-.sync-line { display: none }
+.sync-line[hidden] { display: none }
+@media (prefers-reduced-motion: reduce) {
+  .sync-line { animation: none; background: var(--series-blue) }
+}
 html[data-input-modality="keyboard"] .page-title:focus { outline: none }
 .page-title { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap }
 .circle-btn, .icon-btn {
@@ -213,8 +228,8 @@ html[data-input-modality="keyboard"] .page-title:focus { outline: none }
 .chip.err .dot { color: var(--risk) }
 #snapshot-age:empty { display: none }
 #snapshot-age {
-  display: block; align-content: center; width: fit-content; max-width: 100%; min-height: 44px;
-  font-size: 13px; color: var(--muted); overflow-wrap: anywhere;
+  display: block; width: fit-content; max-width: 100%; min-height: 0;
+  font-size: 12px; line-height: 1.2; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
 }
 #snapshot-age[data-state="stale"], .freshness-source[data-state="stale"] .freshness-status { color: var(--amber) }
 .freshness-source[data-state="error"] .freshness-status { color: var(--risk) }
@@ -829,7 +844,7 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
   .pulse-range { display: block }
 }
 .analytics-switch-sticky {
-  --analytics-top: calc(max(env(safe-area-inset-top, 0px), 10px) + 52px);
+  --analytics-top: var(--topbar-height);
   position: sticky; top: var(--analytics-top); z-index: 4; background: var(--canvas);
   margin-inline: -20px; padding: 6px 20px;
 }
@@ -1073,7 +1088,10 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
   :root { --tabbar-inset: env(safe-area-inset-bottom, 0px) }
   :root[data-qa-tabbar-cap="14"] { --tabbar-inset: min(env(safe-area-inset-bottom, 0px), 14px) }
   .app, .app.collapsed { grid-template-columns: minmax(0, 1fr); min-height: 100% }
-  .app > div { padding-top: calc(env(safe-area-inset-top, 0px) + 56px) }
+  .app > div {
+    --topbar-height: calc(env(safe-area-inset-top, 0px) + var(--topbar-content-height) + 12px);
+    padding-top: var(--topbar-height);
+  }
   .sidebar, .rail-toggle, .snapshot-actions { display: none }
   .mobile-bar {
     display: grid; position: fixed; left: 0; right: 0; bottom: 0; z-index: 6; width: 100%;
@@ -1110,13 +1128,12 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
   }
   .topbar-left { min-height: 44px }
   .analytics-switch-sticky {
-    --analytics-top: calc(env(safe-area-inset-top, 0px) + 56px);
     margin-inline: calc(-14px - env(safe-area-inset-left)) calc(-14px - env(safe-area-inset-right));
     padding-inline: calc(14px + env(safe-area-inset-left)) calc(14px + env(safe-area-inset-right));
   }
   .topbar .brand-mark { display: block }
   #page-title { font-size: 18px; line-height: 1.15; font-weight: 700 }
-  .snapshot-tools { margin-inline: calc(14px + env(safe-area-inset-left, 0px)) calc(14px + env(safe-area-inset-right, 0px)) }
+  #snapshot-age { margin-inline-start: 28px; max-width: calc(100% - 28px) }
   .view { padding: 16px calc(14px + env(safe-area-inset-right)) 14px calc(14px + env(safe-area-inset-left)) }
   /* Reserve the tab bar, home indicator and clearance for the last row. */
   .view, .view.flush { padding-bottom: calc(var(--tabbar) + var(--tabbar-inset) + 40px) }
@@ -1170,20 +1187,20 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
 #more-popover a[role="menuitem"] { justify-content: flex-start; gap: 8px }
 #more-popover a .more-menu-hint { margin-inline-start: auto }
 @media (max-width: 720px) {
+  .app > div:has(.analytics-topbar-view:not(:empty)) { --topbar-content-height: 59px }
   .topbar { gap: 4px; padding-inline: calc(10px + env(safe-area-inset-left, 0px)) calc(10px + env(safe-area-inset-right, 0px)) }
-  .topbar-left { gap: 4px }
+  .topbar-left, .topbar-heading { gap: 4px }
   .topbar-left .brand-mark { display: block; width: 18px; height: 18px }
+  #snapshot-age { margin-inline-start: 22px; max-width: calc(100% - 22px) }
   .topbar #page-title > [data-ui-icon="ostrom"] { display: none }
   .topbar #back-btn { order: 1 }
   .app > div:has(> #view[data-lane-detail]) :is(.topbar .brand-mark, #snapshot-age) { display: none }
   .app > div:has(> #view[data-lane-topology]) .topbar .brand-mark { display: none }
+  .app > div:has(> #view[data-lane-topology]) #snapshot-age { margin-inline-start: 0; max-width: 100% }
   .app > div:has(> #view:is([data-lane-detail], [data-lane-topology])) .topbar #back-btn { order: 0 }
   .app > div:has(> #view[data-lane-detail]) #page-title {
     font-size: 18px; line-height: 1.15; font-weight: 600;
-    white-space: normal; overflow: visible; text-overflow: clip; overflow-wrap: anywhere;
   }
-  .app > div:has(> #view .inbox.reading) #page-title { white-space: normal; overflow-wrap: anywhere }
-  .topbar:has(.analytics-topbar-view .phone-only.analytics-picker) #page-title { flex-shrink: 0 }
   .topbar :is(.analytics-range-btn, .analytics-info-btn, .system-critical, #back-btn) {
     white-space: nowrap; min-height: 44px;
   }
@@ -1193,9 +1210,6 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
   .topbar .phone-inline-controls .analytics-range-btn { white-space: nowrap }
   .topbar .phone-inline-controls .analytics-range-btn > span:first-child { overflow-wrap: normal }
   .topbar .analytics-picker-btn { font-size: 16px }
-  .topbar :is(.system-picker, .analytics-page-picker) .analytics-picker-btn > span:first-of-type {
-    white-space: normal; overflow: visible; text-overflow: clip;
-  }
   .topbar :is(.system-picker, .analytics-page-picker) .analytics-picker-btn { padding-inline-start: 0; text-align: start }
   .topbar #back-btn { flex-shrink: 0 }
   .topbar #back-btn::before { display: none }
@@ -1264,7 +1278,6 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
 }
 @media (max-width: 720px) {
   .owner-log-controls { grid-template-columns: minmax(0, 1fr) }
-  .topbar:has(~ #view[data-page="owner-log"]) .page-title { white-space: normal }
 }
 </style>
 </head>
@@ -1288,31 +1301,33 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
     <header class="topbar">
       <div class="topbar-left">
         <button id="back-btn" class="circle-btn back-btn" type="button" aria-label="Back" hidden></button>
-        <svg class="brand-mark" viewBox="0 0 32 32" fill="currentColor" aria-hidden="true">
-          <rect x="11" y="2" width="10" height="4"/>
-          <rect x="26" y="11" width="4" height="10"/>
-          <rect x="11" y="26" width="10" height="4"/>
-          <rect x="2" y="11" width="4" height="10"/>
-          <rect x="11" y="11" width="10" height="10"/>
-        </svg>
-        <h1 id="page-title" class="page-title">Home</h1>
-        <nav id="breadcrumbs" class="breadcrumbs" aria-label="Breadcrumb"><span id="crumb-current" class="crumb-current" aria-current="page">Home</span></nav>
-        <div id="analytics-topbar-view" class="analytics-topbar-view"></div>
+        <div class="topbar-title-group">
+          <div class="topbar-heading">
+            <svg class="brand-mark" viewBox="0 0 32 32" fill="currentColor" aria-hidden="true">
+              <rect x="11" y="2" width="10" height="4"/>
+              <rect x="26" y="11" width="4" height="10"/>
+              <rect x="11" y="26" width="10" height="4"/>
+              <rect x="2" y="11" width="4" height="10"/>
+              <rect x="11" y="11" width="10" height="10"/>
+            </svg>
+            <h1 id="page-title" class="page-title">Home</h1>
+            <nav id="breadcrumbs" class="breadcrumbs" aria-label="Breadcrumb"><span id="crumb-current" class="crumb-current" aria-current="page">Home</span></nav>
+            <div id="analytics-topbar-view" class="analytics-topbar-view"></div>
+          </div>
+          <a id="snapshot-age" aria-live="polite" href="#system?tab=hosts&target=freshness"></a>
+        </div>
       </div>
       <div id="analytics-topbar-controls" class="analytics-topbar-controls"></div>
-      <div id="sync-line" class="sync-line" aria-hidden="true" hidden></div>
-    </header>
-    <p id="snapshot-banner" class="snapshot-banner" role="status" hidden></p>
-    <button id="shell-reload" class="shell-reload" type="button" hidden>Updated · reload</button>
-    <div class="snapshot-tools">
-      <a id="snapshot-age" aria-live="polite" href="#system?tab=hosts&target=freshness"></a>
       <div class="snapshot-actions">
         <button id="rail-toggle" class="icon-btn rail-toggle" type="button" title="Toggle sidebar" aria-label="Toggle sidebar" aria-controls="sidebar"></button>
         <button id="refresh-view" class="icon-btn" type="button" title="Refresh dashboard" aria-label="Refresh dashboard"></button>
         <a id="hosts" class="chip" href="#system" aria-label="Host status"><span class="dot" aria-hidden="true"></span><span id="host-count">Connecting…</span></a>
         <button id="cmd-open" class="circle-btn" type="button" aria-label="Command palette" aria-haspopup="dialog"></button>
       </div>
-    </div>
+      <div id="sync-line" class="sync-line" aria-hidden="true" hidden></div>
+    </header>
+    <p id="snapshot-banner" class="snapshot-banner" role="status" hidden></p>
+    <button id="shell-reload" class="shell-reload" type="button" hidden>Updated · reload</button>
     <main id="view" class="view"></main>
   </div>
 </div>
@@ -1642,7 +1657,7 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
   const snapshots = new Map();
   const snapshotPaths = new Set([
     "/v1/adoption", "/v1/adoption/detail", "/v1/analytics/summary", "/v1/control-model/health", "/v1/decisions", "/v1/digest", "/v1/factory", "/v1/friction",
-    "/v1/announcements", "/v1/checkpoints",
+    "/v1/checkpoints",
     "/v1/dashboard", "/v1/goals", "/v1/health/summary", "/v1/hosts", "/v1/lanes", "/v1/prs", "/v1/reminders", "/v1/semon/analytics", "/v1/spend/summary",
   ]);
   const decisionsPath = "/v1/decisions?status=all&authority=owner";
@@ -3558,24 +3573,22 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
     const grid = group("div", "pulse-desktop-grid", left, right);
     let hero;
     let stats;
-    let announcement;
 
     load(pulse, () => Promise.all([
       read(viewerPath("/v1/dashboard")), readLaneDirectory(), read(factoryPath({ range: "7d" })), read(decisionsPath),
-      readFeed(announcementsPath),
-    ]), ([dashboard, directory, factory, decisions, announcements]) => {
+    ]), ([dashboard, directory, factory, decisions]) => {
       const { entries } = directory;
       const pending = [...new Map(decisions.filter(({ status, authority }) => status === "pending" && authority !== "chief_pm")
         .map((decision) => [decision.id, decision])).values()];
       updateBadge(pending);
       const data = pulseReadout(dashboard, entries, factory, Date.now(), extractFreshness([dashboard, directory, factory]).values());
-      const key = [data, pending, entries, feedRenderKey(announcements)];
+      const key = [data, pending, entries];
       if (sameData(previous, key)) return;
       previous = key;
 
       const { problems, laneIssues } = data;
       const desktop = !compactQuery?.matches;
-      const tone = pending.length || problems.length ? "watch" : "all-clear";
+      const tone = pending.length ? "watch" : "all-clear";
       const headline = pending.length === 1 ? "1 thing needs you"
         : pending.length > 1 ? `${number(pending.length)} things need you` : "Nothing needs you";
       const delivery = data.goalsDone === "—" && data.prsMerged === "—" ? "No delivery data today"
@@ -3621,11 +3634,6 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
       stats = group("div", "pulse-stats", ...data.metrics.map((args) => pulseStatTile(...args)));
       left.append(stats);
       right.replaceChildren(tiles, ...(desktop ? [pulseLaneSummary(entries, Date.now())] : []));
-      announcement?.remove();
-      if (announcements.items.length || announcements.unavailable) {
-        announcement = announcementStrip(announcements);
-        pulse.append(announcement);
-      }
     });
   }
 
@@ -6901,7 +6909,6 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
     });
   }
 
-  const announcementsPath = "/v1/announcements?limit=20";
   function savedFeed(path, unavailable) {
     const hit = cachedSnapshot(path);
     // Earlier versions stored the API array directly in the snapshot.
@@ -7052,41 +7059,6 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
     };
   }
 
-  function announcementStrip({ items: announcements, cached }) {
-    const count = announcements.length;
-    const action = announcements.some(({ priority }) => priority === "action");
-    const strip = link("", "#lanes?target=announcements", "card pulse-row announcement-strip");
-    const title = count ? `${count} active announcement${count === 1 ? "" : "s"}` : "Announcements unavailable right now";
-    const detail = cached ? "Saved · live update unavailable" : !action && announcements[0]?.title;
-    strip.append(group("div", "", el("strong", title), ...(detail ? [note(detail)] : [])),
-      action ? pill("Action", "warn") : pulseChevron());
-    return strip;
-  }
-
-  function announcementsCard(feed, directory) {
-    const names = new Map(directory.map(({ lane }) => [lane.slug, lane.name]));
-    const rows = feed.items.map(({ priority, authorLaneName, createdAt, title, body,
-      scopeLanes, readByLaneSlugs, readCount, targetLaneCount }) => {
-      const scope = [...new Set(scopeLanes)];
-      const scoped = scope.length > 0;
-      const readers = new Set(readByLaneSlugs);
-      const scopedReadCount = scope.filter((slug) => readers.has(slug)).length;
-      const readLanes = scoped ? scopedReadCount : Math.min(readCount, targetLaneCount);
-      const targets = scoped ? scope.length : targetLaneCount;
-      return group("article", "ops-row",
-        group("div", "lineup", priority === "action" ? pill("Action", "warn") : pill("Notice"),
-          el("span", authorLaneName, "muted"), age(createdAt)),
-        el("strong", title), el("p", body),
-        group("div", "lineup", note(scoped ? scope.map((slug) => names.get(slug) ?? slug).join(", ") : "All lanes"),
-          note(`${readLanes}/${targets} lanes read`)));
-    });
-    const status = feed.unavailable ? rows.length ? savedFeedNote(feed, "announcements")
-      : note("Announcements unavailable right now.") : note("Pulled by lanes on wake");
-    const card = band("Announcements", status, ...rows);
-    card.className += " lane-feed";
-    return card;
-  }
-
   const checkpointLabels = { shipped: "Shipped", status: "Status", blocked: "Blocked", eta: "ETA", ack: "Ack" };
   function evidenceTags(evidence) {
     const entries = evidence && typeof evidence === "object" && !Array.isArray(evidence)
@@ -7213,7 +7185,6 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
     });
     topbarMenu(filters.picker);
     overview.append(group("div", "fleet-strip", status, filters.desktop), catalog);
-    const bulletin = drillTarget(el("div"), "announcements");
     const tasks = group("section", "band stack task-board");
     tasks.hidden = true;
     const renderTasks = tasksBoard(tasks, entry);
@@ -7257,15 +7228,9 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
         ...(inactive.length ? [section("Paused and archived", inactive, "")] : []));
       if (focusQuiet) toggle?.focus({ preventScroll: true });
     }
-    load(catalog, () => Promise.all([readLaneDirectory(), readFeed(announcementsPath), readSemonAnalytics()]), ([result, announcements, semon]) => {
+    load(catalog, () => Promise.all([readLaneDirectory(), readSemonAnalytics()]), ([result, semon]) => {
       entries = result.entries;
       render();
-      if (announcements.items.length || announcements.unavailable) {
-        bulletin.replaceChildren(announcementsCard(announcements, result.directory));
-        body.prepend(bulletin);
-      } else {
-        bulletin.remove();
-      }
       renderTasks(semon, result.health);
     }, "Loading…", () => renderTasks(savedSemonAnalytics(true)));
   }
@@ -8611,6 +8576,7 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
     async function loadPage(from = null, pages = 1, preservePublic = false) {
       const request = ++generation;
       const active = () => request === generation && panel.isConnected && !sessionEnded;
+      byId("sync-line").hidden = false;
       if (from === null && !preservePublic) {
         publicRows = false;
         list.replaceChildren();
@@ -8670,6 +8636,7 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
         if (focusPager) retry.focus();
       } finally {
         if (active()) {
+          byId("sync-line").hidden = true;
           pager.disabled = false;
           results.removeAttribute("aria-busy");
           view.dataset.viewReady = "owner-log";
@@ -8830,6 +8797,7 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
     let restore = selected.restore;
     ownerLogRefresh = async () => {
       if (results.getAttribute("aria-busy") === "true") return;
+      byId("sync-line").hidden = false;
       results.setAttribute("aria-busy", "true");
       results.replaceChildren(skeleton("rows", gaps ? "Loading capture gaps…" : "Loading Owner Log entry…"));
       try {
@@ -8855,6 +8823,7 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
           group("div", "lineup", button("Retry", ownerLogRefresh, "btn-ghost")));
       } finally {
         if (panel.isConnected && !sessionEnded) {
+          byId("sync-line").hidden = true;
           results.removeAttribute("aria-busy");
           view.dataset.viewReady = "owner-log";
         }
@@ -9229,9 +9198,9 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
     ownerLogRefresh = undefined;
     clearFreshness();
     byId("snapshot-banner").hidden = true;
+    byId("sync-line").hidden = true;
     updateSnapshotAge();
     if (selected.page === "owner-log") {
-      byId("sync-line").hidden = true;
       ownerLogView(view, { ...selected, entry, restore: restoreFocus ? { entry, anchor: opener } : undefined });
     } else if (!token && !proxyAuth) {
       view.append(note("Open the CLI’s dashboard URL with its token fragment."));

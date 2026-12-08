@@ -937,7 +937,7 @@ test("serves installable dashboard assets before loopback bearer authorization",
   const page = await read(url, "/");
   assert.equal(page.status, 200);
   assert.match(page.body, /<a id="snapshot-age" aria-live="polite" href="#system\?tab=hosts&target=freshness"><\/a>/);
-  assert.match(page.body, /#snapshot-age \{[^}]*min-height: 44px/);
+  assert.match(page.body, /#snapshot-age \{[^}]*min-height: 0;[^}]*font-size: 12px/);
   assert.match(page.body, /<dialog id="freshness-sheet"/);
   assert.doesNotMatch(page.body, /\.chip\[data-age=/);
   for (const tag of [
@@ -1726,8 +1726,10 @@ test("Duhem #9 preview pins opaque mobile chrome and reserves the iOS safe areas
   assert.match(css, /\.view \{ padding: 16px calc\(14px \+ env\(safe-area-inset-right\)\)/);
   assert.match(css, /#more-popover:not\(\[hidden\]\) \{[^}]*bottom: calc\(var\(--tabbar\) \+ var\(--tabbar-inset\) \+ 8px\)/);
   assert.match(css, /\.toast \{[^}]*bottom: calc\(var\(--tabbar\) \+ var\(--tabbar-inset\) \+ 12px\)/);
-  assert.match(css, /\.sync-line \{ display: none \}/);
-  assert.doesNotMatch(css, /\.sync-line::after/);
+  assert.match(css, /\.sync-line \{[^}]*position: absolute;[^}]*bottom: 0; height: 2px;[^}]*animation: skel-shimmer/);
+  assert.match(css, /\.sync-line\[hidden\] \{ display: none \}/);
+  assert.doesNotMatch(css, /\.sync-line \{[^}]*display: none/);
+  assert.match(css, /@media \(prefers-reduced-motion: reduce\) \{\s*\.sync-line \{ animation: none/);
   assert.match(css, /\.circle-btn, \.icon-btn \{[^}]*width: 44px; height: 44px/);
   assert.match(css, /\.circle-btn::before, \.icon-btn::before \{[^}]*inset: 5px[^}]*border: 1px solid var\(--glass-line\); background-color: var\(--control-glass\)/);
   assert.match(css, /--control-glass: light-dark\(rgba\(120, 120, 128, \.16\), rgba\(120, 120, 128, \.24\)\)/);
@@ -1738,14 +1740,18 @@ test("Duhem #9 preview pins opaque mobile chrome and reserves the iOS safe areas
   assert.doesNotMatch(css, /\.(?:topbar|mobile-bar) \{[^}]*backdrop-filter/);
   assert.match(html, /"stroke-width": name === "back" \? "1\.5"/);
   assert.doesNotMatch(css, /(?:^|\n)\s*(?:html|body|#app)\s*\{[^}]*backdrop-filter/);
-  assert.match(css, /\.app > div \{ padding-top: calc\(env\(safe-area-inset-top, 0px\) \+ 56px\)/);
+  assert.match(css, /\.app > div \{[^}]*--topbar-height: calc\(env\(safe-area-inset-top, 0px\) \+ var\(--topbar-content-height\) \+ 12px\);\s*padding-top: var\(--topbar-height\)/);
   assert.match(css, /#page-title \{ font-size: 18px; line-height: 1\.15; font-weight: 700 \}/);
   assert.match(css, /\.pulse-problems-more \{ flex: none; white-space: nowrap \}/);
-  assert.match(css, /:has\(> #view\[data-lane-detail\]\) #page-title \{[^}]*font-size: 18px;[^}]*font-weight: 600;[^}]*white-space: normal/);
+  assert.match(css, /:has\(> #view\[data-lane-detail\]\) #page-title \{[^}]*font-size: 18px;[^}]*font-weight: 600/);
+  assert.match(css, /\.page-title \{[^}]*text-overflow: ellipsis; white-space: nowrap/);
   assert.match(css, /\.brand-mark \{ width: 22px; height: 22px/);
   assert.match(html, /<div class="topbar-left">[\s\S]*?<svg class="brand-mark"[\s\S]*?<h1 id="page-title"/);
-  assert.match(html, /<a id="snapshot-age"[^>]+href="#system\?tab=hosts&target=freshness"><\/a>/);
-  assert.match(css, /#snapshot-age \{[^}]*display: block;[^}]*min-height: 44px/);
+  const header = html.match(/<header class="topbar">([\s\S]*?)<\/header>/)?.[1] ?? "";
+  assert.match(header, /class="topbar-title-group"[^]*?id="page-title"[^]*?id="snapshot-age"[^>]+href="#system\?tab=hosts&target=freshness"/);
+  assert.match(header, /class="snapshot-actions"[^]*?id="rail-toggle"[^]*?id="refresh-view"[^]*?id="hosts"[^]*?id="cmd-open"/);
+  assert.match(header, /id="sync-line"[^>]+ hidden>/);
+  assert.doesNotMatch(html, /class="snapshot-tools"/);
   // Segmented labels such as Reminders break between words, never mid-word.
   assert.match(css, /\.seg button, \.subtabs a, \.subtabs button \{[^}]*overflow-wrap: normal/);
   assert.match(css, /\.fleet-sheet-tabs\.seg \{ flex-wrap: nowrap \}/);
@@ -2529,7 +2535,7 @@ test("Analytics switches between five accessible panels with shared range contro
   assert.match(html, /\.analytics-switch button \{[^}]*min-width: 44px; min-height: 44px; font-size: 15px/);
   assert.doesNotMatch(html, /analytics-mobile-bar/);
   assert.match(html, /<header class="topbar">[^]*?<div id="analytics-topbar-view"[^]*?<div id="analytics-topbar-controls"[^]*?<\/header>/);
-  assert.match(html, /<\/header>\s*<p id="snapshot-banner"[^]*?<a id="snapshot-age"[^]*?<main id="view"/);
+  assert.match(html, /<\/header>\s*<p id="snapshot-banner"[^>]*><\/p>\s*<button id="shell-reload"[^>]*>[^<]*<\/button>\s*<main id="view"/);
   assert.match(html, /\.analytics-menu \{[^}]*max-height: min\(65vh, 420px\); overflow-y: auto; -webkit-overflow-scrolling: touch/);
   assert.match(html, /\.topbar \.analytics-picker-btn \{ font-size: 18px; font-weight: 700/);
 });
@@ -2579,14 +2585,14 @@ test("Delivery marks the 08 hour unavailable when one of three hosts last synced
   assert.equal(data.ownerInteractionsPerUnit.ownerInteractions, 6);
   assert.equal(data.ownerInteractionsPerUnit.decisionPrompts, 3);
   assert.equal(data.ownerInteractionsPerUnit.observedThroughAt, "2026-12-04T08:00:00.000Z");
-  const browser = await previewFunctions(true, fixture.responseFor, { hash: "#analytics", globals: fixture.globals });
+  const browser = await previewFunctions(true, fixture.responseFor, { hash: "#analytics", globals: fixture.globals, timeZone: "UTC" });
   await browserTurn();
   const range = browser.element("view").querySelector(".seg")?.querySelectorAll("button");
   range?.find(({ textContent }) => textContent === "24h")?.events.get("click")?.();
   await browserTurn();
   const cards = analyticsPanelsOf(browser.element("view"))[0]?.querySelectorAll(".kpi-cell") ?? [];
   assert.match(previewText(cards[2]!), /6 interactions · 1 PRs merged · through 2026-12-04 08:00 UTC/);
-  assert.match(previewText(cards[3]!), /Fixed Nov baseline · 53\/day · through 2026-12-03 16:00 UTC\+8/);
+  assert.match(previewText(cards[3]!), /Fixed Nov baseline · 53\/day · through 2026-12-04 08:00 UTC/);
 });
 
 test("local seven-day Delivery shows the observed-through hour when hourly coverage is unavailable", async (t) => {
@@ -3403,7 +3409,7 @@ function operationsFixture() {
     if (/^\/v1\/(dashboard|health\/summary|semon\/analytics|lanes\/[^/]+\/detail)\?tz=/.test(path)) path = path.split("?")[0]!;
     if (path === "/v1/hosts" || path === "/v1/reminders") return [];
     if (path === "/v1/semon/analytics") return null;
-    if (path === "/v1/announcements?limit=20" || path.startsWith("/v1/checkpoints?")) return [];
+    if (path.startsWith("/v1/checkpoints?")) return [];
     if (path === "/v1/adoption") return { products: [], publishedPosts: { posts: [] }, pageViews: [], publications: [] };
     if (path.startsWith("/v1/decisions?")) return [decision];
     if (path === "/v1/health/summary") return health;
@@ -3769,55 +3775,38 @@ test("lane checkpoints are newest first, filter by kind, and keep evidence links
   assert.equal(previewNodes(feed).filter(({ tag }) => tag === "article").length, 5);
 });
 
-test("Home links to the active announcements and Lanes counts only readers within scope", async () => {
+test("Home and Lanes omit agent announcements even when an old link or cached feed exists", async () => {
   const fixture = operationsFixture();
-  const defaults = { authorLaneName: "Release Engineering", createdAt: fixture.occurredAt,
-    readByLaneSlugs: ["release-engineering", "platform"], readCount: 2, targetLaneCount: 1 };
-  const announcements = [
-    { ...defaults, title: "Review the release", body: "<b>Confirm the candidate</b>", priority: "action", scopeLanes: ["platform"] },
-    { ...defaults, title: "Release notes", body: "The review is ready.", priority: "info", scopeLanes: [] },
-    { ...defaults, title: "Update the checklist", body: "Check the candidate version.", priority: "action",
-      scopeLanes: ["platform"], readByLaneSlugs: ["release-engineering"], readCount: 1 },
-  ];
-  const browser = await previewFunctions(true, (path) => path === "/v1/announcements?limit=20" ? announcements : fixture.responseFor(path),
-    { hash: "#home" });
-  const view = browser.element("view");
-  await browserTurn();
-  const strip = view.querySelector(".announcement-strip");
-  assert.ok(strip);
-  assert.equal(strip.href, "#lanes?target=announcements");
-  assert.match(previewText(strip), /3 active announcements Action/);
-  browser.click(strip);
-  await browserTurn();
-  const feed = view.querySelector(".lane-feed");
-  assert.ok(feed);
-  assert.match(previewText(feed), /Announcements Pulled by lanes on wake/);
-  const rows = previewNodes(feed).filter(({ tag }) => tag === "article").map(previewText);
-  assert.match(rows[0]!, /Action Release Engineering .*Review the release <b>Confirm the candidate<\/b> Platform 1\/1 lanes read/);
-  assert.match(rows[1]!, /Notice .*All lanes 1\/1 lanes read/);
-  assert.match(rows[2]!, /Platform 0\/1 lanes read/);
-  assert.equal(previewNodes(feed).some(({ tag }) => tag === "button"), false);
+  const path = "/v1/announcements?limit=20";
+  const announcement = {
+    title: "Update the release checklist", body: "# Agent instructions\n| File | Action |\n| readme.md:10 | Review |",
+    priority: "action", authorLaneName: "Platform", createdAt: fixture.occurredAt,
+    scopeLanes: ["platform"], readByLaneSlugs: [], readCount: 0, targetLaneCount: 1,
+  };
+  const data = [announcement];
+  const cachedAt = Date.now();
+  const storage = fakeIndexedDb(new Map([[path, { data, cachedAt, scope: accessCacheScope }]]));
+  const browser = await previewFunctions(true, (url) => url === path ? data : fixture.responseFor(url),
+    { hash: "#home", globals: { indexedDB: storage.api } });
+  for (const [hash, viewKey] of [["#home", "home"], ["#lanes", "lanes"], ["#lanes?target=announcements", "lanes"]] as const) {
+    browser.navigate(hash);
+    await browserTurn();
+    const view = browser.element("view");
+    assert.equal(view.dataset.viewReady, viewKey);
+    assert.equal(view.querySelector(".announcement-strip"), undefined);
+    assert.doesNotMatch(previewText(view), /Announcements|Pulled by lanes on wake|Update the release checklist|# Agent instructions|readme\.md:10/);
+  }
+  assert.equal(browser.calls.some(({ path }) => path.startsWith("/v1/announcements")), false);
 });
 
-test("failed feeds show an unavailable message while Home, Lanes and Lane Detail stay usable", async () => {
+test("a failed checkpoint feed shows an unavailable message while Lane Detail stays usable", async () => {
   const fixture = operationsFixture();
   let unavailable = true;
   const browser = await previewFunctions(true, fixture.responseFor, {
-    hash: "#home",
-    respond: (path) => unavailable && /^\/v1\/(checkpoints|announcements)\?/.test(path) ? { ok: false, status: 502 } : undefined,
+    hash: "#lane/platform",
+    respond: (path) => unavailable && path.startsWith("/v1/checkpoints?") ? { ok: false, status: 502 } : undefined,
   });
   const view = browser.element("view");
-  await browserTurn();
-  assert.match(previewText(view), /1 thing needs you/);
-  const strip = view.querySelector(".announcement-strip");
-  assert(strip);
-  assert.equal(strip.href, "#lanes?target=announcements");
-  assert.match(previewText(strip), /Announcements unavailable right now/);
-  browser.navigate("#lanes");
-  await browserTurn();
-  assert.equal(view.dataset.viewReady, "lanes");
-  assert.match(previewText(view), /Announcements Announcements unavailable right now\./);
-  browser.navigate("#lane/platform");
   await browserTurn();
   assert.equal(view.dataset.viewReady, "lane-detail");
   assert.match(previewText(view), /Checkpoints Checkpoints unavailable right now\./);
@@ -3828,89 +3817,60 @@ test("failed feeds show an unavailable message while Home, Lanes and Lane Detail
   await browserTurn();
   assert.match(previewText(view), /No checkpoints logged yet\./);
   assert.doesNotMatch(previewText(view), /Checkpoints unavailable right now\./);
-  browser.navigate("#home");
-  await browserTurn();
-  assert.equal(view.querySelector(".announcement-strip"), undefined);
-  browser.navigate("#lanes");
-  await browserTurn();
-  assert.equal(view.querySelector(".lane-feed"), undefined);
 });
 
-function populatedFeedFixture() {
+function populatedCheckpointFixture() {
   const fixture = operationsFixture();
-  const feeds = {
-    "/v1/checkpoints?lane=platform&limit=20": [
-      { kind: "shipped", summary: "Candidate shipped", createdAt: fixture.occurredAt },
-    ],
-    "/v1/announcements?limit=20": [
-      { title: "Review the release", body: "Confirm the candidate", priority: "info",
-        authorLaneName: "Platform", createdAt: fixture.occurredAt,
-        scopeLanes: ["platform"], readByLaneSlugs: ["platform"], readCount: 1, targetLaneCount: 1 },
-    ],
-  } satisfies Record<string, unknown[]>;
-  return { feeds, responseFor: (path: string) => Object.hasOwn(feeds, path)
-    ? feeds[path as keyof typeof feeds] : fixture.responseFor(path) };
+  const path = "/v1/checkpoints?lane=platform&limit=20";
+  const items = [{ kind: "shipped", summary: "Candidate shipped", createdAt: fixture.occurredAt }];
+  return { path, items, responseFor: (url: string) => url === path ? items : fixture.responseFor(url) };
 }
 
-const savedFeedViews = [
-  ["#home", "home", ".announcement-strip", /1 active announcement/, /Saved · live update unavailable/],
-  ["#lanes", "lanes", ".lane-feed", /Review the release/, /Showing saved announcements · Updated .+ · live update unavailable/],
-  ["#lane/platform", "lane-detail", ".lane-feed", /Candidate shipped/, /Showing saved checkpoints · Updated .+ · live update unavailable/],
-] as const;
+const savedCheckpointWarning = /Showing saved checkpoints · Updated .+ · live update unavailable/;
 
 for (const populated of [false, true]) {
-  test(`warm tab switches paint ${populated ? "populated" : "empty"} feeds while live reads are pending`, async () => {
-    const { feeds, responseFor } = populatedFeedFixture();
+  test(`warm Lane Detail paints ${populated ? "populated" : "empty"} checkpoints while live reads are pending`, async () => {
+    const { path, responseFor } = populatedCheckpointFixture();
     let pending: Promise<{ ok: false; status: number }> | undefined;
-    const browser = await previewFunctions(true, (path) => !populated && Object.hasOwn(feeds, path) ? [] : responseFor(path), {
-      hash: "#home",
+    const browser = await previewFunctions(true, (url) => !populated && url === path ? [] : responseFor(url), {
+      hash: "#lane/platform",
       globals: { navigator: { platform: "", onLine: true } },
-      respond: (path) => Object.hasOwn(feeds, path) ? pending : undefined,
+      respond: (url) => url === path ? pending : undefined,
     });
     const view = browser.element("view");
-    for (const [hash] of savedFeedViews) {
-      browser.navigate(hash);
-      await browserTurn();
-    }
+    await browserTurn();
+    browser.navigate("#home");
+    await browserTurn();
 
-    for (const [hash, viewKey, selector, item, warning] of savedFeedViews) {
-      const held = Promise.withResolvers<{ ok: false; status: number }>();
-      pending = held.promise;
-      browser.navigate(hash);
-      await browserTurn();
-      assert.equal(view.dataset.viewReady, viewKey);
-      assert.equal(browser.element("sync-line").hidden, false);
-      assert.equal(hasSkeleton(view), false);
-      const feed = view.querySelector(selector);
-      if (populated) {
-        assert(feed, hash);
-        assert.match(previewText(feed), item, hash);
-        assert.doesNotMatch(previewText(feed), /unavailable/, hash);
-      } else if (viewKey === "lane-detail") {
-        assert(feed, hash);
-        assert.match(previewText(feed), /No checkpoints logged yet\./, hash);
-        assert.doesNotMatch(previewText(feed), /unavailable/, hash);
-      } else {
-        assert.equal(feed, undefined, `${hash} does not insert an Announcements card`);
-      }
+    const held = Promise.withResolvers<{ ok: false; status: number }>();
+    pending = held.promise;
+    browser.navigate("#lane/platform");
+    await browserTurn();
+    assert.equal(view.dataset.viewReady, "lane-detail");
+    assert.equal(browser.element("sync-line").hidden, false);
+    assert.equal(hasSkeleton(view), false);
+    const feed = view.querySelector(".lane-feed");
+    assert(feed);
+    assert.match(previewText(feed), populated ? /Candidate shipped/ : /No checkpoints logged yet\./);
+    assert.doesNotMatch(previewText(feed), /unavailable/);
 
-      held.resolve({ ok: false, status: 502 });
-      await browserTurn();
-      const saved = view.querySelector(selector);
-      assert(saved, hash);
-      if (populated) {
-        assert.match(previewText(saved), item, hash);
-        assert.match(previewText(saved), warning, hash);
-      } else {
-        assert.match(previewText(saved), /unavailable right now/, hash);
-        assert.doesNotMatch(previewText(saved), /No checkpoints logged yet\./, hash);
-      }
+    held.resolve({ ok: false, status: 502 });
+    await browserTurn();
+    const saved = view.querySelector(".lane-feed");
+    assert(saved);
+    if (populated) {
+      assert.match(previewText(saved), /Candidate shipped/);
+      assert.match(previewText(saved), savedCheckpointWarning);
+    } else {
+      assert.match(previewText(saved), /unavailable right now/);
+      assert.doesNotMatch(previewText(saved), /No checkpoints logged yet\./);
     }
+    assert.equal(browser.element("sync-line").hidden, true);
   });
 }
 
-test("a warm tab shows saved feed freshness when another endpoint returns HTTP 500 before its feed responds", async () => {
-  const { feeds, responseFor } = populatedFeedFixture();
+test("warm Lane Detail shows saved checkpoint freshness when another endpoint fails before checkpoints respond", async () => {
+  const { path, responseFor } = populatedCheckpointFixture();
   let now = Date.now();
   class FixtureDate extends Date {
     static override now() { return now; }
@@ -3918,12 +3878,12 @@ test("a warm tab shows saved feed freshness when another endpoint returns HTTP 5
   const held = Promise.withResolvers<{ ok: false; status: number }>();
   let revalidating = false;
   const browser = await previewFunctions(true, responseFor, {
-    hash: "#lanes",
+    hash: "#lane/platform",
     globals: { Date: FixtureDate, navigator: { platform: "", onLine: true } },
-    respond: (path) => {
+    respond: (url) => {
       if (!revalidating) return;
-      if (path === "/v1/hosts") return held.promise;
-      if (Object.hasOwn(feeds, path)) return hang();
+      if (url === "/v1/hosts") return held.promise;
+      if (url === path) return hang();
     },
   });
   await browserTurn();
@@ -3932,19 +3892,19 @@ test("a warm tab shows saved feed freshness when another endpoint returns HTTP 5
 
   const view = browser.element("view");
   revalidating = true;
-  browser.navigate("#lanes");
+  browser.navigate("#lane/platform");
   await browserTurn();
   const optimistic = view.querySelector(".lane-feed");
   assert(optimistic);
-  assert.match(previewText(optimistic), /Review the release/);
+  assert.match(previewText(optimistic), /Candidate shipped/);
   assert.doesNotMatch(previewText(optimistic), /live update unavailable/);
   held.resolve({ ok: false, status: 500 });
   await browserTurn();
   assert.match(previewText(browser.element("snapshot-banner")), /Stale data/);
   const saved = view.querySelector(".lane-feed");
   assert(saved);
-  assert.match(previewText(saved), /Showing saved announcements · Updated .+ · live update unavailable/);
-  assert.match(previewText(saved), /Review the release/);
+  assert.match(previewText(saved), savedCheckpointWarning);
+  assert.match(previewText(saved), /Candidate shipped/);
   const time = saved.querySelector("time[data-at]");
   assert(time);
   assert.equal(time.textContent, "just now");
@@ -3955,67 +3915,54 @@ test("a warm tab shows saved feed freshness when another endpoint returns HTTP 5
   assert.equal(time.textContent, "1m ago");
 });
 
-test("a failed feed refresh keeps the items from the last successful load with a freshness warning", async () => {
-  const { feeds, responseFor } = populatedFeedFixture();
-  for (const [hash, viewKey, selector, item, warning] of savedFeedViews) {
-    let down = false;
-    const browser = await previewFunctions(true, responseFor, {
-      hash, respond: (path) => down && Object.hasOwn(feeds, path) ? { ok: false, status: 502 } : undefined,
-    });
-    await browserTurn();
-    const view = browser.element("view");
-    const live = view.querySelector(selector);
-    assert(live, hash);
-    assert.match(previewText(live), item);
-    assert.doesNotMatch(previewText(live), warning);
+test("a failed checkpoint refresh keeps the last successful checkpoints with a freshness warning", async () => {
+  const { path, responseFor } = populatedCheckpointFixture();
+  let down = false;
+  const browser = await previewFunctions(true, responseFor, {
+    hash: "#lane/platform", respond: (url) => down && url === path ? { ok: false, status: 502 } : undefined,
+  });
+  await browserTurn();
+  const view = browser.element("view");
+  const feed = () => previewText(view.querySelector(".lane-feed")!);
+  assert.match(feed(), /Candidate shipped/);
+  assert.doesNotMatch(feed(), savedCheckpointWarning);
 
-    down = true;
-    browser.element("refresh-view").events.get("click")?.();
-    await browserTurn();
-    const saved = view.querySelector(selector);
-    assert(saved, hash);
-    assert.equal(view.dataset.viewReady, viewKey);
-    assert.match(previewText(saved), item);
-    assert.match(previewText(saved), warning);
+  down = true;
+  browser.element("refresh-view").events.get("click")?.();
+  await browserTurn();
+  assert.equal(view.dataset.viewReady, "lane-detail");
+  assert.match(feed(), /Candidate shipped/);
+  assert.match(feed(), savedCheckpointWarning);
 
-    down = false;
-    browser.element("refresh-view").events.get("click")?.();
-    await browserTurn();
-    const recovered = view.querySelector(selector);
-    assert(recovered, hash);
-    assert.match(previewText(recovered), item);
-    assert.doesNotMatch(previewText(recovered), warning);
-  }
+  down = false;
+  browser.element("refresh-view").events.get("click")?.();
+  await browserTurn();
+  assert.match(feed(), /Candidate shipped/);
+  assert.doesNotMatch(feed(), savedCheckpointWarning);
 });
 
-test("offline reopen restores populated feeds and their freshness from IndexedDB", async () => {
-  const { feeds, responseFor } = populatedFeedFixture();
+test("offline Lane Detail restores populated checkpoints and their freshness from IndexedDB", async () => {
+  const { path, items, responseFor } = populatedCheckpointFixture();
   const storage = fakeIndexedDb();
-  const seed = await previewFunctions(true, responseFor, { hash: "#home", globals: { indexedDB: storage.api } });
+  await previewFunctions(true, responseFor, { hash: "#lane/platform", globals: { indexedDB: storage.api } });
   await browserTurn();
-  seed.navigate("#lane/platform");
-  await browserTurn();
-  for (const [path, items] of Object.entries(feeds)) {
-    const record = storage.state.records.get(path);
-    assert(record, path);
-    const saved = record.data as { items: unknown; observedAt: number };
-    assert.deepEqual(saved.items, items);
-    assert(Number.isFinite(saved.observedAt) && saved.observedAt <= record.cachedAt, path);
-  }
+  const record = storage.state.records.get(path);
+  assert(record, path);
+  const saved = record.data as { items: unknown; observedAt: number };
+  assert.deepEqual(saved.items, items);
+  assert(Number.isFinite(saved.observedAt) && saved.observedAt <= record.cachedAt, path);
 
-  for (const [hash, viewKey, selector, item, warning] of savedFeedViews) {
-    const browser = await previewFunctions(true, () => { throw new Error("Network unavailable"); }, {
-      hash, globals: { indexedDB: storage.api, navigator: { platform: "", onLine: false } },
-    });
-    await browserTurn();
-    const view = browser.element("view");
-    const saved = view.querySelector(selector);
-    assert(saved, hash);
-    assert.equal(view.dataset.viewReady, viewKey);
-    assert.match(previewText(saved), item);
-    assert.match(previewText(saved), warning);
-    assert.doesNotMatch(previewText(saved), /No checkpoints logged yet\./);
-  }
+  const browser = await previewFunctions(true, () => { throw new Error("Network unavailable"); }, {
+    hash: "#lane/platform", globals: { indexedDB: storage.api, navigator: { platform: "", onLine: false } },
+  });
+  await browserTurn();
+  const view = browser.element("view");
+  const feed = view.querySelector(".lane-feed");
+  assert(feed);
+  assert.equal(view.dataset.viewReady, "lane-detail");
+  assert.match(previewText(feed), /Candidate shipped/);
+  assert.match(previewText(feed), savedCheckpointWarning);
+  assert.doesNotMatch(previewText(feed), /No checkpoints logged yet\./);
 });
 
 test("view readiness follows navigation and clears when the session ends", async () => {
@@ -4040,6 +3987,64 @@ test("view readiness follows navigation and clears when the session ends", async
   await browserTurn();
   assert.equal(browser.element("page-title").textContent, "Session ended");
   assert.equal(Object.hasOwn(dataset, "viewReady"), false);
+});
+
+test("the top loading line follows initial navigation and background refresh", async () => {
+  const fixture = operationsFixture();
+  const hosts = () => Promise.withResolvers<Response>();
+  let pending = hosts();
+  const browser = await previewFunctions(true, fixture.responseFor, {
+    hash: "#home", respond: (path) => path === "/v1/hosts" ? pending.promise : undefined,
+  });
+  const loading = browser.element("sync-line");
+  for (const [hash, viewKey] of [["#home", "home"], ["#analytics/cost", "analytics"], ["#system", "system"], ["#lane/platform", "lane-detail"]] as const) {
+    browser.navigate(hash);
+    assert.equal(loading.hidden, false, hash);
+    pending.resolve(Response.json(fixture.responseFor("/v1/hosts"), { headers: { "X-Ostrom-Cache-Scope": accessCacheScope } }));
+    await browserTurn();
+    assert.equal(loading.hidden, true, hash);
+    assert.equal(browser.element("view").dataset.viewReady, viewKey);
+    pending = hosts();
+  }
+  const refresh = browser.timers.get(30_000);
+  assert(refresh);
+  refresh();
+  assert.equal(loading.hidden, false);
+  pending.resolve(new Response(null, { status: 503 }));
+  await browserTurn();
+  assert.equal(loading.hidden, true);
+});
+
+test("Home labels today's hourly spend in the viewer's time zone and keeps the UTC timestamp", async (t) => {
+  const cases = [
+    { timeZone: "Asia/Shanghai", now: "2026-12-07T18:30:00Z", observedAt: "2026-12-07T18:25:00Z",
+      localDay: "2026-12-08", localObservation: "2026-12-08 02:25 UTC+8" },
+    { timeZone: "America/Los_Angeles", now: "2026-12-08T04:30:00Z", observedAt: "2026-12-08T04:25:00Z",
+      localDay: "2026-12-07", localObservation: "2026-12-07 20:25 UTC-8" },
+  ];
+  for (const { timeZone, now, observedAt, localDay, localObservation } of cases) {
+    const { store, responseFor, globals } = analyticsFixture(t, now);
+    store.upsertSpendRollup({ scopeKind: "team", scopeId: null, period: "daily", source: "semon",
+      since: `${now.slice(0, 10)}T00:00:00Z`, until: now, observedAt,
+      sessionCount: 1, unpricedCount: 0, incompleteCount: 0, usdEst: 4, sourceReportedUsd: null,
+      billedUsd: null, preferredUsd: 4, coverage: "partial", snapshotId: null, asOf: null,
+      buckets: [{ granularity: "hour", bucket: observedAt.slice(0, 13), source: "semon", pricedSteps: 1,
+        unpricedSteps: 0, pricedUsd: 4, observedAt }],
+    });
+    const browser = await previewFunctions(true, responseFor, { hash: "#home", timeZone, globals });
+    await browserTurn();
+    const spend = browser.element("view").querySelectorAll(".pulse-stat-tile")
+      .find((tile) => previewText(tile).startsWith("Today's spend"));
+    assert(spend, timeZone);
+    assert.equal(previewText(spend).replace(/, rollup paused$/, ""),
+      `Today's spend $4.00 Exact-priced only · ${localDay} ${timeZone} so far · as of ${localObservation}`);
+    const time = spend.querySelector("time");
+    assert(time);
+    const utc = new Date(observedAt).toISOString();
+    assert.equal(time.getAttribute("datetime"), utc);
+    assert.equal(time.title, utc);
+    assert(browser.calls.some(({ path }) => path === `/v1/factory?range=7d&tz=${encodeURIComponent(timeZone)}`));
+  }
 });
 
 test("Duhem #3 Home opens Delivery and Cost on Today in the viewer time zone", async (t) => {
@@ -4426,7 +4431,8 @@ test("Home summarizes lane issues quietly and opens owner alert details in place
   await browserTurn();
   const view = browser.element("view");
   const hero = view.querySelector(".pulse-hero")!;
-  assert.equal(hero.dataset.tone, "watch");
+  assert.equal(hero.dataset.tone, "all-clear");
+  assert.equal(hero.querySelector(".pulse-status")?.dataset.tone, "all-clear");
   assert.equal(hero.querySelector("h2")?.textContent, "Nothing needs you");
   assert.equal(hero.querySelector("p")?.textContent, "0 goals done · 153 PRs merged today");
   assert.deepEqual(hero.querySelectorAll(".pulse-lane-issues").map(({ textContent, href }) => [textContent, href]),
@@ -6231,13 +6237,13 @@ test("only allowlisted dashboard GET paths reach IndexedDB", async () => {
 
   const allowed = [
     "/v1/adoption", "/v1/adoption/detail?kind=product&key=example", "/v1/decisions?status=all&authority=owner",
-    "/v1/announcements?limit=20", "/v1/checkpoints?lane=platform&limit=20",
+    "/v1/checkpoints?lane=platform&limit=20",
     "/v1/digest?window=13%3A00Z", "/v1/factory?from=2026-11-28&to=2026-12-01&granularity=hour",
     "/v1/friction?status=open", "/v1/goals", "/v1/health/summary", "/v1/hosts", "/v1/lanes",
     "/v1/lanes/platform.2_ops/detail", "/v1/prs?limit=20", "/v1/reminders", "/v1/spend/summary?period=weekly",
   ];
   const excluded = [
-    "/v1/future-secret", "/v1/m4/hosts", "/v1/lanes/platform", "/v1/lanes/platform/detail/extra",
+    "/v1/future-secret", "/v1/m4/hosts", "/v1/announcements?limit=20", "/v1/lanes/platform", "/v1/lanes/platform/detail/extra",
     "/v1/lanes/platform%2Fextra/detail", "/v1/adoption/snapshots", "/v1/adoption/detail/extra",
   ];
   reading = true;
@@ -7712,18 +7718,23 @@ test("Owner Log distinguishes loading, denied and unavailable reads and offers R
       ? new Promise<Response>((resolve) => { release = resolve; }) : undefined,
   });
   const view = browser.element("view");
+  const loading = browser.element("sync-line");
   const settle = () => release(Response.json({ code, error: "Fixture confidential error" }, { status }));
   const retry = () => view.querySelectorAll("button").find(({ textContent }) => textContent === "Retry")!.events.get("click")?.();
   assert.equal(view.querySelector(".skel")?.attrs.get("aria-label"), "Loading Owner Log entries…");
+  assert.equal(loading.hidden, false);
   assert.doesNotMatch(previewText(view), /unavailable/i);
   settle();
   await browserTurn();
+  assert.equal(loading.hidden, true);
   assert.match(previewText(view), /requires a verified owner sign-in/);
   status = 503;
   code = "owner-log-unconfigured";
   retry();
+  assert.equal(loading.hidden, false);
   settle();
   await browserTurn();
+  assert.equal(loading.hidden, true);
   assert.match(previewText(view), /connection has not been set up/);
   code = "owner-log-unavailable";
   retry();
@@ -8547,8 +8558,10 @@ test("spend views preserve each backing source's observation time and availabili
             assert.match(charts[0]!, /Exact-priced only · UTC · rollup paused/);
             assert.match(charts[1]!, /as of 2026-12-04 11:20 UTC/);
             assert.match(health, /Today .*as of 2026-12-04 10:20 UTC, rollup paused(?: · stale)? \$52\.65/);
-            assert.match(previewText(cost), /Spend by Lane .*as of 2026-12-04 13:40 UTC/);
-            assert.doesNotMatch(previewText(cost), /12:20 UTC|14:19 UTC/);
+            const breakdowns = previewText(cost.querySelector(".analytics-grid")!);
+            assert.match(breakdowns, /Spend by Lane .*as of 2026-12-04 13:40 UTC/);
+            assert.doesNotMatch([kpis, ...charts, breakdowns].join(" "), /12:20 UTC|14:19 UTC/);
+            assert.match(health, /Semon · Codex Updated .*14:19 UTC/);
           } else {
             assert.match(kpis, /Today's spend Unavailable rollup paused.*Metered Spend Unavailable 7d · UTC · rollup paused.*Cost per goal done Unavailable rollup paused/);
             assert.match(charts[0]!, /Unavailable · UTC · rollup paused/);
