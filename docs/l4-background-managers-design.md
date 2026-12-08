@@ -79,16 +79,20 @@ supports `?sidebar=hidden`.
 
 This is plan-only. The infrastructure operator applies it only after the owner approves the concrete production diff.
 
-1. **Caddy:** Match HTML responses from the local T3 upstream, remove the frame option and replace the CSP directive; proxy all other response content unchanged. Illustrative Caddy v2
-   structure (the concrete diff must validate exact upstream header behavior):
+1. **Caddy:** Match only the exact upstream `Content-Security-Policy: frame-ancestors 'none'`; sandboxed HTML attachments (`sandbox ...`) and any changed upstream CSP pass through untouched (fail-closed). Illustrative Caddy v2
+   structure:
 
 ```caddyfile
 t3.example.com {
   reverse_proxy 127.0.0.1:<t3-port> {
-    @spa header Content-Type text/html*
-    handle_response @spa {
-      header_down -X-Frame-Options
-      header_down Content-Security-Policy "frame-ancestors https://ostrom.example.com"
+    @spa_frame {
+      header Content-Type text/html*
+      header Content-Security-Policy "frame-ancestors 'none'"
+    }
+    handle_response @spa_frame {
+      header -X-Frame-Options
+      header Content-Security-Policy "frame-ancestors https://ostrom.example.com"
+      copy_response
     }
   }
 }
@@ -121,8 +125,9 @@ uses direct native T3 delivery verified by `senderThreadId`; bridged body or foo
 
 **24-hour pilot acceptance.** Put one Manager lane in `background`. Verify permitted background peer and Chief sends, denied Worker and cross-group sends (including background to unrelated
 foreground), and denied routine `kind=plan` to the Chief. Verify queue sends preserve exact `re`, `eta`, and stable `id` across a lane move and retry; reconcile `queued_at_t3` and
-`acked_at` separately in T3 and Semon; verify direct Chief sends by `senderThreadId`. Test rollback with one leased and one queued row. When upstream support lands, verify the embedded
-sidebar shows foreground, folds background, and expands it with full history. No messages may be lost.
+`acked_at` separately in T3 and Semon; verify direct Chief sends by `senderThreadId`. Test rollback with one leased and one queued row. Verify the embedded proxy view independently: framing-header
+and cookie drift checks, the one-time sidebar collapse fallback, the Ostrom sidebar showing `foreground` and folding or expanding `background` with full history, and rollback by removing the
+proxy. Once upstream framing and `?sidebar=hidden` land, retire the proxy. No messages may be lost.
 
 **Retention.** Delete `lane_inbox.body` at the earliest of 7 days after ack, 14 days after T3 queue receipt, or 7 days after entering `dead`. Retain only non-sensitive audit metadata.
 
