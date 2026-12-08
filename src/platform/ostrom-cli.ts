@@ -17,7 +17,7 @@ function runVersion(argv: readonly string[], io: Parameters<typeof runManagerCli
     }
   }
   const version = readPlatformVersion();
-  const stdout = io.stdout ?? process.stdout;
+  const stdout = io?.stdout ?? process.stdout;
   if (json) stdout.write(`${JSON.stringify(version)}\n`);
   else stdout.write(`${version.sha === null ? "unknown" : `${version.shortSha} (${version.sha})${version.dirty ? " dirty" : ""}`}\n`);
   return 0;
@@ -41,7 +41,7 @@ export async function runOstromCli(argv: readonly string[], io: Parameters<typeo
     try {
       return runVersion(argv.slice(subcommandIndex + 1), io, initialJson);
     } catch (error) {
-      (io.stderr ?? process.stderr).write(`ostrom: ${error instanceof Error ? error.message : String(error)}\n`);
+      (io?.stderr ?? process.stderr).write(`ostrom: ${error instanceof Error ? error.message : String(error)}\n`);
       return 2;
     }
   }
