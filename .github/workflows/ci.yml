@@ -123,6 +123,17 @@ jobs:
           tar -xzf "$archive" ./duhem
           echo "$install_dir" >> "$GITHUB_PATH"
           ./duhem --version | grep -E '^duhem 0[.]9[.]7([+][^ ]+)? [(]schema v0[.]9[.]7[)]$'
+          # Avoid stalls on regional Ubuntu mirrors during browser dependency installation.
+          for sources in /etc/apt/sources.list.d/ubuntu.sources /etc/apt/sources.list; do
+            if [ -f "$sources" ]; then
+              sudo sed -Ei 's#://[[:alnum:]-]+\.ec2\.archive\.ubuntu\.com/ubuntu#://archive.ubuntu.com/ubuntu#g' "$sources"
+            fi
+          done
+          sudo tee /etc/apt/apt.conf.d/99-ci-timeouts >/dev/null <<'EOF'
+          Acquire::Retries "3";
+          Acquire::http::Timeout "15";
+          Acquire::https::Timeout "15";
+          EOF
           ./duhem browser install --with-deps | tee browser-install.log
           sidecar=$(sed -n 's/^Sidecar: //p' browser-install.log)
           test -f "$sidecar/node_modules/playwright/index.mjs"
