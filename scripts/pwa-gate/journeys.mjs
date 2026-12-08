@@ -356,6 +356,16 @@ async function costFromHome(page, { phone }) {
   const today = panel.locator('[data-drill-target="spend"]');
   assert.match(amount, /^\$[\d,.]+$/, "Fixture should have spend recorded today");
   assert.equal(await today.locator(".kpi-val").innerText(), amount);
+  if (phone) {
+    const picker = page.locator(".analytics-page-picker .analytics-picker-btn");
+    assert.equal((await picker.innerText()).replace(/\s+/g, " "), "Cost ▾");
+    const label = picker.locator("span").first();
+    assert(await label.evaluate((node) => node.scrollWidth <= node.clientWidth), "The Cost tab label should fit");
+    const range = mobileAnalyticsRange(page, "Today");
+    const [control, chevron] = await Promise.all([range.boundingBox(), range.locator("span").last().boundingBox()]);
+    assert(control && chevron && chevron.x + chevron.width <= control.x + control.width
+      && control.x + control.width <= page.viewportSize().width, "The Today control and chevron should fit inside the viewport");
+  }
   assert.equal(await panel.locator('.kpi-cell:has(.kpi-lbl:is(:text-is("Today\'s spend"), :text-is("Spend")))').count(), 1);
   const chart = panel.locator('[data-metric="pricedUsd"]');
   await heading(chart, /(?:Hourly|Daily) spend/).waitFor();
@@ -788,8 +798,8 @@ async function v32Surfaces(page, { phone }) {
 
 async function navigationRule(page, { phone }) {
   const roots = [
-    ["#home", "Home"], ["#lanes", "Lanes"], ["#analytics", "Analytics"],
-    ["#analytics/cost", "Analytics"], ["#analytics/quality", "Analytics"], ["#analytics/health", "Analytics"],
+    ["#home", "Home"], ["#lanes", "Lanes"], ["#analytics", "Analytics", "Delivery"],
+    ["#analytics/cost", "Analytics", "Cost"], ["#analytics/quality", "Analytics", "Quality"], ["#analytics/health", "Analytics", "Health"],
     ["#system", "System & Health"], ["#decisions", "Decisions"], ["#orchestration", "Orchestration"],
     ["#control", "Control"], ["#control/pairing", "Control"], ["#control/audit", "Control"],
     ["#settings", "Settings"],
@@ -848,7 +858,7 @@ async function navigationRule(page, { phone }) {
       assert.equal(overflow, undefined, `Horizontal overflow at ${new URL(page.url()).hash} (${colorScheme})`);
     }
   }
-  for (const [hash, title] of [...roots.slice(1), roots[0]]) {
+  for (const [hash, title, phoneTitle = title] of [...roots.slice(1), roots[0]]) {
     await enter(hash, hash.slice(1).split("/")[0]);
     await back.waitFor({ state: "hidden" });
     await breadcrumbs.waitFor({ state: phone ? "hidden" : "visible" });
@@ -862,7 +872,7 @@ async function navigationRule(page, { phone }) {
         return { x: range.getBoundingClientRect().left, text: label.textContent };
       });
       assert(Math.abs(leading.x - 32) <= 1, `${hash} title should start within 1 px of x=32 (got ${leading.x})`);
-      assert(leading.text.startsWith(title));
+      assert(leading.text.startsWith(phoneTitle));
       if (hash === "#control/pairing") {
         const card = page.locator(".control-card").filter({ has: heading(page, "Pair new machine") });
         const pair = button(card, /^(Pair machine|Start pairing)$/);

@@ -248,8 +248,7 @@ html[data-input-modality="keyboard"] .page-title:focus { outline: none }
 #snapshot-age[data-state="stale"], .freshness-source[data-state="stale"] .freshness-status { color: var(--amber) }
 .freshness-source[data-state="error"] .freshness-status { color: var(--risk) }
 .load-error { color: var(--risk) }
-#snapshot-banner:has(~ #view #analytics-cost:not([hidden])),
-#analytics-cost:has(.load-error:not(:empty)) .card-freshness { display: none }
+#snapshot-banner:has(~ #view #analytics-cost:not([hidden])) { display: none }
 .pill {
   display: inline-flex; align-items: center; gap: 5px; padding: 0 8px; border-radius: var(--pill); line-height: 20px;
   font-size: 13px; font-weight: 500; color: var(--muted); background: none; box-shadow: inset 0 0 0 1px var(--line); white-space: nowrap;
@@ -776,6 +775,7 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
   display: grid; gap: 12px; min-width: 0; width: min(100%, 860px); justify-self: center; font-size: 15px;
 }
 .pulse [data-tone="all-clear"] { --pulse-tone: var(--pulse-green) }
+.pulse [data-tone="info"] { --pulse-tone: var(--pulse-blue) }
 .pulse :is([data-tone="watch"], [data-tone="warn"]) { --pulse-tone: var(--pulse-amber) }
 .pulse [data-tone="critical"] { --pulse-tone: var(--pulse-red) }
 .pulse-hero, .pulse-problems-wrap, .pulse-tile {
@@ -987,9 +987,6 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
   .topbar .phone-inline-controls .analytics-range-btn > span:first-child { min-width: 0; overflow-wrap: anywhere }
   .system-switch { display: none }
   #analytics-cost > .analytics-panel-head:not(:has(.panel-updating:not(:empty), .custom-bar:not([hidden]))) { display: none }
-  .topbar:has(.analytics-page-picker) .analytics-topbar-controls { max-width: 45%; flex: 0 1 auto }
-  .topbar:has(.analytics-page-picker) .analytics-range-btn { white-space: normal; text-align: start }
-  .topbar:has(.analytics-page-picker) .analytics-range-btn > span:first-child { overflow-wrap: anywhere }
   #system-mobile-sections { min-width: 255px }
   #system-mobile-sections button { justify-content: space-between }
   .analytics-switch-sticky, .analytics-intro, .analytics-range,
@@ -1274,6 +1271,12 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
   .topbar .phone-inline-controls .analytics-range-btn > span:first-child { overflow-wrap: normal }
   .topbar .analytics-picker-btn { font-size: 16px }
   .topbar :is(.system-picker, .analytics-page-picker) .analytics-picker-btn { padding-inline-start: 0; text-align: start }
+  .topbar:has(.analytics-page-picker) .topbar-left,
+  .topbar:has(.analytics-page-picker) .analytics-topbar-controls { flex: 0 1 auto; min-width: 0; max-width: 100% }
+  .topbar:has(.analytics-page-picker) .topbar-heading { flex-shrink: 0 }
+  .topbar:has(.analytics-page-picker) .analytics-range-btn { max-width: 100%; min-width: 0; overflow: hidden }
+  .topbar:has(.analytics-page-picker) .analytics-range-btn > span:first-child { min-width: 0; overflow: hidden; text-overflow: ellipsis }
+  .topbar:has(.analytics-page-picker) .analytics-range-btn > span:last-child { flex: none }
   .topbar:has(.system-picker) { flex-wrap: wrap; row-gap: 4px }
   .topbar:has(.system-picker) .topbar-left { flex: 1 1 100% }
   .topbar:has(.system-picker) .topbar-heading { flex: 1 1 auto }
@@ -2451,7 +2454,7 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
     const status = ["coverage_unknown", "quiet", "unconfigured", "observed"].includes(entry.status) ? entry.status
       : entry.status === "error" || entry.error != null ? "error"
       : timestamp === null || entry.status === "missing" ? "missing"
-      : now - timestamp > threshold ? "stale" : "fresh";
+      : entry.forceStale === true || now - timestamp > threshold ? "stale" : "fresh";
     const stale = ["stale", "error", "missing"].includes(status);
     let cause = entry.cause;
     if (status === "stale" && (!cause || /\bwithin\b/i.test(cause))) {
@@ -5878,7 +5881,7 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
     }
     const range = segments(analyticsRanges, state.range, selectRange, "Analytics time range");
     const tabMenu = analyticsMenu("analytics-mobile-tabs", "Analytics tab", "analytics-picker-btn",
-      analyticsTabs.map(([label], index) => [index, label]), (key) => selectTab(key, true), undefined, routes.analytics);
+      analyticsTabs.map(([label], index) => [index, label]), (key) => selectTab(key, true));
     tabMenu.control.classList.add("analytics-page-picker");
     const rangeMenu = analyticsMenu("analytics-mobile-ranges", "Analytics time range", "analytics-range-btn", analyticsRanges, (key) => {
       selectRange(key);
@@ -5966,22 +5969,22 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
     });
     const costError = loadError("");
     costError.setAttribute("role", "status");
-    const costPanel = panel(1, ({ factory, cost, delivery, dashboard, rows, prior }) => {
+    const costPanel = panel(1, ({ factory, cost, delivery, dashboard, rows, prior, staleSpend }) => {
       spendTimeZone = costZone.textContent = factory.spendTimeZone ?? factory.timeZone ?? activeTimeZone();
       updateCompare();
       const source = spendFreshness(dashboard, factory.spend.observedAt ?? dashboard.spend?.observedAt);
       const cards = analyticsCost(factory, { cost, delivery }, dashboard.spend, rows, state.compare ? prior : [], costSelection, state.compare);
       cards[0].children[0].append(analyticsFreshness[1]);
-      showCardFreshness(analyticsFreshness[1], containers[1], { ...source, error: null, cause: null });
+      showCardFreshness(analyticsFreshness[1], containers[1], { ...source, forceStale: staleSpend, error: null, cause: null });
       return costError.parentElement === content[1] ? [costError, ...cards] : cards;
     }, {
-      project: ({ panelFreshness, summarySpend, ...projection }) => ({ ...projection, compare: state.compare }),
+      project: ({ panelFreshness, summarySpend, ...projection }) => ({ ...projection, compare: state.compare,
+        staleSpend: projection.factory.spend.stale === true || summarySpend?.stale === true }),
       failure: () => costError,
       staleMessage: "",
       degraded: ({ factory: { spend }, summarySpend }, lastGood) =>
-        spend.stale === true || summarySpend?.stale === true
-        || (Number.isFinite(lastGood?.factory.spend.pricedUsd)
-          && [spend, summarySpend].some((value) => value?.pricedUsd === null && value.missingReason === "Unavailable")),
+        [spend, summarySpend].some((value) => value?.pricedUsd === null && value.missingReason === "Unavailable"
+          && (value.stale === true || Number.isFinite(lastGood?.factory.spend.pricedUsd))),
       onStatus(status) {
         if (status === "ready" || status === "loading") costError.remove();
         if (status !== "stale" && status !== "error") return;

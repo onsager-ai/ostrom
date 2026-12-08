@@ -133,6 +133,8 @@ test("Chromium keeps Home and Analytics Cost responsive through cold and expired
     await loadBoth("warm", "$0.00", "$4.00");
     assert.equal(await cost.page.locator("#analytics-cost .data-health").count(), 0);
     await home.page.locator('[data-freshness-source="semon:spend"][data-freshness-state="stale"] .stale-dot-btn').waitFor();
+    await cost.page.locator('[data-freshness-source="semon:spend"][data-freshness-state="stale"] .stale-dot-btn').waitFor();
+    assert.equal(await cost.page.locator("#analytics-cost .load-error").count(), 0);
     const plan = await cost.page.locator("#analytics-cost .band").filter({ hasText: "Google AI Ultra · plan allocation" }).last().innerText();
     assert.doesNotMatch(plan, /as of|stale/i);
     const chart = cost.page.locator('#analytics-cost [data-metric="pricedUsd"]');

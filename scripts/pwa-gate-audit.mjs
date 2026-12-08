@@ -416,7 +416,7 @@ async function inspectAnalyticsTabs(page, state, label, visual) {
 
 async function inspectPhoneHeaders(page) {
   await page.evaluate(() => localStorage.clear());
-  const primary = [["#home", ["Home"]], ["#lanes", ["Lanes", "Active ▾"]], ["#analytics", ["Analytics · Delivery ▾"]]];
+  const primary = [["#home", ["Home"]], ["#lanes", ["Lanes", "Active ▾"]], ["#analytics", ["Delivery ▾"]]];
   const secondary = [["#system", ["System & Health · Hosts ▾"]], ["#orchestration", ["Orchestration"]],
     ["#control", ["Control", "Threads ▾"]], ["#decisions", ["Decisions"]], ["#settings", ["Settings"]]];
   const more = page.locator('#mobile-nav button[aria-controls="more-popover"]');

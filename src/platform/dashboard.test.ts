@@ -2679,7 +2679,7 @@ test("phone Analytics shows a single title and shares range and comparison setti
   assert(compare);
   assert.deepEqual(rangeItems.map(({ textContent }) => textContent), ["Today", "24h", "7d", "30d", "Custom"]);
   assert.equal(browser.element("page-title").textContent, "Analytics");
-  assert.equal(previewText(picker), "Analytics · Delivery ▾");
+  assert.equal(previewText(picker), "Delivery ▾");
   assert.match(html, /\.topbar:has\(:is\(\.system-picker, \.analytics-page-picker\)\) #page-title \{\s*position: absolute/);
   assert.doesNotMatch(html, /analytics-compare-mobile/);
   assert.equal(previewText(range), "7d ▾");
@@ -2715,7 +2715,7 @@ test("phone Analytics shows a single title and shares range and comparison setti
   tabItems[1]?.events.get("click")?.();
   assert.equal(tabs.hidden, true);
   assert.equal(cost.hidden, false);
-  assert.equal(previewText(picker), "Analytics · Cost ▾");
+  assert.equal(previewText(picker), "Cost ▾");
   assert.equal(previewText(range), "7d · UTC ▾");
   assert.equal(range.getAttribute("aria-label"), "7d · UTC, Compare prior period on");
   assert.equal(analyticsTabsOf(view)[1]?.attrs.get("aria-selected"), "true");
@@ -3795,6 +3795,34 @@ test("Cost names a failed spend refresh and keeps the previous total when availa
   assert.match(previewText(cost), /Spend is out of date/);
   assert.equal(marker.textContent, "");
   assert.equal(cost.querySelectorAll(".load-error").length, 1);
+});
+
+test("Cost shows cached spend while it updates in the background", async (t) => {
+  const now = "2026-12-03T09:00:00.000Z";
+  const fixture = analyticsFixture(t, now);
+  const browser = await previewFunctions(true, (path) => {
+    const response = fixture.responseFor(path);
+    if (!path.startsWith("/v1/factory?")) return response;
+    const factory = response as FactoryResponse;
+    return { ...factory, spend: { ...factory.spend, pricedUsd: 24, observedAt: now, stale: true } };
+  }, { hash: "#analytics/cost", globals: fixture.globals, trackConnections: true });
+  await browserTurn();
+
+  const cost = mountedPanels(browser.element("view")).get("cost")!;
+  assert.match(previewText(cost), /Spend \$24\.00/);
+  assert.equal(cost.querySelector(".load-error"), undefined);
+  assert.equal(cost.dataset.freshnessSource, "semon:spend");
+  assert.equal(cost.dataset.freshnessState, "stale");
+  const freshness = cost.querySelector(".card-freshness");
+  const trigger = freshness?.querySelector(".stale-dot-btn");
+  const detail = freshness?.querySelector(".stale-dot-detail");
+  assert(freshness && trigger && detail);
+  assert.equal(cost.hidden, false);
+  assert.equal(freshness.hidden, false);
+  assert.equal(trigger.hidden, false);
+  trigger.events.get("click")?.();
+  assert.equal(detail.hidden, false);
+  assert.match(previewText(detail), /updating in background/);
 });
 
 test("An optional diagnostics outage does not mark the Cost panel stale", async (t) => {
