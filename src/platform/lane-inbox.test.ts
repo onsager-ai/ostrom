@@ -220,7 +220,7 @@ test("HTTP inbox routes accept empty ack bodies, reject malformed paths and spoo
 test("CLI send, inbox list and ack use authenticated environment and thread flags", async (t) => {
   const directory = mkdtempSync(join(tmpdir(), "lane-inbox-")); const path = join(directory, "platform.sqlite");
   t.after(() => rmSync(directory, { recursive: true, force: true }));
-  const seeded = PlatformStore.open(path, { now: () => new Date(start) });
+  const seeded = PlatformStore.open(path);
   const chief = seeded.createLane({ slug: "chief", name: "Chief", role: "chief_pm", ownerHost: "host", ownerEnvId: "env", ownerThreadId: "chief-thread-1111zzzz" });
   seeded.createLane({ slug: "alpha", name: "alpha", ownerHost: "host", ownerEnvId: "env", ownerThreadId: "alpha-thread", group: "background" }, undefined,
     { thread: chief.ownerThreadId!, environmentId: "env" });
