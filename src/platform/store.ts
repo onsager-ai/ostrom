@@ -1124,6 +1124,11 @@ export function calendarZone(tz = "UTC") {
 }
 type Calendar = ReturnType<typeof calendarZone>;
 
+export function previousDayWindow(zone: Calendar, todayStart: number, elapsedMs: number) {
+  const start = zone.start(offsetDay(zone.day(todayStart), -1));
+  return { start, end: Math.min(todayStart, start + elapsedMs) };
+}
+
 function dayBuckets(start: number, end: number, zone: Calendar) {
   const last = zone.day(end - 1);
   const buckets: { bucket: string; time: number; until: number }[] = [];
@@ -1320,8 +1325,8 @@ function semonFeedbackRows(snapshot: SemonAnalyticsSnapshot | null, key: "attemp
 
 function analyticsCostCompleteDelta(current: FactorySpendBucket[], prior: FactorySpendBucket[], daysBack: number, hourly = false): AnalyticsSummary["cost"]["completeDelta"] {
   const priorByDay = new Map(prior.map((day) => [day.bucket, day]));
-  const pairs = current.flatMap((day) => {
-    const before = priorByDay.get(hourly ? hourKey(Date.parse(`${day.bucket}:00:00Z`) - dayMs) : offsetDay(day.bucket, -daysBack));
+  const pairs = current.flatMap((day, index) => {
+    const before = hourly ? prior[index] : priorByDay.get(offsetDay(day.bucket, -daysBack));
     return day.partial || day.pricedSteps === null || !before || before.partial || before.pricedSteps === null
       ? [] : [[day, before] as const];
   });
@@ -4208,22 +4213,26 @@ export class PlatformStore {
     return { series, observedAt };
   }
 
-  private analyticsTodaySpend(now: number): AnalyticsSummary["cost"]["todayCompare"] {
-    const today = utcDay(now);
-    const yesterday = offsetDay(today, -1);
-    const lastHour = Math.floor(now / hourMs) * hourMs - hourMs;
-    const elapsedHours = (lastHour + hourMs - Date.parse(today)) / hourMs;
+  private analyticsTodaySpend(now: number, zone: Calendar): AnalyticsSummary["cost"]["todayCompare"] {
     const metered = (rows: SpendBucketRollup[]) => {
       const prices = rows.flatMap(({ pricedUsd, pricedSteps }) => pricedUsd !== null && pricedSteps > 0 ? [pricedUsd] : []);
       return prices.length ? prices.reduce((sum, price) => sum + price, 0) : null;
     };
-    if (elapsedHours > 0) {
-      const current = this.factorySpendRows("hour", `${today}T00`, hourKey(lastHour));
-      const prior = this.factorySpendRows("hour", `${yesterday}T00`, hourKey(lastHour - dayMs));
-      if (current.length === elapsedHours && prior.length === elapsedHours) {
+    const start = zone.start(zone.day(now));
+    const priorWindow = previousDayWindow(zone, start, now - start);
+    const first = Math.ceil(start / hourMs) * hourMs;
+    const priorFirst = Math.ceil(priorWindow.start / hourMs) * hourMs;
+    const hours = Math.floor(Math.min(now - first, priorWindow.end - priorFirst) / hourMs);
+    if (hours > 0) {
+      const current = this.factorySpendRows("hour", hourKey(first), hourKey(first + (hours - 1) * hourMs));
+      const prior = this.factorySpendRows("hour", hourKey(priorFirst), hourKey(priorFirst + (hours - 1) * hourMs));
+      if (current.length === hours && prior.length === hours) {
         return { currentUsd: metered(current), priorUsd: metered(prior), mode: "same_time_yesterday" };
       }
     }
+    // Legacy daily rollups are UTC aggregates and cannot be split at local midnight.
+    const today = utcDay(now);
+    const yesterday = offsetDay(today, -1);
     const days = this.factorySpendRows("day", yesterday, today);
     return { currentUsd: metered(days.filter(({ bucket }) => bucket === today)),
       priorUsd: metered(days.filter(({ bucket }) => bucket === yesterday)), mode: "yesterday" };
@@ -4450,17 +4459,20 @@ export class PlatformStore {
       const current = liveSpend === undefined ? base : projectFactorySpend(base, liveSpend);
       const { range, from, to, granularity, timeZone, timeZoneOffset, spendTimeZone } = current;
       const fromMs = Date.parse(from);
+      const now = Date.parse(nowIso);
       const localDays = granularity === "day" && timeZone !== "UTC";
       const zone = calendarZone(timeZone);
       const firstDay = current.series[0]!.bucket;
       const today = range === "today";
       const priorDay = localDays && fromMs === zone.start(firstDay)
         ? offsetDay(firstDay, -Math.min(current.series.length, 90)) : null;
-      const priorFrom = new Date(today ? zone.start(offsetDay(zone.day(fromMs), -1))
-        : priorDay === null ? fromMs - (Date.parse(to) - fromMs) : zone.start(priorDay)).toISOString();
-      const priorTo = today ? new Date(Date.parse(to) - dayMs).toISOString() : from;
+      const elapsedMs = Math.max(0, Math.min(now - fromMs, Date.parse(to) - fromMs));
+      const priorToday = today ? previousDayWindow(zone, fromMs, elapsedMs) : null;
+      const priorFrom = new Date(priorToday?.start ??
+        (priorDay === null ? fromMs - (Date.parse(to) - fromMs) : zone.start(priorDay))).toISOString();
+      const priorTo = priorToday === null ? from : new Date(priorToday.end).toISOString();
       const priorOptions = priorDay === null ? { from: priorFrom, to: priorTo } : { from: priorDay, to: firstDay };
-      const prior = (today || granularity === "day" && range !== "24h" && (!localDays || priorDay !== null))
+      const prior = (today ? priorFrom < priorTo : granularity === "day" && range !== "24h" && (!localDays || priorDay !== null))
         ? this.readFactoryMetricsForRange({ ...priorOptions, granularity, tz: timeZone }, nowIso, undefined, includeRollupSpend) : null;
       const priorRange = prior === null ? null : {
         from: prior.from, to: prior.to, series: prior.series,
@@ -4468,7 +4480,6 @@ export class PlatformStore {
       };
       const completeDelta = priorRange === null ? null : analyticsCompleteDelta(
         includeRollupSpend ? current.series : base.series, priorRange.series, localDays || !includeRollupSpend, today);
-      const now = Date.parse(nowIso);
       let costDelta: AnalyticsSummary["cost"]["completeDelta"] = null;
       if (prior !== null && includeRollupSpend) {
         const daysBack = today ? 1 : (Date.parse(firstDay) - Date.parse(prior.series[0]!.bucket)) / dayMs;
@@ -4498,7 +4509,7 @@ export class PlatformStore {
         delivery: { priorRange, completeDelta, mergedPrsByRepo },
         cost: liveSpend !== undefined ? liveAnalyticsCost(this, liveSpend, current, prior?.series) : {
           digest: digest === null ? null : analyticsSpendDigest(parseSemonDigestCost(JSON.parse(digest.payload_json))),
-          completeDelta: costDelta, todayCompare: this.analyticsTodaySpend(now) },
+          completeDelta: costDelta, todayCompare: this.analyticsTodaySpend(now, zone) },
         quality: this.readAnalyticsQuality(from, to, priorFrom, priorTo),
         adoption: {
           trafficDaily: this.all(`WITH recent AS (
