@@ -8,8 +8,8 @@ Generated from `src/platform/capabilities.ts` by `npm run docs:capabilities`.
 | --- | ---: | ---: |
 | CLI | 70/70 | 40 |
 | Operator MCP | 59/59 | 51 |
-| HTTP API | 106/106 | 4 |
-| UI | 54/92 | 18 |
+| HTTP API | 107/107 | 3 |
+| UI | 54/93 | 17 |
 
 The external OAuth MCP listener serves five sanitized, read-only tools. The operator MCP uses the private socket, an explicit database, the configured SSH transport, or authenticated loopback HTTP.
 Operator MCP serves read-only tools by default and gates write tools behind `OSTROM_MCP_WRITES=1` until verified Manager identity is in place.

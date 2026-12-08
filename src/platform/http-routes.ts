@@ -110,6 +110,7 @@ export const loopbackRoutes: Readonly<Partial<Record<string, LoopbackAccess>>> =
   "POST /v1/m4/lanes": "socket-only",
   "POST /v1/m4/lanes/:slug/move": "socket-only",
   "POST /v1/m4/lanes/:slug/status": "socket-only",
+  "POST /v1/m4/lanes/:slug/group": "socket-only",
   "POST /v1/m4/sessions/interrupt": "socket-only",
   "POST /v1/m4/sessions/lifecycle": "socket-only",
   "POST /v1/m4/sessions/send": "socket-only",
