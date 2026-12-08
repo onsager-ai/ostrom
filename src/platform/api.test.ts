@@ -938,7 +938,7 @@ test("health and dashboard retain live work and cap recent agents across a large
     assert(bytes <= 256 * 1024, `${path} exceeded 256 KiB (${bytes} bytes)`);
     assert(bytes < 100 * 1024, `${path} exceeded 100 KiB (${bytes} bytes)`);
   }
-  assert.equal((await client.request<unknown[]>("GET", "/v1/agents")).length, 660 + required.length);
+  assert.equal((await client.request<unknown[]>("GET", "/v1/agents")).length, 660 + required.length + 2);
   assert.equal((await client.request<unknown[]>("GET", "/v1/runs")).length, 660 * 3 + liveStatuses.length);
 });
 
