@@ -37,6 +37,8 @@ ostrom message send --to <lane-slug> --kind <kind> [--re <id>] [--client-request
 
 Ostrom resolves targets from the current `ostrom-roster/v1` snapshot. `lane_inbox` and its message router are one delivery path for all lane-addressed traffic. Peer messages, decision notices, and work-request wakes are `kind` values in this inbox, replacing separate outbox and wake paths. The Ostrom Control Plane owns the inbox store and router, coupled to roster resolution, runtime mode, and the Manager supervisor. The Boards lane owns decision and work-request producers that enqueue `kind=decision` and `kind=work_request`; this boundary must be agreed with that lane before implementation.
 
+**Migration of existing paths.** The Ostrom Control Plane owns the single durable `lane_inbox` store and router. The Boards lane owns the boards and UI that write to and read from it; copy them once that lane is enrolled. Switch decision-resolution writers in `src/platform/decision-outbox.ts` to enqueue `kind=decision` rows with deterministic `client_request_id` values (`decision:<id>:<event>`). During cutover, drain remaining legacy outbox rows, then retire its sender loop while retaining historical audit records read-only. Build work-request wakes directly onto `lane_inbox` as `kind=work_request` from day one; do not ship a separate wake sender.
+
 Admission checks Chief-of-Staff intake, Coordinator routing, Worker queue rules, and the first denial reason before inserting an inbox row or forwarding to T3. `awb escalate` uses this same `ostrom message send` admission path.
 
 **Durable rows.** Add an SQLite table:
@@ -68,12 +70,14 @@ The sender-scoped `client_request_id` makes retries idempotent. Status is `queue
 
 ## 5. Decisions and rollback
 
-**Decisions required before cutover.** Route these through the Chief of Staff:
+**Decisions required before cutover.** Route these through the Chief of Staff in one batch:
 
-1. **Credentials and billing:** decide how SDK runners authenticate without API keys in environment variables, using an encrypted store or mode-`0600` config, and approve API billing versus existing plan spend.
-2. **Unattended permissions and sandbox:** choose the exact non-interactive permission mode and filesystem/network sandbox when no operator is present to approve tool calls.
-3. **Milestone 3 visibility:** approve the product direction to remove the operator's direct view of individual Manager threads in T3 Code.
-4. **Rule 2 carve-out:** obtain Chief-of-Staff policy approval; architecture review alone does not authorize a carve-out.
+| Decision | Recommended option | Alternatives |
+| --- | --- | --- |
+| SDK credentials and billing | Reuse existing plan/OAuth credentials from the encrypted credential store or mode-`0600` config; never use environment variables, and stay within current plan spend. | Metered API keys stored in the encrypted store; requires explicit API spend approval. |
+| Unattended Manager permissions and sandbox | Workspace-write sandbox scoped to the lane's repository, with mandatory fail-closed `agent-workbench` policy hooks and Ostrom service-side admission checks. | Read-only Managers delegate edits to Workers (lower blast radius, more handoffs); or full access guarded by hooks only (higher blast radius). |
+| Operator view after Milestone 3 | Chief of Staff is the sole foreground T3 thread; inspect Managers through the Ostrom PWA and Semon transcript links, with on-demand per-lane rollback into T3 via `ostrom lane move`. | Keep selected or unsupported-harness lanes in foreground T3 (mixed mode permanently). |
+| `AGENTS.md` Rule 2 carve-out | Narrow exception lets Ostrom's router queue inbound messages to registered foreground `chief_pm` and unmigrated lanes during staged rollout via `t3_thread_send`, using `mode: "queue"`, sender-scoped `clientRequestId`, and a per-target rate cap. | Foreground `chief_pm` polls Ostrom instead of receiving pushed queue messages (higher response latency). |
 
 **Rule changes.** Keep the prohibition on background loops pairing, unlinking, launching, interrupting, stopping, or organizing T3 foreground sessions. A narrow staged-rollout exception would let Ostrom queue inbound messages to the registered foreground `chief_pm` and unmigrated lanes through T3 with `mode: "queue"`, sender-scoped `clientRequestId`, and a per-target rate cap; it requires the Rule 2 approval above. Route peer sends through `ostrom message send`. Background Managers use native SDK subagents, `codex exec`, or Ostrom Workers and the Ostrom PR/CI poller.
 
