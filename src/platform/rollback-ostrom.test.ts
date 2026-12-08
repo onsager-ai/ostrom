@@ -59,7 +59,7 @@ function fixture(t: TestContext, { schemaChange = false } = {}) {
     writeFileSync(migrations, "export const migration = 'target';\n");
     git("add", "src/platform/migrations.ts");
   }
-  git("commit", "-m", "known-good");
+  git("commit", "--allow-empty", "-m", "known-good");
   const head = () => git("rev-parse", "HEAD");
   const target = head();
   if (schemaChange) {
