@@ -9195,7 +9195,7 @@ test("Duhem #8 System & Health keeps its title and pluralizes live runs across i
   assert.equal(browser.hash, "#settings");
   assert.equal(settings.attrs.get("aria-current"), "page");
   assert.equal(pickerHost.children.length, 0);
-  assert.equal(topbar.children.length, 0);
+  assert.equal(browser.element("analytics-topbar-controls").children.length, 0);
   more.events.get("click")?.();
   orchestration.events.get("click")?.();
   browser.click(orchestration);
