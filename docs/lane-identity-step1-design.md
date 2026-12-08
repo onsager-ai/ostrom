@@ -37,10 +37,10 @@ Authorization for the move is:
 
 | Lane being moved | Allowed caller |
 | --- | --- |
-| Ordinary lane (`slug` is neither `chief-of-staff` nor `coordinator`, and `role !== "chief_pm"`) | Verified caller matching the lane's current `(owner_env_id, owner_thread_id)`, or matching the active `chief-of-staff` lane's current pair resolved dynamically from Ostrom's `lane` table, or an owner-verified write. |
-| Privileged authority lane (`chief-of-staff`, `coordinator`, or `role === "chief_pm"`) | Owner-verified write only: verified owner Cloudflare Access assertion on an owner route, or direct local operator CLI over the Unix socket. |
+| Ordinary lane (its slug is neither `chief-of-staff` nor `coordinator`, and its role is neither `chief_pm` nor `coordinator`) | Verified caller matching the lane's current `(owner_env_id, owner_thread_id)` over the Unix socket or CLI path, matching the active `chief-of-staff` lane's current pair resolved dynamically from Ostrom's `lane` table, or an owner-verified write on an owner route. |
+| Privileged authority lane (`role` is `chief_pm` or `coordinator`, or `slug` is `chief-of-staff` or `coordinator`) | Only a verified owner Cloudflare Access assertion on an owner route. |
 
-For privileged lanes, Chief of Staff tokens and peer-agent MCP callers receive HTTP `403` with code `owner_identity_required`.
+The privileged definition is exact and applies consistently to lane moves, status changes (pause, archive, and reactivate), and lane creation. Creating a lane with a privileged role or slug, or moving or changing the status of a privileged lane, requires a verified owner Cloudflare Access assertion on an owner route. Direct Unix-socket and local CLI requests, loopback HTTP Bearer-token requests, and peer-agent MCP requests receive HTTP `403` with code `owner_identity_required` for these operations. On shared-UID hosts, agents share the Unix user and can access its socket, so socket access does not verify owner identity. Revisit socket or CLI writes for privileged lanes only after dedicated Unix-user isolation and a separate architecture gate review. Ordinary-lane moves remain available over the socket/CLI path when the verified caller matches the lane's current owner or the active `chief-of-staff` lane.
 
 Apply a move and its history in one transaction, using an additive schema migration:
 
@@ -48,7 +48,7 @@ Apply a move and its history in one transaction, using an additive schema migrat
 2. Reject an active owner collision with HTTP `409 Conflict`.
 3. Append the old owner to `lane_owner_history (id, lane_id, host, env_id, thread_id, moved_at, moved_by, generation)`. Store `moved_at` in UTC RFC 3339 form with `Z`.
 4. Update `lane.owner_host`, `owner_env_id`, `owner_thread_id`, `owner_agent_id`, `owner_harness`, and `updated_at`.
-5. Increment the monotonic integer `generation` and set UTC `as_of` in the single-row `roster_meta` table. Lane creation, status changes, and roster-field updates increment these values too.
+5. Increment the monotonic integer `generation` and set UTC `as_of` in the single-row `roster_meta` table. Lane creation, status changes, and roster-field updates increment these values too. Creation of a privileged lane and status changes to a privileged lane use the owner-verified-only rule above.
 6. Invalidate the in-memory serialized snapshot buffer.
 
 If any step fails, none of the move, history, or metadata changes commit.
@@ -64,7 +64,7 @@ The endpoint returns the bounded `ostrom-roster/v1` roster. It contains no free 
 | `schema` | Required string literal `"ostrom-roster/v1"`. |
 | `generation` | Required integer `>= 1`, strictly monotonic. |
 | `as_of` | Required RFC 3339 UTC string ending in `Z`; time when this generation last incremented. |
-| `generated_at` | Required RFC 3339 UTC string ending in `Z`; time cached bytes for this generation were built. |
+| `generated_at` | Required RFC 3339 UTC string ending in `Z`; snapshot timestamp for this generation, equal to `as_of`. |
 | `lanes` | Required array, sorted by `id` ascending. |
 | `lanes[].id` | Required string matching `^[a-z0-9](?:[a-z0-9-]{0,62}[a-z0-9])?$`. |
 | `lanes[].name` | Required display-label string, maximum 120 characters. |
@@ -74,7 +74,7 @@ The endpoint returns the bounded `ostrom-roster/v1` roster. It contains no free 
 | `lanes[].env` | Required `string \| null`; environment ID, non-null for active owned lanes. |
 | `lanes[].thread` | Required `string \| null`; thread ID, non-null for active owned lanes. |
 | `lanes[].harness` | Required `"claude" \| "codex" \| "antigravity" \| null`; null when unknown or parked. |
-| `lanes[].previous_threads` | Required array of `{ env: string, thread: string, moved_at: string }`; `[]` when empty. Include only the rolling 30-day window, newest first, with a hard cap of 5 entries per lane. `moved_at` is RFC 3339 UTC ending in `Z`. |
+| `lanes[].previous_threads` | Required array of `{ env: string, thread: string, moved_at: string }`; `[]` when empty. Emit newest-first, with a hard cap of 5 entries per lane. `moved_at` is RFC 3339 UTC ending in `Z`. The consumer enforces the 30-day window by comparing `moved_at` against its local clock; the server does not filter or expire entries by wall-clock time. |
 | `lanes[].paths` | Required string array, at most 16 entries, each at most 256 characters. |
 | `lanes[].repos` | Required string array, at most 16 entries, each at most 128 characters. |
 
@@ -116,7 +116,7 @@ The roster carries T3 `thread` and `harness` only. Ostrom does not store ephemer
 
 Use the same read authentication as other `/v1/*` reads: Unix socket, loopback HTTP Bearer token with `/v1/roster/snapshot` in the read-route allowlist, or verified Access read.
 
-Return `ETag: "ostrom-roster-v1-<generation>"` and `Cache-Control: private, no-cache`. Serialize UTF-8 JSON bytes once per generation and serve the pre-serialized `Buffer` directly. While generation is unchanged, cache hits make zero database queries and zero per-lane allocations. Refresh the bytes when a 30-day `previous_threads` entry expires, even if no roster write increments generation. Return `304 Not Modified` when `If-None-Match` matches.
+Return `ETag: "ostrom-roster-v1-<generation>"` and `Cache-Control: private, no-cache`. Serialize UTF-8 JSON bytes once per generation and serve the pre-serialized `Buffer` directly. Snapshot bytes change only on a roster write, so the generation ETag is exact, with no expiry timer or hash suffix; every host at generation `N` holds byte-identical content. While generation is unchanged, cache hits make zero database queries and zero per-lane allocations. Consumers enforce the 30-day `previous_threads` window using their local clocks. Return `304 Not Modified` when `If-None-Match` matches.
 
 Recommended client timeout is `5s`; cache hits should be served in under `5 ms`.
 
