@@ -4,14 +4,19 @@ export const DEFAULT_LANE_GROUP = "foreground" as const;
 export const DEFAULT_CONFIGURED_GROUPS = ["foreground", "background"] as const;
 export const DEFAULT_ROSTER_MAX_AGE_MS = 5 * 60_000;
 export const DEFAULT_CLOCK_SKEW_MS = 60_000;
-export const CHIEF_ALLOWED_MESSAGE_KINDS = ["decision", "blocked", "alert", "review_request", "merge_request", "escalation", "work_request"] as const;
+export const NATIVE_CHIEF_ALLOWED_MESSAGE_KINDS = ["decision-request", "blocked", "alert", "review-request", "merge-request", "escalation", "work-request"] as const;
+export const CHIEF_ALLOWED_MESSAGE_KINDS = NATIVE_CHIEF_ALLOWED_MESSAGE_KINDS;
+export const INBOX_TO_NATIVE_KIND_MAP: Readonly<Record<string, string>> = Object.freeze({ decision: "decision-request", decision_request: "decision-request", blocked: "blocked", alert: "alert", review_request: "review-request", merge_request: "merge-request", escalation: "escalation", work_request: "work-request", result: "result", status: "status" });
+export const CHIEF_PREVIOUS_THREAD_MAX_AGE_MS = 30 * 86_400_000;
 
 export type MessageChannel = "direct_t3_send" | "ostrom_message_send" | "router_queue_send";
 export type CallerKind = "manager" | "worker" | "unknown";
 export interface RosterLaneRecord {
   id: string; name?: string | undefined; state: string; role: string;
   host?: string | null | undefined; env?: string | null | undefined; thread?: string | null | undefined; group?: string | null | undefined;
+  previous_threads?: readonly RosterPreviousThread[] | undefined;
 }
+export interface RosterPreviousThread { env?: string | null | undefined; thread?: string | null | undefined; moved_at?: string | null | undefined; }
 export interface RosterSnapshotDocument {
   schema: "ostrom-roster/v1"; generation: number; as_of: string; generated_at?: string | undefined;
   lanes: readonly RosterLaneRecord[];
@@ -30,10 +35,51 @@ export interface GroupMessagePolicyRequest {
   sender: { laneSlug?: string | null | undefined; env?: string | null | undefined; thread?: string | null | undefined };
   target: { laneSlug?: string | null | undefined; env?: string | null | undefined; thread?: string | null | undefined };
   kind?: string | null | undefined;
+  reId?: string | null | undefined; eta?: string | null | undefined; allowCorrelatedChiefStatusEta?: boolean | undefined;
 }
 
-export function resolveEffectiveGroup(group: string | null | undefined): string {
-  return typeof group !== "string" || group.trim() === "" ? DEFAULT_LANE_GROUP : group.trim();
+export function resolveEffectiveGroup(group: unknown): string | null {
+  if (group === undefined || group === null) return DEFAULT_LANE_GROUP;
+  if (typeof group !== "string") return null;
+  const trimmed = group.trim(); return trimmed === "" ? DEFAULT_LANE_GROUP : trimmed;
+}
+export function mapInboxKindToNativeKind(kind: string | null | undefined): string | null {
+  const normalized = kind?.trim().toLowerCase() || null;
+  if (normalized === null) return null;
+  return Object.hasOwn(INBOX_TO_NATIVE_KIND_MAP, normalized) ? INBOX_TO_NATIVE_KIND_MAP[normalized]! : normalized;
+}
+export function isValidUtcIsoTimestamp(value: string | null | undefined): boolean {
+  if (typeof value !== "string") return false;
+  const trimmed = value.trim();
+  if (!/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(?::\d{2}(?:\.\d{1,3})?)?Z$/.test(trimmed)) return false;
+  const parsed = Date.parse(trimmed);
+  return Number.isFinite(parsed) && new Date(parsed).toISOString().startsWith(trimmed.slice(0, 16));
+}
+export function chiefCorrelationPrefixes(chiefLane: Pick<RosterLaneRecord, "thread" | "previous_threads">, nowMs = Date.now(), maxAgeMs = CHIEF_PREVIOUS_THREAD_MAX_AGE_MS): string[] {
+  const prefixes: string[] = [];
+  const thread = chiefLane.thread;
+  if (typeof thread === "string" && thread.trim().length >= 8) prefixes.push(thread.trim().slice(-8));
+  for (const entry of chiefLane.previous_threads ?? []) {
+    if (typeof entry.thread !== "string" || entry.thread.trim().length < 8 || typeof entry.moved_at !== "string") continue;
+    const movedMs = Date.parse(entry.moved_at);
+    const age = nowMs - movedMs;
+    if (Number.isFinite(movedMs) && age >= -DEFAULT_CLOCK_SKEW_MS && age <= maxAgeMs) prefixes.push(entry.thread.trim().slice(-8));
+  }
+  return [...new Set(prefixes)];
+}
+export function isValidChiefCorrelationRef(reId: string | null | undefined, chiefLane: Pick<RosterLaneRecord, "thread" | "previous_threads">, nowMs = Date.now(), maxAgeMs = CHIEF_PREVIOUS_THREAD_MAX_AGE_MS): boolean {
+  const match = reId?.trim().match(/^([^:\s]{8}):([1-9][0-9]*)$/);
+  return match !== undefined && match !== null && chiefCorrelationPrefixes(chiefLane, nowMs, maxAgeMs).includes(match[1]!);
+}
+export function isChiefIntakeAllowed(input: { kind?: string | null | undefined; reId?: string | null | undefined; eta?: string | null | undefined; chiefLane: Pick<RosterLaneRecord, "thread" | "previous_threads">; nowMs?: number | undefined; chiefAllowedKinds?: readonly string[] | undefined; allowCorrelatedChiefStatusEta?: boolean | undefined }): boolean {
+  const normalized = input.kind?.trim().toLowerCase() || null;
+  if (normalized === null || normalized === "eta") return false;
+  const allowed = input.chiefAllowedKinds ?? NATIVE_CHIEF_ALLOWED_MESSAGE_KINDS;
+  if (allowed.includes(normalized)) return true;
+  const correlated = isValidChiefCorrelationRef(input.reId, input.chiefLane, input.nowMs);
+  if (normalized === "result") return correlated;
+  if (normalized === "status") return input.allowCorrelatedChiefStatusEta === true && correlated && isValidUtcIsoTimestamp(input.eta);
+  return false;
 }
 export function isConfiguredGroup(group: string, configuredGroups: readonly string[] = DEFAULT_CONFIGURED_GROUPS): boolean { return configuredGroups.includes(group); }
 
@@ -50,6 +96,8 @@ export function parseRosterSnapshot(raw: unknown): RosterSnapshotDocument | null
     if (typeof item !== "object" || item === null) return null;
     const lane = item as Record<string, unknown>;
     if (typeof lane.id !== "string" || lane.id.trim() === "" || typeof lane.state !== "string" || typeof lane.role !== "string") return null;
+    if (lane.group !== undefined && lane.group !== null && typeof lane.group !== "string") return null;
+    if (lane.previous_threads !== undefined && (!Array.isArray(lane.previous_threads) || lane.previous_threads.some((entry) => typeof entry !== "object" || entry === null))) return null;
     lanes.push(lane as unknown as RosterLaneRecord);
   }
   return { schema: "ostrom-roster/v1", generation: record.generation as number, as_of: record.as_of, ...(typeof record.generated_at === "string" ? { generated_at: record.generated_at } : {}), lanes };
@@ -82,7 +130,6 @@ export function evaluateGroupMessagePolicy(request: GroupMessagePolicyRequest): 
   const freshness = checkRosterFreshness(request.snapshot, request);
   const lanes = freshness.snapshot?.lanes ?? [];
   const configured = request.configuredGroups ?? DEFAULT_CONFIGURED_GROUPS;
-  const allowedKinds = request.chiefAllowedKinds ?? CHIEF_ALLOWED_MESSAGE_KINDS;
   const kind = request.kind?.trim().toLowerCase() || null;
   const worker = request.callerKind === "worker" || isDelegatedWorkerThread(request.sender.thread);
   const bySender = (): RosterLaneRecord | null => request.sender.thread?.trim()
@@ -94,10 +141,18 @@ export function evaluateGroupMessagePolicy(request: GroupMessagePolicyRequest): 
     const matches = lanes.filter((lane) => lane.thread === request.target.thread && (!request.target.env?.trim() || lane.env === request.target.env));
     return matches.length === 1 ? matches[0] ?? null : null;
   };
-  if (request.channel === "direct_t3_send" && request.verifiedChiefDirectAuthority && !worker) return decision(true, "chief_direct_allowed", bySender(), byTarget(), freshness.generation);
+  if (request.channel === "direct_t3_send" && request.verifiedChiefDirectAuthority && !worker) {
+    const target = byTarget();
+    if (target?.role === "chief_pm" && !isChiefIntakeAllowed({ kind, reId: request.reId, eta: request.eta, chiefLane: target, nowMs: request.nowMs, chiefAllowedKinds: request.chiefAllowedKinds, allowCorrelatedChiefStatusEta: request.allowCorrelatedChiefStatusEta })) return decision(false, "chief_intake_kind_denied", bySender(), target, freshness.generation);
+    return decision(true, "chief_direct_allowed", bySender(), target, freshness.generation);
+  }
   if (request.channel === "direct_t3_send" && freshness.fresh) {
     const sender = bySender();
-    if (sender?.role === "chief_pm" && sender.state === "active" && !worker) return decision(true, "chief_direct_allowed", sender, byTarget(), freshness.generation);
+    if (sender?.role === "chief_pm" && sender.state === "active" && !worker) {
+      const target = byTarget();
+      if (target?.role === "chief_pm" && !isChiefIntakeAllowed({ kind, reId: request.reId, eta: request.eta, chiefLane: target, nowMs: request.nowMs, chiefAllowedKinds: request.chiefAllowedKinds, allowCorrelatedChiefStatusEta: request.allowCorrelatedChiefStatusEta })) return decision(false, "chief_intake_kind_denied", sender, target, freshness.generation);
+      return decision(true, "chief_direct_allowed", sender, target, freshness.generation);
+    }
   }
   if (!freshness.fresh) return decision(false, freshness.reason ?? "roster_stale", null, null, freshness.generation);
   const sender = bySender();
@@ -105,6 +160,7 @@ export function evaluateGroupMessagePolicy(request: GroupMessagePolicyRequest): 
   const senderGroup = sender ? resolveEffectiveGroup(sender.group) : null;
   const targetGroup = target ? resolveEffectiveGroup(target.group) : null;
   const deny = (reason: GroupPolicyReason): GroupPolicyDecision => decision(false, reason, sender, target, freshness.generation);
+  if ((sender && senderGroup === null) || (target && targetGroup === null)) return deny("unknown_group_denied");
   if (request.channel === "direct_t3_send") {
     if (worker) {
       if (target) {
@@ -120,7 +176,7 @@ export function evaluateGroupMessagePolicy(request: GroupMessagePolicyRequest): 
       if (target.state !== "active") return deny("target_inactive_denied");
       if (!isConfiguredGroup(targetGroup!, configured)) return deny("unknown_group_denied");
       if (targetGroup !== "foreground") return deny("cross_group_direct_send_denied");
-      if (target.role === "chief_pm" && kind !== null && !allowedKinds.includes(kind)) return deny("chief_intake_kind_denied");
+      if (target.role === "chief_pm" && !isChiefIntakeAllowed({ kind, reId: request.reId, eta: request.eta, chiefLane: target, nowMs: request.nowMs, chiefAllowedKinds: request.chiefAllowedKinds, allowCorrelatedChiefStatusEta: request.allowCorrelatedChiefStatusEta })) return deny("chief_intake_kind_denied");
     }
     return decision(true, "foreground_direct_allowed", sender, target, freshness.generation);
   }
@@ -131,7 +187,7 @@ export function evaluateGroupMessagePolicy(request: GroupMessagePolicyRequest): 
     if (target.state !== "active") return deny("target_inactive_denied");
     if (target.id === sender.id) return deny("self_send_denied");
     if (!isConfiguredGroup(senderGroup!, configured) || !isConfiguredGroup(targetGroup!, configured)) return deny("unknown_group_denied");
-    if (target.role === "chief_pm") return kind !== null && allowedKinds.includes(kind) ? decision(true, "chief_inbox_allowed", sender, target, freshness.generation) : deny("chief_intake_kind_denied");
+    if (target.role === "chief_pm") return isChiefIntakeAllowed({ kind: mapInboxKindToNativeKind(request.kind), reId: request.reId, eta: request.eta, chiefLane: target, nowMs: request.nowMs, chiefAllowedKinds: request.chiefAllowedKinds, allowCorrelatedChiefStatusEta: request.allowCorrelatedChiefStatusEta }) ? decision(true, "chief_inbox_allowed", sender, target, freshness.generation) : deny("chief_intake_kind_denied");
     if (sender.role === "chief_pm") return targetGroup === "background" ? decision(true, "chief_inbox_allowed", sender, target, freshness.generation) : deny("target_not_inbox_eligible");
     if (senderGroup === "background") return targetGroup === "background" ? decision(true, "background_peer_allowed", sender, target, freshness.generation) : deny("cross_group_denied");
     return targetGroup === "background" ? decision(true, "foreground_to_background_inbox_allowed", sender, target, freshness.generation) : deny("target_not_inbox_eligible");
@@ -145,7 +201,7 @@ export function evaluateGroupMessagePolicy(request: GroupMessagePolicyRequest): 
   if (!sender || sender.state !== "active") return deny("unenrolled_sender_denied");
   if (sender.id === target.id) return deny("self_send_denied");
   if (!isConfiguredGroup(senderGroup!, configured)) return deny("unknown_group_denied");
-  if (target.role === "chief_pm" && (kind === null || !allowedKinds.includes(kind))) return deny("chief_intake_kind_denied");
+  if (target.role === "chief_pm" && !isChiefIntakeAllowed({ kind: mapInboxKindToNativeKind(request.kind), reId: request.reId, eta: request.eta, chiefLane: target, nowMs: request.nowMs, chiefAllowedKinds: request.chiefAllowedKinds, allowCorrelatedChiefStatusEta: request.allowCorrelatedChiefStatusEta })) return deny("chief_intake_kind_denied");
   if (sender.role !== "chief_pm" && senderGroup === "background" && target.role !== "chief_pm" && targetGroup !== "background") return deny("cross_group_denied");
   return decision(true, "router_queue_allowed", sender, target, freshness.generation);
 }

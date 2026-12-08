@@ -1,19 +1,19 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { assertGroupMessageAllowed, CHIEF_ALLOWED_MESSAGE_KINDS, checkRosterFreshness, evaluateGroupMessagePolicy, evaluateStoreGroupMessagePolicy, GroupMessagePolicyError, isConfiguredGroup, isDelegatedWorkerThread, parseRosterSnapshot, resolveActiveLaneByIdentity, resolveEffectiveGroup, resolveLaneBySlug } from "./group-policy.ts";
+import { assertGroupMessageAllowed, CHIEF_ALLOWED_MESSAGE_KINDS, checkRosterFreshness, evaluateGroupMessagePolicy, evaluateStoreGroupMessagePolicy, GroupMessagePolicyError, isConfiguredGroup, isDelegatedWorkerThread, isValidUtcIsoTimestamp, mapInboxKindToNativeKind, parseRosterSnapshot, resolveActiveLaneByIdentity, resolveEffectiveGroup, resolveLaneBySlug } from "./group-policy.ts";
 import type { GroupMessagePolicyRequest, RosterLaneRecord } from "./group-policy.ts";
 import { PlatformForbiddenError } from "./store.ts";
 
 const lanes: RosterLaneRecord[] = [
-  { id: "chief", state: "active", role: "chief_pm", env: "env-1", thread: "thread-chief" },
-  { id: "alpha", state: "active", role: "manager", env: "env-1", thread: "thread-alpha" },
-  { id: "beta", state: "active", role: "manager", env: "env-1", thread: "thread-beta", group: "background" },
-  { id: "gamma", state: "active", role: "manager", env: "env-1", thread: "thread-gamma", group: "background" },
-  { id: "parked", state: "parked", role: "manager", env: "env-1", thread: "thread-parked" },
+  { id: "chief", state: "active", role: "chief_pm", env: "env-1", thread: "thread-chief-1111aaaa", previous_threads: [{ thread: "thread-chief-0000bbbb", moved_at: "2026-11-28T00:00:00Z" }] },
+  { id: "alpha", state: "active", role: "manager", env: "env-1", thread: "thread-alpha-2222cccc" },
+  { id: "beta", state: "active", role: "manager", env: "env-1", thread: "thread-beta-3333dddd", group: "background" },
+  { id: "gamma", state: "active", role: "manager", env: "env-1", thread: "thread-gamma-4444eeee", group: "background" },
+  { id: "parked", state: "parked", role: "manager", env: "env-1", thread: "thread-parked-5555ffff" },
   { id: "staging", state: "active", role: "manager", env: "env-1", thread: "thread-staging", group: "staging" },
 ] as const;
 const roster = (generation = 7, useLanes: readonly RosterLaneRecord[] = lanes) => ({ schema: "ostrom-roster/v1", generation, as_of: "old", lanes: useLanes });
-const now = 1_000_000;
+const now = Date.parse("2026-12-08T00:00:00Z");
 function req(channel: "direct_t3_send" | "ostrom_message_send" | "router_queue_send", sender: Record<string, string | null | undefined> = { laneSlug: "alpha" }, target: Record<string, string | null | undefined> = { laneSlug: "beta" }, extra: Record<string, unknown> = {}) {
   return { channel, snapshot: roster(), fetchedAtMs: now, nowMs: now, sender, target, ...extra } as Parameters<typeof evaluateGroupMessagePolicy>[0];
 }
@@ -30,11 +30,54 @@ test("group defaults, parsing, identity resolution, and delegated worker recogni
   assert.equal(parseRosterSnapshot("{"), null);
   assert.equal(parseRosterSnapshot({ ...roster(), schema: "wrong" }), null);
   assert.equal(resolveLaneBySlug(lanes, " alpha ")?.id, "alpha");
-  assert.equal(resolveActiveLaneByIdentity(lanes, { thread: "thread-alpha" })?.id, "alpha");
-  assert.equal(resolveActiveLaneByIdentity(lanes, { thread: "thread-alpha", env: "wrong" }), null);
-  assert.equal(resolveActiveLaneByIdentity([...lanes, { ...lanes[1]!, id: "ambiguous", env: "env-2" }], { thread: "thread-alpha" }), null);
+  assert.equal(resolveActiveLaneByIdentity(lanes, { thread: "thread-alpha-2222cccc" })?.id, "alpha");
+  assert.equal(resolveActiveLaneByIdentity(lanes, { thread: "thread-alpha-2222cccc", env: "wrong" }), null);
+  assert.equal(resolveActiveLaneByIdentity([...lanes, { ...lanes[1]!, id: "ambiguous", env: "env-2" }], { thread: "thread-alpha-2222cccc" }), null);
   assert.equal(isDelegatedWorkerThread("thread:delegated-task:123"), true);
-  assert.equal(isDelegatedWorkerThread("thread-alpha"), false);
+  assert.equal(isDelegatedWorkerThread("thread-alpha-2222cccc"), false);
+});
+
+test("malformed group values fail closed while absent and blank groups default", () => {
+  for (const group of [undefined, null, "  "]) assert.equal(resolveEffectiveGroup(group), "foreground");
+  for (const group of [123, {}, true, ["background"]]) {
+    assert.equal(resolveEffectiveGroup(group), null);
+    const invalid = { ...roster(), lanes: [{ ...lanes[0]!, group }] };
+    assert.equal(parseRosterSnapshot(invalid), null);
+    reason(evaluateGroupMessagePolicy({ ...req("ostrom_message_send", { laneSlug: "chief" }, { laneSlug: "chief" }), snapshot: invalid }), "roster_invalid");
+  }
+  assert.equal(parseRosterSnapshot({ ...roster(), lanes: [{ ...lanes[0]!, previous_threads: {} }] }), null);
+  assert.equal(parseRosterSnapshot({ ...roster(), lanes: [{ ...lanes[0]!, previous_threads: [null] }] }), null);
+});
+
+test("Chief intake uses native kinds directly and maps inbox kinds at transport boundaries", () => {
+  const direct = (kind: unknown, extra: Record<string, unknown> = {}) => evaluateGroupMessagePolicy(req("direct_t3_send", { laneSlug: "alpha" }, { laneSlug: "chief" }, { kind, ...extra }));
+  reason(direct(undefined), "chief_intake_kind_denied");
+  assert.equal(direct("decision-request").allow, true);
+  reason(direct("decision"), "chief_intake_kind_denied");
+  assert.equal(direct("result", { reId: "1111aaaa:42" }).allow, true);
+  assert.equal(direct("result", { reId: "0000bbbb:7" }).allow, true);
+  const expired = { ...lanes[0]!, previous_threads: [{ thread: "thread-chief-9999zzzz", moved_at: "2026-11-07T00:00:00Z" }] };
+  reason(evaluateGroupMessagePolicy({ ...req("direct_t3_send", { laneSlug: "alpha" }, { laneSlug: "chief" }, { kind: "result", reId: "9999zzzz:1" }), snapshot: roster(7, [expired, ...lanes.slice(1)]) }), "chief_intake_kind_denied");
+  for (const reId of ["2222cccc:1", "1111aaaa:0", "1111aaaa:-1", "1111aaaa:abc", "short:1", "none", undefined]) reason(direct("result", { reId }), "chief_intake_kind_denied");
+  reason(direct("status", { reId: "1111aaaa:42", eta: "2026-12-09T14:00Z" }), "chief_intake_kind_denied");
+  assert.equal(direct("status", { reId: "1111aaaa:42", eta: "2026-12-09T14:00Z", allowCorrelatedChiefStatusEta: true }).allow, true);
+  for (const eta of [undefined, "", "2026-12-09T14:00+08:00", "2026-02-30T14:00Z", "tomorrow"]) reason(direct("status", { reId: "1111aaaa:42", eta, allowCorrelatedChiefStatusEta: true }), "chief_intake_kind_denied");
+  reason(direct("eta", { reId: "1111aaaa:42", eta: "2026-12-09T14:00Z", allowCorrelatedChiefStatusEta: true }), "chief_intake_kind_denied");
+  reason(direct("plan", { reId: "1111aaaa:42" }), "chief_intake_kind_denied");
+  assert.equal(isValidUtcIsoTimestamp("2026-12-09T14:00Z"), true);
+  assert.equal(isValidUtcIsoTimestamp("2026-02-30T14:00Z"), false);
+  assert.equal(mapInboxKindToNativeKind(" decision "), "decision-request");
+  for (const channel of ["ostrom_message_send", "router_queue_send"] as const) {
+    const send = (kind: unknown, extra: Record<string, unknown> = {}) => evaluateGroupMessagePolicy(req(channel, { laneSlug: "alpha" }, { laneSlug: "chief" }, { kind, ...extra }));
+    for (const kind of ["decision", "work_request", "review_request", "merge_request", "blocked", "alert", "escalation"]) assert.equal(send(kind).allow, true, `${channel}:${String(kind)}`);
+    assert.equal(send("result", { reId: "1111aaaa:42" }).allow, true);
+    assert.equal(send("result", { reId: "2222cccc:1" }).allow, false);
+    assert.equal(send("result", { reId: "0000bbbb:7" }).allow, true);
+    assert.equal(send("status", { reId: "1111aaaa:42", eta: "2026-12-09T14:00Z", allowCorrelatedChiefStatusEta: true }).allow, true);
+    assert.equal(send("status", { reId: "1111aaaa:42", eta: "2026-12-09T14:00Z" }).allow, false);
+    assert.equal(send("eta", { reId: "1111aaaa:42", eta: "2026-12-09T14:00Z", allowCorrelatedChiefStatusEta: true }).allow, false);
+    assert.equal(send("plan", { reId: "1111aaaa:42" }).allow, false);
+  }
 });
 
 test("freshness uses fetched time and validates all failure classes", () => {
