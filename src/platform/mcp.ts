@@ -16,7 +16,7 @@ const protocolVersions = [protocolVersion, "2026-07-28"];
 const tools = mcpToolDefinitions("operator");
 const operators = new Map(capabilities.flatMap((entry) =>
   "tool" in entry.mcp ? [[entry.mcp.tool, entry] as const] : []));
-const laneWriteTools = new Set(["lane_create", "lane_update", "lane_set", "lane_move", "message_send", "message_ack"]);
+const laneWriteTools = new Set(["lane_create", "lane_update", "lane_set", "lane_move"]);
 
 type RpcId = string | number | null;
 type JsonObject = Record<string, unknown>;
@@ -176,7 +176,7 @@ export function createOperatorMcpHandler({
         }
         if (issue !== undefined) return rpcError(rawId, -32602, issue, { error: issue, code: "invalid_params", fix: "Match the tool input schema." });
         try {
-          if ((entry.permission === "lane_owner" || entry.name === "message_list") && entry.name !== "lane_move" && callerThread === undefined) {
+          if (entry.permission === "lane_owner" && entry.name !== "lane_move" && callerThread === undefined) {
             throw new PlatformApiError(403, "authenticated caller thread is required", "caller_identity_required",
               "Start Ostrom from the registered lane owner’s T3 session.");
           }

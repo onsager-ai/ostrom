@@ -228,7 +228,7 @@ function parse(argv: readonly string[]): { args: string[]; flags: Map<string, st
       const equals = arg.indexOf("=");
       const name = equals < 0 ? arg : arg.slice(0, equals);
       const switchFlag = name === "--dry-run" || name === "--browser" || name === "--posts-only" || name === "--pages-only" ||
-        name === "--stdin-json" || name === "--pilot-attempts" || name === "--unread" || name === "--include-expired" || name === "--include-parked" ||
+        name === "--stdin-json" || name === "--pilot-attempts" || name === "--inbox" || name === "--unread" || name === "--include-expired" || name === "--include-parked" ||
         name === "--active" || name === "--all" || name === "--full" ||
         (name === "--summary" && factoryAnalytics) || name === "--local" || name === "--read-only";
       const value = equals < 0 ? (switchFlag ? "" : argv[++index]) : arg.slice(equals + 1);
@@ -632,7 +632,7 @@ async function execute(call: Call, command: string, operand: string, flags: Map<
         laneId: await laneId(), expiresAt: optional("expires-at"),
       }) };
     case "message send": {
-      const callerThread = env["T3CODE_THREAD_ID"]?.trim();
+      const callerThread = env["T3CODE_THREAD_ID"]?.trim() || env["T3_THREAD_ID"]?.trim();
       if (!callerThread) throw new UsageError("T3CODE_THREAD_ID is required for message send");
       const authoredBody = optional("body") ?? await text(stdin);
       return { data: await call("POST", "/v1/messages/send", {
@@ -643,7 +643,7 @@ async function execute(call: Call, command: string, operand: string, flags: Map<
       }) };
     }
     case "message ack": {
-      const callerThread = env["T3CODE_THREAD_ID"]?.trim();
+      const callerThread = env["T3CODE_THREAD_ID"]?.trim() || env["T3_THREAD_ID"]?.trim();
       if (!callerThread) throw new UsageError("T3CODE_THREAD_ID is required for message ack");
       return { data: await call("POST", `/v1/messages/${encodeURIComponent(operand)}/ack`, {}) };
     }

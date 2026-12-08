@@ -115,7 +115,7 @@ export class PlatformApiError extends Error {
 }
 
 export function platformCallerHeaders(surface: "cli" | "mcp", env: NodeJS.ProcessEnv): Record<string, string> {
-  const thread = env["T3CODE_THREAD_ID"]?.trim();
+  const thread = env["T3CODE_THREAD_ID"]?.trim() || env["T3_THREAD_ID"]?.trim();
   const environment = env["T3CODE_ENVIRONMENT_ID"]?.trim();
   return {
     "x-ostrom-interface": surface,
@@ -485,10 +485,11 @@ async function dispatch(
   }
   const inboxAck = post ? /^\/v1\/messages\/([^/]+)\/ack$/.exec(route)?.[1] : undefined;
   if (inboxAck !== undefined) {
-    const input = await body<Record<string, unknown>>();
+    const payload = await readBody(true);
+    const input = payload === undefined ? {} : objectBody<Record<string, unknown>>(payload);
     if (["sender", "senderLane", "senderLaneSlug", "from", "callerThread", "callerEnvironment"].some((key) => Object.hasOwn(input, key))) throw new PlatformApiError(403, "caller identity fields are supplied by the authenticated session", "caller_identity_forbidden");
     if (!identity.thread || !identity.environment) throw new PlatformApiError(403, "authenticated caller environment and thread are required", "caller_identity_required");
-    return ok(store.ackLaneInboxMessage(decodeURIComponent(inboxAck), identity.environment, identity.thread));
+    return ok(store.ackLaneInboxMessage(decodeRouteParam(inboxAck), identity.environment, identity.thread));
   }
 
   if (get && route === "/v1/health") return ok({ ok: true });
@@ -1182,8 +1183,9 @@ async function requestBody(
   }
   const bytes = Buffer.concat(chunks, size);
   observe?.(bytes);
-  if (allowEmpty && size === 0) return undefined;
-  return JSON.parse(bytes.toString("utf8")) as unknown;
+  const text = bytes.toString("utf8");
+  if (allowEmpty && text.trim() === "") return undefined;
+  return JSON.parse(text) as unknown;
 }
 
 function reply(response: ServerResponse, status: number, body: unknown, headers?: Record<string, string>): void {
@@ -1594,7 +1596,7 @@ export async function startPlatformApiServer({
         }, readouts, { headers: request.headersDistinct, env, semonFetch, semonSpendClient, now,
           instanceId: identityAudience(instanceId, env), observeIdentity: shadow.observeIdentity },
       );
-      if (request.method === "POST" && path === "/v1/messages/send") laneInboxRouter?.wake();
+      if (request.method === "POST" && pathname === "/v1/messages/send") laneInboxRouter?.wake();
       reply(response, result.status, result.body, result.headers);
     } catch (error) {
       if (error instanceof DecisionReplayError) {

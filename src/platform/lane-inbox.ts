@@ -13,7 +13,7 @@ export interface LaneInboxMessage {
 export interface EnqueueLaneInboxInput { callerEnvironment: string; callerThread: string; to: string; kind: string; body: string; reId?: string; eta?: string; clientRequestId?: string; nowMs?: number; }
 export interface EnqueueLaneInboxResult { message: LaneInboxMessage; deduplicated: boolean; }
 export interface ListLaneInboxFilter { inbox?: boolean; unread?: boolean; lane?: string; status?: LaneInboxStatus; limit?: number; callerEnvironment?: string; callerThread?: string; }
-export interface LeaseLaneInboxInput { leaseOwner: string; leaseTtlMs: number; pausedLaneSlugs: readonly string[]; maxAttempts: number; now: string; skippedLaneSlugs?: readonly string[]; }
+export interface LeaseLaneInboxInput { leaseOwner: string; leaseTtlMs: number; pausedLaneSlugs: readonly string[]; maxAttempts: number; now: string; skippedLaneSlugs?: readonly string[]; skippedIds?: readonly string[]; }
 export interface LaneInboxLeaseKey { id: string; leaseOwner: string; receiptId?: string; queuedAtT3?: string; error?: string; countAttempt?: boolean; maxAttempts?: number; }
 interface Reader { get<T>(sql: string, ...args: SQLInputValue[]): T | null; all<T>(sql: string, ...args: SQLInputValue[]): T[]; run(sql: string, ...args: SQLInputValue[]): { changes: number | bigint }; exec(sql: string): void; }
 const columns = `id, sender_lane_id AS senderLaneId, sender_lane_slug AS senderLaneSlug, sender_role AS senderRole, target_lane_id AS targetLaneId,
@@ -82,9 +82,12 @@ export function listLaneInboxMessages(db: Reader, filter: ListLaneInboxFilter): 
   return db.all<LaneInboxMessage>(`SELECT ${columns} FROM lane_inbox ${clauses.length ? `WHERE ${clauses.join(" AND ")}` : ""} ORDER BY created_at ${filter.unread ? "ASC" : "DESC"}, id ${filter.unread ? "ASC" : "DESC"} LIMIT ?`, ...args, Math.min(200, Math.max(1, filter.limit ?? 50)));
 }
 export function pruneExpiredLaneInboxBodies(db: Reader, nowIso: string): number {
+  const nowMs = Date.parse(nowIso);
+  const sevenDaysAgo = new Date(nowMs - 7 * 86_400_000).toISOString();
+  const fourteenDaysAgo = new Date(nowMs - 14 * 86_400_000).toISOString();
   return Number(db.run(`UPDATE lane_inbox SET body=NULL,body_pruned_at=?,updated_at=? WHERE body IS NOT NULL AND
-    ((acked_at IS NOT NULL AND julianday(acked_at) <= julianday(?, '-7 days')) OR (queued_at_t3 IS NOT NULL AND julianday(queued_at_t3) <= julianday(?, '-14 days')) OR (status='dead' AND julianday(updated_at) <= julianday(?, '-7 days')))
-  `, nowIso,nowIso,nowIso,nowIso,nowIso).changes);
+    ((acked_at IS NOT NULL AND acked_at <= ?) OR (queued_at_t3 IS NOT NULL AND queued_at_t3 <= ?) OR (status='dead' AND updated_at <= ?))
+  `, nowIso,nowIso,sevenDaysAgo,fourteenDaysAgo,sevenDaysAgo).changes);
 }
 export function leaseNextLaneInboxMessage(db: Reader, input: LeaseLaneInboxInput): LaneInboxMessage | null {
   db.exec("BEGIN IMMEDIATE");
@@ -92,8 +95,10 @@ export function leaseNextLaneInboxMessage(db: Reader, input: LeaseLaneInboxInput
     db.run(`UPDATE lane_inbox SET status=CASE WHEN attempts>=? THEN 'dead' ELSE 'queued' END, lease_owner=NULL,leased_at=NULL,lease_expires_at=NULL,updated_at=?
       WHERE status='leased' AND lease_expires_at<=?`, input.maxAttempts,input.now,input.now);
     const excluded = [...new Set([...input.pausedLaneSlugs, ...(input.skippedLaneSlugs ?? [])])];
+    const skippedIds = [...new Set(input.skippedIds ?? [])];
     const notIn = excluded.length ? `AND target_lane_slug NOT IN (${excluded.map(() => "?").join(",")})` : "";
-    const candidate = db.get<{ id: string }>(`SELECT id FROM lane_inbox WHERE status='queued' AND queued_at_t3 IS NULL ${notIn} ORDER BY created_at ASC,id ASC LIMIT 1`, ...excluded);
+    const idNotIn = skippedIds.length ? `AND id NOT IN (${skippedIds.map(() => "?").join(",")})` : "";
+    const candidate = db.get<{ id: string }>(`SELECT id FROM lane_inbox WHERE status='queued' AND queued_at_t3 IS NULL ${notIn} ${idNotIn} ORDER BY created_at ASC,id ASC LIMIT 1`, ...excluded, ...skippedIds);
     if (!candidate) { db.exec("COMMIT"); return null; }
     db.run(`UPDATE lane_inbox SET status='leased',attempts=attempts+1,lease_owner=?,leased_at=?,lease_expires_at=?,updated_at=? WHERE id=? AND status='queued'`,
       input.leaseOwner,input.now,new Date(Date.parse(input.now)+input.leaseTtlMs).toISOString(),input.now,candidate.id);

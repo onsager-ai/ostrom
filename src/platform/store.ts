@@ -1575,21 +1575,21 @@ export class PlatformStore {
   }
 
   enqueueLaneInboxMessage(input: EnqueueLaneInboxInput): EnqueueLaneInboxResult {
-    const now = this.clock();
+    const nowIso = input.nowMs === undefined ? this.now() : new Date(input.nowMs).toISOString();
     if (isDelegatedWorkerThread(input.callerThread)) throw new PlatformForbiddenError("Delegated workers cannot send lane inbox messages");
     assertGroupMessageAllowed(evaluateStoreGroupMessagePolicy(this, {
       channel: "ostrom_message_send", sender: { env: input.callerEnvironment, thread: input.callerThread }, target: { laneSlug: input.to },
       kind: input.kind, reId: input.reId, eta: input.eta, allowCorrelatedChiefStatusEta: true,
-      nowMs: (now instanceof Date ? now : new Date(now)).getTime(),
+      nowMs: input.nowMs ?? Date.parse(nowIso),
     }));
-    return enqueueInboxRow(this.laneInboxReader(), input, (now instanceof Date ? now : new Date(now)).toISOString());
+    return enqueueInboxRow(this.laneInboxReader(), input, nowIso);
   }
 
   ackLaneInboxMessage(id: string, callerEnvironment: string, callerThread: string): LaneInboxMessage {
+    if (isDelegatedWorkerThread(callerThread)) throw new PlatformForbiddenError("Delegated workers cannot acknowledge lane inbox messages");
     const lane = this.db.prepare("SELECT id FROM lane WHERE status='active' AND owner_env_id=? AND owner_thread_id=?").get(callerEnvironment, callerThread) as { id: string } | undefined;
     if (!lane) throw new PlatformForbiddenError("Caller is not an enrolled lane owner");
-    const now = this.clock();
-    return ackInboxRow(this.laneInboxReader(), id, lane.id, (now instanceof Date ? now : new Date(now)).toISOString());
+    return ackInboxRow(this.laneInboxReader(), id, lane.id, this.now());
   }
 
   listLaneInboxMessages(filter: ListLaneInboxFilter): LaneInboxMessage[] {
@@ -1602,10 +1602,10 @@ export class PlatformStore {
 
   leaseNextLaneInboxMessage(input: LeaseLaneInboxInput): LaneInboxMessage | null { return leaseInboxRow(this.laneInboxReader(), input); }
   recordLaneInboxQueuedReceipt(input: LaneInboxLeaseKey): void {
-    const now = this.clock(); recordInboxReceipt(this.laneInboxReader(), input, (now instanceof Date ? now : new Date(now)).toISOString());
+    recordInboxReceipt(this.laneInboxReader(), input, this.now());
   }
   releaseLaneInboxLease(input: LaneInboxLeaseKey): void {
-    const now = this.clock(); releaseInboxLease(this.laneInboxReader(), input, (now instanceof Date ? now : new Date(now)).toISOString());
+    releaseInboxLease(this.laneInboxReader(), input, this.now());
   }
 
   recordCapabilityWriteAudit(input: RecordCapabilityWriteAuditInput): CapabilityWriteAuditEntry {
