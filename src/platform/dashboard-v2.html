@@ -2856,7 +2856,7 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
   }
   const defaultDigestWindow = () => new Date().getUTCHours() >= 13 ? "13:00Z" : "01:00Z";
   function digestWindowLabel(window, time = Date.now()) {
-    if (window === "weekly") return "Weekly";
+    if (window === "weekly") return "weekly";
     const at = Date.parse(`${utcDay(time)}T${window.slice(0, 5)}:00Z`);
     return timestamp(at).slice(11).replace(/Z$/, " UTC");
   }
@@ -4420,7 +4420,8 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
         hints[3].textContent = digestWindowLabel(report.window, Date.parse(report.generatedAt) || Date.now());
         const reader = group("details", "", el("summary", "View full digest"), el("pre", markdown, "digest-markdown"));
         reader.open = body.querySelector("details")?.open ?? false;
-        return [group("p", "muted", el("span", `${digestWindowLabel(report.window, Date.parse(report.generatedAt) || Date.now())} digest · `),
+        const digestLabel = report.window === "weekly" ? "Weekly" : digestWindowLabel(report.window, Date.parse(report.generatedAt) || Date.now());
+        return [group("p", "muted", el("span", `${digestLabel} digest · `),
           ...(report.generatedAt ? [age(report.generatedAt, "generated "), el("span", " · ")] : []),
           el("span", report.summary || "Summary unavailable")), reader];
       },
