@@ -1638,7 +1638,8 @@ async function decisionsHistory(page, { now, phone }) {
   assert.equal(await heading(scope, "Recently decided").count(), 0);
   all = [original, ...records];
   await button(tabs, "All").click();
-  await button(page, "Refresh dashboard").click();
+  await page.reload();
+  await at(page, "#decisions?status=all", "decisions");
   await rows.first().getByText(original.title, { exact: true }).waitFor();
   assert.equal(await rows.count(), 3);
   all = [];
