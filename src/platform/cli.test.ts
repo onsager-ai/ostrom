@@ -1026,7 +1026,7 @@ test("default database reads fit in 20 KiB in text and JSON on a populated platf
     assert.equal(compact.agents, undefined);
     const full = await json<{ agents: unknown[] }>("status", "--full");
     assert.equal(full.agents.length, 30);
-    assert.deepEqual(await client.request("GET", "/v1/prs"), store.listT3ThreadPrs());
+    assert.deepEqual(await client.request("GET", "/v1/prs"), store.listT3ThreadPrs(undefined, undefined, { limit: 200 }));
     assert.deepEqual(await client.request("GET", "/v1/github/prs"), store.listGitHubPrChecks());
     assert.deepEqual(await client.request("GET", "/v1/runs"), store.listRuns());
     assert.deepEqual(await client.request("GET", "/v1/agents"), store.listAgents());

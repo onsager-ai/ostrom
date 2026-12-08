@@ -29,6 +29,8 @@ import { pilotAttemptFixture, pilotHost, pilotReport } from "./pilot-attempts.fi
 import { datedAuditFixture } from "./quality-audits.fixture.ts";
 import { semonCheckpointsFixture, semonCommunicationFixture, semonCompletenessFixture, semonFixtureRepo, semonFixtureToken, semonFixtureUrl, semonPilotFixture,
   semonSpendFixture, semonSpendV2Fixture, semonTasksFixture } from "./semon-api.fixture.ts";
+import { parseSemonSpendV2 } from "./semon-api.ts";
+import { createSemonSpendClient } from "./semon-spend-client.ts";
 import { emptySemonPricingPilot, semonPricingPilot } from "./spend.fixture.ts";
 import { seedSpendObservation, spendObservationFixture } from "./spend-observation.fixture.ts";
 import { semonDigestCost, semonDigestCostWithEstimates } from "./spend-digest-cost.fixture.ts";
@@ -36,7 +38,7 @@ import { M4AuditWriteError, PlatformStore, weekOf } from "./store.ts";
 import type { OperatorAuditEntry, RecordOperatorAuditInput, T3PrInput, T3ThreadSnapshot } from "./store.ts";
 import { dashboardSpendWindows, spendWindow } from "./types.ts";
 import { controlModelRuleIds } from "./types.ts";
-import type { AdoptionDetail, AdoptionSummary, Announcement, CalendarZone, ControlModelAdvisoryRecord, ControlModelEvaluationResult, ControlModelHealthSnapshot, Decision, DecisionAudit, DecisionVerification, FactoryMetrics, FactoryRangeMetrics, FrictionEntry, Goal, GoalAuditEvent, DashboardSpendWindow, Lane, LaneCheckpoint, SpendMethodShares, SpendRollup, T3PendingWait } from "./types.ts";
+import type { AdoptionDetail, AdoptionSummary, Announcement, CalendarZone, ControlModelAdvisoryRecord, ControlModelEvaluationResult, ControlModelHealthSnapshot, Decision, DecisionAudit, DecisionVerification, FactoryMetrics, FactoryRangeMetrics, FrictionEntry, Goal, GoalAuditEvent, DashboardSpendWindow, Lane, LaneCheckpoint, SpendMethodShares, SpendRollup, T3PendingWait, T3ThreadPr } from "./types.ts";
 
 const entry = {
   title: "Release approval", authority: "owner", urgency: "blocking_today",
@@ -673,6 +675,47 @@ test("dashboard and health summary include the optional host metrics readout", a
   }
 });
 
+test("dashboard and health cache the store projection while applying the latest live Semon report", async (t) => {
+  const now = Date.parse("2026-12-04T12:00:00.000Z");
+  t.mock.timers.enable({ apis: ["Date"], now });
+  const store = PlatformStore.open(":memory:");
+  t.after(() => store.close());
+  const readAgents = t.mock.method(store, "listHealthAgents");
+  let observedAt = "2026-12-04T11:30:00.000Z";
+  const semonSpendClient = {
+    ...createSemonSpendClient({ env: {} }),
+    configured: true,
+    async readBundle() {
+      return { today: parseSemonSpendV2(semonSpendV2Fixture(observedAt)), "7d": null, "30d": null, requested: null };
+    },
+  };
+  const get = async (path: string) => {
+    const result = await dispatchPlatformRequest(store, "GET", path, async () => undefined, undefined, undefined, { semonSpendClient });
+    assert.equal(result.status, 200);
+    return result.body as { sourceFreshness: SourceFreshness[]; spend?: { observedAt: string }; planSpend?: { observedAt: string } };
+  };
+  const routes = ["/v1/dashboard", "/v1/health/summary"];
+  const assertLiveFreshness = async () => {
+    for (const path of routes) {
+      const { sourceFreshness, spend, planSpend } = await get(path);
+      assert.equal(sourceFreshness.find(({ key }) => key === "semon:spend")?.lastSuccessAt, observedAt);
+      assert.equal(path === "/v1/dashboard" ? spend?.observedAt : planSpend?.observedAt, observedAt);
+    }
+  };
+  await assertLiveFreshness();
+  observedAt = "2026-12-04T11:45:00.000Z";
+  await assertLiveFreshness();
+  assert.equal(readAgents.mock.callCount(), 2);
+
+  store.createLane({ slug: "release", name: "Release" });
+  await assertLiveFreshness();
+  assert.equal(readAgents.mock.callCount(), 4, "a store write invalidates both projections");
+
+  t.mock.timers.tick(3_000);
+  await assertLiveFreshness();
+  assert.equal(readAgents.mock.callCount(), 6, "both projections expire after three seconds");
+});
+
 test("the platform health summary includes Factory metrics", async (t) => {
   const { client } = await fixture(t);
   const { factory } = await client.request<{ factory: FactoryMetrics }>("GET", "/v1/health/summary");
@@ -820,14 +863,19 @@ test("health and dashboard retain live work and cap recent agents across a large
   const { client, store } = await fixture(t, () => clock);
   const lanes = ["first", "second", "third"].map((slug) => store.createLane({ id: slug, slug, name: slug }));
   const connector = { connectorKind: "t3", hostId: "fixture-host" } as const;
-  const addAgent = (id: string, laneId: string, status: Parameters<typeof store.upsertAgent>[0]["status"] = "idle",
+  const addAgent = (id: string, laneId: string | null, status: Parameters<typeof store.upsertAgent>[0]["status"] = "idle",
     role: Parameters<typeof store.upsertAgent>[0]["role"] = "worker") =>
     store.upsertAgent({ ...connector, id, laneId, status, role, externalRef: `fixture-env/${id}`, label: id });
   const required = [
-    addAgent("owner", "first"), addAgent("manager", "first", "offline", "manager"),
-    addAgent("chief", "second", "idle", "chief_pm"), addAgent("sentinel", "third", "idle", "sentinel"),
+    addAgent("owner", "first", "idle", "manager"), addAgent("active-manager", "first", "active", "manager"),
     addAgent("active", "first", "active"), addAgent("waiting", "second", "waiting"), addAgent("open-wait", "third"),
   ];
+  addAgent("offline-manager", "first", "offline", "manager");
+  addAgent("ancient-manager", null, "idle", "manager");
+  clock = recent;
+  required.push(addAgent("manager", "first", "idle", "manager"),
+    addAgent("chief", "second", "idle", "chief_pm"), addAgent("sentinel", "third", "idle", "sentinel"));
+  clock = old;
   store.updateLane("first", { ownerAgentId: "owner" });
   store.upsertT3HostState({ hostId: connector.hostId, label: "Fixture host", mcpUrl: "http://127.0.0.1/mcp",
     originNamespace: null, connectionState: "connected" });
@@ -875,6 +923,7 @@ test("health and dashboard retain live work and cap recent agents across a large
     assert(summary.latestRuns.every(({ agentId }) => agentIds.has(agentId)));
     assert.equal(summary.agents.length, required.length + 50);
     assert(!agentIds.has("worker-0"));
+    assert(!agentIds.has("ancient-manager"));
     assert(agentIds.has("worker-659"));
     assert.deepEqual(summary.laneAgentCounts, lanes.map(({ id: laneId }) =>
       ({ laneId, finished: 220, stale: laneId === "first" ? 1 : 0 })));
@@ -889,7 +938,7 @@ test("health and dashboard retain live work and cap recent agents across a large
     assert(bytes <= 256 * 1024, `${path} exceeded 256 KiB (${bytes} bytes)`);
     assert(bytes < 100 * 1024, `${path} exceeded 100 KiB (${bytes} bytes)`);
   }
-  assert.equal((await client.request<unknown[]>("GET", "/v1/agents")).length, 660 + required.length);
+  assert.equal((await client.request<unknown[]>("GET", "/v1/agents")).length, 660 + required.length + 2);
   assert.equal((await client.request<unknown[]>("GET", "/v1/runs")).length, 660 * 3 + liveStatuses.length);
 });
 
@@ -1733,6 +1782,69 @@ test("the Unix API writes budgets and exposes spend and GitHub PR observations",
   });
   assert.deepEqual(await client.request("GET", "/v1/github/prs"), store.listGitHubPrChecks());
   await assert.rejects(client.request("PUT", "/v1/github/prs", {}), { status: 404 });
+});
+
+test("linked PR reads paginate and include open or recently updated PRs", async (t) => {
+  const old = "2026-11-30T00:00:00.000Z";
+  const since = "2026-12-01T00:00:00.000Z";
+  const { store, client } = await fixture(t, () => old, {});
+  const lane = store.createLane({ slug: "release", name: "Release" });
+  const host = { hostId: "example", label: "Example", mcpUrl: "https://example.test/mcp", originNamespace: null,
+    connectionState: "connected" } as const;
+  const pr = (number: number, state: T3PrInput["state"], threadId = "release-thread"): T3PrInput => ({
+    hostId: host.hostId, threadId, prHost: "github.com", repository: "example/project", number,
+    url: `https://github.com/example/project/pull/${number}`, source: "manual", state, watching: false,
+    title: null, headBranch: null, baseBranch: null, isDraft: false,
+  });
+  const snapshot = (threadId: string, laneId: string | null, prs: T3PrInput[]): T3ThreadSnapshot => ({
+    threadId, prs, runs: [],
+    agent: { id: threadId, role: "worker", connectorKind: "t3", hostId: host.hostId, externalRef: `env/${threadId}`,
+      laneId, label: "Worker", status: "idle" },
+  });
+  store.reconcileT3Host(host, [
+    snapshot("release-thread", lane.id, [
+      ...Array.from({ length: 202 }, (_, index) => pr(index + 1, "open")),
+      pr(203, "closed"), pr(204, "merged"), pr(205, "closed"), pr(206, "merged"), pr(507, "open"), pr(508, "open"),
+    ]),
+    snapshot("other-thread", null, [pr(207, "open", "other-thread")]),
+  ], { observedAt: since });
+  const wake = (number: number, occurredAt: string) => store.recordT3PrWake({
+    hostId: host.hostId, threadId: "release-thread", prHost: "github.com", repository: "example/project", number,
+    outcome: "completed", summary: "Checks passed", occurredAt, watchEnded: true,
+  });
+  wake(203, since);
+  wake(205, old);
+  wake(206, old);
+  store.setThreadPrMergedAt("github.com", "example/project", 204, since);
+  store.setThreadPrMergedAt("github.com", "example/project", 206, since);
+  wake(507, old);
+  wake(508, old);
+  const check = { headSha: null, isDraft: false, totalChecks: 0, failedChecks: 0 };
+  store.recordGitHubPrCheck("example/project", 507, { ...check, rollupState: "closed" });
+  store.recordGitHubPrCheck("example/project", 508, { ...check, rollupState: "success", mergedChecked: true });
+
+  const list = (query = "") => client.request<T3ThreadPr[]>("GET", "/v1/prs" + query);
+  const all = await list("?limit=500");
+  assert.equal(all.length, 209);
+  const firstPage = await list();
+  assert.deepEqual(firstPage, all.slice(0, 200));
+  assert.deepEqual(firstPage.filter(({ number }) => number >= 507).map(({ number, state }) => [number, state]),
+    [[507, "closed"], [508, "merged"]]);
+  assert.deepEqual(await list("?offset=200"), all.slice(200));
+  assert.deepEqual(await list("?offset=2&limit=2"), all.slice(2, 4));
+  assert.deepEqual(await list("?state=open&lane=release&limit=500"), all.filter(({ state, number }) => state === "open" && number < 207));
+  assert((await list("?state=open")).every(({ number }) => number < 507));
+  assert.deepEqual((await list("?state=merged")).map(({ number }) => number), [206, 508, 204]);
+  const recent = `openOrSince=${encodeURIComponent(since)}`;
+  const rows = await list(`?state=all&${recent}&limit=500`);
+  assert.equal(rows.length, 206);
+  assert(rows.slice(0, 203).every(({ state }) => state === "open"));
+  assert.deepEqual(rows.slice(203).map(({ number }) => number), [203, 206, 204]);
+  assert.deepEqual(await list(`?${recent}&offset=203&limit=2`), rows.slice(203, 205));
+  for (const query of ["?limit=501", "?offset=-1", "?offset=1.5", "?offset=", "?offset=9007199254740992",
+    "?openOrSince=invalid", "?openOrSince=2026-02-30T00:00:00Z", `?state=closed&${recent}`]) {
+    await assert.rejects(list(query), { status: 400 }, query);
+  }
 });
 
 test("the team spend summary can include lane costs for the same window", async (t) => {
