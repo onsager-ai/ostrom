@@ -338,6 +338,22 @@ export interface T3McpToolResult {
   resultType?: "complete" | "input_required";
 }
 
+export interface T3QueuedSendArgs {
+  environmentId?: string | undefined;
+  threadId: string;
+  message: string;
+  mode: "queue";
+  clientRequestId: string;
+}
+
+export interface T3QueuedSendResult {
+  threadId?: string;
+  messageId?: string;
+  delivery?: string;
+  receiptId?: string;
+  [key: string]: unknown;
+}
+
 interface T3MilestoneEnvelope {
   id: string;
   occurredAt: string;

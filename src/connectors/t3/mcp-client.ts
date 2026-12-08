@@ -20,6 +20,8 @@ import type {
   T3RpcResponse,
   T3StreamItem,
   T3TargetConfig,
+  T3QueuedSendArgs,
+  T3QueuedSendResult,
 } from "./types.ts";
 
 const readTools = {
@@ -361,5 +363,126 @@ export class T3McpClient extends T3McpTransport {
 
   listThreadPullRequests(args: T3ReadToolArgs["list_thread_pull_requests"], signal?: AbortSignal) {
     return this.callTool("list_thread_pull_requests", args, signal);
+  }
+}
+
+export class T3InboxSendPolicyError extends Error {
+  override name = "T3InboxSendPolicyError";
+}
+
+export class T3InboxRateLimitError extends Error {
+  override name = "T3InboxRateLimitError";
+}
+
+export interface T3InboxSendAuditEntry {
+  inboxId: string;
+  environmentId?: string;
+  threadId: string;
+  clientRequestId: string;
+  mode: "queue";
+  outcome: "accepted" | "failed";
+  receiptId?: string;
+  delivery?: string;
+  timestamp: string;
+}
+
+export interface T3InboxRouterOptions {
+  rateLimit?: { maxSends: number; windowMs: number };
+  now?: () => number;
+  auditSend?: (entry: T3InboxSendAuditEntry) => void;
+}
+
+export class T3InboxRouterClient extends T3McpTransport {
+  readonly #rateLimit: { maxSends: number; windowMs: number };
+  readonly #now: () => number;
+  readonly #auditSend: ((entry: T3InboxSendAuditEntry) => void) | undefined;
+  readonly #sendTimes = new Map<string, number[]>();
+
+  constructor(
+    target: Pick<T3TargetConfig, "mcpUrl">,
+    accessToken: string | undefined,
+    options: T3InboxRouterOptions = {},
+    privateHeaders: Readonly<Record<string, string>> = {},
+  ) {
+    super(target, accessToken, privateHeaders);
+    this.#rateLimit = options.rateLimit ?? { maxSends: 10, windowMs: 60_000 };
+    this.#now = options.now ?? Date.now;
+    this.#auditSend = options.auditSend;
+    if (!Number.isInteger(this.#rateLimit.maxSends) || this.#rateLimit.maxSends < 1 ||
+        !Number.isFinite(this.#rateLimit.windowMs) || this.#rateLimit.windowMs <= 0) {
+      throw new RangeError("Invalid T3 inbox send rate limit");
+    }
+  }
+
+  async callTool(
+    name: string,
+    args: unknown,
+    meta: { inboxId: string },
+    signal?: AbortSignal,
+  ): Promise<T3QueuedSendResult> {
+    if (name !== "t3_thread_send") {
+      throw new T3InboxSendPolicyError("Only queued t3_thread_send is allowed by the inbox router");
+    }
+    if (typeof args !== "object" || args === null || Array.isArray(args)) {
+      throw new T3InboxSendPolicyError("Invalid queued send arguments");
+    }
+    const candidate = args as Record<string, unknown>;
+    const allowedFields = new Set(["environmentId", "threadId", "message", "mode", "clientRequestId"]);
+    if (Object.keys(candidate).some((key) => !allowedFields.has(key))) {
+      throw new T3InboxSendPolicyError("Queued send contains unsupported fields");
+    }
+    const requiredText = (value: unknown): value is string => typeof value === "string" && value.trim().length > 0;
+    if (candidate.mode !== "queue" || !requiredText(candidate.threadId) || !requiredText(candidate.message) ||
+        !requiredText(candidate.clientRequestId) || !meta || !requiredText(meta.inboxId) ||
+        (candidate.environmentId !== undefined && !requiredText(candidate.environmentId))) {
+      throw new T3InboxSendPolicyError("Queued send is missing valid required fields");
+    }
+
+    const environmentId = candidate.environmentId === undefined ? undefined : (candidate.environmentId as string).trim();
+    const threadId = candidate.threadId.trim();
+    const clientRequestId = candidate.clientRequestId.trim();
+    const wireArgs: T3QueuedSendArgs = {
+      ...(environmentId === undefined ? {} : { environmentId }),
+      threadId,
+      message: candidate.message as string,
+      mode: "queue",
+      clientRequestId,
+    };
+    const now = this.#now();
+    const key = JSON.stringify([environmentId ?? "", threadId]);
+    const active = (this.#sendTimes.get(key) ?? []).filter((time) => now - time < this.#rateLimit.windowMs);
+    if (active.length >= this.#rateLimit.maxSends) {
+      this.#sendTimes.set(key, active);
+      throw new T3InboxRateLimitError("T3 inbox send rate limit exceeded for target");
+    }
+    active.push(now);
+    this.#sendTimes.set(key, active);
+
+    const baseAudit = {
+      inboxId: meta.inboxId.trim(),
+      ...(environmentId === undefined ? {} : { environmentId }),
+      threadId,
+      clientRequestId,
+      mode: "queue" as const,
+      timestamp: new Date(now).toISOString(),
+    };
+    try {
+      const result = await this.invokeTool<T3QueuedSendResult>(name, wireArgs, signal);
+      const receiptId = result.receiptId ?? result.messageId;
+      this.#auditSend?.({
+        ...baseAudit,
+        outcome: "accepted",
+        ...(receiptId === undefined ? {} : { receiptId }),
+        ...(result.delivery === undefined ? {} : { delivery: result.delivery }),
+      });
+      return result;
+    } catch (error) {
+      this.#auditSend?.({ ...baseAudit, outcome: "failed" });
+      throw error;
+    }
+  }
+
+  sendQueuedMessage(args: T3QueuedSendArgs, meta: { inboxId: string }, signal?: AbortSignal): Promise<T3QueuedSendResult> {
+    return this.callTool("t3_thread_send", args, meta, signal);
   }
 }
