@@ -3713,6 +3713,39 @@ test("Analytics panels load independently and Cost retains only the current quer
   assert.deepEqual(values(), ["$8.00", "$36.00", "$18.00", "$9.00"]);
 });
 
+test("cold semantic degraded Cost has no stale marker, then recovers and becomes stale when warm", async (t) => {
+  const fixture = analyticsFixture(t);
+  let mode: "degraded" | "healthy" = "degraded";
+  const browser = await previewFunctions(true, (path) => {
+    const response = fixture.responseFor(path);
+    if (path.startsWith("/v1/factory?")) {
+      const { spend, ...factory } = response as FactoryResponse;
+      return { ...factory, spend: { ...spend, pricedUsd: mode === "degraded" ? null : 24,
+        stale: mode === "degraded", missingReason: mode === "degraded" ? "Unavailable" : undefined } };
+    }
+    return response;
+  }, { hash: "#analytics/cost", globals: fixture.globals, trackConnections: true });
+  await browserTurn();
+
+  const cost = mountedPanels(browser.element("view")).get("cost")!;
+  const marker = cost.querySelector(".panel-updating")!;
+  assert.match(previewText(cost), /Unavailable/);
+  assert.doesNotMatch(previewText(cost), /Stale · live refresh failed/);
+  assert.equal(marker.textContent, "");
+
+  mode = "healthy";
+  browser.element("refresh-view").events.get("click")?.();
+  await browserTurn();
+  assert.doesNotMatch(previewText(cost), /Unavailable|Stale · live refresh failed/);
+  assert.equal(marker.textContent, "");
+
+  mode = "degraded";
+  browser.element("refresh-view").events.get("click")?.();
+  await browserTurn();
+  assert.match(previewText(cost), /Stale · live refresh failed/);
+  assert.equal(marker.textContent, "Stale · live refresh failed");
+});
+
 test("Analytics shows saved Semon checkpoints and spend during an isolated outage and clears the notices on recovery", async (t) => {
   const { capturedAt, responses } = await v32Recording();
   const fixture = analyticsFixture(t, capturedAt);
@@ -5240,6 +5273,62 @@ function panelCounts(panels: ReturnType<typeof mountedPanels>) {
   return Object.fromEntries([...panels].map(([id, node]) => [id, Number(node.dataset.renderCount)]));
 }
 
+test("a superseded Digest result stays hidden behind a modal and only the newest refresh paints", async () => {
+  const { responseFor, goal, lane, occurredAt } = operationsFixture();
+  const first = Promise.withResolvers<void>();
+  const second = Promise.withResolvers<void>();
+  const third = Promise.withResolvers<void>();
+  let digestCalls = 0;
+  const browser = await previewFunctions(true, (path) => {
+    if (!path.startsWith("/v1/digest?")) return responseFor(path);
+    digestCalls += 1;
+    if (digestCalls === 1) return { sections: { lanes: [{ ...lane, goal }], policyAlerts: [
+      { laneId: lane.id, ruleCode: "budget_warning", summary: "Baseline digest", createdAt: occurredAt },
+    ] } };
+    const pending = digestCalls === 2 ? first : digestCalls === 3 ? second : third;
+    return pending.promise.then(() => ({ sections: { lanes: [{ ...lane, goal }], policyAlerts: [
+      { laneId: lane.id, ruleCode: "budget_warning", summary: digestCalls === 2 ? "Superseded alert A"
+        : digestCalls === 3 ? "Current alert B" : "Unflushed alert", createdAt: occurredAt },
+    ] } }));
+  }, { hash: "#lane/platform?tab=workers", mobile: true, trackConnections: true });
+  await browserTurn();
+
+  const view = browser.element("view");
+  assert.match(previewText(view), /Baseline digest/);
+  assert.doesNotMatch(previewText(view), /Superseded alert A|Current alert B/);
+  controlTestButton(view, "Inspect session").events.get("click")?.();
+  const inspector = browser.element("session-inspector");
+  assert.equal(inspector.open, true);
+
+  browser.element("refresh-view").events.get("click")?.();
+  first.resolve();
+  await browserTurn();
+  assert.doesNotMatch(previewText(view), /Superseded alert A/);
+
+  browser.element("refresh-view").events.get("click")?.();
+  assert.equal(digestCalls, 3);
+  inspector.close();
+  inspector.events.get("close")?.();
+  assert.doesNotMatch(previewText(view), /Superseded alert A|Current alert B/);
+
+  second.resolve();
+  await browserTurn();
+  assert.match(previewText(view), /Current alert B/);
+  assert.doesNotMatch(previewText(view), /Superseded alert A/);
+
+  // A result with no superseding refresh is flushed as soon as the last dialog closes.
+  const alertButton = controlTestButton(view, "Inspect session");
+  alertButton.events.get("click")?.();
+  browser.element("refresh-view").events.get("click")?.();
+  assert.equal(digestCalls, 4);
+  third.resolve();
+  await browserTurn();
+  assert.doesNotMatch(previewText(view), /Unflushed alert/);
+  inspector.close();
+  inspector.events.get("close")?.();
+  assert.match(previewText(view), /Unflushed alert/);
+});
+
 test("Lane Detail paints only the panel whose projection changed while a fleet dialog is open", async (t) => {
   const sources = {
     checkpoints: "/v1/checkpoints?lane=platform",
@@ -5300,7 +5389,6 @@ test("Lane Detail paints only the panel whose projection changed while a fleet d
       for (const source of order) {
         pending[source]!.resolve();
         await browserTurn();
-        for (const id of source === "digest" ? ["weekly-goal", "policy-alerts"] : [source]) expected[id] = expected[id]! + 1;
         assert.deepEqual(panelCounts(panels), expected, source);
         assert.deepEqual(mountedPanels(view), panels);
         assert.equal(dialog.open, true);
@@ -5308,9 +5396,12 @@ test("Lane Detail paints only the panel whose projection changed while a fleet d
         assert.equal(controlTestButton(view, "Inspect session"), inspect);
         assert.equal(historyPanel.querySelector("button"), history);
       }
-      assert.match(previewText(view), /Digest warning.*Missing CI signal.*Route swap.*Candidate shipped/);
+      assert.doesNotMatch(previewText(view), /Digest warning|Candidate shipped/);
       dialog.close();
       dialog.events.get("close")?.();
+      for (const id of ["weekly-goal", "policy-alerts", "checkpoints"]) expected[id] = expected[id]! + 1;
+      assert.deepEqual(panelCounts(panels), expected);
+      assert.match(previewText(view), /Digest warning.*Missing CI signal.*Route swap.*Candidate shipped/);
       assert.equal(browser.focused, opener);
       assert.equal(opener.isConnected, true);
 

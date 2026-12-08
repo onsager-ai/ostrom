@@ -1681,10 +1681,22 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
     if ("defaultValue" in field) field.defaultValue = value;
     state.sync();
   }
+  const openModalDialogs = new Set();
+  function hasOpenModalDialog() {
+    for (const dialog of openModalDialogs) if (!dialog.open) openModalDialogs.delete(dialog);
+    return openModalDialogs.size > 0;
+  }
   function openDialog(dialog) {
     dialog.showModal();
+    openModalDialogs.add(dialog);
     setBusy(dialog, true);
-    dialog.onclose = () => { if (!dialog.open) setBusy(dialog, false); };
+    dialog.onclose = () => {
+      if (!dialog.open) {
+        setBusy(dialog, false);
+        openModalDialogs.delete(dialog);
+        if (!hasOpenModalDialog()) flushDeferredPanels(activeView);
+      }
+    };
   }
   const sessionChannel = typeof BroadcastChannel === "function" ? new BroadcastChannel("ostrom-session") : null;
   sessionChannel?.addEventListener("message", ({ data }) => {
@@ -2034,7 +2046,7 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
     loading = () => note("Loading…"), failure = () => loadError("Unavailable right now."), degraded = () => false,
     onStatus = () => {} }) {
     const snapshot = mountingView;
-    const state = { id, seq: 0, controller: undefined, queryKey: undefined, lastGood: undefined,
+    const state = { id, seq: 0, controller: undefined, queryKey: undefined, lastGood: undefined, deferred: undefined,
       renderedProjection: undefined, status: "loading", stale: false, updating: false, error: undefined, renderCount: 0 };
     (snapshot.panels ??= new Map()).set(id, state);
     container.dataset.panelId = id;
@@ -2064,11 +2076,22 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
         container.dataset.renderCount = String(++state.renderCount);
       }
     }
+    function commit(seq, fn) {
+      if (!current() || (seq !== undefined && seq !== state.seq)) return;
+      if (hasOpenModalDialog()) {
+        state.deferred = { seq, fn };
+        return;
+      }
+      state.deferred = undefined;
+      fn();
+    }
     function update(value, ready = true) {
-      if (!current()) return;
-      paint(value);
-      state.lastGood = value;
-      if (ready) status("ready");
+      const seq = ++state.seq;
+      commit(seq, () => {
+        paint(value);
+        state.lastGood = value;
+        if (ready) status("ready");
+      });
     }
     function restore(queryKey, value) {
       if (value === undefined || state.queryKey !== queryKey || state.lastGood !== undefined) return;
@@ -2076,35 +2099,62 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
     }
     async function load(queryKey, fetcher, seed) {
       const seq = ++state.seq;
+      state.deferred = undefined;
       state.controller?.abort();
       const controller = state.controller = new AbortController();
       const needsLoading = state.status !== "loading" || state.renderedProjection !== undefined;
       if (state.queryKey !== queryKey) {
         state.queryKey = queryKey;
         state.lastGood = state.renderedProjection = undefined;
-        if (seed !== undefined) update(seed);
+        if (seed !== undefined) commit(seq, () => {
+          paint(seed);
+          state.lastGood = seed;
+          status("ready");
+        });
       }
-      if (state.lastGood === undefined && needsLoading) body.replaceChildren(loading());
-      status(state.lastGood === undefined ? "loading" : "updating");
+      if (!hasOpenModalDialog()) {
+        if (state.lastGood === undefined && needsLoading) body.replaceChildren(loading());
+        status(state.lastGood === undefined ? "loading" : "updating");
+      }
       const accepts = () => seq === state.seq && current();
       try {
         const value = await fetcher(controller.signal);
         if (!accepts() || value === undefined) return;
         if (degraded(value, state.lastGood)) {
-          if (state.lastGood === undefined) paint(value);
-          status("stale");
+          commit(seq, () => {
+            if (state.lastGood === undefined) {
+              paint(value);
+              status("error");
+            } else status("stale");
+          });
           return { value, partial: true };
         }
-        update(value);
+        commit(seq, () => {
+          paint(value);
+          state.lastGood = value;
+          status("ready");
+        });
         return { value, panelFreshness: value?.panelFreshness };
       } catch (error) {
         if (!accepts() || controller.signal.aborted || error?.sessionEnded) return;
-        status(state.lastGood === undefined ? "error" : "stale", error);
-        if (state.lastGood === undefined) body.replaceChildren(failure(error));
+        commit(seq, () => {
+          status(state.lastGood === undefined ? "error" : "stale", error);
+          if (state.lastGood === undefined) body.replaceChildren(failure(error));
+        });
         throw error;
       }
     }
     return { container, header, body, state, update, restore, load };
+  }
+
+  function flushDeferredPanels(snapshot) {
+    if (!snapshot?.panels || snapshot !== activeView || hasOpenModalDialog()) return;
+    for (const state of snapshot.panels.values()) {
+      const pending = state.deferred;
+      if (!pending) continue;
+      state.deferred = undefined;
+      if (pending.seq === undefined || pending.seq === state.seq) pending.fn();
+    }
   }
 
   function registerPanelLoad(panel, key, fetcher, { target = panel.body, partial = () => false } = {}) {
@@ -2322,6 +2372,7 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
     openDialog(freshnessSheet);
   }
   byId("freshness-close").addEventListener("click", () => freshnessSheet.close());
+  freshnessSheet.addEventListener("close", () => flushDeferredPanels(activeView));
   let pressedFreshnessBackdrop = false;
   freshnessSheet.addEventListener("pointerdown", (event) => { pressedFreshnessBackdrop = event.target === freshnessSheet; });
   freshnessSheet.addEventListener("click", (event) => {
@@ -3334,6 +3385,7 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
     return node;
   }
   const pulseAlertSheet = byId("pulse-alert-sheet");
+  pulseAlertSheet.addEventListener("close", () => flushDeferredPanels(activeView));
   const closePulseAlert = () => { if (pulseAlertSheet.open) pulseAlertSheet.close(); };
   let pulseSheetDismissal;
   function dismissPulseAlert(afterClose) {
@@ -6801,11 +6853,13 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
   byId("inspector-lane-sessions").addEventListener("click", closeInspector);
   byId("fleet-sheet-close").addEventListener("click", closeFleetSheet);
   fleetSheet.addEventListener("close", () => {
+    flushDeferredPanels(activeView);
     if (!fleetSheet.open) closeSheetMenu?.();
     activeView?.flushFleetRender?.();
     if (!fleetSheet.open) activeView?.restoreLaneDialogFocus?.(fleetSheet);
   });
   inspector.addEventListener("close", () => {
+    flushDeferredPanels(activeView);
     if (!inspector.open) clearInspector();
     activeView?.flushFleetRender?.();
     if (!inspector.open) activeView?.restoreLaneDialogFocus?.(inspector);
@@ -8823,6 +8877,7 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
   }
 
   const palette = byId("palette");
+  palette.addEventListener("close", () => flushDeferredPanels(activeView));
   const commandInput = byId("cmd-input");
   const results = byId("cmd-results");
   const shortcut = /Mac|iPhone|iPad/.test(navigator.platform) ? "⌘K" : "Ctrl+K";
