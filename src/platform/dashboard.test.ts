@@ -4262,7 +4262,7 @@ test("Home shows when nothing needs the owner and puts today's viewer-local inte
   const browser = await previewFunctions(true, (path) => {
     if (path.startsWith("/v1/decisions?") || path === "/v1/lanes" || path === "/v1/goals") return [];
     if (path.startsWith("/v1/dashboard?")) return { ...Object(fixture.responseFor("/v1/dashboard")),
-      generatedAt: asOf, hosts: [], sourceFreshness: [], budgets: [], policyAlerts: [],
+      generatedAt: asOf, hosts: [], githubPrs: [], sourceFreshness: [], budgets: [], policyAlerts: [],
       availability: { window24h: { uptimePct: 99.9 } } };
     if (path.startsWith("/v1/factory?")) return { series: [
       { bucket: "2026-12-02", ownerInteractions: 98, completedGoals: 1, mergedPrs: 3, costPerGoalDone: 2 },
@@ -5352,6 +5352,42 @@ test("Lane Detail drops an older checkpoint response after the filter changes", 
   assert.doesNotMatch(previewText(checkpoints), /Old checkpoint/);
   assert.equal(browser.focused, filter);
   assert.equal(filter.isConnected, true);
+});
+
+test("Lane Detail updates a live worker's opener in place and falls back when the worker leaves", async () => {
+  const { responseFor, health } = operationsFixture();
+  let label = "Worker initial label";
+  let live = true;
+  const browser = await previewFunctions(true, (path) => path === "/v1/dashboard" ? {
+    ...health, agents: health.agents.map((agent) => agent.id === "worker"
+      ? { ...agent, label, status: live ? "active" : "idle" } : agent),
+  } : responseFor(path), { hash: "#lane/platform?tab=workers", trackConnections: true });
+  await browserTurn();
+  const view = browser.element("view");
+  const worker = view.querySelector(".fleet-worker")!;
+  const inspector = browser.element("session-inspector");
+  worker.focus();
+  worker.events.get("click")?.();
+  assert.equal(inspector.open, true);
+
+  label = "Worker revised label";
+  browser.element("refresh-view").events.get("click")?.();
+  await browserTurn();
+  assert.equal(view.querySelector(".fleet-worker"), worker);
+  assert.match(previewText(worker), /Worker revised label/);
+  inspector.close();
+  inspector.events.get("close")?.();
+  assert.equal(browser.focused, worker);
+
+  worker.events.get("click")?.();
+  live = false;
+  browser.element("refresh-view").events.get("click")?.();
+  await browserTurn();
+  assert.equal(inspector.open, true);
+  assert.equal(worker.isConnected, false);
+  inspector.close();
+  inspector.events.get("close")?.();
+  assert.equal(browser.focused, controlTestButton(view, "Inspect session"));
 });
 
 
