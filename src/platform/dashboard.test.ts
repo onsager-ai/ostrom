@@ -5113,6 +5113,91 @@ test("fresh Lane Detail renders before friction and checkpoints settle and retri
   assert.equal(browser.element("snapshot-banner").hidden, true);
 });
 
+test("Lane Detail paints settled panels when its fleet dialogs close", async (t) => {
+  for (const scenario of ["close inspector", "close both dialogs", "navigate before the close event"]) {
+    await t.test(scenario, async () => {
+      const { responseFor, goal, lane, occurredAt } = operationsFixture();
+      const secondaryPaths = ["/v1/friction?status=open", "/v1/prs?openOrSince=", "/v1/digest?", "/v1/checkpoints?lane=platform"];
+      const pending = Promise.withResolvers<void>();
+      let goalStatement = goal.statement;
+      let frictionUnavailable = false;
+      const browser = await previewFunctions(true, (path) => {
+        if (path === "/v1/lanes/platform/detail") return { ...Object(responseFor(path)), goal: { ...goal, statement: goalStatement } };
+        if (!secondaryPaths.some((prefix) => path.startsWith(prefix))) return responseFor(path);
+        return pending.promise.then(() => {
+          if (path.startsWith("/v1/checkpoints?")) return [{ kind: "shipped", summary: "Candidate shipped", createdAt: occurredAt }];
+          if (path.startsWith("/v1/digest?")) return { sections: {
+            lanes: [lane, { id: "library-id", slug: "library", name: "Library" }],
+            policyAlerts: [{ laneId: lane.id, ruleCode: "budget_warning", summary: "Digest warning", createdAt: occurredAt }],
+          } };
+          return responseFor(path);
+        });
+      }, {
+        hash: "#lane/platform?tab=prs", mobile: true, trackConnections: true,
+        respond: (path) => frictionUnavailable && path === secondaryPaths[0] ? { ok: false, status: 503 } : undefined,
+      });
+      await browserTurn();
+
+      const view = browser.element("view");
+      const laneBody = view.children[1]!;
+      const before = previewText(laneBody);
+      for (const prefix of secondaryPaths) assert(browser.calls.some(({ path }) => path.startsWith(prefix)), prefix);
+      assert(before.includes(goal.statement));
+      assert.match(before, /Loading friction….*Loading linked PRs….*Loading checkpoints…/);
+      const trigger = controlTestButton(view, "Inspect session");
+      const inspector = browser.element("session-inspector");
+      const fleetSheet = browser.element("fleet-lane-sheet");
+      if (scenario === "close both dialogs") fleetSheet.showModal();
+      trigger.focus();
+      trigger.events.get("click")?.();
+      assert.equal(inspector.open, true);
+
+      pending.resolve();
+      await browserTurn();
+      assert.equal(inspector.open, true);
+      assert.equal(previewText(laneBody), before);
+      assert.equal(controlTestButton(view, "Inspect session"), trigger);
+
+      if (scenario === "navigate before the close event") {
+        browser.navigate("#lane/missing");
+        assert.equal(inspector.open, false);
+        inspector.events.get("close")?.();
+        await browserTurn();
+        assert.equal(laneBody.isConnected, false);
+        assert.equal(previewText(laneBody), before);
+        assert.match(previewText(view), /This lane could not be found/);
+      } else {
+        inspector.close();
+        inspector.events.get("close")?.();
+        if (scenario === "close both dialogs") {
+          assert.equal(previewText(laneBody), before);
+          fleetSheet.close();
+          fleetSheet.events.get("close")?.();
+        }
+        assert.match(previewText(laneBody), /Digest warning.*Missing CI signal.*Route swap.*Candidate shipped/);
+        assert.doesNotMatch(previewText(laneBody), /Loading (?:friction|linked PRs|checkpoints)…/);
+        assert.equal(controlTestButton(view, "Inspect session"), trigger);
+        assert.equal(browser.focused, trigger);
+
+        if (scenario === "close inspector") {
+          const settled = previewText(laneBody);
+          trigger.events.get("click")?.();
+          goalStatement = "Publish the release";
+          frictionUnavailable = true;
+          browser.element("refresh-view").events.get("click")?.();
+          await browserTurn();
+          assert.equal(inspector.open, true);
+          assert.equal(previewText(laneBody), settled);
+          inspector.close();
+          inspector.events.get("close")?.();
+          assert.match(previewText(laneBody), /Publish the release.*Friction unavailable right now/);
+          assert.equal(controlTestButton(view, "Inspect session"), trigger);
+        }
+      }
+    });
+  }
+});
+
 test("Factory reports monthly cap, all budgets, and spend coverage", async () => {
   const { responseFor } = operationsFixture();
   const browser = await previewFunctions(true, responseFor, { hash: "#factory" });

@@ -3964,7 +3964,7 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
     const openOrSince = new Date(Math.floor(Date.now() / hour) * hour - 7 * dayMs).toISOString();
     return readPrPages({ openOrSince });
   }
-  function loadOperations(target, request, render, fail, canRender) {
+  function loadOperations(target, request, render, fail) {
     const { loads } = mountingView;
     load(target, (reads) => {
       const primary = request();
@@ -3984,7 +3984,7 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
         render([primaryReady, [data, error]], markPartial) {
           if (!primaryReady || !target.isConnected) return;
           if (error) markPartial?.();
-          if (!canRender || canRender()) renderSource(data, error, markPartial);
+          renderSource(data, error, markPartial);
         },
       });
     };
@@ -6615,8 +6615,14 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
   inspectorBack.addEventListener("click", closeInspector);
   byId("inspector-lane-sessions").addEventListener("click", closeInspector);
   byId("fleet-sheet-close").addEventListener("click", closeFleetSheet);
-  fleetSheet.addEventListener("close", () => { if (!fleetSheet.open) closeSheetMenu?.(); });
-  inspector.addEventListener("close", () => { if (!inspector.open) clearInspector(); });
+  fleetSheet.addEventListener("close", () => {
+    if (!fleetSheet.open) closeSheetMenu?.();
+    activeView?.flushFleetRender?.();
+  });
+  inspector.addEventListener("close", () => {
+    if (!inspector.open) clearInspector();
+    activeView?.flushFleetRender?.();
+  });
   let pressedBackdrop = false;
   inspector.addEventListener("pointerdown", (event) => { pressedBackdrop = event.target === inspector; });
   inspector.addEventListener("click", (event) => { if (pressedBackdrop && event.target === inspector) closeInspector(); });
@@ -7448,6 +7454,9 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
   function laneDetail(target, { slug, session, entry }) {
     setTitle("Lane");
     const header = group("div", "lineup lane-detail-head");
+    const metadata = group("div", "lane-detail-meta");
+    let inspectCurrent;
+    const inspectTrigger = fleetOpener("Inspect session", () => inspectCurrent(), "fleet-action");
     const freshness = el("time", "", "phone-only muted");
     const snapshot = mountingView;
     snapshot.updateCountdowns = () => {
@@ -7470,10 +7479,13 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
     let tab = selection(entry, "tab", ["prs", "workers", "activity"]);
     let focusSession = Boolean(session);
     let checkpointFilter = selection(entry, "checkpoint", ["all", "shipped", "status", "blocked"]) ?? "all";
+    let checkpoints;
     let lastCheckpoints;
     let detail;
     let health;
     let digest;
+    let renderedDigest;
+    let frictionResult;
     let linkedPrs;
     let prsError;
     let renderRelatedPanels;
@@ -7488,11 +7500,43 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
     const tabArea = group("section", "band stack", group("div", "lane-detail-tabs", tabs.picker.control, tabs.desktop), panel);
     target.append(header, body);
 
-    const laneScope = () => (digest?.sections.lanes ?? []).filter(({ id }) => id !== detail.lane.id)
+    const pendingRenders = new Set();
+    let renderGeneration;
+    const isCurrent = () => activeView === snapshot && currentPage() === entry && body.isConnected
+      && renderGeneration === refreshGeneration;
+    // Keep the dialogs' triggers connected until native dismissal returns focus.
+    function flushPanels() {
+      if (fleetSheet.open || inspector.open) return;
+      const current = isCurrent();
+      for (const render of pendingRenders) {
+        pendingRenders.delete(render);
+        if (current) render();
+      }
+    }
+    snapshot.flushFleetRender = () => {
+      const focused = document.activeElement;
+      const hadDialogFocus = focused?.isConnected && focused.getAttribute("aria-haspopup") === "dialog";
+      flushPanels();
+      if (hadDialogFocus && !focused.isConnected && inspectTrigger.isConnected) {
+        inspectTrigger.focus({ preventScroll: true });
+      }
+    };
+    function paint(render) {
+      if (renderGeneration !== refreshGeneration) {
+        pendingRenders.clear();
+        renderGeneration = refreshGeneration;
+      }
+      if (!isCurrent()) return;
+      pendingRenders.add(render);
+      flushPanels();
+    }
+
+    const laneScope = (source) => (source?.sections.lanes ?? []).filter(({ id }) => id !== detail.lane.id)
       .map(({ id, slug, name, ownerAgentId }) => ({ id, slug, name, ownerAgentId }));
     function renderLane(primary = false) {
       const { lane, goal: latestGoal, currentWeekGoal, timeline, spend } = detail;
-      const lanes = [...laneScope(), lane];
+      renderedDigest = digest;
+      const lanes = [...laneScope(digest), lane];
       const aliases = health.displayConfig?.repoAliases;
       const detailGoal = latestGoal && !latestGoal.completedAt && currentWeekGoal?.completedAt && latestGoal.weekStart > currentWeekGoal.weekStart
         ? latestGoal : currentWeekGoal ?? latestGoal;
@@ -7549,11 +7593,11 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
 
       if (primary) setTitle(lane.name);
       const inspect = (session, fromSheet) => showSessionInspector(lane, session, health, fromSheet);
-      const inspectCurrent = () => inspect(laneRuns.blocker?.session ?? fleetCurrent(laneRuns));
-      header.replaceChildren(group("div", "lane-detail-meta",
+      inspectCurrent = () => inspect(laneRuns.blocker?.session ?? fleetCurrent(laneRuns));
+      metadata.replaceChildren(
         group("div", "lineup", el("span", "Lane status", "muted"), pill(laneStatus, laneTone)),
-        ...(!parked && waiting?.detail ? [note(waiting.detail)] : []), freshness),
-        fleetOpener("Inspect session", inspectCurrent, "fleet-action"));
+        ...(!parked && waiting?.detail ? [note(waiting.detail)] : []), freshness);
+      if (header.children[0] !== metadata) header.replaceChildren(metadata, inspectTrigger);
       let selectedAgentRow;
       panels = {
         prs: () => [prPanel],
@@ -7590,8 +7634,33 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
         focusSession = false;
       }
     }
-    // Keep the open dialogs' triggers connected so native dismissal can return focus.
-    const canRender = () => !fleetSheet.open && !inspector.open;
+    function renderPrimary() {
+      if (!detail) {
+        header.replaceChildren();
+        setTitle("Lane unavailable");
+        body.replaceChildren(note("This lane could not be found."));
+        return;
+      }
+      renderLane(true);
+    }
+    function renderFriction() {
+      const [entries, error] = frictionResult;
+      friction.render(entries?.filter(({ laneId }) => laneId === detail.lane.id), error);
+    }
+    const renderPrs = () => renderRelatedPanels();
+    function renderDigest() {
+      if (sameData(renderedDigest?.sections, digest.sections)) return;
+      if (sameData(laneScope(renderedDigest), laneScope(digest))) {
+        renderedDigest = digest;
+        renderRelatedPanels();
+      } else renderLane();
+    }
+    function renderCheckpoints() {
+      const key = feedRenderKey(checkpoints);
+      if (sameData(lastCheckpoints, key)) return;
+      lastCheckpoints = key;
+      checkpointPanel.replaceChildren(checkpointsCard(checkpoints, entry, checkpointFilter, (kind) => { checkpointFilter = kind; }));
+    }
     const loadSource = loadOperations(body, async () => {
       const [detail, health] = await Promise.all([
         read(`/v1/lanes/${encodeURIComponent(slug)}/detail`).catch((error) => {
@@ -7602,37 +7671,28 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
       ]);
       return detail && [detail, health];
     }, (data) => {
-      if (!canRender()) return;
-      if (!data) {
-        header.replaceChildren();
-        setTitle("Lane unavailable");
-        body.replaceChildren(note("This lane could not be found."));
-        return;
-      }
-      [detail, health] = data;
-      renderLane(true);
-    }, undefined, canRender);
-    loadSource(readFriction, (entries, error) =>
-      friction.render(entries?.filter(({ laneId }) => laneId === detail.lane.id), error));
+      if (!data) pendingRenders.clear();
+      [detail, health] = data ?? [];
+      paint(renderPrimary);
+    });
+    loadSource(readFriction, (entries, error) => {
+      frictionResult = [entries, error];
+      paint(renderFriction);
+    });
     loadSource(readOperationPrs, (entries, error) => {
-      if (error && linkedPrs) return;
-      linkedPrs = entries;
+      linkedPrs = entries ?? linkedPrs;
       prsError = error;
-      renderRelatedPanels();
+      paint(renderPrs);
     });
     loadSource(readDigest, (result) => {
-      if (!result || sameData(digest?.sections, result.sections)) return;
-      const previousScope = laneScope();
+      if (!result) return;
       digest = result;
-      if (sameData(previousScope, laneScope())) renderRelatedPanels();
-      else renderLane();
+      paint(renderDigest);
     });
-    loadSource(() => readFeed(`/v1/checkpoints?lane=${encodeURIComponent(slug)}&limit=20`), (checkpoints, _error, markPartial) => {
-      if (checkpoints.unavailable) markPartial?.();
-      const key = feedRenderKey(checkpoints);
-      if (sameData(lastCheckpoints, key)) return;
-      lastCheckpoints = key;
-      checkpointPanel.replaceChildren(checkpointsCard(checkpoints, entry, checkpointFilter, (kind) => { checkpointFilter = kind; }));
+    loadSource(() => readFeed(`/v1/checkpoints?lane=${encodeURIComponent(slug)}&limit=20`), (feed, _error, markPartial) => {
+      if (feed.unavailable) markPartial?.();
+      checkpoints = feed;
+      paint(renderCheckpoints);
     });
   }
 
