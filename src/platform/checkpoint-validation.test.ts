@@ -3,8 +3,9 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
-import { test } from "node:test";
+import { test, type TestContext } from "node:test";
 
+import { apiError, dispatchPlatformRequest } from "./api.ts";
 import {
   extractCheckpointSummaryEta, hasWbMsgFooterLine, validateCheckpointEvidence, validateCheckpointRefId,
   validateCheckpointSenderIdentity,
@@ -15,18 +16,19 @@ import type { AddCheckpointInput } from "./types.ts";
 
 const eta = "2026-12-09T10:00Z";
 const syntheticRef = (ordinal: string) => ["a1b2c3d4", ordinal].join(":");
+const ready = { kind: "status", summary: "Ready" } as const;
+const invalidEtas = [
+  "2026-12-09T10:00:00Z", "2026-12-09T10:00:00.000Z",
+  "2026-12-09T10:00+08:00", "2026-02-30T10:00Z",
+];
 
-test("checkpoint summaries recognize explicit and standalone UTC ETAs", () => {
-  for (const summary of [`Ready. eta : ${eta}!`, `Expected by ${eta}.`]) {
-    assert.deepEqual(extractCheckpointSummaryEta(summary), { status: "valid", eta });
-  }
-  const precise = "2026-12-09T10:00:02.123Z";
-  assert.deepEqual(extractCheckpointSummaryEta(`ETA: ${precise}`), { status: "valid", eta: precise });
-  for (const summary of ["ETA:", "ETA: 2026-12-09T10:00+08:00", "ETA: 2026-02-30T10:00Z",
-    "Expected by 2026-02-30T10:00Z", `ETA: ${eta} and ETA: ${eta}`]) {
+test("checkpoint summaries recognize one explicit minute-precision UTC ETA", () => {
+  assert.deepEqual(extractCheckpointSummaryEta(`Ready. eta : ${eta}!`), { status: "valid", eta });
+  for (const summary of ["ETA:", ...invalidEtas.map((value) => `ETA: ${value}`),
+    `ETA: ${eta} and ETA: ${eta}`, `ETA: ${eta}!!`]) {
     assert.equal(extractCheckpointSummaryEta(summary).status, "invalid", summary);
   }
-  assert.deepEqual(extractCheckpointSummaryEta(`From ${eta} to ${precise}`), { status: "none" });
+  assert.deepEqual(extractCheckpointSummaryEta(`Ready by ${eta}`), { status: "none" });
   assert.deepEqual(extractCheckpointSummaryEta("Ready tomorrow"), { status: "none" });
   assert.equal(hasWbMsgFooterLine("Ready\r\n\t-- WB_MSG re=none"), true);
   assert.equal(hasWbMsgFooterLine("Ready -- WB_MSG is in the middle of a line"), false);
@@ -51,7 +53,8 @@ test("checkpoint evidence validates JSON, structured fields, and byte limits", (
   const circular: Record<string, unknown> = {};
   circular.self = circular;
   for (const invalid of [null, [], "log", 1, Infinity, new Date(), circular, { nested: [NaN] },
-    { nested: { value: undefined } }, { log: exactly16KiB.log + "é" }, { eta: 123 }, { eta: "2026-02-30T10:00Z" },
+    { nested: { value: undefined } }, { log: exactly16KiB.log + "é" }, { eta: 123 },
+    ...invalidEtas.map((value) => ({ eta: value })), { eta: ` ${eta}` },
     { re: "" }, { re: "NONE" }, { re: " run:12" }, { wbMsgId: syntheticRef("0") }, { wbMsgId: "run:\u000012" },
     { sha256: "z".repeat(64) }]) {
     assert.throws(() => validateCheckpointEvidence(invalid), PlatformValidationError);
@@ -71,7 +74,7 @@ test("checkpoint sender identity rejects malformed, delegated, and mismatched ca
   assert.throws(() => validateCheckpointSenderIdentity("env-2/thread-1", "env-1"), PlatformForbiddenError);
 });
 
-test("checkpoint store rejects writes before inserting and appends valid checkpoints", (t) => {
+function fixture(t: TestContext, owners: readonly (readonly [string, string])[]) {
   const directory = mkdtempSync(join(tmpdir(), "checkpoint-validation-"));
   const path = join(directory, "platform.sqlite");
   const store = PlatformStore.open(path);
@@ -81,18 +84,48 @@ test("checkpoint store rejects writes before inserting and appends valid checkpo
     store.close();
     rmSync(directory, { recursive: true, force: true });
   });
-  for (const [slug, externalRef] of [
-    ["first", "env-1/thread-1"], ["second", "env-1/thread-2"],
-    ["worker", "env-1/thread:delegated-task:abc"], ["nested", "env-1/env-2/thread-3"],
-  ] as const) {
+  for (const [slug, externalRef] of owners) {
     const owner = store.upsertAgent({
       id: `${slug}-owner`, externalRef, role: "manager", hostId: "test-host", connectorKind: "t3",
       label: "Fixture manager", status: "active",
     });
     store.createLane({ slug, name: slug, ownerAgentId: owner.id });
   }
+  return { store, countRows: () => db.prepare("SELECT count(*) AS count FROM lane_checkpoints").get()?.["count"] };
+}
 
-  const ready = { kind: "status", summary: "Ready" } as const;
+test("checkpoint API binds the caller environment and rejects body identity", async (t) => {
+  const { store, countRows } = fixture(t, [["first", "env-a/thread-1"]]);
+  const write = (environment: string, input: AddCheckpointInput & { callerEnvironment?: string } = ready) =>
+    dispatchPlatformRequest(store, "POST", "/v1/checkpoints/self", async () => input, undefined, undefined, {
+      headers: { "x-ostrom-caller-thread": "thread-1", "x-ostrom-caller-environment": environment },
+    });
+  await assert.rejects(write("env-b"), (error: unknown) => apiError(error).status === 403);
+  await assert.rejects(write("env-a", { ...ready, callerEnvironment: "env-a" }),
+    { status: 403, code: "caller_identity_forbidden" });
+  assert.equal(countRows(), 0);
+  assert.equal((await write("env-a")).status, 201);
+  assert.equal(countRows(), 1);
+});
+
+test("checkpoint store resolves shared thread IDs by environment", (t) => {
+  const { store, countRows } = fixture(t, [["first", "env-a/shared-thread"], ["second", "env-b/shared-thread"]]);
+  assert.throws(() => store.addCheckpointAsOwner("shared-thread", { ...ready, callerEnvironment: "env-c" }),
+    PlatformForbiddenError);
+  assert.throws(() => store.addCheckpointAsOwner("shared-thread", { ...ready, callerEnvironment: "env-a", laneSlug: "second" }),
+    PlatformForbiddenError);
+  assert.throws(() => store.addCheckpointAsOwner("env-b/shared-thread", { ...ready, callerEnvironment: "env-a" }),
+    PlatformForbiddenError);
+  assert.equal(countRows(), 0);
+  assert.equal(store.addCheckpointAsOwner("shared-thread", { ...ready, callerEnvironment: "env-a" }).laneSlug, "first");
+  assert.equal(countRows(), 1);
+});
+
+test("checkpoint store rejects writes before inserting and appends valid checkpoints", (t) => {
+  const { store, countRows } = fixture(t, [
+    ["first", "env-1/thread-1"], ["second", "env-1/thread-2"],
+    ["worker", "env-1/thread:delegated-task:abc"], ["nested", "env-1/env-2/thread-3"],
+  ]);
   for (const caller of ["unknown", "env-2/thread-1", "env-2/thread-3",
     "thread:delegated-task:abc", "env-1/thread:delegated-task:abc"]) {
     assert.throws(() => store.addCheckpointAsOwner(caller, ready), PlatformForbiddenError, caller);
@@ -106,6 +139,7 @@ test("checkpoint store rejects writes before inserting and appends valid checkpo
     { ...ready, summary: "x".repeat(1001) }, { ...ready, summary: "ETA: 2026-02-30T10:00Z" },
     { ...ready, summary: "ETA: 2026-12-09T10:00+08:00" }, { ...ready, summary: `ETA: ${eta} ETA: ${eta}` },
     { kind: "eta", summary: "Tomorrow" }, { kind: "eta", summary: "ETA: tomorrow", evidence: { eta } },
+    { kind: "eta", summary: `Ready by ${eta}` },
     { ...ready, refId: "NONE" }, { ...ready, refId: syntheticRef("0") }, { ...ready, refId: "run:\u000112" },
     { ...ready, evidence: [] }, { ...ready, evidence: Infinity }, { ...ready, evidence: { sha256: "bad" } },
     { ...ready, evidence: { log: "é".repeat(8192) } },
@@ -113,7 +147,11 @@ test("checkpoint store rejects writes before inserting and appends valid checkpo
   for (const input of invalidInputs) {
     assert.throws(() => store.addCheckpointAsOwner("thread-1", input), PlatformValidationError);
   }
-  const countRows = () => db.prepare("SELECT count(*) AS count FROM lane_checkpoints").get()?.["count"];
+  for (const kind of ["eta", "status"] as const) {
+    assert.throws(() => store.addCheckpointAsOwner("thread-1", {
+      kind, summary: `ETA: ${eta}`, evidence: { eta: "2026-12-09T11:00Z" },
+    }), (error: unknown) => error instanceof PlatformValidationError && error.message === "summary ETA and evidence.eta must match");
+  }
   assert.equal(countRows(), 0);
 
   const writes: AddCheckpointInput[] = [
@@ -121,6 +159,7 @@ test("checkpoint store rejects writes before inserting and appends valid checkpo
     { kind: "shipped", summary: "Merged", refId: "https://example.com/repos/sample/pull/42" },
     { kind: "eta", summary: "Next update", evidence: { eta }, refId: "run:12" },
     { kind: "eta", summary: `ETA: ${eta}` },
+    { kind: "eta", summary: `ETA: ${eta}`, evidence: { eta } },
     { kind: "blocked", summary: "Waiting for review" },
     { kind: "ack", summary: "Seen", refId: " " },
   ];

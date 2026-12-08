@@ -1,5 +1,5 @@
 import { PlatformForbiddenError, PlatformValidationError } from "./errors.ts";
-import { isDelegatedWorkerThread, isValidUtcIsoMinuteTimestamp, isValidUtcIsoTimestamp } from "./group-policy.ts";
+import { isDelegatedWorkerThread, isValidUtcIsoMinuteTimestamp } from "./group-policy.ts";
 import { checkpointKinds, type AddCheckpointInput } from "./types.ts";
 
 const asciiControls = /[\x00-\x1f\x7f]/;
@@ -35,14 +35,11 @@ export function extractCheckpointSummaryEta(summary: string): SummaryEta {
   const explicit = [...summary.matchAll(/\bETA[ \t]*:[ \t]*(?=(\S*))/gi)];
   if (explicit.length > 1) return { status: "invalid", reason: "summary must contain at most one ETA timestamp" };
   if (explicit.length === 1) {
-    const eta = explicit[0]?.[1]?.replace(/[.,;!?]+$/, "") ?? "";
-    return isValidUtcIsoMinuteTimestamp(eta) || isValidUtcIsoTimestamp(eta)
+    const eta = explicit[0]?.[1]?.replace(/[.,;!?]$/, "") ?? "";
+    return isValidUtcIsoMinuteTimestamp(eta)
       ? { status: "valid", eta } : { status: "invalid", reason: invalidEtaReason };
   }
-  const timestamps = summary.match(/\b\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(?::\d{2}(?:\.\d{1,3})?)?Z\b/g) ?? [];
-  if (timestamps.some((eta) => !isValidUtcIsoTimestamp(eta))) return { status: "invalid", reason: invalidEtaReason };
-  const [eta] = timestamps;
-  return timestamps.length === 1 && eta !== undefined ? { status: "valid", eta } : { status: "none" };
+  return { status: "none" };
 }
 
 function validateReference(value: unknown, field: string): asserts value is string {
@@ -80,7 +77,7 @@ export function validateCheckpointEvidence(evidence: unknown): { encoded: string
 
   let eta: string | null = null;
   if (Object.hasOwn(evidence, "eta")) {
-    if (typeof evidence.eta !== "string" || !isValidUtcIsoTimestamp(evidence.eta)) {
+    if (typeof evidence.eta !== "string" || evidence.eta !== evidence.eta.trim() || !isValidUtcIsoMinuteTimestamp(evidence.eta)) {
       throw new PlatformValidationError(invalidEtaReason);
     }
     eta = evidence.eta;
@@ -111,8 +108,14 @@ export function validateCheckpointEvidence(evidence: unknown): { encoded: string
   return { encoded, eta };
 }
 
-export function validateCheckpointWriteInput(callerThread: unknown, { kind, summary, refId, evidence }: AddCheckpointInput) {
-  validateCheckpointSenderIdentity(callerThread);
+/**
+ * Matches the AWB ETA format (YYYY-MM-DDTHH:MMZ). Supply one explicit summary ETA:
+ * marker and/or evidence.eta for ETA checkpoints. Both must agree when supplied.
+ */
+export function validateCheckpointWriteInput(
+  callerThread: unknown, { kind, summary, refId, evidence }: AddCheckpointInput, callerEnvironment?: string,
+) {
+  validateCheckpointSenderIdentity(callerThread, callerEnvironment);
   if (!checkpointKinds.includes(kind)) throw new PlatformValidationError(`kind must be one of ${checkpointKinds.join(", ")}`);
   if (typeof summary !== "string" || !summary.trim()) throw new PlatformValidationError("summary must be a non-empty string");
   const trimmedSummary = summary.trim();
@@ -124,6 +127,9 @@ export function validateCheckpointWriteInput(callerThread: unknown, { kind, summ
   if (summaryEta.status === "invalid") throw new PlatformValidationError(summaryEta.reason);
   const ref = validateCheckpointRefId(refId);
   const { encoded, eta } = validateCheckpointEvidence(evidence);
+  if (eta !== null && summaryEta.status === "valid" && summaryEta.eta !== eta) {
+    throw new PlatformValidationError("summary ETA and evidence.eta must match");
+  }
   if (kind === "eta" && eta === null && summaryEta.status !== "valid") {
     throw new PlatformValidationError("eta checkpoints require a valid UTC timestamp in evidence.eta or summary (YYYY-MM-DDTHH:MMZ)");
   }
