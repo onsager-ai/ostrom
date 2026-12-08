@@ -7,6 +7,7 @@ import type { TestContext } from "node:test";
 
 import { defaultPlatformSocketPath, startPlatformApiServer } from "./api.ts";
 import { runGoalWrapper } from "./goal-cli.ts";
+import { remoteHttpTransport, remoteTransport } from "./cli-transport.ts";
 import { PlatformStore } from "./store.ts";
 
 function configFile(t: TestContext, config: object = {}): string {
@@ -90,4 +91,11 @@ test("ostrom-goal quotes only the configured remote command and sends goal field
     assert.deepEqual(result, { code: 1, stdout: "",
       stderr: 'ostrom-goal is deprecated and will be removed after the AWB v0.3 shell-gate allowlist ships; use "ostrom goal ..." instead.\n{"error":"refused"}\n' });
   }
+});
+
+test("goal remote config supports HTTPS API transport without SSH", (t) => {
+  const path = configFile(t, { apiUrl: "https://api.example.test", tokenFile: "/var/lib/ostrom/client.token" });
+  const env = { OSTROM_GOAL_CONFIG: path };
+  assert.deepEqual(remoteHttpTransport(join(dirname(path), "missing.sock"), env), { apiUrl: "https://api.example.test", tokenFile: "/var/lib/ostrom/client.token" });
+  assert.equal(remoteTransport(join(dirname(path), "missing.sock"), env), undefined);
 });

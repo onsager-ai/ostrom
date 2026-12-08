@@ -3,7 +3,7 @@ import { existsSync, readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 
-type RemoteConfig = { sshTarget?: string; remoteNode?: string; remoteCli?: string };
+type RemoteConfig = { sshTarget?: string; remoteNode?: string; remoteCli?: string; apiUrl?: string; tokenFile?: string };
 
 function remoteConfig(env: NodeJS.ProcessEnv): RemoteConfig {
   const explicitPath = env["OSTROM_GOAL_CONFIG"];
@@ -19,14 +19,22 @@ function remoteConfig(env: NodeJS.ProcessEnv): RemoteConfig {
   if (typeof config !== "object" || config === null || Array.isArray(config)) {
     throw new Error("goal remote config must be a JSON object");
   }
-  for (const key of ["sshTarget", "remoteNode", "remoteCli"] as const) {
+  for (const key of ["sshTarget", "remoteNode", "remoteCli", "apiUrl", "tokenFile"] as const) {
     if (!(key in config)) continue;
     const value = (config as Record<string, unknown>)[key];
     if (typeof value !== "string" || value.trim() === "" || value.includes("\0")) {
       throw new Error(`goal remote config ${key} must be non-empty text`);
     }
   }
+  const value = config as Record<string, unknown>;
+  if (("apiUrl" in value || "tokenFile" in value) && (typeof value.apiUrl !== "string" || typeof value.tokenFile !== "string" || ["sshTarget", "remoteNode", "remoteCli"].some((key) => key in value))) throw new Error("goal remote HTTP config requires apiUrl and tokenFile and cannot include SSH settings");
   return config as RemoteConfig;
+}
+
+export function remoteHttpTransport(socketPath: string, env: NodeJS.ProcessEnv): { apiUrl: string; tokenFile: string } | undefined {
+  if (existsSync(socketPath)) return undefined;
+  const config = remoteConfig(env);
+  return config.apiUrl === undefined || config.tokenFile === undefined ? undefined : { apiUrl: config.apiUrl, tokenFile: config.tokenFile };
 }
 
 function shellQuote(value: string): string {
@@ -43,6 +51,7 @@ function runSsh(args: string[], input: string, env: NodeJS.ProcessEnv, limits?: 
 export function remoteTransport(socketPath: string, env: NodeJS.ProcessEnv, ssh = runSsh) {
   if (existsSync(socketPath)) return undefined;
   const config = remoteConfig(env);
+  if (config.apiUrl !== undefined) return undefined;
   const target = env["OSTROM_REMOTE"]?.trim() || env["OSTROM_GOAL_SSH_TARGET"]?.trim()
     || env["OSTROM_GOAL_REMOTE"]?.trim() || config.sshTarget;
   if (target === undefined) return undefined;

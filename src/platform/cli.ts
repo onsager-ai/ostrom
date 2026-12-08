@@ -24,7 +24,7 @@ import { createHttpToken, parseHttpApiUrl } from "./http-tokens.ts";
 import { adoptionCaptureTime, adoptionValue, collectAdoptionProduct, pageViewTableRows, publishedPostLines, syncFeedPublications, syncKirznerAdoption } from "./adoption.ts";
 import type { KirznerCollectionOptions } from "./adoption.ts";
 import { buildCliRegistry, capabilities } from "./capabilities.ts";
-import { remoteTransport } from "./cli-transport.ts";
+import { remoteHttpTransport, remoteTransport } from "./cli-transport.ts";
 import type { SshRunner } from "./cli-transport.ts";
 import { defaultConnectorT3TokenPath, defaultHostsConfigPath, loadAdoptionProducts, loadAdoptionTokens,
   loadPlatformDisplayConfig, loadPlatformHosts, loadTrackedRepos } from "./config.ts";
@@ -295,10 +295,10 @@ function parseNumber(value: string | undefined, name: string): number | undefine
   return numeric;
 }
 
-function pollInterval(value: string | undefined, name: string): number | undefined {
+function pollInterval(value: string | undefined, name: string, allowZero = false): number | undefined {
   const ms = parseNumber(value, name);
-  if (ms !== undefined && (!Number.isSafeInteger(ms) || ms < 30_000)) {
-    throw new UsageError(`--${name} must be an integer of at least 30000`);
+  if (ms !== undefined && (!Number.isSafeInteger(ms) || (allowZero ? ms !== 0 && ms < 30_000 : ms < 30_000))) {
+    throw new UsageError(allowZero ? `--${name} must be 0 or an integer of at least 30000` : `--${name} must be an integer of at least 30000`);
   }
   return ms;
 }
@@ -1162,8 +1162,14 @@ async function runCli(argv: readonly string[], program: "ostrom" | "ostrom-platf
 
     if (command === "token create") {
       if (db !== undefined || socket !== undefined) throw new UsageError("token create does not use --db or --socket");
-      const { required } = flagReaders(flags);
-      const result = createHttpToken(resolve(required("tokens-file")), required("id"), required("scopes"));
+      const { required, optional } = flagReaders(flags);
+      const csv = (name: string) => optional(name)?.split(",");
+      const result = createHttpToken(resolve(required("tokens-file")), required("id"), required("scopes"), {
+        ...(optional("lane") === undefined ? {} : { lane: optional("lane")! }),
+        ...(optional("owner-host") === undefined ? {} : { ownerHost: optional("owner-host")! }),
+        ...(csv("reminder-sources") === undefined ? {} : { reminderSources: csv("reminder-sources")! }),
+        ...(csv("owner-interaction-hosts") === undefined ? {} : { ownerInteractionHosts: csv("owner-interaction-hosts")! }),
+      });
       stdout.write(`${json ? JSON.stringify(result) : result.token}\n`);
       return 0;
     }
@@ -1220,7 +1226,7 @@ async function runCli(argv: readonly string[], program: "ostrom" | "ostrom-platf
         repoMergePollIntervalMs: pollInterval(optional("repo-merge-poll-ms"), "repo-merge-poll-ms") ?? 600_000,
         t3StateDb: optional("t3-state-db") ?? defaultNativeT3DbPath(env),
         localHostId: optional("local-host-id") ?? (env["OSTROM_LOCAL_HOST_ID"]?.trim() || hostname()),
-        ownerInteractionPollIntervalMs: pollInterval(optional("owner-interaction-poll-ms"), "owner-interaction-poll-ms") ?? 300_000,
+        ownerInteractionPollIntervalMs: pollInterval(optional("owner-interaction-poll-ms") ?? env["OSTROM_OWNER_INTERACTION_POLL_MS"], "owner-interaction-poll-ms", true) ?? 300_000,
         log: (message) => { stderr.write(`${program}: ${message}\n`); },
       };
       const semonBin = flags.get("--semon-bin");
@@ -1345,7 +1351,8 @@ async function runCli(argv: readonly string[], program: "ostrom" | "ostrom-platf
     if (db !== undefined && socket !== undefined) throw new UsageError("choose --db or --socket");
     if (apiUrl !== undefined && (db !== undefined || socket !== undefined)) throw new UsageError("API URL cannot be combined with --db or --socket");
     const socketPath = socket ?? defaultPlatformSocketPath(env);
-    const transport = { apiUrl, tokenFile };
+    const remoteHttp = unified && apiUrl === undefined && db === undefined && socket === undefined ? remoteHttpTransport(socketPath, env) : undefined;
+    const transport = remoteHttp === undefined ? { apiUrl, tokenFile } : { ...remoteHttp };
     if (command === "mcp") {
       const store = db === undefined ? undefined : PlatformStore.open(db, loadPlatformDisplayConfig(env));
       try {

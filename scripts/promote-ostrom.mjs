@@ -136,7 +136,8 @@ function deployedHead(values) {
     if (!shaPattern.test(head)) throw new Error("Deployed host did not report a valid 40-hex HEAD SHA");
     return head;
   }
-  const head = platformCommand(ssh, ["head", "", "", "", "", ""]);
+  const serviceMode = values["service-mode"] ?? process.env.OSTROM_SERVICE_MODE ?? "user";
+  const head = platformCommand(ssh, ["head", "", "", "", "", "", serviceMode]);
   if (!shaPattern.test(head)) throw new Error("Deployed host did not report a valid 40-hex HEAD SHA");
   return head;
 }
@@ -151,7 +152,9 @@ function rollout(values, sha, previous) {
     throw new Error("--restart-cmd requires a local --target-dir, --db-path and an absolute executable path");
   }
 
-  const args = [sha, values["target-dir"] ?? "", values["db-path"] ?? "", values["restart-cmd"] ?? "", ...units];
+  const serviceMode = values["service-mode"] ?? process.env.OSTROM_SERVICE_MODE ?? "user";
+  if (!["user", "system"].includes(serviceMode)) throw new Error("--service-mode must be user or system");
+  const args = [sha, values["target-dir"] ?? "", values["db-path"] ?? "", values["restart-cmd"] ?? "", serviceMode, ...units];
   const [backup, backedUpPrevious] = platformCommand(ssh, ["backup", "", ...args]).split("\n");
   if (!shaPattern.test(backedUpPrevious ?? "") || !backup) throw new Error("Platform did not report the rollback SHA and SQLite backup");
   if (backedUpPrevious !== previous) {
@@ -178,6 +181,7 @@ try {
       sha: { type: "string" }, repo: { type: "string", default: repository }, "dry-run": { type: "boolean" },
       "target-dir": { type: "string" }, "db-path": { type: "string" }, units: { type: "string" },
       "restart-cmd": { type: "string" }, "cli-dir": { type: "string" },
+      "service-mode": { type: "string" },
       "duhem-pass": { type: "string" },
     },
   });

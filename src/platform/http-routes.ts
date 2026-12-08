@@ -1,6 +1,6 @@
 import { routePattern } from "./capabilities.ts";
 
-export type LoopbackAccess = "read" | "lane-write" | "socket-only";
+export type LoopbackAccess = "read" | "lane-write" | "reminder-sync" | "owner-interactions-write" | "socket-only";
 
 // Every platform route has an explicit policy, including private routes.
 export const loopbackRoutes: Readonly<Partial<Record<string, LoopbackAccess>>> = {
@@ -120,11 +120,11 @@ export const loopbackRoutes: Readonly<Partial<Record<string, LoopbackAccess>>> =
   "POST /v1/m4/sessions/start": "socket-only",
   "POST /v1/m4/sessions/stop": "socket-only",
   "POST /v1/m4/settings": "socket-only",
-  "POST /v1/owner-interactions/rollup": "socket-only",
-  "POST /v1/owner-interactions/rollups": "socket-only",
+  "POST /v1/owner-interactions/rollup": "owner-interactions-write",
+  "POST /v1/owner-interactions/rollups": "owner-interactions-write",
   "POST /v1/owner-log/entries/:entry_id/decisions/:decision_id": "socket-only",
   "POST /v1/pilot-attempts": "socket-only",
-  "POST /v1/reminders/sync": "socket-only",
+  "POST /v1/reminders/sync": "reminder-sync",
   "POST /v1/semon/sync": "socket-only",
   "POST /v1/spend/digest-cost": "socket-only",
   "POST /v1/spend/pricing-pilot": "socket-only",

@@ -10,7 +10,7 @@ import { test, type TestContext } from "node:test";
 import { PlatformApiClient, PlatformApiError, startPlatformApiServer } from "./api.ts";
 import { runPlatformCli } from "./cli.ts";
 import { runOstromCli } from "./ostrom-cli.ts";
-import { createHttpToken } from "./http-tokens.ts";
+import { createHttpToken, parseHttpApiUrl } from "./http-tokens.ts";
 import { PlatformStore } from "./store.ts";
 
 function fixture(t: TestContext) {
@@ -117,6 +117,17 @@ test("token creation prints the credential once and stores only its hash", async
   assert.equal(JSON.parse(readFileSync(tokens, "utf8")).tokens.length, 2);
 });
 
+test("HTTP token scopes require valid bindings and API URLs allow HTTPS", (t) => {
+  const { tokens } = fixture(t);
+  assert.deepEqual(parseHttpApiUrl("https://api.example.test"), { protocol: "https:", hostname: "api.example.test", port: 443 });
+  assert.deepEqual(parseHttpApiUrl("http://[::1]:8123"), { protocol: "http:", hostname: "::1", port: 8123 });
+  for (const url of ["http://example.test:8123", "https://user@example.test", "https://example.test/path", "https://example.test:0"]) assert.throws(() => parseHttpApiUrl(url));
+  assert.throws(() => createHttpToken(tokens, "bad", "reminder-sync"), /reminder-sync requires/);
+  assert.throws(() => createHttpToken(tokens, "bad", "lane-write", { lane: "a", ownerHost: "host-a" }), /mutually exclusive/);
+  const bound = createHttpToken(tokens, "bound", "read,lane-write,reminder-sync", { lane: "example-lane", reminderSources: ["digest"] });
+  assert.deepEqual(bound.reminderSources, ["digest"]);
+});
+
 function status(url: string, headers: Record<string, string | string[]> = {}): Promise<number> {
   return new Promise((resolve, reject) => {
     const outgoing = request(new URL("/v1/health", url), { headers }, (response) => {
@@ -152,6 +163,7 @@ test("HTTP enforces bearer scopes, keeps authority private, and audits writes by
     ["POST", "/v1/control-model/evaluate"], ["POST", "/v1/decisions/sample/self-resolve"],
     ["POST", "/v1/decisions/sample/answer"], ["POST", "/v1/decisions/sample/supersede"],
     ["POST", "/v1/lanes"], ["PUT", "/v1/lanes/example"], ["PUT", "/v1/lanes/example/roster"],
+    ["POST", "/v1/lanes/example/move"],
     ["POST", "/v1/m4/hosts/pair/start"], ["GET", "/v1/m4/audit"],
     ["GET", "/v1/unknown"],
   ] as const) {
