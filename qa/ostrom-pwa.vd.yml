@@ -27,9 +27,9 @@ flows:
       - uses: ui/assert-element
         with: { locator: { css: '#view .pulse-tile[href="#analytics?range=today&target=prs-merged"]:has-text("PRs merged today")' }, expected: visible }
       - uses: ui/assert-element
-        with: { locator: { css: '#view .pulse-stat-tile[href="#analytics/cost?range=today&target=spend"]:has-text("Today")' }, expected: visible }
+        with: { locator: { css: '#view .pulse-spend-row[href="#analytics/cost?range=today&target=spend"]' }, expected: visible }
       - uses: ui/assert-element
-        with: { locator: { css: '#view .pulse-tiles :text-is("Cost per goal done (7d)")' }, expected: visible }
+        with: { locator: { css: '#view .pulse-tile-cost[href="#analytics/cost?target=cost-per-goal"]' }, expected: visible }
       - uses: ui/assert-element
         with: { locator: { css: '.pulse-problems-btn[aria-expanded="false"][aria-label*=" alert"] .pulse-problems-summary' }, expected: visible }
       - uses: ui/assert-element
@@ -74,7 +74,7 @@ flows:
       - uses: ui/assert-element
         with: { locator: { css: '#view .pulse-tile[href="#analytics?range=today&target=prs-merged"]:has-text("PRs merged today")' }, expected: visible }
       - uses: ui/assert-element
-        with: { locator: { css: '#view .pulse-tiles :text-is("Cost per goal done (7d)")' }, expected: visible }
+        with: { locator: { css: '#view .pulse-tile-cost[href="#analytics/cost?target=cost-per-goal"]' }, expected: visible }
       - uses: ui/assert-element
         with: { locator: { css: '.pulse-problems-btn[aria-expanded="true"][aria-label*=" alert"] .pulse-problems-summary' }, expected: visible }
       - uses: ui/assert-element
@@ -507,7 +507,9 @@ criteria:
           - *large_light
           - *load_home
           - uses: ui/click
-            with: { locator: { css: '#snapshot-age' } }
+            with: { locator: { css: '#mobile-nav button[aria-label="More"]' } }
+          - uses: ui/click
+            with: { locator: { css: '#more-popover a[href="#system"]' } }
           - id: open_freshness
             uses: ui/click
             with: { locator: { css: 'button[aria-label="Source freshness"]' } }

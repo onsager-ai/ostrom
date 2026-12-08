@@ -141,9 +141,10 @@ export async function startPlatformDashboard({
     const started = performance.now();
     const method = body === undefined ? "GET" : "POST";
     const pathname = proxyLogPath(path.split("?", 1)[0]!);
+    let clientAborted = false;
     let failureLogged = false;
     const logError = (reason: string) => {
-      if (failureLogged) return;
+      if (clientAborted || failureLogged) return;
       failureLogged = true;
       console.error("Platform API proxy failure", { method, pathname, elapsedMs: Math.round(performance.now() - started), reason });
     };
@@ -195,10 +196,16 @@ export async function startPlatformDashboard({
       upstream.destroy(Object.assign(new Error("Platform API timed out"), { code: "ETIMEDOUT" })));
     upstream.once("error", (error: NodeJS.ErrnoException) => {
       logError(error.code ?? "Upstream request failed");
+      if (clientAborted) return;
       if (outgoing.headersSent) outgoing.destroy();
       else send(outgoing, 502, "Platform API unavailable");
     });
-    outgoing.once("close", () => upstream.destroy());
+    outgoing.once("close", () => {
+      if (!outgoing.writableEnded) {
+        clientAborted = true;
+        upstream.destroy();
+      }
+    });
     upstream.end(body);
   }
   let ownerLogStore: PlatformStore | undefined;

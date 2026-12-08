@@ -146,13 +146,22 @@ button, a, summary, [role="button"], [role="tab"] { -webkit-tap-highlight-color:
 .topbar-heading { display: flex; align-items: center; gap: 6px; flex: 0 1 auto; min-width: 0 }
 .snapshot-actions { flex: none }
 .sync-line {
-  position: absolute; left: 0; right: 0; bottom: 0; height: 2px; pointer-events: none; overflow: hidden;
-  background: linear-gradient(90deg, var(--line) 30%, var(--series-blue) 50%, var(--line) 70%) 0 0 / 200% 100%;
-  animation: skel-shimmer 1.6s linear infinite;
+  position: fixed; top: env(safe-area-inset-top, 0px); left: 0; right: 0; width: 100%; height: 2px; z-index: 11;
+  pointer-events: none; overflow: hidden; opacity: 0; transition: opacity 200ms ease-out;
+}
+.sync-line[data-active="true"] { opacity: 1 }
+.sync-line::before {
+  content: ""; display: block; width: 35%; height: 100%; background: var(--series-blue);
+  animation: sync-sweep 1.6s linear infinite;
+}
+@keyframes sync-sweep {
+  from { transform: translateX(-100%) }
+  to { transform: translateX(350%) }
 }
 .sync-line[hidden] { display: none }
 @media (prefers-reduced-motion: reduce) {
-  .sync-line { animation: none; background: var(--series-blue) }
+  .sync-line { background: color-mix(in srgb, var(--series-blue) 55%, transparent) }
+  .sync-line::before { display: none }
 }
 html[data-input-modality="keyboard"] .page-title:focus { outline: none }
 .page-title { flex-shrink: 0; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap }
@@ -283,8 +292,11 @@ html[data-input-modality="keyboard"] .page-title:focus { outline: none }
 .card, .band { background: var(--surface); border: 1px solid var(--card-border); border-radius: var(--card-radius); min-width: 0 }
 .card.list, .inbox-list { padding: 3px }
 .band-group { display: grid; gap: 8px; min-width: 0 }
-.card-freshness { margin-inline: 4px; font-size: 15px; overflow-wrap: anywhere }
-.card-freshness[data-state="stale"], .card-freshness[data-state="error"] { color: var(--amber) }
+.card-freshness { min-width: 0; font-size: 15px; overflow-wrap: anywhere }
+.stale-dot-btn { display: inline-grid; place-items: center; width: 44px; height: 44px; color: var(--amber) }
+.stale-dot-btn::before { content: ""; width: 9px; height: 9px; border-radius: 50%; background: currentColor }
+.stale-dot-detail { color: var(--muted); padding: 0 8px 8px }
+.stale-dot-detail a { display: inline-flex; align-items: center; min-height: 44px; color: var(--series-blue) }
 .band-title, .sh, .grp-l { margin-inline: 4px }
 .sh { display: flex; align-items: center; justify-content: space-between; gap: 10px; min-height: 20px }
 .link-more { display: inline-flex; align-items: center; min-height: 44px; margin-block: -12px; padding-inline: 4px; margin-inline-end: -4px; font-size: 13px; color: var(--muted); white-space: nowrap }
@@ -755,11 +767,16 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
   background: var(--surface); border: 1px solid var(--card-border); border-radius: var(--card-radius); min-width: 0;
 }
 .pulse-hero { padding: 14px; border-color: color-mix(in srgb, var(--pulse-tone) 26%, transparent) }
-.pulse-hero[data-tone="all-clear"] { background: light-dark(#EBF8F0, #112A1C) }
+.pulse-hero[data-tone="all-clear"] {
+  display: flex; align-items: center; justify-content: space-between; gap: 8px; min-height: 44px;
+  padding: 0 12px; background: light-dark(#EBF8F0, #112A1C);
+}
+.pulse-hero[data-tone="all-clear"] h2 { font-size: 16px; letter-spacing: normal }
+.pulse-hero[data-tone="all-clear"] .pulse-verdict { gap: 6px }
+.pulse-hero[data-tone="all-clear"] .pulse-status { width: 18px; height: 18px }
 .pulse-hero[data-tone="watch"] { background: var(--pulse-warn-wash) }
 .pulse-verdict { display: flex; gap: 12px; align-items: center }
 .pulse-verdict h2 { font-size: 28px; line-height: 1.1; font-weight: 750; letter-spacing: -.025em }
-.pulse-verdict p { margin-top: 3px; color: var(--muted); overflow-wrap: anywhere }
 .pulse-status { display: block; width: 22px; height: 22px; flex: none; color: var(--pulse-tone) }
 .pulse-verdict .pulse-status { width: 40px; height: 40px }
 .pulse-decisions { margin: 8px 0 0; padding: 0; list-style: none }
@@ -767,12 +784,12 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
   display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 8px 12px;
   border-top: 1px solid var(--line); padding-block: 4px;
 }
-.pulse-decision-action, .pulse-problems-summary {
+.pulse-decision-action {
   min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
 }
 .pulse-decision-title { display: grid; align-items: center; min-height: 44px; color: var(--ink); text-decoration: underline; text-underline-offset: 2px }
 .pulse-decision-title > span { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; overflow-wrap: anywhere }
-.pulse-decisions-link { display: inline-flex; align-items: center; min-height: 44px; color: var(--series-blue) }
+.pulse-decisions-link { display: inline-flex; align-items: center; min-height: 44px; color: var(--series-blue); white-space: nowrap }
 .pulse-lane-issues { display: flex; width: fit-content; align-items: center; min-height: 44px; color: var(--muted); font-size: 15px }
 .pulse-decision-action {
   justify-self: end; min-width: 44px; min-height: 44px; max-width: min(40vw, 240px); align-content: center;
@@ -788,6 +805,14 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
 .announcement-strip p { margin: 0 }
 .pulse-problems-preview { display: flex; align-items: center; gap: 6px; min-width: 0 }
 .pulse-problems-summary { flex: 1 1 auto }
+.pulse-alert-copy { display: grid; gap: 2px; min-width: 0; white-space: normal; overflow-wrap: anywhere }
+.pulse-alert-copy .muted, .pulse-brief .muted, .pulse-spend-copy .muted { font-size: 15px }
+.pulse-brief h2 { font-size: 17px }
+.pulse-brief h3 { font-size: 15px }
+.pulse-brief ul { list-style: none; padding: 0; margin: 0 }
+.pulse-brief li { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 8px; padding-block: 4px; overflow-wrap: anywhere }
+.pulse-brief a { color: var(--series-blue); text-decoration: underline; text-underline-offset: 2px }
+.pulse-brief time { font-variant-numeric: tabular-nums }
 .pulse-problems-more { flex: none; white-space: nowrap }
 .pulse-chevron { color: var(--muted); font-size: 20px; line-height: 1 }
 .pulse-problems-btn[aria-expanded="true"] .pulse-chevron { transform: rotate(90deg) }
@@ -804,13 +829,22 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
   min-width: 44px; min-height: 44px; justify-self: start; color: var(--series-blue); text-align: start;
 }
 .pulse-tiles { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px }
-.pulse-tiles > .load-error { grid-column: 1 / -1 }
+.pulse-tiles > :is(.load-error, .pulse-tile-cost, :has(> .pulse-spend-row)) { grid-column: 1 / -1 }
 .pulse-tile {
   display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 4px; align-items: end;
   min-height: 88px; padding: 9px 12px; color: var(--pulse-blue);
 }
-.pulse-tile-wide { grid-column: 1 / -1 }
-.pulse-tile-cost { color: var(--pulse-green) }
+.pulse-freshness-card { display: grid; grid-template-columns: minmax(0, 1fr) auto; min-width: 0 }
+.pulse-freshness-card > .card-freshness:not([hidden]) { display: contents }
+.pulse-freshness-card .stale-dot-detail { grid-column: 1 / -1 }
+.pulse-freshness-card:has(> .pulse-spend-row), .pulse-metric-row {
+  min-width: 0; border: 1px solid var(--card-border); border-radius: var(--card-radius); background: var(--surface);
+}
+.pulse-metric-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; min-height: 44px; padding: 4px 8px }
+.pulse-spend-row { border: 0; background: none }
+.pulse-spend-copy { display: flex; flex-wrap: wrap; align-items: baseline; column-gap: 6px; min-width: 0; overflow-wrap: anywhere }
+.pulse-detail { color: var(--series-blue); white-space: nowrap }
+.pulse-tile-cost { color: var(--muted); overflow-wrap: anywhere }
 .pulse-tile-label { grid-column: 1 / -1; color: var(--ink); font-weight: 600 }
 .pulse-tile strong { font-size: 24px; line-height: 1.1; letter-spacing: -.025em }
 .pulse-tile-reason { grid-column: 1 / -1; color: var(--muted); font-size: 15px }
@@ -818,6 +852,7 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
 .pulse-range[data-inspecting] { display: block }
 .pulse-range { display: none; grid-column: 1 / -1; color: var(--muted); font-size: 15px }
 .pulse-stats { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px }
+.pulse-stats > :last-child:nth-child(odd) { grid-column: 1 / -1 }
 .pulse-stat-tile {
   display: grid; align-content: center; gap: 2px; min-width: 0; min-height: 60px; padding: 8px 12px;
   background: var(--surface); border: 1px solid var(--card-border); font-size: 15px; line-height: 1.25; overflow-wrap: anywhere;
@@ -829,10 +864,10 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
 @media (width < 1024px) {
   .pulse-desktop-grid, .pulse-col-left, .pulse-col-right { display: contents }
   .pulse-problems-wrap { order: 1 }
-  .pulse-tiles { order: 2 }
-  .pulse-stats { order: 3 }
-  .pulse-lane-panel { order: 3 }
-  .pulse-announcements { order: 4 }
+  .pulse-brief { order: 2 }
+  .pulse-tiles { order: 3 }
+  .pulse-stats, .pulse-lane-panel, .pulse-lane-issues { order: 4 }
+  .pulse-announcements { order: 5 }
 }
 .pulse-lanes { display: none; background: var(--surface); border: 1px solid var(--card-border); border-radius: var(--card-radius); min-width: 0; padding: 12px }
 .pulse-lanes-head, .pulse-lanes-foot { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 8px }
@@ -918,10 +953,6 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
 @media (min-width: 680px) {
   .system-hosts { grid-template-columns: repeat(2, minmax(0, 1fr)) }
   .analytics-grid, .analytics-panel .kpi-grid { grid-template-columns: repeat(2, minmax(0, 1fr)) }
-  .pulse-stats { grid-template-columns: repeat(3, minmax(0, 1fr)) }
-}
-@media (min-width: 1024px) {
-  .pulse-stats { grid-template-columns: repeat(2, minmax(0, 1fr)) }
 }
 @media (max-width: 720px) {
   .topbar .phone-only.analytics-picker { min-width: 0 }
@@ -1200,7 +1231,7 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
   .topbar-left .brand-mark { display: block; width: 18px; height: 18px }
   .topbar #page-title > [data-ui-icon="ostrom"] { display: none }
   .topbar #back-btn { order: 1 }
-  .app > div:has(> #view[data-lane-detail]) :is(.topbar .brand-mark, #snapshot-age) { display: none }
+  .app > div:has(> #view[data-lane-detail]) .topbar .brand-mark { display: none }
   .app > div:has(> #view[data-lane-topology]) .topbar .brand-mark { display: none }
   .app > div:has(> #view:is([data-lane-detail], [data-lane-topology])) .topbar #back-btn { order: 0 }
   .app > div:has(> #view[data-lane-detail]) #page-title {
@@ -1334,7 +1365,6 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
         <a id="hosts" class="chip" href="#system" aria-label="Host status"><span class="dot" aria-hidden="true"></span><span id="host-count">Connecting…</span></a>
         <button id="cmd-open" class="circle-btn" type="button" aria-label="Command palette" aria-haspopup="dialog"></button>
       </div>
-      <div id="sync-line" class="sync-line" aria-hidden="true" hidden></div>
     </header>
     <p id="snapshot-banner" class="snapshot-banner" role="status" hidden></p>
     <button id="shell-reload" class="shell-reload" type="button" hidden>Updated · reload</button>
@@ -1350,6 +1380,7 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
   </div>
   <div id="cmd-results" class="cmd-results" role="listbox" aria-label="Commands"></div>
 </dialog>
+<div id="sync-line" class="sync-line" data-active="false" aria-hidden="true" hidden></div>
 <dialog id="freshness-sheet" class="fleet-inspector freshness-sheet" aria-labelledby="freshness-heading">
   <div class="inspector-content">
     <div class="inspector-head">
@@ -1895,7 +1926,7 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
       node.textContent = "";
       node.hidden = true;
     }
-    byId("sync-line").hidden = true;
+    resetSyncLine();
     clearFreshness();
     byId("snapshot-age").textContent = moreHint.textContent = systemHint.textContent = "";
     byId("host-count").textContent = "Signed out";
@@ -2011,13 +2042,30 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
   let activeView;
   let refreshGeneration = 0;
   let pendingSyncLoads = 0;
+  const syncLine = byId("sync-line");
+  let syncShowTimer;
+  let syncHideTimer;
+  function resetSyncLine() {
+    clearTimeout(syncShowTimer);
+    clearTimeout(syncHideTimer);
+    syncLine.dataset.active = "false";
+    syncLine.hidden = true;
+  }
+  resetSyncLine();
   function beginSyncLoad() {
-    pendingSyncLoads += 1;
-    if (!sessionEnded) byId("sync-line").hidden = false;
+    if (sessionEnded || ++pendingSyncLoads !== 1) return;
+    syncShowTimer = setTimeout(() => {
+      syncLine.hidden = false;
+      syncLine.dataset.active = "true";
+    }, 300);
   }
   function endSyncLoad() {
     pendingSyncLoads = Math.max(0, pendingSyncLoads - 1);
-    if (pendingSyncLoads === 0 || sessionEnded) byId("sync-line").hidden = true;
+    if (pendingSyncLoads !== 0 || sessionEnded) return;
+    clearTimeout(syncShowTimer);
+    if (syncLine.dataset.active !== "true") return;
+    syncLine.dataset.active = "false";
+    syncHideTimer = setTimeout(() => { syncLine.hidden = true; }, 200);
   }
   let lastRefresh = 0;
   const refreshInterval = 30_000;
@@ -2053,7 +2101,7 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
   }
   // `fail` lets a view clear status text that lives outside the load target, so nothing stays on "Loading…".
   function load(target, request, render, loading = "Loading…", fail) {
-    target.replaceChildren(skeleton(target.dataset.skeleton, loading));
+    target?.replaceChildren(skeleton(target.dataset.skeleton, loading));
     if (mountingView) {
       mountingView.loads.push({ request, render, target, fail, shown: false });
       return refreshView;
@@ -2321,10 +2369,16 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
     syncTopbarHeight();
   }
   const freshnessThresholdMs = 2 * 60 * 60 * 1000;
-  const adoptionFreshnessThresholdMs = 26 * 60 * 60 * 1000;
+  const adoptionFreshnessThresholdMs = 2 * dayMs;
   const qualityAuditFreshnessThresholdMs = 7 * dayMs;
   let trackedFreshness = new Map();
   let displayedFreshness = "";
+  function spendFreshness(dashboard, observedAt = dashboard?.spend?.observedAt) {
+    const reported = dashboard?.sourceFreshness?.find(({ key }) => key === "semon:spend")
+      ?? dashboard?.sourceFreshness?.find(({ key }) => key === "semon:rollup");
+    return { ...reported, key: "semon:spend", source: "Spend", group: "spend",
+      lastSuccessAt: observedAt ?? reported?.lastSuccessAt };
+  }
   function extractFreshness(results) {
     const found = new Map();
     for (const result of results.flat(Infinity)) {
@@ -2336,6 +2390,13 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
               found.set(entry.key, entry);
             }
           }
+        }
+      }
+      if (Array.isArray(result?.spend?.windows)) {
+        const source = spendFreshness(result);
+        if (source.lastSuccessAt || found.has(source.key)) {
+          found.delete("semon:rollup");
+          found.set(source.key, source);
         }
       }
     }
@@ -2354,48 +2415,80 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
   }
   function freshnessAge(entry, now) {
     const { timestamp, relative } = observedAge(entry.lastSuccessAt, now);
-    const threshold = entry.group === "adoption" ? adoptionFreshnessThresholdMs
-      : entry.group === "goals" ? dayMs : entry.group === "quality" ? qualityAuditFreshnessThresholdMs : freshnessThresholdMs;
-    const reportedStale = !["adoption", "goals", "quality"].includes(entry.group) && (entry.stale || entry.status === "stale");
-    // Previously cached API responses have only stale/error. Fresh records can also age on the device.
-    const status = entry.status === "coverage_unknown" || entry.status === "quiet" ? entry.status
+    const threshold = Number.isFinite(entry.refreshIntervalMs) ? 2 * entry.refreshIntervalMs
+      : entry.group === "adoption" ? adoptionFreshnessThresholdMs
+      : entry.group === "goals" ? dayMs : entry.group === "quality" ? qualityAuditFreshnessThresholdMs
+      : ["semon", "spend"].includes(entry.group) ? spendStaleAfterMs : freshnessThresholdMs;
+    const status = ["coverage_unknown", "quiet", "unconfigured", "observed"].includes(entry.status) ? entry.status
       : entry.status === "error" || entry.error != null ? "error"
       : timestamp === null || entry.status === "missing" ? "missing"
-      : reportedStale || now - timestamp > threshold ? "stale" : "fresh";
-    let cause = entry.cause;
-    if (status === "stale" && !reportedStale && (entry.status === "fresh" || !entry.stale)) {
-      if (entry.group === "quality") cause = `Latest audit is ${Math.floor((now - timestamp) / dayMs)}d old (exceeds 7d limit)`;
-      else if (entry.group === "adoption") cause = "Daily adoption snapshot is over 26 hours old — Ostrom investigating";
-      else if (cause == null || /\bwithin\b/i.test(cause)) cause = `Last update ${relative} (exceeds freshness limit)`;
-    }
-    return { ...entry, timestamp, relative, status, cause, stale: ["stale", "error", "missing"].includes(status) };
+      : now - timestamp > threshold ? "stale" : "fresh";
+    const stale = ["stale", "error", "missing"].includes(status);
+    const cause = status === "stale" && /\bwithin\b/i.test(entry.cause ?? "") ? null : entry.cause;
+    return { ...entry, timestamp, relative, status, cause, stale };
   }
-  const isStaleFeed = ({ status }) => status === "stale" || status === "error";
+  const isStaleFeed = ({ stale }) => stale;
   function sourceAges(now) {
     return [...trackedFreshness.values()].map((entry) => freshnessAge(entry, now))
       .sort((a, b) => Number(b.stale) - Number(a.stale) ||
         (a.timestamp === b.timestamp ? 0 : (a.timestamp ?? -Infinity) - (b.timestamp ?? -Infinity)));
   }
+
+  const cardFreshnessBindings = new WeakMap();
   const cardFreshness = () => {
-    const node = el("p", "", "muted card-freshness");
+    const node = el("div", "", "card-freshness");
     node.hidden = true;
     return node;
   };
   function updateCardFreshness(node, now) {
-    const { label, observedAt, thresholdMs, sourceStatus } = node.dataset;
-    const { timestamp, relative } = observedAge(observedAt, now);
-    const stale = timestamp !== null && now - timestamp > Number(thresholdMs);
-    const state = stale ? "stale" : sourceStatus === "error" ? "error" : "fresh";
-    const text = timestamp === null ? `Update unavailable · ${label}`
-      : `Updated ${relative}${state === "fresh" ? "" : ` · ${state}`} · ${label}`;
-    if (node.textContent !== text) node.textContent = text;
-    node.dataset.state = state;
+    const { card, source, trigger, detail, message } = cardFreshnessBindings.get(node);
+    const entry = freshnessAge(source, now);
+    card.dataset.freshnessState = entry.status === "error" ? "error" : entry.stale ? "stale" : "fresh";
+    node.hidden = !entry.stale;
+    if (!entry.stale) {
+      detail.hidden = true;
+      trigger.setAttribute("aria-expanded", "false");
+      return;
+    }
+    const name = source.source;
+    const age = entry.timestamp === null ? "" : now - entry.timestamp < 60_000
+      ? " (updated less than a minute ago)" : ` (${entry.relative.replace(/ ago$/, "")} old)`;
+    const label = entry.status === "error" ? `${name} update failed${age}`
+      : entry.status === "missing" ? `${name} data unavailable` : `${name} data is ${entry.relative.replace(/ ago$/, "")} old`;
+    if (trigger.getAttribute("aria-label") !== label) trigger.setAttribute("aria-label", label);
+    const explanation = `${label} — ${firstText(entry.error, entry.cause) ?? "updating in background"}`;
+    if (message.textContent !== explanation) message.textContent = explanation;
   }
-  function showCardFreshness(node, label, at, thresholdMs = freshnessThresholdMs, sourceStatus = "") {
-    const { timestamp } = observedAge(at);
-    Object.assign(node.dataset, { label, observedAt: timestamp === null ? "" : new Date(timestamp).toISOString(),
-      thresholdMs: String(thresholdMs), sourceStatus });
-    node.hidden = false;
+  function showCardFreshness(node, card, source) {
+    if (!source) return;
+    let binding = cardFreshnessBindings.get(node);
+    if (!binding || binding.source.key !== source.key) {
+      function expand(open) {
+        detail.hidden = !open;
+        trigger.setAttribute("aria-expanded", String(open));
+      }
+      const trigger = button("", () => expand(true), "stale-dot-btn");
+      const message = el("p");
+      const detailsLink = link("Source freshness ›", source.href ?? drillHref("#system", `source:${source.key}`, { tab: "hosts" }));
+      detailsLink.dataset.freshnessLink = "";
+      const detail = group("div", "stale-dot-detail", message, detailsLink);
+      expand(false);
+      trigger.addEventListener("focus", () => expand(true));
+      node.addEventListener("focusout", (event) => {
+        if (!event.relatedTarget || !node.contains(event.relatedTarget)) expand(false);
+      });
+      node.addEventListener("keydown", (event) => {
+        if (event.key === "Escape" && !detail.hidden) {
+          trigger.focus();
+          expand(false);
+        }
+      });
+      node.replaceChildren(trigger, detail);
+      binding = { card, source, trigger, detail, message };
+      cardFreshnessBindings.set(node, binding);
+    }
+    binding.source = source;
+    card.dataset.freshnessSource = source.key;
     updateCardFreshness(node, Date.now());
   }
   function cardSource(sources, ...groups) {
@@ -2403,12 +2496,10 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
     return (sources ?? []).filter(({ group }) => groups.includes(group)).map((entry) => freshnessAge(entry, now))
       .sort((a, b) => Number(b.stale) - Number(a.stale) || (a.timestamp ?? Infinity) - (b.timestamp ?? Infinity))[0];
   }
-  function showFactoryFreshness(node, sources, quality = false) {
+  function showFactoryFreshness(node, card, sources, quality = false) {
     const t3 = quality ? undefined : cardSource(sources, "interactions", "t3");
     const github = cardSource(sources, "github");
-    const chosen = quality || !t3?.stale && github?.stale ? github : t3 ?? github;
-    showCardFreshness(node, chosen?.group === "github" || quality ? "GitHub" : "T3",
-      chosen?.lastSuccessAt, freshnessThresholdMs, chosen?.status);
+    showCardFreshness(node, card, quality || !t3?.stale && github?.stale ? github : t3 ?? github);
   }
   const freshnessLabels = { coverage_unknown: "Coverage unverified", quiet: "Quiet", error: "Error", missing: "Missing", stale: "Stale" };
   function freshnessReason(entry) {
@@ -2463,18 +2554,13 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
     const offline = activeView?.offline || navigator.onLine === false;
     const sources = sourceAges(now);
     const stale = sources.filter(isStaleFeed);
-    const target = stale.length ? `source:${stale[0].key}` : "freshness";
-    const href = drillHref("#system", target, { tab: "hosts" });
+    const manyDelayed = stale.length > sources.filter(({ status }) => status !== "unconfigured").length / 2;
+    const href = drillHref("#system", "freshness", { tab: "hosts" });
     if (snapshotAge.getAttribute("href") !== href) snapshotAge.setAttribute("href", href);
-    const names = stale.map(({ source, relative }) => `${source} ${relative.replace(/\s+ago$/i, "")} old`);
     const text = offline ? elapsed === null ? "Offline" : `Offline · cached ${ago(elapsed)}`
-      : stale.length > 1 ? `${number(stale.length)} sources stale`
-        : stale.length === 1 ? names[0].replace(/^Semon\s*·\s*/i, "")
-        : elapsed === null ? "" : `Updated ${ago(elapsed)}`;
-    const accessible = !offline && stale.length ? names.join(", ") : text;
+      : manyDelayed ? `${number(stale.length)} data ${stale.length === 1 ? "source is" : "sources are"} delayed` : "";
     if (snapshotAge.textContent !== text) snapshotAge.textContent = text;
-    if (snapshotAge.getAttribute("aria-label") !== accessible) snapshotAge.setAttribute("aria-label", accessible);
-    snapshotAge.dataset.state = offline ? "offline" : stale.length ? "stale" : "fresh";
+    snapshotAge.dataset.state = offline ? "offline" : manyDelayed ? "stale" : "fresh";
     syncTopbarHeight();
     if (freshnessSheet.open) renderFreshnessSheet(sources);
     activeView?.updateCountdowns?.();
@@ -3542,14 +3628,15 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
     }, { once: true });
   }
   function pulseRow(problem, disclosure) {
-    const { tone, label, owner, eta } = problem;
-    const text = [label, owner, eta].filter(Boolean).join(" · ");
+    const { tone, label, owner, eta, readout } = problem;
+    const detail = readout ?? [owner, eta].filter(Boolean).join(" · ");
     const row = button("", () => openPulseAlert(problem, row, disclosure), "pulse-row");
     row.setAttribute("aria-haspopup", "dialog");
     row.setAttribute("aria-controls", "pulse-alert-sheet");
     row.dataset.tone = tone;
-    row.setAttribute("aria-label", `${text} · ${pulseStatus[tone]}`);
-    row.append(pulseIcon(tone), el("span", text), pulseChevron());
+    row.setAttribute("aria-label", [label, detail, pulseStatus[tone]].filter(Boolean).join(" · "));
+    row.append(pulseIcon(tone), group("span", "pulse-alert-copy", el("strong", label),
+      ...(detail ? [el("span", detail, "muted")] : [])), pulseChevron());
     return row;
   }
   function pulseSpark(values) {
@@ -3708,10 +3795,11 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
     const { active, blocked } = activeLaneGroups(entries);
     const failures = dashboard.githubPrs?.filter(({ isDraft, mergedCheckedAt, rollupState }) => !isDraft && !mergedCheckedAt && (rollupState === "failure" || rollupState === "error")).length;
     const problems = [];
-    const add = (tone, label, { detail, ...problem }) => {
+    const add = (tone, label, { detail, readout, ...problem }) => {
       const eta = firstText(detail?.eta, detail?.fixBy);
       const etaAt = /^\d{4}-\d{2}-\d{2}T/.test(eta ?? "") ? isoTime(eta) : null;
-      problems.push({ tone, label, eta: etaAt ? `by ${timestamp(etaAt)}` : pulseAlertEta(detail), etaAt, ...problem });
+      problems.push({ tone, label, readout: readout ?? firstText(detail?.cause, detail?.description),
+        eta: etaAt ? `by ${timestamp(etaAt)}` : pulseAlertEta(detail), etaAt, ...problem });
     };
 
     pulseHostProblems(dashboard, add);
@@ -3727,7 +3815,7 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
 
     for (const entry of sources) {
       const freshness = freshnessAge(entry, now);
-      if (!isStaleFeed(freshness)) continue;
+      if (!isStaleFeed(freshness) || entry.key === "semon:spend" || entry.key === "semon:rollup") continue;
       const { status, timestamp, relative } = freshness;
       const name = entry.source.replace(/^Semon · /, "").replace(/^(T3|Interactions) · (.+)$/, "$1 ($2)")
         .replace(/_+/g, " ").trim();
@@ -3741,12 +3829,18 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
     }
     const target = availability?.targetPct ?? 99.5;
     const lowUptime = Number.isFinite(uptime) && uptime < target;
-    if (lowUptime) add("watch", `Ostrom uptime below target (${uptimeLabel(uptime)})`, {
-      href: drillHref("#system", "uptime", { tab: "hosts" }), owner: "Ostrom", detail: availability.detail, at: availability.latest?.ts, timeLabel: "Latest uptime check",
-      summary: `Uptime over the past 24 hours is below the ${uptimeLabel(target)} target.`,
-      context: [`${uptimeLabel(uptime)} over 24h`, Number.isFinite(availability.window30d?.uptimePct) &&
-        `${uptimeLabel(availability.window30d.uptimePct)} over 30d`].filter(Boolean).join(" · "),
-    });
+    if (lowUptime) {
+      const failedChecks = Object.entries(availability.latest?.checks ?? {}).filter(([, check]) => !check.ok);
+      const cause = firstText(availability.detail?.cause, availability.detail?.description, availability.detail?.summary)
+        ?? (failedChecks.length ? `Latest failed checks: ${failedChecks.map(([check]) => words(check)).join(", ")}` : "");
+      add("watch", `Ostrom uptime ${uptimeLabel(uptime)} (target ${uptimeLabel(target)})`, {
+        href: drillHref("#system", "uptime", { tab: "hosts" }), owner: "Ostrom", detail: availability.detail,
+        at: availability.latest?.ts, timeLabel: "Latest uptime check", readout: cause,
+        summary: cause || `Uptime over the past 24 hours is below the ${uptimeLabel(target)} target.`,
+        context: [`${uptimeLabel(uptime)} over 24h`, Number.isFinite(availability.window30d?.uptimePct) &&
+          `${uptimeLabel(availability.window30d.uptimePct)} over 30d`].filter(Boolean).join(" · "),
+      });
+    }
 
     const policyLabels = {
       authority_routing: "Decision routed to the wrong approver", two_failure_stop: "Repeated failures", pr_green_ci: "CI checks failing",
@@ -3787,7 +3881,7 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
     return { problems, laneIssues,
       prs: ["Failing open PRs", number(failures), failures === undefined ? "GitHub PR checks have not synced yet"
         : failures > 0 ? "open" : "all green", "#analytics/quality?filter=failing&target=failing-prs", failures > 0],
-      lanes: directory && ["Active & blocked lanes", number(active.length), `${number(blocked.length)} blocked`,
+      lanes: directory && ["Active lanes", number(active.length), `· ${number(blocked.length)} blocked`,
         blocked.length ? "#lanes?filter=blocked" : "#lanes?filter=active", blocked.length > 0],
       uptime: ["Ostrom uptime", uptimeLabel(uptime), "24h", "#system?target=uptime", lowUptime],
     };
@@ -3795,22 +3889,12 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
   function pulseDelivery(factory, now) {
     const today = factory.series.find(({ bucket }) => bucket === zoneDay(now, activeTimeZone()));
     const cost = factory.spend?.costPerGoalDone ?? null;
-    const goals = factory.weeklyGoalsHit;
-    const todaySpend = todayMetered(factory, now);
-    const todayObservation = spendObservationLabel(todaySpendObservation(factory.spend), factory.spend?.todayObservedAt ?? null, now);
-    const rangeObservation = spendObservationLabel(factory.spend, factory.spend?.observedAt, now);
-    const spendScope = [todaySpend === null ? "" : todaySpendScope(factory, now), todayObservation].filter(Boolean).join(" · ");
     return { goalsDone: number(today?.completedGoals), prsMerged: number(today?.mergedPrs), cost,
-      rangeObservation, hasRangeSpend: Number.isFinite(factory.spend?.pricedUsd),
-      costMissingReason: costPerGoalMissingReason(factory.spend),
-      spend: ["Today's spend", spendMoney(todaySpend), spendScope, "#analytics/cost?range=today&target=spend", false,
-        factory.spend?.todayObservedAt ?? factory.spend?.observedAt],
+      hasRangeSpend: Number.isFinite(factory.spend?.pricedUsd),
+      spend: todayMetered(factory, now), spendAt: factory.spend?.todayObservedAt,
       interactions: ["Owner interactions", number(today?.ownerInteractions), "today", "#analytics?range=today&target=interactions"],
-      goals: ["Weekly goals hit", percent(goals?.rate), goals?.rate == null ? "No goals due in this range"
-        : `${metricRatio(goals.completed, goals.total)} hit`, "#analytics?target=goals"],
       goalsSeries: factory.series.slice(-7).map(({ completedGoals }) => completedGoals),
-      prsSeries: factory.series.slice(-7).map(({ mergedPrs }) => mergedPrs),
-      costSeries: (factory.spendSeries ?? factory.series).slice(-7).map(({ costPerGoalDone }) => costPerGoalDone) };
+      prsSeries: factory.series.slice(-7).map(({ mergedPrs }) => mergedPrs) };
   }
   function safeHttpsUrl(url) {
     if (typeof url !== "string" || !/^https:\/\//i.test(url)) return;
@@ -3836,10 +3920,72 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
     }
     return row;
   }
+  const homeVisitKey = "ostrom.home.lastVisitAt";
+  const homeLoadedAt = Date.now();
+  const storedVisit = Number(preference(homeVisitKey));
+  const visitSince = storedVisit > 0 && storedVisit <= homeLoadedAt ? storedVisit : homeLoadedAt - 4 * 3_600_000;
+  function saveHomeVisit() {
+    if (!sessionEnded) savePreference(homeVisitKey, String(Date.now()));
+  }
+
+  function homeBriefGroups({ checkpoints, delegated, incidents, ownerDecisions, hostAlerts }, now) {
+    const recent = (items, limit = 3) => items.filter(([, at]) => Date.parse(at) > visitSince && Date.parse(at) <= now)
+      .sort((a, b) => Date.parse(b[1]) - Date.parse(a[1])).slice(0, limit);
+    const shipped = recent(checkpoints.filter(({ kind }) => kind === "shipped").map(({ summary, createdAt }) => [summary, createdAt]));
+    const decided = recent(delegated.filter(({ authority, status }) => authority === "chief_pm" &&
+      ["approved", "rejected", "resolved"].includes(status)).map(({ title, decidedAt }) => [title, decidedAt]));
+    const changes = recent([
+      ...incidents.flatMap(({ summary, createdAt, resolvedAt }) => [
+        [`Opened · ${summary}`, createdAt], [`Resolved · ${summary}`, resolvedAt],
+      ]),
+      ...hostAlerts.filter(({ severity }) => severity === "critical" || severity === "warning")
+        .map(({ name, summary, host, startsAt }) => [`Opened · ${summary || [pulseAlertName(name), host].filter(Boolean).join(" · ")}`, startsAt]),
+    ], 5);
+    const upcoming = ownerDecisions.filter(({ authority, status, category, expiresAt }) =>
+      authority === "owner" && status === "pending" && category !== "routine" && Date.parse(expiresAt) > now)
+      .sort((a, b) => Date.parse(a.expiresAt) - Date.parse(b.expiresAt)).slice(0, 3)
+      .map(({ title, expiresAt, id }) => [title, expiresAt, decisionHref("decision", id)]);
+    return [["Shipped", shipped], ["Decided for you (Chief of Staff)", decided], ["Incidents", changes], ["Next for you", upcoming]]
+      .filter(([, items]) => items.length > 0);
+  }
+
+  function homeBrief(groups) {
+    const clock = new Intl.DateTimeFormat("en-GB", { timeZone: activeTimeZone(), hourCycle: "h23", hour: "2-digit", minute: "2-digit" });
+    return group("section", "band pulse-brief", el("h2", "Since your last visit"),
+      ...groups.map(([heading, items]) => group("div", "band-group",
+        el("h3", heading), group("ul", "", ...items.map(([title, at, href]) => group("li", "",
+          href ? link(title, href) : el("span", title), timeElement(at, clock.format(new Date(at)), "muted")))))));
+  }
+
+  function homeFreshnessCard(tile, source) {
+    if (!source) return tile;
+    const metadata = cardFreshness();
+    const card = group("div", "pulse-freshness-card", tile, metadata);
+    showCardFreshness(metadata, card, source);
+    return card;
+  }
+
+  function homeSpend(dashboard, data) {
+    const window = dashboard.spend?.windows?.find(({ key }) => key === "today");
+    const unpriced = window?.unpricedPct ?? window?.methodShares?.unpriced;
+    const spend = link("", "#analytics/cost?range=today&target=spend", "pulse-metric-row pulse-spend-row");
+    spend.append(group("span", "pulse-spend-copy",
+      el("strong", Number.isFinite(data.spend) ? `${spendMoney(data.spend)} today` : "Today's spend unavailable"),
+      ...(unpriced > 5 ? [el("span", "some usage not yet priced", "muted")] : [])), el("span", "Detail ›", "pulse-detail"));
+    const spendCard = homeFreshnessCard(spend, spendFreshness(dashboard, data.spendAt ?? window?.observedAt));
+    const hasCost = data.hasRangeSpend && Number.isFinite(data.cost);
+    const cost = link("", "#analytics/cost?target=cost-per-goal", "pulse-metric-row pulse-tile-cost");
+    if (hasCost) cost.append(el("span", "Cost per goal done (7d)"), el("strong", `${spendMoney(data.cost)} ›`, "pulse-detail"));
+    else cost.append(el("span", data.hasRangeSpend ? "Cost per goal unavailable ›" : "Cost per goal unavailable · pricing match pending ›"));
+    return [spendCard, cost];
+  }
+
   function overviewView(target, { entry }) {
     const pulse = el("div", "", "pulse");
     target.append(pulse);
     let previous;
+    let previousBrief;
+    let brief;
     if (!entry.alertControls) {
       const problemList = el("div", "", "pulse-problems");
       problemList.id = "pulse-problems-list";
@@ -3862,7 +4008,9 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
     const tiles = el("section", "", "pulse-tiles");
     tiles.setAttribute("aria-label", "Delivery and spend");
     const lanes = el("div", "", "pulse-lane-panel");
-    left.append(stats);
+    const laneIssuesLink = link("", "#lanes?filter=attention", "pulse-lane-issues");
+    laneIssuesLink.hidden = true;
+    left.append(stats, laneIssuesLink);
     right.append(tiles, lanes);
     pulse.append(hero, grid);
     let factory;
@@ -3871,19 +4019,8 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
     let overview;
     const dashboardPath = viewerPath("/v1/dashboard");
     load(tiles, () => read(factoryPath({ range: "7d" })), (result) => {
-      const data = pulseDelivery(result, Date.now());
       factory = result;
-      if (!sameData(deliveryData, data)) {
-        deliveryData = data;
-        tiles.replaceChildren(
-          pulseTile("Goals done today", data.goalsDone, data.goalsSeries, "#analytics?range=today&target=goals-done"),
-          pulseTile("PRs merged today", data.prsMerged, data.prsSeries, "#analytics?range=today&target=prs-merged"),
-          pulseTile("Cost per goal done (7d)", !data.hasRangeSpend ? "—" : data.cost === null ? "Not measured yet" : spendMoney(data.cost), data.costSeries,
-            "#analytics/cost?target=cost-per-goal", {
-              className: "pulse-tile-cost pulse-tile-wide", format: money,
-              reason: [data.cost === null ? data.costMissingReason : "", data.rangeObservation].filter(Boolean).join(" · "),
-            }));
-      }
+      deliveryData = pulseDelivery(result, Date.now());
       renderOverview();
     }, "Loading delivery and spend…");
     load(lanes, (reads) => readLaneDirectory({
@@ -3901,14 +4038,38 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
       overview = data;
       renderOverview();
     });
+    load(null, async (reads) => {
+      if (cacheOnly) throw new Error("Home brief needs a live read.");
+      const optionalFeed = (path) => sharedRead(reads, path).then((items) => Array.isArray(items) ? items : [])
+        .catch((error) => { if (error.sessionEnded) throw error; return []; });
+      const [checkpoints, delegated, incidents, ownerDecisions, dashboard] = await Promise.all([
+        optionalFeed("/v1/checkpoints?limit=25"),
+        optionalFeed("/v1/decisions?status=all&authority=chief_pm"),
+        optionalFeed(`/v1/policy/events?ownerSince=${encodeURIComponent(new Date(visitSince).toISOString())}&limit=25`),
+        optionalFeed(decisionsPath),
+        sharedRead(reads, dashboardPath).catch((error) => { if (error.sessionEnded) throw error; }),
+      ]);
+      return { checkpoints, delegated, incidents, ownerDecisions, hostAlerts: dashboard?.hostMetrics?.alerts ?? [] };
+    }, (data) => {
+      const groups = homeBriefGroups(data, Date.now());
+      if (sameData(previousBrief, groups)) return;
+      previousBrief = groups;
+      if (brief) brief.remove();
+      if (groups.length) {
+        brief = homeBrief(groups);
+        stats.before(brief);
+      }
+    });
     function renderOverview() {
       if (!overview) return;
       const [dashboard, decisions] = overview;
       const pending = [...new Map(decisions.filter(({ status, authority }) => status === "pending" && authority !== "chief_pm")
         .map((decision) => [decision.id, decision])).values()];
       updateBadge(pending);
-      const data = pulseReadout(dashboard, directory, Date.now(), extractFreshness([dashboard, factory]).values());
-      const key = [data, pending, deliveryData];
+      const sources = [...extractFreshness([dashboard, factory]).values()];
+      const data = pulseReadout(dashboard, directory, Date.now(), sources);
+      const spendWindow = dashboard.spend?.windows?.find(({ key }) => key === "today");
+      const key = [data, pending, deliveryData, sources, spendWindow, dashboard.availability?.latest?.ts];
       if (sameData(previous, key)) return;
       previous = key;
 
@@ -3916,32 +4077,44 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
       const tone = pending.length ? "watch" : "all-clear";
       const headline = pending.length === 1 ? "1 thing needs you"
         : pending.length > 1 ? `${number(pending.length)} things need you` : "Nothing needs you";
-      const { goalsDone = "—", prsMerged = "—" } = deliveryData ?? {};
-      const delivery = goalsDone === "—" && prsMerged === "—" ? "No delivery data today"
-        : `${goalsDone} goals done · ${prsMerged} PRs merged today`;
-      hero.replaceChildren(group("div", "pulse-verdict", pulseIcon(tone), group("div", "", el("h2", headline),
-        ...(pending.length ? [] : [el("p", directory && !laneIssues.length ? `${delivery} · all lanes clear` : delivery)]))));
+      hero.replaceChildren(group("div", "pulse-verdict", pulseIcon(tone), el("h2", headline)));
       if (pending.length) hero.append(group("ul", "pulse-decisions", ...pending.map(pulseDecisionRow)));
+      laneIssuesLink.hidden = !laneIssues.length;
       if (laneIssues.length) {
-        hero.append(link(`Lanes handling ${number(laneIssues.length)} ${laneIssues.length === 1 ? "issue" : "issues"} ›`, "#lanes?filter=attention", "pulse-lane-issues"));
+        laneIssuesLink.textContent = `Lanes handling ${number(laneIssues.length)} ${laneIssues.length === 1 ? "issue" : "issues"} ›`;
       }
       hero.append(link("All decisions ›", "#decisions?status=all", "pulse-decisions-link"));
       hero.dataset.tone = tone;
       if (problems.length) {
         const first = problems[0];
-        const preview = [first.label, first.owner].filter(Boolean).join(" · ");
+        const preview = first.readout ?? first.owner;
         const more = problems.length > 1 ? `+${number(problems.length - 1)}` : "";
         const count = `${number(problems.length)} ${problems.length === 1 ? "alert" : "alerts"}`;
-        problemsButton.setAttribute("aria-label", `${count}: ${preview}`);
+        problemsButton.setAttribute("aria-label", `${count}: ${[first.label, preview].filter(Boolean).join(" · ")}`);
         problemsButton.replaceChildren(pulseIcon(first.tone), group("span", "pulse-problems-preview",
-          el("span", preview, "pulse-problems-summary"), ...(more ? [el("span", more, "pulse-problems-more")] : [])), pulseChevron());
+          group("span", "pulse-problems-summary pulse-alert-copy", el("strong", first.label),
+            ...(preview ? [el("span", preview, "muted")] : [])), ...(more ? [el("span", more, "pulse-problems-more")] : [])), pulseChevron());
         const focusedRow = problemList.contains(document.activeElement);
         problemList.replaceChildren(...problems.map((problem) => pulseRow(problem, problemsButton)));
         if (!left.contains(problemsWrap)) left.prepend(problemsWrap);
         if (focusedRow) problemsButton.focus({ preventScroll: true });
       } else problemsWrap.remove();
-      const metrics = [deliveryData?.spend, deliveryData?.interactions, data.prs, data.lanes, deliveryData?.goals, data.uptime];
-      stats.replaceChildren(...metrics.filter(Boolean).map((args) => pulseStatTile(...args)));
+      const goalsSource = cardSource(sources, "goals");
+      const prsSource = cardSource(sources, "github");
+      if (deliveryData) {
+        tiles.replaceChildren(
+          homeFreshnessCard(pulseTile("Goals done today", deliveryData.goalsDone, deliveryData.goalsSeries, "#analytics?range=today&target=goals-done"), goalsSource),
+          homeFreshnessCard(pulseTile("PRs merged today", deliveryData.prsMerged, deliveryData.prsSeries, "#analytics?range=today&target=prs-merged"), prsSource),
+          ...homeSpend(dashboard, deliveryData));
+      }
+      const uptimeSource = dashboard.availability?.latest && availabilityFreshness(dashboard.availability.latest);
+      const metrics = [
+        [deliveryData?.interactions, cardSource(sources, "interactions", "t3")],
+        [data.lanes],
+        [data.prs[4] && data.prs, prsSource],
+        [Number.isFinite(dashboard.availability?.window24h?.uptimePct) && data.uptime, uptimeSource],
+      ];
+      stats.replaceChildren(...metrics.flatMap(([args, source]) => args ? [homeFreshnessCard(pulseStatTile(...args), source)] : []));
     }
   }
 
@@ -4506,18 +4679,17 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
   }
 
   const spendStaleAfterMs = 30 * 60 * 1000;
-  const staleSpend = (spend, at, now) => spend?.stale === true || now - Date.parse(at) > spendStaleAfterMs;
+  const staleSpend = (at, now = Date.now()) => freshnessAge({ group: "spend", lastSuccessAt: at }, now).status === "stale";
   function spendObservationLabel(spend, at = spend?.observedAt, now = Date.now()) {
     const label = isoTime(at) ? `as of ${timestamp(at)}` : "";
     const paused = spend?.rollupPaused ? (label ? ", rollup paused" : "rollup paused") : "";
-    const stale = staleSpend(spend, at, now) ? (label || paused ? " · stale" : "Stale") : "";
+    const stale = staleSpend(at, now) ? " · stale" : "";
     return label + paused + stale;
   }
   function spendObservation(spend, at = spend?.observedAt, now = Date.now()) {
     const label = spendObservationLabel(spend, at, now);
     return label ? timeElement(at, label) : undefined;
   }
-  const todaySpendObservation = (spend) => ({ ...spend, stale: spend?.todayStale ?? spend?.stale });
   function spendAmount(spend) {
     return spend?.status === "available" ? spend.preferredUsd : null;
   }
@@ -4905,7 +5077,6 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
       group("summary", "", el("span", "All Rollup Windows & Data Health"), icon("chev")),
       group("div", "spend-estimates", note("Combined list-equivalent rollups (incl. subscriptions & proxy pricing). Method shares are by token."), ...windows, freshness));
   }
-  const spendEstimateAt = (estimate) => [estimate.asOf, estimate.observedAt].map((value) => Date.parse(value)).find(Number.isFinite);
   const meteredRollupAt = (observedAt) => {
     const at = Date.parse(observedAt);
     return Number.isFinite(at) ? at : undefined;
@@ -4998,7 +5169,7 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
     const spendZone = factory.spendTimeZone ?? factory.timeZone ?? activeTimeZone();
     const rangeLabel = factory.range === "today" ? "Today" : factory.range === "custom" ? "selected range" : factory.range;
     const now = Date.now();
-    const todayObservation = () => spendObservation(todaySpendObservation(spend), spend.todayObservedAt ?? null, now);
+    const todayObservation = () => spendObservation(spend, spend.todayObservedAt ?? null, now);
     const rangeObservation = () => spendObservation(spend, spend.observedAt, now);
     const rangeScope = (label) => inlineDetails(label, rangeLabel, spendZone, rangeObservation());
     const digestLabel = () => digest && spendObservation(estimate, digest.generatedAtUtc ?? null, now);
@@ -5554,7 +5725,6 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
       tabs.push(tab);
       tabList.append(tab);
       const panel = group("section", "band analytics-panel");
-      analyticsFreshness[index].classList.add("analytics-intro");
       panel.id = id;
       panel.tabIndex = 0;
       panel.setAttribute("role", "tabpanel");
@@ -5657,8 +5827,7 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
     attachSegmentClear(entry, "filter", qualityFilters);
     qualityControls.append(qualityFilters.picker.control, qualityFilters.desktop);
     const infoQuestion = el("p");
-    const infoFreshness = cardFreshness();
-    const info = group("div", "analytics-info-popover", infoQuestion, infoFreshness);
+    const info = group("div", "analytics-info-popover", infoQuestion);
     info.id = "analytics-mobile-info";
     const infoButton = button("", () => toggleInfo(info.hidden), "analytics-info-btn");
     infoButton.append(pageGlyph("info"));
@@ -5684,11 +5853,7 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
     }
     function updateInfo() {
       infoQuestion.textContent = analyticsTabs[state.active][1];
-      const freshness = analyticsFreshness[state.active];
-      infoFreshness.hidden = freshness.hidden;
-      Object.assign(infoFreshness.dataset, freshness.dataset);
-      infoFreshness.textContent = freshness.textContent;
-      info.replaceChildren(infoQuestion, infoFreshness, ...[...content[state.active].querySelectorAll(".analytics-meta-note")]
+      info.replaceChildren(infoQuestion, ...[...content[state.active].querySelectorAll(".analytics-meta-note")]
         .map(({ textContent }) => analyticsMetaNote(textContent)));
     }
     toggleInfo(false);
@@ -5716,14 +5881,15 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
         loading: options.loading ?? (() => skeleton("factory", "Loading Analytics…")) });
     }
     const deliveryPanel = panel(0, ({ factory, delivery, rows, prior, comparable }) => {
-      showFactoryFreshness(analyticsFreshness[0], factory.sourceFreshness);
+      showFactoryFreshness(analyticsFreshness[0], containers[0], factory.sourceFreshness);
       return analyticsDelivery(factory, delivery, rows, state.compare && comparable ? prior : [], deliverySelection);
     }, {
       project: ({ panelFreshness, ...projection }) => ({ ...projection, compare: state.compare }),
       onStatus: (status) => { if (status === "ready") updateCompare(); },
     });
     const costPanel = panel(1, ({ factory, cost, delivery, dashboard, rows, prior, semonResult }, body) => {
-      showCardFreshness(analyticsFreshness[1], "Semon", spendEstimateAt(dashboard.spend) ?? cost.digest?.generatedAtUtc);
+      showCardFreshness(analyticsFreshness[1], containers[1], spendFreshness(dashboard,
+        factory.spend.todayObservedAt ?? dashboard.spend?.observedAt ?? cost.digest?.generatedAtUtc));
       const opened = body.querySelector(".data-health")?.open ?? false;
       const cards = analyticsCost(factory, { cost, delivery }, dashboard, rows, state.compare ? prior : [], costSelection, state.compare, semonResult);
       cards.at(-1).open = opened;
@@ -5731,19 +5897,19 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
     }, {
       project: ({ panelFreshness, summarySpend, ...projection }) => ({ ...projection, compare: state.compare }),
       degraded: ({ factory: { spend }, summarySpend, semonResult }, lastGood) =>
-        semonResult.unavailable || spend.stale === true || summarySpend?.stale === true
+        semonResult.unavailable || staleSpend(spend.observedAt) || staleSpend(summarySpend?.observedAt)
         || (Number.isFinite(lastGood?.factory.spend.pricedUsd)
           && [spend, summarySpend].some((value) => value?.pricedUsd === null && value.missingReason === "Unavailable")),
     });
     const qualityPanel = panel(2, ({ factory, quality, dashboard, semonResult, failing, filter }) => {
-      if (factory) showFactoryFreshness(analyticsFreshness[2], factory.sourceFreshness, true);
+      if (factory) showFactoryFreshness(analyticsFreshness[2], containers[2], factory.sourceFreshness, true);
       const failures = opsBand("Failing Open PRs", prRows(failing, "quality"), "No failing open PRs.");
       drillTarget(failures.querySelector("h2"), "failing-prs");
       return filter === "failing" ? [failures] : [...analyticsQuality(factory, quality, dashboard, semonResult), failures];
     }, { project: ({ panelFreshness, ...value }) => value.filter === "failing" ? { filter: value.filter, failing: value.failing } : value });
     const adoptionPanel = panel(3, ({ adoption, summary }) => {
       const source = cardSource(adoption.sourceFreshness, "adoption");
-      showCardFreshness(analyticsFreshness[3], "Adoption collectors", source?.lastSuccessAt, adoptionFreshnessThresholdMs, source?.status);
+      showCardFreshness(analyticsFreshness[3], containers[3], source);
       return analyticsAdoption(adoption, summary, adoptionSelection);
     }, { project: ({ panelFreshness, ...projection }) => projection });
     const healthPath = "/v1/control-model/health";
@@ -8778,6 +8944,10 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
 
   const uptimePercent = new Intl.NumberFormat("en-US", { maximumFractionDigits: 2 });
   const uptimeLabel = (pct) => Number.isFinite(pct) ? `${uptimePercent.format(pct)}%` : "—";
+  const availabilityFreshness = (latest) => ({
+    key: "availability", source: "Availability probe", lastSuccessAt: latest.ts, refreshIntervalMs: 3 * 60_000,
+    href: drillHref("#system", "uptime", { tab: "hosts" }),
+  });
   function settingsReadouts(target, { availability, build }) {
     const observed = availability?.observedHours ?? 0;
     const targetPct = uptimeLabel(availability?.targetPct ?? 99.5);
@@ -8790,11 +8960,11 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
       ["24h", availability?.window24h], ["7d", availability?.window7d], ["30d", availability?.window30d],
     ].map(([label, window]) => group("div", "", el("dt", label), el("dd", uptimeLabel(window?.uptimePct)))));
     const metadata = cardFreshness();
-    if (latest) showCardFreshness(metadata, "Fleet probe", latest.ts, 6 * 60_000);
     const availabilityCard = group("section", "band",
       el("h2", "Availability (SLO)", "section-heading"),
       group("div", "lineup", el("strong", readout), el("span", `${targetPct} target`, "muted")),
       breakdown, ...(latest ? [note(`Probe ${latest.ok ? "passed" : "failed"} · ${latest.latencyMs} ms`), metadata] : []));
+    if (latest) showCardFreshness(metadata, availabilityCard, availabilityFreshness(latest));
     const version = build?.shortSha ? el("code", build.shortSha) : el("span", "Version unavailable", "muted");
     if (build?.sha) version.title = build.sha;
     const versionCard = group("section", "band", el("h2", "Version", "section-heading"),
@@ -9657,8 +9827,12 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
   }
   function restoreAnchor(anchor) {
     if (!anchor) return false;
-    const destination = anchor === snapshotAge ? (snapshotAge.textContent ? snapshotAge : undefined)
+    let destination = anchor === snapshotAge ? (snapshotAge.textContent ? snapshotAge : undefined)
       : [...view.querySelectorAll("a"), byId("hosts")].find((link) => anchorFor(link) === anchor);
+    if (destination?.dataset.freshnessLink !== undefined && destination.closest("[hidden]")) {
+      destination = [...view.querySelectorAll(".card-freshness")].find((card) => !card.hidden && card.contains(destination))
+        ?.querySelector(".stale-dot-btn");
+    }
     destination?.focus({ preventScroll: true });
     return Boolean(destination);
   }
@@ -9799,7 +9973,6 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
     ownerLogRefresh = undefined;
     clearFreshness();
     byId("snapshot-banner").hidden = true;
-    byId("sync-line").hidden = pendingSyncLoads === 0 || sessionEnded;
     updateSnapshotAge();
     if (selected.page === "owner-log") {
       ownerLogView(view, { ...selected, entry, restore: restoreFocus ? { entry, anchor: opener } : undefined });
@@ -9903,7 +10076,9 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
     setInterval(() => {
       updateSnapshotAge();
       const now = Date.now();
-      for (const node of view.querySelectorAll(".card-freshness[data-observed-at]")) updateCardFreshness(node, now);
+      for (const node of view.querySelectorAll(".card-freshness")) {
+        if (cardFreshnessBindings.has(node)) updateCardFreshness(node, now);
+      }
       for (const node of view.querySelectorAll(".owner-log-freshness[data-latest-captured-at]")) updateOwnerLogFreshness(node, now);
       for (const node of view.querySelectorAll("time[data-at]")) {
         const { relative } = observedAge(node.dataset.at, now);
@@ -9916,6 +10091,10 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
     };
     window.addEventListener("focus", revalidate);
     window.addEventListener("visibilitychange", revalidate);
+    document.addEventListener("visibilitychange", () => {
+      if (document.visibilityState === "hidden") saveHomeVisit();
+    });
+    window.addEventListener("pagehide", saveHomeVisit);
   }
   try {
     if (!readOnlyPreview && typeof navigator !== "undefined" && "serviceWorker" in navigator) {

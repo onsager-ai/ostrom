@@ -113,7 +113,8 @@ test("Chromium keeps Home and Analytics Cost responsive through cold and expired
           const elapsed = performance.now() - start;
           const label = await page.locator(selector).first().innerText();
           const observationLabel = observation && `as of ${stamp(observation)}`;
-          if (observationLabel) assert(label.includes(observationLabel), label);
+          if (hash === "#home") assert.doesNotMatch(label, /as of|Exact-priced only/);
+          else if (observationLabel) assert(label.includes(observationLabel), label);
           else assert.doesNotMatch(label, /as of|\$/);
           assert.doesNotMatch(await page.locator("#view").innerText(), /rollup paused/);
           assert.equal(document.status(), 200);
@@ -123,10 +124,10 @@ test("Chromium keeps Home and Analytics Cost responsive through cold and expired
         },
       };
     }
-    const home = await pageFor("#home", 390, ".pulse-stat-tile:first-child");
+    const home = await pageFor("#home", 390, ".pulse-spend-row");
     const cost = await pageFor("#analytics/cost?range=7d", 728, "#analytics-cost .kpi-cell:first-child");
     const loadBoth = (phase, value, observation) => Promise.all([
-      home.load(phase, value, observation), cost.load(phase, value, observation),
+      home.load(phase, value === "Unavailable" ? "spend unavailable" : value, observation), cost.load(phase, value, observation),
     ]);
     await loadBoth("cold", "Unavailable");
     const ranges = ["today", "7d", "30d"];
@@ -144,7 +145,7 @@ test("Chromium keeps Home and Analytics Cost responsive through cold and expired
         assert.equal(label.includes(observationLabel), range === otherRange, label);
       }
     }
-    assert.match(await home.page.locator(".pulse-stat-tile").first().innerText(), /· stale/);
+    await home.page.locator('[data-freshness-source="semon:spend"][data-freshness-state="stale"] .stale-dot-btn').waitFor();
     assert.match(await cost.page.locator("#analytics-cost .kpi-cell").first().innerText(), /· stale/);
     const plan = await cost.page.locator("#analytics-cost .band").filter({ hasText: "Google AI Ultra · plan allocation" }).last().innerText();
     assert(plan.includes(`as of ${stamp(planTime)} · stale`), plan);

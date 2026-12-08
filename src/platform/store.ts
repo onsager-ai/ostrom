@@ -3797,6 +3797,14 @@ export class PlatformStore {
       .map((row) => ({ ...row, detail: decode(row.detail) }));
   }
 
+  listRecentOwnerAlerts(since: string, limit: number): (PolicyEvent & { resolvedAt: string | null })[] {
+    return this.all<PolicyEventRow & { resolvedAt: string | null }>(`SELECT ${policyEventColumns}, resolved_at AS resolvedAt FROM policy_event
+      WHERE created_at >= ? OR resolved_at >= ?
+      ORDER BY max(created_at, coalesce(resolved_at, created_at)) DESC, rowid DESC`, since, since)
+      .map((row) => ({ ...row, detail: decode(row.detail) }))
+      .filter(isOwnerPageAlert).slice(0, limit);
+  }
+
   recordFriction(input: RecordFrictionInput): FrictionEntry {
     const id = input.id === undefined ? newId("fric") : input.id;
     const status = input.status === undefined ? "open" : input.status;

@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { confirmationWindows, controlModelWindowMs, deadbandPct, evaluateControlModelRules } from "./control-model-rules.ts";
-import { isOlderThan2h } from "./freshness.ts";
+import { isOlderThan2h, SEMON_STALE_THRESHOLD_MS } from "./freshness.ts";
 import type { HostMetricsReadout as HostMetricsSnapshot } from "./host-metrics.ts";
 import { parseSemonAnalytics, type SemonSpendV2 } from "./semon-api.ts";
 import type { SharedSpendBundle } from "./semon-spend-client.ts";
@@ -78,10 +78,9 @@ function readHealthSignals(store: PlatformStore, { now, liveSpend, hostMetrics }
   const weekObservedAt = spendObservationAt(weekReport);
   const todayObservedAt = spendObservationAt(todayReport);
   const spendObservedAt = weekObservedAt ?? todayObservedAt;
-  const weekRefreshStale = liveSpend?.stale?.["7d"] === true;
-  const todayRefreshStale = liveSpend?.stale?.today === true;
-  const weekStale = weekRefreshStale || (weekObservedAt !== null && isOlderThan2h(weekObservedAt, asOf));
-  const todayStale = todayRefreshStale || (todayObservedAt !== null && isOlderThan2h(todayObservedAt, asOf));
+  const spendDelayed = (at: string | null) => at !== null && asOf.getTime() - Date.parse(at) > SEMON_STALE_THRESHOLD_MS;
+  const weekStale = spendDelayed(weekObservedAt);
+  const todayStale = spendDelayed(todayObservedAt);
   const spendStale = weekStale || todayStale;
   const exactUsd7d = weekSpend?.metered_exact_usd ?? null;
   const exactUsdToday = todaySpend?.metered_exact_usd ?? null;
@@ -108,14 +107,8 @@ function readHealthSignals(store: PlatformStore, { now, liveSpend, hostMetrics }
   const queue = communication?.queueBacklog;
   const staleGap = (feed: string, observedAt: string | null) =>
     `${feed} is stale (${formatObservationAge(observedAt, asOf)}). `;
-  const spendGap = (period: string, refreshStale: boolean, stale: boolean, observedAt: string | null) => {
-    if (refreshStale) {
-      return `${period} live Semon spend refresh failed. Showing a cached observation (${formatObservationAge(observedAt, asOf)}). `;
-    }
-    return stale ? staleGap(`${period} Semon spend`, observedAt) : "";
-  };
-  const spendGaps = spendGap("Seven-day", weekRefreshStale, weekStale, weekObservedAt)
-    + spendGap("Today's", todayRefreshStale, todayStale, todayObservedAt);
+  const spendGaps = (weekStale ? staleGap("Seven-day Semon spend", weekObservedAt) : "")
+    + (todayStale ? staleGap("Today's Semon spend", todayObservedAt) : "");
   const tasksGap = tasksStale ? staleGap("The synced Semon task snapshot", tasksObservedAt) : "";
   const hostAlertsGap = hostAlertsStale ? staleGap("The host alert feed", hostAlertsObservedAt) : "";
 
@@ -147,7 +140,7 @@ function readHealthSignals(store: PlatformStore, { now, liveSpend, hostMetrics }
         usd7d: exactUsd7d,
         usdToday: exactUsdToday,
         ...perUnit(exactUsd7d),
-        status: weekRefreshStale || todayStale ? "stale" : exactWeekStatus,
+        status: todayStale ? "stale" : exactWeekStatus,
         weekStatus: exactWeekStatus,
         todayStatus: exactUsdToday === null ? "missing" : todayStale ? "stale" : "live",
         source: `${spendSource} (metered_exact_usd)`,
@@ -163,7 +156,7 @@ function readHealthSignals(store: PlatformStore, { now, liveSpend, hostMetrics }
         recordedPlanName: plan?.planName ?? null,
         recordedPlanMonthlyUsd: plan?.monthlyUsd ?? null,
         recordedPlanDailyUsd: plan?.dailyUsd ?? null,
-        status: weekRefreshStale || todayStale ? "stale" : flatWeekStatus,
+        status: todayStale ? "stale" : flatWeekStatus,
         weekStatus: flatWeekStatus,
         todayStatus: listUsdToday === null ? "missing" : todayStale ? "stale" : "partial",
         source: `${spendSource} (antigravity_list_usd + subscription_plans)`,
