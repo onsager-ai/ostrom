@@ -2086,12 +2086,10 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
       fn();
     }
     function update(value, ready = true) {
-      const seq = ++state.seq;
-      commit(seq, () => {
-        paint(value);
-        state.lastGood = value;
-        if (ready) status("ready");
-      });
+      if (!current()) return;
+      paint(value);
+      state.lastGood = value;
+      if (ready) status("ready");
     }
     function restore(queryKey, value) {
       if (value === undefined || state.queryKey !== queryKey || state.lastGood !== undefined) return;
