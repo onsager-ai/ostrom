@@ -78,10 +78,12 @@ export async function ownerPricingCopy(page, { phone }, state) {
 }
 
 export async function ownerTodaySpend(page, settings, state) {
+  const checkerPath = process.env.PWA_GATE_BLOCK_INFORMATION;
+  assert(checkerPath, "PWA_GATE_BLOCK_INFORMATION must point to the pinned Onsager block information checker");
   await page.locator(costSpend).waitFor();
   const primary = await page.locator(costSpend).innerText();
   assert.match(primary, /^\$[\d,.]+$/, "The Today control needs a populated spend total");
-  const { checkBlockInformation } = await import(pathToFileURL(process.env.PWA_GATE_BLOCK_INFORMATION).href);
+  const { checkBlockInformation } = await import(pathToFileURL(checkerPath).href);
   // The target and labels identify the selected Today total and any duplicate KPI.
   state.metrics = await checkBlockInformation(page, {
     metrics: [{
