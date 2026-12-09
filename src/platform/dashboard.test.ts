@@ -1228,7 +1228,7 @@ async function previewFunctions(proxy: boolean, responseFor: (path: string, opti
   const functions = runInNewContext(`${source}
     ({ read, isUpdateBusy, busyFlows, decisionsView, decisionContent, decisionChoices, decisionEvidence, decisionControls, goalDetails, factoryPath, route, titleFor, routeLink, githubPr, factoryKpis, flexibleFactoryChart, adoptionView, rangeArea, pageCommands, requestControlConfirmation,
       number, percent, hoursText, goalMetric, laneGoalContent, fleetCard, pulseLaneSummary, pulseTile, chart, analyticsMultiples, freshnessAge,
-      cardFreshness, showCardFreshness,
+      cardFreshness, showCardFreshness, openDialog,
       viewRequest: (className) => activeView?.loads.find(({ target }) => target?.className === className)?.request })`, {
     document: {
       documentElement,
@@ -1830,6 +1830,9 @@ test("Duhem #9 preview pins opaque mobile chrome and reserves the iOS safe areas
 
 interface PreviewTestElement {
   tag: string;
+  tagName: string;
+  nodeType: 1;
+  readonly parentElement: PreviewTestElement | undefined;
   attrs: Map<string, string>;
   children: PreviewTestElement[];
   events: Map<string, () => void>;
@@ -1882,7 +1885,8 @@ function mockPreviewElement(tag: string): PreviewTestElement {
   const children: PreviewTestElement[] = [];
   const events = new Map<string, () => void>();
   const element: PreviewTestElement = {
-    tag, attrs, children, events, dataset: {}, style: { setProperty() {} },
+    tag, tagName: tag.toUpperCase(), nodeType: 1, attrs, children, events, dataset: {}, style: { setProperty() {} },
+    get parentElement() { return previewParents.get(this); },
     classList: {
       toggle(name, force): boolean {
         const classes = new Set(element.className.split(/\s+/).filter(Boolean));
@@ -1943,8 +1947,8 @@ function mockPreviewElement(tag: string): PreviewTestElement {
     getBoundingClientRect() { return { left: 0, width: 360 }; },
     contains(node) { return previewNodes(this).includes(node); },
     closest(selector) {
-      assert.equal(selector, "[hidden]");
-      return this.hidden ? this : previewParents.get(this)?.closest(selector);
+      const matches = selector === "[hidden]" ? this.hidden : selector.split(", ").includes(tag);
+      return matches ? this : this.parentElement?.closest(selector);
     },
     querySelector(selector) { return this.querySelectorAll(selector)[0]; },
     querySelectorAll(selector) {
@@ -5303,86 +5307,248 @@ test("Home puts critical host and budget alerts ahead of watch rows", async () =
   assert(rows.some((row) => previewText(row) === "Ostrom uptime 99.3% (target 99.5%) ›"));
 });
 
-test("Home uptime alert shows the cause, latest check, last failure and when the target clears", async () => {
+test("Home uptime alert shows the cause and reports last failure and target clearance when their times are valid", async (t) => {
   const { responseFor } = operationsFixture();
   const latest = "2026-12-04T09:15:00Z";
-  const lastFailureAt = "2026-12-04T08:56:00Z";
-  const clearsAt = "2026-12-05T08:52:00Z";
   const cause = "Dashboard returned HTTP 502 (3 failed checks in 24h)";
-  const browser = await previewFunctions(true, (path) => path === "/v1/dashboard" ? {
-    ...Object(responseFor(path)),
-    availability: { window24h: { uptimePct: 99.3 }, latest: { ts: latest }, detail: { cause, lastFailureAt, clearsAt } },
-  } : responseFor(path), { hash: "#home", mobile: true });
-  await browserTurn();
-  const view = browser.element("view");
-  view.querySelector(".pulse-problems-btn")?.events.get("click")?.();
-  const row = view.querySelectorAll(".pulse-row").find((entry) => previewText(entry).startsWith("Ostrom uptime"));
-  assert(row);
-  assert.match(previewText(row), /Dashboard returned HTTP 502/);
-  row.events.get("click")?.();
-  const detail = browser.element("pulse-alert-details");
-  assert.equal(detail.querySelector("p")?.textContent, cause);
-  assert.deepEqual(detail.querySelectorAll("dt").map(({ textContent }) => textContent),
-    ["Owner", "Latest uptime check", "Last failure", "Target clears", "Context"]);
-  const timeRows = detail.querySelectorAll("dd").slice(1, 4);
-  assert.deepEqual(timeRows.map(({ children }) => children.map((node) => [node.tag, node.getAttribute("datetime"), node.textContent])), [
-    [["time", latest, "2026-12-04 09:15 UTC"]],
-    [["time", lastFailureAt, "2026-12-04 08:56 UTC"]],
-    [["time", clearsAt, "2026-12-05 08:52 UTC"]],
-  ]);
+  for (const valid of [true, false]) {
+    await t.test(valid ? "valid timestamps" : "invalid timestamps", async () => {
+      const lastFailureAt = valid ? "2026-12-04T08:56:00Z" : "2026-13-04T08:56:00Z";
+      const clearsAt = valid ? "2026-12-05T08:52:00Z" : "unavailable";
+      const browser = await previewFunctions(true, (path) => path === "/v1/dashboard" ? {
+        ...Object(responseFor(path)),
+        availability: { window24h: { uptimePct: 99.3 }, latest: { ts: latest }, detail: { cause, lastFailureAt, clearsAt } },
+      } : responseFor(path), { hash: "#home", mobile: true });
+      await browserTurn();
+      const view = browser.element("view");
+      view.querySelector(".pulse-problems-btn")?.events.get("click")?.();
+      const row = view.querySelectorAll(".pulse-row").find((entry) => previewText(entry).startsWith("Ostrom uptime"));
+      assert(row);
+      assert.match(previewText(row), /Dashboard returned HTTP 502/);
+      row.events.get("click")?.();
+      const detail = browser.element("pulse-alert-details");
+      assert.equal(detail.querySelector("p")?.textContent, cause);
+      assert.deepEqual(detail.querySelectorAll("dt").map(({ textContent }) => textContent),
+        ["Owner", "Latest uptime check", ...(valid ? ["Last failure", "Target clears"] : []), "Context"]);
+      assert.deepEqual(detail.querySelectorAll("time").map((node) => [node.getAttribute("datetime"), node.textContent]), [
+        [latest, "2026-12-04 09:15 UTC"],
+        ...(valid ? [[lastFailureAt, "2026-12-04 08:56 UTC"], [clearsAt, "2026-12-05 08:52 UTC"]] : []),
+      ]);
+    });
+  }
+});
+
+function mountTestSheet(sheet: PreviewTestElement) {
+  sheet.getBoundingClientRect = () => ({ left: 0, width: 360, height: 400 });
+  Object.assign(sheet, { scrollTop: 0, clientHeight: 400, scrollHeight: 400 });
+  const handle = Object.assign(mockPreviewElement("div"), { className: "sheet-handle" });
+  const content = Object.assign(mockPreviewElement("div"), {
+    className: "inspector-content", scrollTop: 0, clientHeight: 400, scrollHeight: 400,
+  });
+  const head = Object.assign(mockPreviewElement("div"), { className: "inspector-head" });
+  content.append(head);
+  sheet.append(handle, content);
+  return { handle, content, head };
+}
+
+function sheetEvent(sheet: PreviewTestElement, type: string, target: PreviewTestElement, input: object) {
+  const handler = sheet.events.get(type);
+  assert(handler, type);
+  let prevented = false;
+  Reflect.apply(handler, sheet, [{ type, target, cancelable: true, preventDefault() { prevented = true; }, ...input }]);
+  return prevented;
+}
+
+function sheetGesture(sheet: PreviewTestElement, target: PreviewTestElement, mode: "pointer" | "touch") {
+  const phases = mode === "pointer" ? { start: "down", move: "move", end: "up", cancel: "cancel" }
+    : { start: "start", move: "move", end: "end", cancel: "cancel" };
+  return (phase: keyof typeof phases, clientY: number, timeStamp: number, cancelable = true) => {
+    const point = { clientY, identifier: 1 };
+    const input = mode === "pointer" ? { clientY, isPrimary: true, pointerId: 1, pointerType: "touch", button: 0 }
+      : { touches: phase === "end" || phase === "cancel" ? [] : [point], changedTouches: [point] };
+    return sheetEvent(sheet, mode + phases[phase], target, { ...input, timeStamp, cancelable });
+  };
+}
+
+test("pointer and touch gestures on bottom-sheet controls leave the sheet in place", async () => {
+  const browser = await previewFunctions(true, undefined, { mobile: true });
+  const sheet = browser.element("session-inspector");
+  const { head, content } = mountTestSheet(sheet);
+  const button = mockPreviewElement("button");
+  const glyph = mockPreviewElement("span");
+  button.append(glyph);
+  const link = mockPreviewElement("a");
+  const textarea = mockPreviewElement("textarea");
+  const select = mockPreviewElement("select");
+  head.append(button, select);
+  content.append(link, textarea);
+  browser.functions.openDialog(sheet);
+
+  for (const target of [button, glyph, link, textarea, select]) {
+    for (const mode of ["pointer", "touch"] as const) {
+      const gesture = sheetGesture(sheet, target, mode);
+      const label = `${mode} on ${target.tag}`;
+      gesture("start", 100, 0);
+      gesture("move", 350, 50);
+      assert.equal(sheet.style.transform, "", label);
+      gesture("end", 350, 60);
+      assert.equal(sheet.open, true, label);
+    }
+  }
+});
+
+test("bottom-sheet header and body drags wait for 8 px while the handle tracks immediately", async () => {
+  const browser = await previewFunctions(true, undefined, { mobile: true });
+  const sheet = browser.element("session-inspector");
+  const { handle, head, content } = mountTestSheet(sheet);
+  browser.functions.openDialog(sheet);
+
+  for (const mode of ["pointer", "touch"] as const) {
+    for (const target of [head, content]) {
+      const gesture = sheetGesture(sheet, target, mode);
+      gesture("start", 100, 0);
+      const prevented = gesture("move", 107, 20);
+      assert.equal(sheet.style.transform, "");
+      if (mode === "pointer") assert.equal(prevented, false);
+      assert.equal(gesture("move", 108, 25), true);
+      assert.equal(sheet.style.transform, "translate3d(0, 8px, 0)");
+      gesture("end", 108, 30);
+      assert.equal(sheet.open, true);
+      assert.equal(sheet.style.transform, "");
+    }
+    const gesture = sheetGesture(sheet, handle, mode);
+    gesture("start", 100, 0);
+    assert.equal(gesture("move", 100.5, 15, false), false);
+    assert.equal(sheet.style.transform, "translate3d(0, 0.5px, 0)");
+    gesture("end", 100.5, 30);
+    assert.equal(sheet.open, true);
+    assert.equal(sheet.style.transform, "");
+  }
+});
+
+test("session inspector allows scrolling inside a textarea until it reaches a boundary", async () => {
+  for (const mobile of [true, false]) {
+    const browser = await previewFunctions(true, undefined, { mobile });
+    const sheet = browser.element("session-inspector");
+    const { content } = mountTestSheet(sheet);
+    const textarea = Object.assign(mockPreviewElement("textarea"), { scrollTop: 25, clientHeight: 50, scrollHeight: 100 });
+    content.append(textarea);
+    browser.functions.openDialog(sheet);
+
+    for (const delta of [-30, 30]) {
+      const touch = sheetGesture(sheet, textarea, "touch");
+      touch("start", 100, 0);
+      assert.equal(sheetEvent(sheet, "wheel", textarea, { deltaY: delta }), false);
+      assert.equal(touch("move", 100 - delta, 20), false);
+      assert.equal(sheet.style.transform, "");
+      touch("end", 100 - delta, 40);
+
+      textarea.scrollTop = delta < 0 ? 0 : 50;
+      touch("start", 100, 50);
+      assert.equal(sheetEvent(sheet, "wheel", textarea, { deltaY: delta }), true);
+      assert.equal(sheetEvent(sheet, "wheel", textarea, { deltaY: delta, cancelable: false }), false);
+      assert.equal(touch("move", 100 - delta, 70), true);
+      touch("end", 100 - delta, 90);
+      textarea.scrollTop = 25;
+    }
+  }
+});
+
+test("a touch starting inside a scrollable sheet descendant lets it scroll first", async () => {
+  const overflow = Object.assign(mockPreviewElement("div"), { scrollTop: 25, clientHeight: 50, scrollHeight: 100 });
+  const text = mockPreviewElement("p");
+  overflow.append(text);
+  const browser = await previewFunctions(true, undefined, { mobile: true,
+    globals: { getComputedStyle: (node: PreviewTestElement) => ({ overflowY: node === overflow ? "auto" : "visible" }) } });
+  const sheet = browser.element("session-inspector");
+  const { content } = mountTestSheet(sheet);
+  content.append(overflow);
+  browser.functions.openDialog(sheet);
+
+  const touch = sheetGesture(sheet, text, "touch");
+  touch("start", 100, 0);
+  assert.equal(touch("move", 130, 20), false);
+  assert.equal(sheet.style.transform, "");
+  overflow.scrollTop = 0;
+  assert.equal(touch("move", 350, 40), true);
+  assert.equal(sheet.style.transform, "");
+  touch("end", 350, 60);
+  assert.equal(sheet.open, true);
+});
+
+test("a dismissed bottom sheet keeps its transform until the close handler runs", async () => {
+  const browser = await previewFunctions(true, undefined, { mobile: true });
+  const sheet = browser.element("pulse-alert-sheet");
+  const { handle } = mountTestSheet(sheet);
+  let dismissals = 0;
+  browser.functions.openDialog(sheet, () => { dismissals++; });
+  const gesture = sheetGesture(sheet, handle, "pointer");
+
+  gesture("start", 100, 0);
+  gesture("move", 128, 20);
+  assert.equal(sheet.style.transform, "translate3d(0, 28px, 0)");
+  gesture("end", 128, 30);
+  assert.equal(dismissals, 0);
+  assert.equal(sheet.style.transform, "");
+  assert.equal(sheet.style.transition, "");
+
+  gesture("start", 100, 100);
+  gesture("move", 350, 150);
+  gesture("cancel", 350, 160);
+  assert.equal(dismissals, 0);
+  assert.equal(sheet.style.transform, "");
+
+  gesture("start", 100, 200);
+  gesture("move", 350, 250);
+  gesture("end", 350, 260);
+  assert.equal(dismissals, 1);
+  assert.equal(sheet.open, true);
+  assert.equal(sheet.style.transform, "translate3d(0, 250px, 0)");
+  assert.equal(sheet.style.transition, "none");
+  sheet.close();
+  assert.equal(sheet.style.transform, "");
+  assert.equal(sheet.style.transition, "");
 });
 
 test("Alert sheet swipes snap back, allow internal scrolling and dismiss through browser history", async () => {
   const browser = await previewFunctions(true, operationsFixture().responseFor, { hash: "#home", mobile: true });
   await browserTurn();
   const sheet = browser.element("pulse-alert-sheet");
-  sheet.getBoundingClientRect = () => ({ left: 0, width: 360, height: 400 });
-  const handle = mockPreviewElement("div");
-  handle.className = "sheet-handle";
-  const content = Object.assign(mockPreviewElement("div"), { className: "inspector-content", scrollTop: 0 });
-  const head = mockPreviewElement("div");
-  head.className = "inspector-head";
-  content.append(head);
-  sheet.append(handle, content);
+  const { handle, content } = mountTestSheet(sheet);
 
   const view = browser.element("view");
   view.querySelector(".pulse-problems-btn")?.events.get("click")?.();
   view.querySelector(".pulse-row")?.events.get("click")?.();
   assert.equal(sheet.open, true);
-  const pointer = (type: string, clientY: number, timeStamp: number, target = handle) => {
-    Reflect.apply(sheet.events.get(type)!, sheet, [{ type, target, clientY, timeStamp, isPrimary: true, pointerId: 1,
-      pointerType: "touch", button: 0, preventDefault() {} }]);
-  };
-  const touch = (type: string, clientY: number, timeStamp: number, target = content) => {
-    const point = { clientY, identifier: 1 };
-    Reflect.apply(sheet.events.get(type)!, sheet, [{ type, target, timeStamp, touches: [point], changedTouches: [point], preventDefault() {} }]);
-  };
+  const pointer = sheetGesture(sheet, handle, "pointer");
+  const contentPointer = sheetGesture(sheet, content, "pointer");
+  const touch = sheetGesture(sheet, content, "touch");
 
-  pointer("pointerdown", 100, 0);
-  pointer("pointermove", 128, 20);
+  pointer("start", 100, 0);
+  pointer("move", 128, 20);
   assert.equal(sheet.style.transform, "translate3d(0, 28px, 0)");
-  pointer("pointerup", 128, 30);
+  pointer("end", 128, 30);
   assert.equal(sheet.open, true);
   assert.equal(sheet.style.transform, "");
   assert.equal(sheet.style.transition, "");
 
   content.scrollTop = 80;
-  touch("touchstart", 100, 100);
-  touch("touchmove", 300, 130);
-  touch("touchend", 300, 140);
+  touch("start", 100, 100);
+  touch("move", 300, 130);
+  touch("end", 300, 140);
   assert.equal(sheet.style.transform, "");
   assert.equal(sheet.open, true);
 
   content.scrollTop = 0;
-  pointer("pointerdown", 100, 200, content);
-  touch("touchstart", 100, 201);
-  pointer("pointermove", 151, 225, content);
+  contentPointer("start", 100, 200);
+  touch("start", 100, 201);
+  contentPointer("move", 151, 225);
   assert.equal(sheet.style.transform, "");
-  touch("touchmove", 151, 226);
+  touch("move", 151, 226);
   assert.equal(sheet.style.transform, "translate3d(0, 51px, 0)");
-  pointer("pointerup", 151, 234, content);
+  contentPointer("end", 151, 234);
   assert.equal(sheet.open, true);
-  touch("touchend", 151, 235);
+  touch("end", 151, 235);
   assert.equal(sheet.open, false);
   assert.equal(sheet.style.transform, "");
   assert.equal(browser.hash, "#home");

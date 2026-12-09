@@ -1890,15 +1890,18 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
 
     function start(mode, event, point) {
       if (!dialog.open || !bottomSheetMedia?.matches || drag) return;
-      const fromHeader = handle.contains(event.target) || head.contains(event.target);
+      if (event.target?.closest?.("button, a, input, select, textarea, label, [role='button'], [role='menuitem'], [role='tab'], [contenteditable='true']")) return;
+      const fromHandle = handle.contains(event.target);
+      const fromHeader = fromHandle || head.contains(event.target);
       if (!fromHeader && (!scrollBody.contains(event.target) || scrollBody.scrollTop > 0)) return;
-      drag = { mode, fromHeader, id: point.identifier ?? point.pointerId, pointerType: event.pointerType,
-        y: point.clientY, time: event.timeStamp, distance: 0 };
+      drag = { mode, fromHandle, fromHeader, id: point.identifier ?? point.pointerId, pointerType: event.pointerType,
+        y: point.clientY, time: event.timeStamp, distance: 0, active: false };
     }
     function move(y) {
       if (!drag.fromHeader && scrollBody.scrollTop > 0) return false;
       const distance = Math.max(0, y - drag.y);
-      if (!distance && !drag.distance) return false;
+      if (!drag.active && (distance === 0 || (!drag.fromHandle && distance < 8))) return false;
+      drag.active = true;
       drag.distance = distance;
       dialog.style.transition = "none";
       dialog.style.transform = `translate3d(0, ${distance}px, 0)`;
@@ -1908,12 +1911,26 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
       const { distance, time } = drag;
       const velocity = distance / Math.max(1, event.timeStamp - time);
       const threshold = Math.max(140, dialog.getBoundingClientRect().height * 0.48);
-      reset();
-      if (!canceled && (distance >= threshold || (distance >= 40 && velocity >= 0.65))) dismiss();
+      const shouldDismiss = !canceled && drag.active && (distance >= threshold || (distance >= 40 && velocity >= 0.65));
+      if (shouldDismiss) {
+        drag = undefined;
+        lastTouchY = undefined;
+        dismiss();
+      } else reset();
+    }
+    function nestedCanScroll(target, scroller, delta) {
+      for (let node = target.nodeType === 1 ? target : target.parentElement; node && node !== scroller; node = node.parentElement) {
+        const canScroll = (delta < 0 && node.scrollTop > 0)
+          || (delta > 0 && node.scrollTop + node.clientHeight < node.scrollHeight - 1);
+        if (canScroll && (node.tagName === "TEXTAREA" || (typeof getComputedStyle === "function"
+          && ["auto", "scroll", "overlay"].includes(getComputedStyle(node).overflowY)))) return true;
+      }
+      return false;
     }
     function blocksScroll(event, delta) {
       if (!scrollBody.contains(event.target)) return true;
       const scroller = bottomSheetMedia?.matches ? scrollBody : dialog;
+      if (nestedCanScroll(event.target, scroller, delta)) return false;
       return (delta < 0 && scroller.scrollTop <= 0)
         || (delta > 0 && scroller.scrollTop + scroller.clientHeight >= scroller.scrollHeight - 1);
     }
@@ -1925,7 +1942,7 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
       if (drag?.mode !== "pointer" || drag.id !== event.pointerId) return;
       if (move(event.clientY)) {
         if (event.isTrusted && !dialog.hasPointerCapture(event.pointerId)) dialog.setPointerCapture(event.pointerId);
-        event.preventDefault();
+        if (event.cancelable) event.preventDefault();
       }
     });
     const endPointer = (event) => {
@@ -1947,14 +1964,20 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
     }, { passive: true });
     dialog.addEventListener("touchmove", (event) => {
       if (event.touches.length !== 1) {
-        if (!scrollBody.contains(event.target)) event.preventDefault();
+        if (event.cancelable && !scrollBody.contains(event.target)) event.preventDefault();
         return;
       }
       const touch = event.touches[0];
       const delta = (lastTouchY ?? touch.clientY) - touch.clientY;
       lastTouchY = touch.clientY;
-      const moving = drag?.mode === "touch" && drag.id === touch.identifier && move(touch.clientY);
-      if (moving || blocksScroll(event, delta)) event.preventDefault();
+      const tracking = drag?.mode === "touch" && drag.id === touch.identifier;
+      if (tracking && !drag.active && scrollBody.contains(event.target) && nestedCanScroll(event.target, scrollBody, delta)) {
+        // A gesture that started scrolling a child stays with that child when it reaches an edge.
+        drag = undefined;
+        return;
+      }
+      const moving = tracking && move(touch.clientY);
+      if (event.cancelable && (moving || blocksScroll(event, delta))) event.preventDefault();
     }, { passive: false });
     const endTouch = (event) => {
       if (drag?.mode === "touch" && Array.from(event.changedTouches).some(({ identifier }) => identifier === drag.id)) {
@@ -1965,7 +1988,7 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
     dialog.addEventListener("touchend", endTouch);
     dialog.addEventListener("touchcancel", endTouch);
     dialog.addEventListener("wheel", (event) => {
-      if (blocksScroll(event, event.deltaY)) event.preventDefault();
+      if (event.cancelable && blocksScroll(event, event.deltaY)) event.preventDefault();
     }, { passive: false });
     return reset;
   }
@@ -3798,12 +3821,14 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
     byId("pulse-alert-status").replaceChildren(pill(severity ?? pulseStatus[tone], alertPillTone[tone === "watch" ? "warn" : tone]));
     const instant = isoTime(at);
     const since = instant === null ? null : timeElement(instant);
+    const lastFailure = isoTime(lastFailureAt);
+    const clears = isoTime(clearsAt);
     const facts = group("dl", "pulse-alert-facts",
       ...(owner ? [group("div", "", el("dt", "Owner"), el("dd", owner))] : []),
       ...(eta ? [group("div", "", el("dt", "Fix ETA"), el("dd", etaAt ? timeElement(etaAt, eta) : eta))] : []),
       group("div", "", el("dt", timeLabel ?? "Since"), el("dd", since ?? el("span", "Time unknown"))),
-      ...(lastFailureAt ? [group("div", "", el("dt", "Last failure"), el("dd", timeElement(lastFailureAt)))] : []),
-      ...(clearsAt ? [group("div", "", el("dt", "Target clears"), el("dd", timeElement(clearsAt)))] : []),
+      ...(lastFailure ? [group("div", "", el("dt", "Last failure"), el("dd", timeElement(lastFailure)))] : []),
+      ...(clears ? [group("div", "", el("dt", "Target clears"), el("dd", timeElement(clears)))] : []),
       ...(context ? [group("div", "", el("dt", "Context"), el("dd", context))] : []));
     byId("pulse-alert-details").replaceChildren(
       group("div", "pulse-alert-summary", el("h3", "What’s wrong"), el("p", summary, "prewrap")), facts);

@@ -61,7 +61,7 @@ function sample(line: string, offset: number): Sample | null {
 }
 
 function failureDetail(failures: Sample[], window: Window) {
-  const maxBad = Math.floor(window.total * (1 - targetPct / 100));
+  const maxBad = Math.floor((window.total * (100 - targetPct)) / 100);
   const clears = failures[Math.max(0, failures.length - maxBad - 1)]!;
   const reasons = checkNames.flatMap((name) => {
     const failure = failures.findLast(({ probe }) => !probe.checks[name].ok);

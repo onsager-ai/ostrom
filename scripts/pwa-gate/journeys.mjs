@@ -931,7 +931,8 @@ async function navigationRule(page, { phone }) {
           || age.top >= heading.bottom - 1 || age.bottom <= heading.top + 1 || age.left < heading.right - 1)) return "freshness line";
         // Modal scroll lock preserves the page offset on the fixed body.
         const bodyStyle = getComputedStyle(document.body);
-        const scrollLockedBelowTop = bodyStyle.position === "fixed" && Number.parseFloat(bodyStyle.top) < 0;
+        const scrollLockedBelowTop = Boolean(document.querySelector("dialog[open]"))
+          && bodyStyle.position === "fixed" && Number.parseFloat(bodyStyle.top) < 0;
         if (window.scrollY === 0 && !scrollLockedBelowTop
           && document.querySelector("#view").getBoundingClientRect().top < header.bottom - 1) return "view under header";
         const controls = document.querySelectorAll(".topbar, .topbar button, .topbar a, #breadcrumbs, .inline-header button, .filter-panel input, .filter-panel select, .inspector-head button");
