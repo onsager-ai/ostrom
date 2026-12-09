@@ -193,7 +193,7 @@ test("control model reads a stored v2 task snapshot and uses the spend feed for 
   assert.equal(throughput.tasksObservedAt, sourceTime);
   assert.equal(throughput.tasksStatus, "partial");
   assert.equal(throughput.completedTasks30d, report.totals.byStatus.done);
-  assert.match(throughput.gap, /first page/);
+  assert.match(throughput.gap ?? "", /first page/);
   assert.equal(costPerDeliverable.exactRealCompute.usd7d, null);
   assert.equal(costPerDeliverable.flatSubscriptionShadow.listUsd7d, null);
 });
