@@ -108,6 +108,17 @@ test("lane checkin and roster peers return the full roster unless limited", asyn
     assert(Buffer.byteLength(peers.stdout) > 20 * 1024);
     assert.match(peers.stdout, /Lane 23 /);
   }
+
+  const longSlug = (index: number) => `lane-${"a".repeat(52)}-${index}`;
+  for (let index = 24; index < 224; index++) {
+    store.createLane({ slug: longSlug(index), name: `Lane ${index}`, priorityRank: index });
+  }
+  const textCheckin = await run("lane", "checkin");
+  assert.equal(textCheckin.code, 0, textCheckin.stderr);
+  assert.equal(textCheckin.stderr, "");
+  assert(Buffer.byteLength(textCheckin.stdout) > 20 * 1024);
+  assert.match(textCheckin.stdout, /^lane-23\t/m);
+  assert(textCheckin.stdout.includes(`\n${longSlug(223)}\t`));
 });
 
 test("roster snapshot CLI buffers exact bytes and bounds responses and time", async (t) => {

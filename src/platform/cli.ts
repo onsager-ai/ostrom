@@ -815,7 +815,7 @@ async function execute(call: Call, command: string, operand: string, flags: Map<
     case "lane checkin": {
       const data = await call("GET", withQuery("/v1/lanes/checkin", {
         silentHours: optional("silent-hours"), includeParked: flags.has("--include-parked") ? "true" : undefined,
-        limit: flags.has("--limit") ? limit : undefined,
+        limit: optional("limit"),
       })) as LaneCheckinResponse;
       const header = ["Lane", "Role", "Status", "Inactive / threshold", "Runs", "Owner decisions", "Alerts", "Context"];
       const rows = data.lanes.map(({ lane, silentHours, thresholdHours, isSilent, activeRuns, pendingOwnerDecisions, openAlerts, firingAlerts = [], context }) => {

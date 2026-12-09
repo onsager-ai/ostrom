@@ -694,11 +694,10 @@ const resolvedRunLane = `coalesce(
   a.lane_id,
   (SELECT l.id FROM lane l WHERE l.owner_agent_id = r.agent_id
     ORDER BY (l.status = 'active') DESC, l.priority_rank, l.id LIMIT 1),
-  (SELECT l.id FROM lane l WHERE l.owner_host = r.host_id AND (
-      l.owner_thread_id = json_extract(a.delegation_json, '$.parentThreadId')
-      OR l.owner_env_id || '/' || l.owner_thread_id = json_extract(a.delegation_json, '$.parentRef')
-    )
-    ORDER BY (l.status = 'active') DESC, l.priority_rank, l.id LIMIT 1)
+  (SELECT l.id FROM lane l
+    WHERE l.owner_env_id IS NOT NULL AND l.owner_thread_id IS NOT NULL
+      AND l.owner_env_id || '/' || l.owner_thread_id = json_extract(a.delegation_json, '$.parentRef')
+    ORDER BY (l.status = 'active') DESC, (l.owner_host = r.host_id) DESC, l.priority_rank, l.id LIMIT 1)
 )`;
 
 function runColumns(prefix = "", lane = `${prefix}lane_id`): string {
@@ -3292,13 +3291,15 @@ export class PlatformStore {
     return this.transaction(() => {
       const lanes = this.listLanes().filter((lane) => includeParked || lane.status === "active")
         .sort((a, b) => chiefPmFirst(a, b) || Number(b.status === "active") - Number(a.status === "active"));
-      // As in lane detail, an unattributed run belongs to the agent's lane and any lane it owns.
+      // As in lane detail, an unattributed run belongs to the agent's lane, any lane it owns, or its delegated parent lane.
       const activity = this.all<{ laneId: string; latestRunAt: string | null; activeRuns: number }>(`
-        SELECT l.id AS laneId, max(r.updated_at) AS latestRunAt,
+        SELECT target.id AS laneId, max(r.updated_at) AS latestRunAt,
           count(*) FILTER (WHERE r.status IN (${liveRunStatuses}) AND r.completed_at IS NULL) AS activeRuns
         FROM run r JOIN agent a ON a.id = r.agent_id
-        JOIN lane l ON l.id = coalesce(r.lane_id, a.lane_id) OR (r.lane_id IS NULL AND l.owner_agent_id = a.id)
-        GROUP BY l.id`);
+        JOIN lane target ON target.id = coalesce(r.lane_id, a.lane_id)
+          OR (r.lane_id IS NULL AND target.owner_agent_id = a.id)
+          OR target.id = ${resolvedRunLane}
+        GROUP BY target.id`);
       const activityByLane = new Map(activity.map((row) => [row.laneId, row]));
       const alerts = this.listOpenPolicyEvents().filter(isOwnerPageAlert);
       const decisions = this.listDecisions({ authority: "owner", status: "pending" });
@@ -5090,7 +5091,8 @@ export class PlatformStore {
 
   listLaneDetailAgents(lane: Lane): Agent[] {
     return this.all<AgentRow>(`SELECT ${agentColumns} FROM agent WHERE lane_id = ? OR id = ? OR id IN (
-      SELECT agent_id FROM run WHERE lane_id = ? AND status IN (${liveRunStatuses}) AND completed_at IS NULL
+      SELECT r.agent_id FROM run r LEFT JOIN agent a ON a.id = r.agent_id
+      WHERE ${resolvedRunLane} = ? AND r.status IN (${liveRunStatuses}) AND r.completed_at IS NULL
     ) ORDER BY id`, lane.id, lane.ownerAgentId, lane.id).map(agentFromRow);
   }
 
