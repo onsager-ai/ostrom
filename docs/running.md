@@ -187,7 +187,7 @@ runs the cost-only control without producing a promotion receipt. Add `--histori
 For an approved rollout, run the same command without `--dry-run`. Set `OSTROM_DEPLOY_SSH`
 to the platform host's SSH alias when running remotely. The platform checkout defaults to
 `~/github.com/onsager-ai/ostrom` and its database to `~/.local/state/ostrom/platform.sqlite`.
-The host needs Python 3 with its standard SQLite module. Promotion prints the previous commit
+The host needs curl and Python 3 with its standard SQLite module. Promotion prints the previous commit
 SHA and verifies the mode-`0600` database backup at `platform.sqlite.pre-<short-sha>.bak`
 with SQLite's `quick_check`. Both the platform and CLI require a clean checkout on `main`.
 Promotion fetches `origin/main`, checks that the candidate is in its history, and advances
@@ -196,6 +196,9 @@ Retrying the same SHA preserves the first backup and writes a unique mode-`0600`
 
 The default user units are `ostrom-platform.service`, `ostrom-dashboard.service`, and
 `ostrom-status-mcp.service`. Pass a comma-separated subset with `--units` when appropriate.
+After restarting the selected units, promotion waits up to about 30 seconds for
+`GET /v1/health` to return HTTP 200 on the platform Unix socket and verifies that each
+selected unit is active and running.
 The optional CLI checkout is fast-forwarded independently, with no service restart. Its
 default path is `~/.local/share/ostrom/ostrom-cli` when present. Use `--cli-dir` to specify
 a different local checkout.
