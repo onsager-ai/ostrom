@@ -359,15 +359,22 @@ async function fleetLaneSheet(page) {
 }
 
 async function sessionInspectorSheet(page) {
-  const trigger = button(view(page, "lane-detail"), "Inspect session");
-  await trigger.waitFor({ state: "visible" });
+  const history = page.locator("section.band-group").filter({ has: heading(page, "Session History") });
+  const trigger = history.locator("button.fleet-action");
+  const laneSheet = page.locator("#fleet-lane-sheet");
   const inspector = page.locator("#session-inspector");
   const { assertModalBottomSheet } = await bottomSheetChecker();
   await assertModalBottomSheet(page, {
     name: "session-inspector",
     sheet: inspector,
     scrollBody: ".inspector-content",
-    open: () => trigger.evaluate((element) => element.click()),
+    open: async () => {
+      if (!await laneSheet.isVisible()) await trigger.click();
+      if (page.viewportSize().width <= 720) await pick(page, "Lane sessions", /^Live \(/);
+      else await laneSheet.getByRole("tab", { name: /^Live \(/ }).click();
+      await laneSheet.locator("#fleet-sheet-panel .fleet-worker").filter({ hasText: "Release Engineering Manager" })
+        .evaluate((element) => element.click());
+    },
     close: () => button(inspector, "Close Session Inspector").click(),
   });
 }
@@ -460,17 +467,20 @@ async function costFromHome(page, { phone }) {
 
 async function lanesAndWorkers(page, { phone }) {
   await pick(page, "Lane filter", "All lanes");
+  const idle = button(page, /^Idle \(/);
+  if (await idle.getAttribute("aria-expanded") === "false") await idle.click();
   await page.getByText("Maintenance", { exact: true }).waitFor();
   const lane = page.locator(".fleet-card").filter({ has: page.getByText("Release Engineering", { exact: true }) });
   const hash = await lane.getAttribute("href");
   await lane.click();
   await at(page, hash, "lane-detail");
-  await heading(page, "Weekly Goal").waitFor();
+  await heading(page, "This week").waitFor();
   const goal = page.locator(".band.weekly-goal");
-  await goal.getByText(/Release readiness/i).waitFor();
+  await goal.getByText("2 of 5 done", { exact: true }).waitFor();
+  await goal.getByText("Publish the candidate", { exact: true }).waitFor();
   assert.doesNotMatch(await goal.innerText(), /\b(?:[A-Za-z]+_[A-Za-z_]+|usd_est|ratio_pct)\b/i,
     "Weekly Goal should use readable units");
-  const paths = await Promise.all(["Weekly Goal", "Open Decisions", "Policy Alerts", "Open Friction", "GitHub PRs", "Checkpoints"]
+  const paths = await Promise.all(["This week", "Open Decisions", "Policy Alerts", "Open Friction", "GitHub PRs", "Checkpoints"]
     .map((title) => heading(page, title).locator('svg[data-ui-icon="ostrom"] path').getAttribute("d")));
   assert(paths.every((path) => path && path !== "M3 6h18M3 12h18M3 18h18") && new Set(paths).size === paths.length,
     "Lane detail section headings should have distinct icons");
@@ -482,7 +492,8 @@ async function lanesAndWorkers(page, { phone }) {
     await heading(page.locator(".topbar"), "Release Engineering").waitFor();
     await page.locator(".topbar #back-btn").waitFor();
     await page.locator("#snapshot-age").waitFor({ state: "hidden" });
-    await page.locator(".lane-detail-head time").filter({ hasText: /^Lane data updated / }).waitFor();
+    assert.doesNotMatch(await page.locator(".lane-detail-head").innerText(), /updated|as of|synced/i);
+    assert.equal(await button(view(page, "lane-detail"), "Inspect session").count(), 0);
     assert.match(await workers.innerText(), /PRs & Merges\s*▾/);
     const style = await workers.evaluate((node) => {
       const css = getComputedStyle(node);
@@ -878,10 +889,32 @@ async function v32Surfaces(page, { phone }) {
   await layout(".system-hosts");
 }
 
+async function assertDrillHeader(page, parent, title) {
+  const back = page.locator("#back-btn");
+  assert.equal(await back.getAttribute("aria-label"), `Back to ${parent}`);
+  assert.equal(await back.innerText(), `‹ ${parent}`);
+  for (const colorScheme of ["light", "dark"]) {
+    await page.emulateMedia({ colorScheme });
+    const layout = await page.locator("#page-title").evaluate((node) => {
+      const back = document.querySelector("#back-btn").getBoundingClientRect();
+      const bar = node.closest(".topbar").getBoundingClientRect();
+      const rect = node.getBoundingClientRect();
+      return {
+        text: node.innerText.trim().replace(/\s+/g, " "),
+        clipped: !rect.width || node.scrollWidth > node.clientWidth + 1 || node.scrollHeight > node.clientHeight + 1,
+        fits: back.width >= 44 && back.height >= 44 && rect.top >= back.bottom - 1 && rect.right <= bar.right,
+      };
+    });
+    if (title) assert.equal(layout.text, title);
+    assert(layout.text && layout.text !== parent && !/…|\.\.\./.test(layout.text), `Full title expected at ${page.url()}`);
+    assert(!layout.clipped && layout.fits,
+      `Title should fit below Back at ${page.viewportSize().width}px (${colorScheme}): ${page.url()}`);
+  }
+}
+
 async function navigationRule(page, { phone }) {
   const roots = [
     ["#home", "Home"], ["#lanes", "Lanes"], ["#analytics", "Analytics", "Delivery"],
-    ["#analytics/cost", "Analytics", "Cost"], ["#analytics/quality", "Analytics", "Quality"], ["#analytics/health", "Analytics", "Health"],
     ["#system", "System & Health"], ["#decisions", "Decisions"], ["#orchestration", "Orchestration"],
     ["#control", "Control"], ["#control/pairing", "Control"], ["#control/audit", "Control"],
     ["#settings", "Settings"],
@@ -893,6 +926,10 @@ async function navigationRule(page, { phone }) {
     ["#lane/release-engineering/workers", "lane-detail", "#lanes", "Lanes"],
     ["#lane/release-engineering/session/fixture-session", "lane-detail", "#lanes", "Lanes"],
     ["#lanes/topology/release-engineering", "lanes", "#lanes", "Lanes"],
+    ["#analytics/cost", "analytics", "#analytics", "Analytics"],
+    ["#analytics/quality", "analytics", "#analytics", "Analytics"],
+    ["#analytics/adoption", "analytics", "#analytics", "Analytics"],
+    ["#analytics/health", "analytics", "#analytics", "Analytics"],
     ["#factory", "factory", "#analytics", "Analytics"],
     ["#adoption", "adoption", "#analytics", "Analytics"],
     ["#adoption/product", "adoption", "#analytics", "Analytics"],
@@ -970,6 +1007,16 @@ async function navigationRule(page, { phone }) {
     }
     await layout();
   }
+  const gaps = [];
+  const firstCard = ".pulse-hero, .pulse-stats, .inbox-head, .inbox-list, .fleet-section.card, .lane-detail-head, .card, .band";
+  for (const [hash, key] of [["#home", "home"], ["#lanes", "lanes"], ["#analytics", "analytics"],
+    ["#decisions", "decisions"], ["#lane/release-engineering", "lane-detail"], ["#system", "system"]]) {
+    await enter(hash, key);
+    gaps.push([hash, await page.locator(`#view :is(${firstCard}):visible`).first().evaluate((node) =>
+      node.getBoundingClientRect().top - document.querySelector("#view").getBoundingClientRect().top)]);
+  }
+  const offsets = gaps.map(([, gap]) => gap);
+  assert(Math.max(...offsets) - Math.min(...offsets) <= 8, `Uneven space above cards: ${JSON.stringify(gaps)}`);
   const url = new URL(page.url());
   for (const [hash, key, parent, title] of drills) {
     for (const direct of phone ? [true, false] : [true]) {
@@ -983,12 +1030,13 @@ async function navigationRule(page, { phone }) {
         await enter(hash, key);
       }
       await back.waitFor({ state: phone ? "visible" : "hidden" });
-      if (phone) assert.equal(await back.getAttribute("aria-label"), `Back to ${title}`);
+      if (phone) await assertDrillHeader(page, title);
       else {
         const ancestor = breadcrumbs.locator(`a[href="${parent}"]`);
         await ancestor.waitFor();
         assert.equal(await ancestor.innerText(), title);
         assert.equal(await current.innerText(), await page.locator("#page-title").innerText());
+        assert.notEqual(await current.innerText(), title);
       }
       await layout();
       await pressBack(page, "app", title);
@@ -1048,6 +1096,8 @@ async function mobileControls(page, { phone }) {
 
   await enter("#lanes");
   await pick(page, "Lane filter", "All lanes");
+  const idle = button(page, /^Idle \(/);
+  if (await idle.getAttribute("aria-expanded") === "false") await idle.click();
   await page.getByText("Maintenance", { exact: true }).waitFor();
   await pick(page, "Task filter", "Past ETA");
   assert.equal(await page.locator(".task-row").count(), 1);
@@ -1056,31 +1106,10 @@ async function mobileControls(page, { phone }) {
   await enter("#lane/release-engineering", "lane-detail");
   await pick(page, "Lane detail", "Workers & Runs");
   await heading(page, "Active Runs").waitFor();
-  const titleLayout = await page.evaluate(() => {
-    const title = document.querySelector("#page-title");
-    const back = document.querySelector("#back-btn");
-    const topbar = document.querySelector(".topbar");
-    const titleRect = title.getBoundingClientRect();
-    const backRect = back.getBoundingClientRect();
-    const barRect = topbar.getBoundingClientRect();
-    return {
-      text: title.innerText.replace(/\s+/g, " ").trim(),
-      clipped: title.scrollHeight > title.clientHeight + 1 || title.scrollWidth > title.clientWidth + 1,
-      fits: backRect.width >= 44 && titleRect.left >= backRect.right - 1 && titleRect.right <= barRect.right,
-      controls: [...topbar.querySelectorAll("button, a, select")].filter((node) => node.getClientRects().length).map(({ id }) => id),
-      snapshotActionsVisible: getComputedStyle(document.querySelector(".snapshot-actions")).display !== "none",
-      snapshotAgeVisible: document.querySelector("#snapshot-age").getClientRects().length > 0,
-    };
-  });
-  assert(titleLayout.text === "Release Engineering", "Lane title should retain its full text on phones");
-  assert(!titleLayout.clipped, "Lane title should not clip at phone widths");
-  assert.equal(await page.locator("#back-btn").innerText(), "Back");
-  const inspect = await button(view(page, "lane-detail"), "Inspect session").boundingBox();
-  assert(inspect?.width >= 44 && inspect?.height >= 44);
-  assert(titleLayout.fits, "Lane title should fit beside Back");
-  assert.deepEqual(titleLayout.controls, ["back-btn"]);
-  assert.equal(titleLayout.snapshotActionsVisible, false, "Desktop snapshot actions should be hidden on phones");
-  assert.equal(titleLayout.snapshotAgeVisible, false, "Freshness link should be hidden on lane detail on phones");
+  await assertDrillHeader(page, "Lanes", "Release Engineering");
+  assert.equal(await page.locator(".topbar .snapshot-actions").isVisible(), false);
+  assert.equal(await page.locator("#snapshot-age").isVisible(), false);
+  assert.equal(await button(view(page, "lane-detail"), "Inspect session").count(), 0);
   await pick(page, "Checkpoint filter", "Shipped");
   const checkpoints = page.locator(".lane-feed").filter({ has: page.getByText("Checkpoints", { exact: true }) });
   await checkpoints.getByText("Complete mobile QA", { exact: true }).waitFor();
@@ -1143,26 +1172,9 @@ async function mobileControls(page, { phone }) {
   const lane = page.locator(".fleet-topology").getByRole("combobox", { name: "Lane", exact: true });
   await lane.waitFor();
   assert.equal(await page.locator(".topbar select").count(), 0);
-  for (const colorScheme of ["light", "dark"]) {
-    await page.emulateMedia({ colorScheme });
-    const title = page.locator("#page-title");
-    await title.waitFor();
-    assert.equal(await title.innerText(), "Lane Topology");
-    const geometry = await title.evaluate((node) => {
-      const back = document.querySelector("#back-btn").getBoundingClientRect();
-      const bar = document.querySelector(".topbar").getBoundingClientRect();
-      const rect = node.getBoundingClientRect();
-      return {
-        unclipped: node.scrollWidth <= node.clientWidth && node.scrollHeight <= node.clientHeight,
-        besideBack: back.width >= 44 && rect.left >= back.right && rect.right <= bar.right,
-        availableWidth: bar.right - rect.left - parseFloat(getComputedStyle(node.closest(".topbar")).paddingRight),
-      };
-    });
-    assert(geometry.unclipped && geometry.besideBack && geometry.availableWidth >= 138,
-      `Lane Topology must fit beside Back at ${page.viewportSize().width}px (${colorScheme})`);
-    assert((await lane.boundingBox())?.height >= 44, "Lane picker should be at least 44 px tall");
-    assert.equal(await lane.evaluate((node) => getComputedStyle(node).fontSize), "16px");
-  }
+  await assertDrillHeader(page, "Lanes", "Lane Topology");
+  assert((await lane.boundingBox())?.height >= 44, "Lane picker should be at least 44 px tall");
+  assert.equal(await lane.evaluate((node) => getComputedStyle(node).fontSize), "16px");
   await lane.selectOption("documentation");
   await at(page, "#lanes/topology?lane=documentation", "lanes");
   await layout();

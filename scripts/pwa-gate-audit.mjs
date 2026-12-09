@@ -80,16 +80,19 @@ const flows = [
     await page.getByText("Waiting on Worker", { exact: true }).waitFor();
     await page.getByText("Waiting on CI", { exact: true }).waitFor();
     await pickResponsive(page, "Lane filter", "lane-filter-menu", "All lanes");
+    const idle = page.getByRole("button", { name: /^Idle \(/ });
+    if (label === "candidate") await idle.click();
     await page.locator('.fleet-lane-title:text-is("Maintenance")').waitFor();
+    if (label === "candidate") await idle.click();
     await pickResponsive(page, "Lane filter", "lane-filter-menu", "Active");
     await page.locator('.fleet-lane-title:text-is("Maintenance")').waitFor({ state: "hidden" });
     if (label === "base") return;
     if (await page.locator("#view nav.subtabs").count()) throw new Error("Lanes still shows a secondary navigation bar");
     const card = page.locator(releaseCard);
-    if (await card.locator(":scope > *").count() !== 4 || await card.locator(".goal-result-row").count() !== 3
-      || await card.locator("button, a").count() !== 0) throw new Error("Expected a four-part lane link with three KR summaries");
-    await card.getByText("not scored yet", { exact: true }).waitFor();
-    await page.locator(".lane-fleet .fleet-section").first().getByRole("heading", { name: "Blocked lanes", exact: true }).waitFor();
+    if (await card.locator(":scope > *").count() !== 4 || await card.locator(".goal-result-row").count() !== 0
+      || await card.locator("button, a").count() !== 0) throw new Error("Expected a four-part lane link");
+    await card.locator(".fleet-card-progress .bar-track").waitFor();
+    await page.locator(".lane-fleet .fleet-section").first().getByRole("button", { name: /^Needs attention \(/ }).waitFor();
   }],
   ["analytics", "#analytics", async (page, label) => {
     await page.locator('#view[data-view-ready="analytics"]').waitFor();
@@ -98,7 +101,7 @@ const flows = [
     }
   }],
   ["lane-detail", releaseRoute, async (page, label) => {
-    await page.getByRole("heading", { name: "Weekly Goal", exact: true }).waitFor();
+    await page.getByRole("heading", { name: label === "base" ? "Weekly Goal" : "This week", exact: true }).waitFor();
     await page.getByRole("link", { name: /Prepare mobile release/ }).waitFor();
     if (label === "candidate" && page.viewportSize().width <= 720) {
       await page.locator('#view .lane-detail-tabs button[aria-label="Lane detail"]').waitFor();
@@ -106,10 +109,15 @@ const flows = [
     await pickResponsive(page, "Lane detail", "lane-detail-menu", "Workers & Runs");
     await page.getByRole("heading", { name: "Active Runs", exact: true }).waitFor();
   }],
-  ["session-inspector", "#lanes", async (page, label) => {
-    await page.locator(releaseCard).click();
-    await page.locator('#view[data-view-ready="lane-detail"]').waitFor();
-    await page.getByRole("button", { name: "Inspect session", exact: true }).click();
+  ["session-inspector", `${releaseRoute}/workers`, async (page) => {
+    const history = page.locator("section.band-group").filter({ has: page.getByRole("heading", { name: "Session History", exact: true }) });
+    await history.locator("button.fleet-action").click();
+    const sheet = page.locator("#fleet-lane-sheet[open]");
+    if (page.viewportSize().width <= 720) {
+      await sheet.getByRole("button", { name: "Lane sessions", exact: true }).click();
+      await sheet.getByRole("menuitem", { name: /^Live \(/ }).click();
+    } else await sheet.getByRole("tab", { name: /^Live \(/ }).click();
+    await sheet.locator(".fleet-worker").filter({ hasText: "Release Engineering Manager" }).click();
     const dialog = page.getByRole("dialog", { name: "Session Inspector", exact: true });
     await dialog.getByText("Release Engineering Manager", { exact: true }).waitFor();
     await dialog.getByText(/Prepare mobile release/).waitFor();
@@ -548,7 +556,7 @@ async function homeDecision(page) {
 async function lanesRoundTrip(page) {
   await page.locator(releaseCard).click();
   await page.waitForURL((url) => url.hash === releaseRoute);
-  await page.getByRole("heading", { name: "Weekly Goal", exact: true }).waitFor();
+  await page.getByRole("heading", { name: "This week", exact: true }).waitFor();
   await parentBack(page, "Lanes");
   await page.locator(`#view[data-view-ready="lanes"] ${releaseCard}`).waitFor();
   await page.waitForURL((url) => url.hash === "#lanes");
