@@ -34,12 +34,11 @@ test("product cards validate lane users and links, normalize repositories, and r
   });
   assert.deepEqual(cards.get(input.id), created);
   assert.deepEqual(cards.list(), [created]);
-  const withExtraInterfaceKey = {
-    ...input,
-    interfaces: [{ ...input.interfaces[0]!, runtimeSecret: "must not persist" }],
-  } as SetProductCardInput;
-  const sanitized = cards.set(withExtraInterfaceKey);
-  assert.deepEqual(sanitized.interfaces[0], input.interfaces[0]);
+  const [productInterface] = input.interfaces;
+  assert.ok(productInterface);
+  const interfaceWithExtraKey = { ...productInterface, runtimeSecret: "must not persist" };
+  const sanitized = cards.set({ ...input, interfaces: [interfaceWithExtraKey] });
+  assert.deepEqual(sanitized.interfaces[0], productInterface);
   assert.throws(() => db.prepare("DELETE FROM lane WHERE id = ?").run(owner.id), /FOREIGN KEY constraint failed/);
 
   for (const invalid of [

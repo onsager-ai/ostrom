@@ -466,12 +466,18 @@ test("migration 57 adds product cards and the v56 backup remains a usable rollba
     [["lane", "owner_lane_id", "RESTRICT"]]);
   assert.deepEqual(db.prepare("PRAGMA foreign_key_check").all(), []);
   assert.equal(migrated.getLaneBySlug(lane.slug)?.id, lane.id);
-  assert.throws(() => db.prepare("INSERT INTO product (id, summary, interfaces_json, owner_lane_id, users_json, links_json, updated_at, updated_by) VALUES ('bad', '', '[]', 'missing', '[]', '{}', 'now', 'test')").run(), /FOREIGN KEY constraint failed/);
+  const insertProduct = db.prepare(`INSERT INTO product
+    (id, summary, interfaces_json, owner_lane_id, users_json, links_json, updated_at, updated_by)
+    VALUES (?, 'Synthetic product card', '[]', ?, '[]', '{"repo":"example/fixture","docs":[]}', '2026-12-09T00:00:00.000Z', 'fixture-writer')`);
+  assert.throws(() => insertProduct.run("missing-owner", "missing"), /FOREIGN KEY constraint failed/);
+  insertProduct.run("fixture-product", lane.id);
   assert.throws(() => db.prepare("DELETE FROM lane WHERE id = ?").run(lane.id), /FOREIGN KEY constraint failed/);
 
   const restored = new DatabaseSync(backup);
   assert.equal(restored.prepare("SELECT max(version) AS version FROM platform_schema_version").get()?.["version"], 56);
   assert.equal(restored.prepare("SELECT 1 FROM sqlite_schema WHERE type = 'table' AND name = 'product'").get(), undefined);
-  assert.deepEqual(restored.prepare("SELECT id, slug FROM lane WHERE id = ?").get(lane.id), { id: lane.id, slug: lane.slug });
+  const restoredLane = restored.prepare("SELECT id, slug FROM lane WHERE id = ?").get(lane.id);
+  assert.equal(restoredLane?.["id"], lane.id);
+  assert.equal(restoredLane?.["slug"], lane.slug);
   restored.close();
 });
