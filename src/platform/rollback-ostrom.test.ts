@@ -3,9 +3,11 @@ import { execFileSync, spawnSync } from "node:child_process";
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { delimiter, join } from "node:path";
-import { DatabaseSync } from "node:sqlite";
+import { backup, DatabaseSync } from "node:sqlite";
 import { test, type TestContext } from "node:test";
 import { fileURLToPath } from "node:url";
+
+import { PlatformStore } from "./store.ts";
 
 const command = fileURLToPath(new URL("../../scripts/rollback-ostrom.mjs", import.meta.url));
 const expectedOrigin = "https://github.com/onsager-ai/ostrom.git";
@@ -227,6 +229,84 @@ test("schema migration rollback requires a backup and preserves post-cutover sta
   assert(snapshot);
   assert.equal(readDatabase(snapshot), "current state");
   assert(restored.stdout.includes(`Restoring pre-cutover SQLite backup ${backup} (post-cutover writes preserved in ${snapshot})`));
+});
+
+test("a stopped schema 57 rollback retains Recent data when v56 writes and v57 returns", async (t) => {
+  const { database, dir, head, runSystem, snapshots, systemCalls, target } = fixture(t, { schemaChange: true });
+  const at = "2026-12-04T14:20:00.000Z";
+  const store = PlatformStore.open(database, { now: () => at });
+  const owner = store.upsertAgent({ id: "release-owner", externalRef: "release-thread", role: "manager",
+    hostId: "example-host", connectorKind: "t3", label: "Release manager", status: "active" });
+  const lane = store.createLane({ slug: "release", name: "Release Kit", ownerAgentId: owner.id });
+  const checkpoint = store.addCheckpointAsOwner("release-thread", {
+    kind: "shipped", summary: "Published reports", ownerLine: "Release Kit made reports easier to find.",
+  });
+  const mergeSha = "a".repeat(40);
+  store.upsertGitHubMergedPrs([{ repository: "example/release", number: 1, mergedAt: at, mergeSha, title: "Publish reports" }]);
+  store.rememberHostIncidents([{ id: "disk-alert", name: "DiskUsageCritical", host: "example-host", severity: "critical",
+    summary: "Disk space is low", startsAt: at }], at);
+  store.markRecentSeen("viewer", ["shipment"]);
+  store.close();
+
+  const prepared = join(dir, "schema-56.sqlite");
+  const source = new DatabaseSync(database, { readOnly: true });
+  try {
+    await backup(source, prepared);
+  } finally {
+    source.close();
+  }
+  const copy = new DatabaseSync(prepared);
+  const version = (db: DatabaseSync) => db.prepare("SELECT max(version) AS version FROM platform_schema_version").get()?.["version"];
+  try {
+    assert.equal(version(copy), 57);
+    copy.exec("DELETE FROM platform_schema_version WHERE version = 57");
+    assert.equal(version(copy), 56);
+  } finally {
+    copy.close();
+  }
+
+  const result = runSystem("--backup", prepared);
+  assert.equal(result.status, 0, result.stderr);
+  assert.equal(head(), target);
+  assert.match(readFileSync(systemCalls, "utf8"), /^stop ostrom-platform\.service .*$/m);
+  const [snapshot] = snapshots();
+  assert(snapshot);
+  const safety = new DatabaseSync(snapshot, { readOnly: true });
+  try {
+    assert.equal(version(safety), 57);
+  } finally {
+    safety.close();
+  }
+
+  // Use the explicit insert and upsert column lists of the v56 writers.
+  const old = new DatabaseSync(database);
+  try {
+    assert.equal(version(old), 56);
+    old.prepare("INSERT INTO lane_checkpoints (id, lane_id, kind, summary, evidence_json, ref_id, actor_thread, created_at)"
+      + " VALUES ('v56-write', ?, 'shipped', 'Old writer', NULL, NULL, 'release-thread', ?)").run(lane.id, at);
+    old.prepare("INSERT INTO github_merged_pr (pr_host, repository, number, merged_at, head_sha, base_ref, updated_at)"
+      + " VALUES ('github.com', 'example/release', 1, ?, NULL, NULL, ?)"
+      + " ON CONFLICT (pr_host, repository, number) DO UPDATE SET updated_at = excluded.updated_at").run(at, at);
+  } finally {
+    old.close();
+  }
+
+  const reopened = PlatformStore.open(database, { now: () => at });
+  t.after(() => reopened.close());
+  assert.equal(reopened.getCheckpoint(checkpoint.id)?.ownerLine, checkpoint.ownerLine);
+  assert.equal(reopened.getCheckpoint("v56-write")?.ownerLine, null);
+  assert.equal(reopened.getHostIncident("disk-alert")?.summary, "Disk space is low");
+  assert.deepEqual(reopened.recentSeenKeys("viewer", ["shipment"]), new Set(["shipment"]));
+  const reapplied = new DatabaseSync(database, { readOnly: true });
+  try {
+    assert.equal(version(reapplied), 57);
+    const merge = reapplied.prepare("SELECT merge_sha, title FROM github_merged_pr WHERE number = 1").get();
+    assert.equal(merge?.["merge_sha"], mergeSha);
+    assert.equal(merge?.["title"], "Publish reports");
+    assert.deepEqual(reapplied.prepare("PRAGMA foreign_key_check").all(), []);
+  } finally {
+    reapplied.close();
+  }
 });
 
 test("system rollback requires a backup across schema changes and uses the system paths and units", (t) => {

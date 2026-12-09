@@ -11,7 +11,7 @@ import { PlatformConflictError, PlatformForbiddenError, PlatformNotFoundError, P
 export { PlatformConflictError, PlatformForbiddenError, PlatformNotFoundError, PlatformValidationError } from "./errors.ts";
 import { adoptionCaptureTime, isAdoptionCount, isAdoptionDay, isAdoptionPublicationUrl, offsetDay } from "./adoption.ts";
 import { canonicalMergeSha, checkpointEvidenceFields, checkpointPr,
-  readableCheckpointPrTitle, validateCheckpointWriteInput } from "./checkpoint-validation.ts";
+  readableCheckpointPrTitle, readableOwnerTitle, validateCheckpointWriteInput } from "./checkpoint-validation.ts";
 import {
   appendDecisionEvent as insertDecisionEvent, getDecision as readDecision,
   listDecisionEvents as readDecisionEvents, listDecisions as readDecisions, verifyDecisionAudit as readDecisionAudit,
@@ -3610,16 +3610,20 @@ export class PlatformStore {
       const merge = pr && this.get<{ mergeSha: string | null; title: string | null }>(
         "SELECT merge_sha AS mergeSha, title FROM github_merged_pr WHERE pr_host = 'github.com' AND repository = ? AND number = ?",
         pr.repository, pr.number);
-      const mergeSha = canonicalMergeSha(merge?.mergeSha) ?? canonicalMergeSha(fields.mergeSha)
+      const observedSha = canonicalMergeSha(merge?.mergeSha);
+      const claimedSha = canonicalMergeSha(fields.mergeSha)
         ?? canonicalMergeSha(fields.mergeCommitSha) ?? canonicalMergeSha(fields.merge_commit_sha);
-      const previous = mergeSha === null ? undefined : byMerge.get(mergeSha);
+      const mergeIdentity: HomeShipment["mergeIdentity"] = observedSha !== null ? ["merge", observedSha]
+        : claimedSha !== null ? ["lane-merge", laneSlug, claimedSha] : null;
+      const mergeKey = mergeIdentity === null ? null : JSON.stringify(mergeIdentity);
+      const previous = mergeKey === null ? undefined : byMerge.get(mergeKey);
       if (previous) {
         previous.checkpointIds.push(id);
         continue;
       }
       if (items.length >= limit) continue;
 
-      let line = ownerLine;
+      let line = readableOwnerTitle(ownerLine);
       if (line === null && pr) {
         const linked = this.get<{ title: string }>(`SELECT title FROM t3_thread_pr WHERE lower(pr_host) = 'github.com'
           AND lower(repository) = ? AND number = ? AND title IS NOT NULL ORDER BY host_id, thread_id LIMIT 1`,
@@ -3627,8 +3631,8 @@ export class PlatformStore {
         line = readableCheckpointPrTitle(merge?.title ?? null) ?? readableCheckpointPrTitle(linked?.title ?? null);
       }
       if (line === null) continue;
-      const item = { id, laneSlug, laneName, ownerLine: line, createdAt, mergeSha, checkpointIds: [id] };
-      if (mergeSha !== null) byMerge.set(mergeSha, item);
+      const item = { id, laneSlug, laneName, ownerLine: line, createdAt, mergeIdentity, checkpointIds: [id] };
+      if (mergeKey !== null) byMerge.set(mergeKey, item);
       items.push(item);
     }
     return items;

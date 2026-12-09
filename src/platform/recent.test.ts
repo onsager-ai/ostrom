@@ -6,7 +6,7 @@ import { DatabaseSync } from "node:sqlite";
 import test from "node:test";
 
 import { syncTrackedRepoMerges } from "./github-observer.ts";
-import { markRecent, readRecent } from "./recent.ts";
+import { homeDecisionTitle, markRecent, readRecent } from "./recent.ts";
 import { PlatformStore } from "./store.ts";
 
 const internalTitles = ["BA1 M4", "Coase 3406 option A"];
@@ -42,6 +42,9 @@ test("Recent migrates old shipments and deduplicates confirmed merges before the
       `https://github.com/example/release/pull/${number}`, at(-22 + index));
   }
   const store = PlatformStore.open(path, options);
+  db.prepare("INSERT INTO lane_checkpoints (id, lane_id, kind, summary, owner_line, actor_thread, created_at)"
+    + " VALUES ('stored-unsafe', ?, 'shipped', 'An older update', 'Release Kit finished BA1 M4.', 'thread-release', ?)")
+    .run(lane.id, at(-11));
   const commonHead = "9".repeat(40);
   const numbers = [1, 2, 5, 6];
   const sync = await syncTrackedRepoMerges((prs) => { store.upsertGitHubMergedPrs(prs); }, ["example/release"], at(-30), {
@@ -73,6 +76,7 @@ test("Recent migrates old shipments and deduplicates confirmed merges before the
   assert.equal(full.items.length, 4);
   assert.equal(full.items.at(-1)?.line, "Speed up report searches");
   assert.doesNotMatch(JSON.stringify(full), /Raw technical text|merge validation|ref:55|Technical merge report/);
+  assert.doesNotMatch(JSON.stringify(full), /BA1 M4/);
   assert.equal(store.getCheckpoint("legacy-good")?.ownerLine, null);
   assert.equal(store.getCheckpoint("legacy-good")?.pullRequestUrl, "https://github.com/example/release/pull/5");
   const key = page.items[1]!.key;
@@ -143,4 +147,47 @@ test("Recent uses source-owned incident copy and keeps receipt batches scoped to
         href === `#decisions/decision/${decision.id}`)?.line, "Review this decision");
     });
   }
+});
+
+test("Recent decision titles suppress internal references and keep plain wording", () => {
+  for (const title of ["Finish BA1 M4", "Approve Coase 3406 option A"]) {
+    assert.equal(homeDecisionTitle({ authority: "owner", title }), "Review this decision");
+    assert.equal(homeDecisionTitle({ authority: "chief_pm", title }), "View decision outcome");
+  }
+  const title = "Choose option A for the next release";
+  assert.equal(homeDecisionTitle({ authority: "owner", title }), title);
+});
+
+test("Recent groups observed merges across lanes and scopes claimed hashes and seen receipts to one lane", (t) => {
+  const captured = Date.parse("2026-12-04T14:20:00Z");
+  const at = (minutes: number) => new Date(captured + minutes * 60_000).toISOString();
+  let now = at(-30);
+  const store = PlatformStore.open(":memory:", { now: () => now });
+  t.after(() => store.close());
+  for (const [slug, name] of [["release", "Release Kit"], ["reports", "Report Kit"]] as const) {
+    const owner = store.upsertAgent({ id: slug + "-owner", externalRef: slug + "-thread", role: "manager",
+      hostId: "example-host", connectorKind: "t3", label: name + " manager", status: "active" });
+    store.createLane({ slug, name, ownerAgentId: owner.id });
+  }
+  const mergeSha = "a".repeat(40);
+  store.upsertGitHubMergedPrs([{ repository: "example/release", number: 1, mergedAt: now, mergeSha }]);
+  const ship = (minutes: number, lane: string, ownerLine: string, evidence: Record<string, string>) => {
+    now = at(minutes);
+    return store.addCheckpointAsOwner(lane + "-thread", { kind: "shipped", summary: "Merge report", ownerLine, evidence });
+  };
+  const prUrl = "https://github.com/example/release/pull/1";
+  ship(-20, "release", "Release Kit added report exports.", { prUrl });
+  const observed = ship(-19, "reports", "Report Kit added report exports.", { prUrl, mergeSha: "b".repeat(40) });
+  ship(-18, "release", "Release Kit added alerts.", { merge_commit_sha: mergeSha.toUpperCase() });
+  const releaseClaim = ship(-17, "release", "Release Kit added delivery alerts.", { mergeCommitSha: mergeSha });
+  const reportClaim = ship(-16, "reports", "Report Kit added export alerts.", { mergeSha });
+
+  const page = readRecent(store, captured, "24h", 3, "viewer");
+  assert.equal(page.hasMore, false);
+  assert.deepEqual(page.items.map(({ line }) => line), [reportClaim.ownerLine, releaseClaim.ownerLine, observed.ownerLine]);
+  const [reportItem, releaseItem, observedItem] = page.items;
+  assert(reportItem && releaseItem && observedItem);
+  assert.equal(new Set(page.items.map(({ key }) => key)).size, 3);
+  assert.deepEqual(markRecent(store, captured, "viewer", [reportItem.key]).seen, [reportItem.key]);
+  assert.deepEqual(readRecent(store, captured, "24h", 3, "viewer").items.map(({ seen }) => seen), [true, false, false]);
 });

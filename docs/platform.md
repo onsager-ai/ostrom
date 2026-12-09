@@ -63,8 +63,10 @@ Shipped checkpoints require `--owner-line` in the CLI and `ownerLine` in MCP and
 Write one plain sentence of at most 15 words that names the product and the change, with a
 short caveat when it affects the reader. Put hashes, IDs, internal codes, and links in the
 technical summary or evidence. Use `evidence.prUrl` or a GitHub pull request URL as the reference
-to link the change. Recent groups shipped checkpoints by the confirmed merge commit from GitHub,
-or a full commit hash in structured `evidence.mergeSha` when merge metadata is unavailable.
+to link the change. Recent can group checkpoints across lanes when their linked PRs resolve to
+the same merge commit observed by Ostrom on GitHub. When that observation is unavailable, a full
+commit hash in structured `evidence.mergeSha` groups checkpoints with the same claimed hash
+within the same lane.
 An earlier shipment without an owner line appears if its linked PR has a readable title.
 Earlier shipments without a readable title remain in the lane's checkpoint log.
 

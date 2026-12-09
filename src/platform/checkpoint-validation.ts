@@ -8,12 +8,13 @@ const invalidEtaReason = "ETA must be a valid UTC timestamp (YYYY-MM-DDTHH:MMZ)"
 export const ownerLineRule = "Give one plain sentence of at most 15 words naming the product and what changed. Leave hashes, IDs, internal codes, and links in summary or evidence.";
 const technicalReference = /https?:\/\/|[<>#`]|(?:^|[\s(])(?:--[\w-]+|[\w]+_[\w]+|[A-Z]{2,}-\d+|[\w-]+:\d+\b)|\b[0-9a-f]{7,}\b|\b[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}\b/i;
 const multiline = /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/u;
+const internalReferences = /\bBA\d+\s+M\d+\b|\bCoase\s+\d{4}\s+option\s+[A-Z]\b/i;
 
 export function readableOwnerTitle(value: unknown): string | null {
   if (typeof value !== "string" || multiline.test(value)) return null;
   const text = value.trim();
   return text.length <= 150 && text.split(/\s+/u).length <= 15 && /\p{L}/u.test(text)
-    && !technicalReference.test(text) ? text : null;
+    && !technicalReference.test(text) && !internalReferences.test(text) ? text : null;
 }
 
 function validateOwnerLine(kind: AddCheckpointInput["kind"], value: unknown): string | null {

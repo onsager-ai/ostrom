@@ -205,6 +205,15 @@ executable `--restart-cmd`. This uses the local checkout and database and runs t
 script after fast-forwarding to the verified SHA. If a real rollout fails after changing a
 checkout, use the printed rollback SHA and database backup with the command below.
 
+### Roll out shipped checkpoint owner lines
+
+Before promoting schema 57, roll out a compatible AWB Manager hook and update every writer
+that sends shipped checkpoints to supply the owner line. Use `--owner-line` in the CLI and
+`ownerLine` in MCP and HTTP. Confirm the writers send it before upgrading Ostrom. The upgraded
+daemon rejects new shipped checkpoints with a missing or unreadable owner line. Previously
+stored checkpoints keep their original data. Recent can show them using a readable linked PR
+title, and the lane checkpoint log retains the full history.
+
 ### Roll back a release
 
 Run the script from a separate checkout. Use the previous full SHA printed by promotion, or
@@ -238,6 +247,52 @@ nonzero if verification fails or the rollback runs over that target. Keep the re
 and snapshot path for recovery if a step fails. For a disposable drill, pass absolute
 `--target-dir`, `--db-path`, and `--restart-cmd` paths. That local executable supplies the
 restart and health result.
+
+#### Prepare a stopped rollback from schema 57 to 56
+
+Schema 57 adds nullable columns, indexes and tables. For a rollback specifically to a
+schema 56 binary, follow the marker-only approach used by the
+[v51 rollback](platform-capabilities.md#shadow-identity). Stop the Ostrom units and any other
+platform database writers on the platform host. Keep writers stopped from backup through
+the rollback script's restart. On that host, copy the current database using SQLite's
+online backup API and remove only marker 57 from the copy. Keep all v57 columns, tables and
+data. Use a new absolute backup path outside the checkout.
+
+```sh
+umask 077
+python3 - /absolute/path/to/platform.sqlite /absolute/path/to/schema-56.bak <<'PY'
+import sqlite3
+import sys
+from contextlib import closing
+from pathlib import Path
+
+source, target = map(Path, sys.argv[1:])
+with target.open("xb"):
+    pass
+with closing(sqlite3.connect(f"{source.as_uri()}?mode=ro", uri=True)) as live:
+    with closing(sqlite3.connect(target)) as copy, copy:
+        live.backup(copy)
+        version = "SELECT max(version) FROM platform_schema_version"
+        if copy.execute(version).fetchone() != (57,):
+            raise SystemExit("Expected schema 57")
+        copy.execute("DELETE FROM platform_schema_version WHERE version = 57")
+        if copy.execute(version).fetchone() != (56,):
+            raise SystemExit("Expected schema 56")
+PY
+```
+
+After the backup command succeeds, run the standard rollback from a separate checkout.
+
+```sh
+node scripts/rollback-ostrom.mjs --sha <schema-56-sha> --backup /absolute/path/to/schema-56.bak
+```
+
+The rollback script checks the prepared backup, saves a separate safety copy with marker 57,
+and restores the prepared copy before restarting the units. Use the pre-release backup
+instead if a rollback must also undo writes made after the upgrade. A v56 writer can still
+append shipped checkpoints during the rollback period. Those rows use the legacy read
+fallback after v57 returns. Reapplying v57 preserves the retained owner lines, merge metadata,
+incidents and seen receipts.
 
 ## Dashboard decision delivery
 
