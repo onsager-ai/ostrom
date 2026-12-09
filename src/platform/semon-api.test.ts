@@ -126,6 +126,7 @@ test("spend v2 preserves historical cache estimates and validates their sources"
     assert.equal(row?.cache_range_only_tokens, 0);
     assert.deepEqual(row?.cache_estimate_sources, raw.window.cache_estimate_sources);
   }
+  assert.deepEqual(window.current.cache_estimate_sources?.map((source) => source.estimate_backtest_error_pct), [-5, 10, -5]);
   assert.equal(window.current.exact_usd, 4);
   assert.equal(window.by_scope[1]?.cache_estimated_usd, 5);
   assert.equal(window.by_scope[0]?.prior_cache_estimated_usd, 2);

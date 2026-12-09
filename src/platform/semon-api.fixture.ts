@@ -186,14 +186,20 @@ export function semonSpendWindowFixture(...args: Parameters<typeof semonSpendV2F
 export function semonSpendCacheEstimateFixture(...args: Parameters<typeof semonSpendV2Fixture>) {
   const report = semonSpendWindowFixture(...args);
   const { window } = report;
+  const estimateSource = {
+    harness: "codex", model: null, route: "codex", fallback_level: "harness",
+    window_days: 7, window_start: offsetDay(window.from_date, -7), window_end: offsetDay(window.from_date, -1),
+    sample_size: 12, shares: { fresh: 0.25, cache_read: 0.5, cache_write_5m: 0.25, cache_write_1h: 0 },
+    estimate_backtest_error_pct: -5, backtest_window_start: offsetDay(window.from_date, -14),
+    backtest_window_end: offsetDay(window.from_date, -8), backtest_sample_size: 8,
+  };
   const cacheEstimate = {
     cache_estimated_usd: 6, usd_estimated: true, cache_estimated_tokens: 4, cache_estimated_steps: 1,
     cache_range_only_tokens: 0, cache_range_only_steps: 0,
-    cache_estimate_sources: [{
-      harness: "codex", model: null, route: "codex", fallback_level: "harness",
-      window_days: 7, window_start: offsetDay(window.from_date, -7), window_end: offsetDay(window.from_date, -1),
-      sample_size: 12, shares: { fresh: 0.25, cache_read: 0.5, cache_write_5m: 0.25, cache_write_1h: 0 },
-    }],
+    cache_estimate_sources: [
+      estimateSource, { ...estimateSource, model: "example-model", fallback_level: "model", estimate_backtest_error_pct: 10 },
+      estimateSource,
+    ],
   };
   return {
     ...report,

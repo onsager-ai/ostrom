@@ -364,7 +364,7 @@ test("owner spend endpoints share the requested zone and its Today window", asyn
 });
 
 test("Factory and Analytics include cache estimates in metered spend and unit costs", async (t) => {
-  for (const withRoutes of [true, false]) await t.test(withRoutes ? "route rows" : "harness fallback", async (t) => {
+  for (const mode of ["combined route estimate", "cache-only route estimate", "harness fallback"]) await t.test(mode, async (t) => {
     const at = "2026-12-04T16:30:00.000Z";
     t.mock.timers.enable({ apis: ["Date"], now: Date.parse(at) });
     const directory = mkdtempSync(join(tmpdir(), "ostrom-cache-estimates-"));
@@ -375,12 +375,15 @@ test("Factory and Analytics include cache estimates in metered spend and unit co
     }, undefined, async (url) => {
       const range = new URL(String(url)).searchParams.get("range")!;
       const report = semonSpendCacheEstimateFixture(at, { range, granularity: range === "today" ? "hour" : "day" });
-      if (withRoutes) return Response.json(report);
-      const { by_route: _routes, ...window } = report.window;
-      return Response.json({ ...report, window });
+      const { by_route: routes, ...window } = report.window;
+      if (mode === "harness fallback") return Response.json({ ...report, window });
+      const usd_est = mode === "combined route estimate" ? 10 : null;
+      return Response.json({ ...report, window: {
+        ...window, by_route: [{ ...routes[1]!, usd_est }, ...routes.slice(2)],
+      } });
     });
     const alpha = store.createLane({ slug: "alpha", name: "Alpha" });
-    store.createLane({ slug: "beta", name: "Beta" });
+    store.createLane({ slug: "beta", name: "Beta lane" });
     store.setGoal({ laneId: alpha.id, statement: "Ship", metricName: "Releases", metricTarget: 1 });
     store.completeGoal(alpha.id);
     store.upsertGitHubMergedPrs([
@@ -422,9 +425,21 @@ test("Factory and Analytics include cache estimates in metered spend and unit co
     assert.equal(unpriced.cacheRangeOnlyTokens, 0);
     assert.equal(unpriced.cacheUnknownRange, null);
     assert.deepEqual(unpriced.byHarness.map(({ harness }) => harness), ["gamma"]);
+    const estimateSource = {
+      harness: "codex", model: null, route: "codex", fallbackLevel: "harness",
+      windowDays: 7, windowStart: "2026-11-27", windowEnd: "2026-12-03", sampleSize: 12,
+      backtestErrorPct: -5, backtestWindowStart: "2026-11-20", backtestWindowEnd: "2026-11-26", backtestSampleSize: 8,
+    };
+    const estimateSources = [
+      estimateSource, { ...estimateSource, model: "example-model", fallbackLevel: "model", backtestErrorPct: 10 },
+    ];
+    assert.deepEqual(unpriced.estimateSources, estimateSources);
+    assert.deepEqual(byModel[0]?.estimateSources, estimateSources);
+    assert.deepEqual(byLane.find(({ lane }) => lane === "beta")?.estimateSources, estimateSources);
+    assert.equal(byLane.find(({ lane }) => lane === "alpha")?.estimateSources, undefined);
     const codex = byRoute.find(({ label }) => label === "Codex");
     assert(codex);
-    assert.equal(codex.usdEst, 10);
+    assert.equal(codex.usdEst, mode === "cache-only route estimate" ? 6 : 10);
     assert.equal(codex.estimatedUsd, 6);
     assert.equal(codex.usdEstimated, true);
     assert.equal(codex.unpricedTokens, 0);

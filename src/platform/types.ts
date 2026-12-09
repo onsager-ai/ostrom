@@ -779,7 +779,23 @@ export interface AnalyticsSpendDigest {
   antigravityQuota: { quotaPct: number | null; limitHits24h: number | null; nextWeeklyResetUtc: string | null } | null;
 }
 
+export interface AnalyticsCacheEstimateSource {
+  harness: string;
+  model: string | null;
+  route: string;
+  fallbackLevel: string;
+  windowDays: number;
+  windowStart: string;
+  windowEnd: string;
+  sampleSize: number;
+  backtestErrorPct: number | null;
+  backtestWindowStart: string | null;
+  backtestWindowEnd: string | null;
+  backtestSampleSize: number | null;
+}
+
 export interface AnalyticsCostUnpriced {
+  estimateSources?: AnalyticsCacheEstimateSource[];
   totalTokens: number;
   cacheRangeOnlyTokens: number;
   estimatedTokens: number;
@@ -798,6 +814,7 @@ export interface AnalyticsCostUnpriced {
 }
 
 export interface AnalyticsWindowSpend {
+  estimateSources?: AnalyticsCacheEstimateSource[];
   exactUsd: number;
   estimatedUsd: number;
   totalUsd: number;

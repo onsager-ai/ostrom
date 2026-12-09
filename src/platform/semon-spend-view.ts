@@ -3,7 +3,7 @@ import { readSpendSummary, type SpendSummaryReader } from "./budget-observer.ts"
 import type { SemonSpendV2 } from "./semon-api.ts";
 import {
   addWindowSpend, aggregateLaneSpend, aggregateWindowLaneSpend, createScopeLaneMapper, emptyWindowSpend,
-  meteredUsd, sumNullable, sumUsdRange, trulyUnpricedTokens, unestimatedCacheTokens, type ScopeLaneMapper,
+  mergeEstimateSources, meteredUsd, sumNullable, sumUsdRange, trulyUnpricedTokens, unestimatedCacheTokens, type ScopeLaneMapper,
 } from "./semon-spend-attribution.ts";
 import { semonSpendDayLimit, type SemonSpendQuery, type SharedSpendBundle, type WindowedSpend } from "./semon-spend-client.ts";
 import { calendarZone, previousDayWindow, type PlatformStore } from "./store.ts";
@@ -306,7 +306,7 @@ function windowUnpriced(current: SpendWindow["current"], models: WindowModel[]):
     byHarness.set(harness, total);
   }
   const cacheRangeOnlyTokens = unestimatedCacheTokens(current);
-  return {
+  const unpriced: AnalyticsCostUnpriced = {
     totalTokens: trulyUnpricedTokens(current), unpricedTokens: current.unpriced_tokens,
     cacheUnknownTokens: current.cache_unknown_tokens ?? 0, cacheRangeOnlyTokens,
     estimatedTokens: current.cache_estimated_tokens ?? 0, estimatedUsd: current.cache_estimated_usd ?? 0,
@@ -314,6 +314,8 @@ function windowUnpriced(current: SpendWindow["current"], models: WindowModel[]):
     antigravityListUsd: current.antigravity_list_usd,
     byHarness: [...byHarness.values()].sort((a, b) => b.tokens - a.tokens || a.harness.localeCompare(b.harness)),
   };
+  mergeEstimateSources(unpriced, current.cache_estimate_sources);
+  return unpriced;
 }
 
 function windowModels(rows: WindowModel[]): AnalyticsWindowModelSpend[] {
@@ -354,7 +356,7 @@ function windowRoutes(rows: NonNullable<SpendWindow["by_route"]>): AnalyticsWind
     total.calls += row.calls;
     const rangeOnlyTokens = unestimatedCacheTokens(row);
     const estimatedUsd = row.cache_estimated_usd ?? 0;
-    const usdEst = estimatedUsd > 0 ? (row.usd_est ?? 0) + estimatedUsd : row.usd_est;
+    const usdEst = row.usd_est ?? (estimatedUsd > 0 ? estimatedUsd : null);
     total.usdEst = sumNullable(total.usdEst, usdEst);
     if (row.cache_estimated_usd !== undefined) {
       total.estimatedUsd = (total.estimatedUsd ?? 0) + estimatedUsd;

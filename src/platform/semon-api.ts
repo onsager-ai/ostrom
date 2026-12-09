@@ -56,6 +56,7 @@ const string = checked((value): value is string => typeof value === "string");
 const nonempty = checked((value): value is string => typeof value === "string" && value.trim().length > 0);
 const bool = checked((value): value is boolean => typeof value === "boolean");
 const count = checked((value): value is number => typeof value === "number" && Number.isSafeInteger(value) && value >= 0);
+const signedAmount = checked((value): value is number => typeof value === "number" && Number.isFinite(value));
 const amount = checked((value): value is number => typeof value === "number" && Number.isFinite(value) && value >= 0);
 const fraction = checked((value): value is number => typeof value === "number" && Number.isFinite(value) && value >= 0 && value <= 1);
 const percent = checked((value): value is number => typeof value === "number" && Number.isFinite(value) && value >= 0 && value <= 100);
@@ -140,6 +141,10 @@ const cacheEstimateFields = {
   cache_estimate_sources: optional(rows(fields({
     harness: nonempty, model: nullable(string), route: nonempty, fallback_level: nonempty,
     window_days: count, window_start: day, window_end: day, sample_size: count,
+    estimate_backtest_error_pct: optional(nullable(signedAmount)),
+    backtest_window_start: optional(nullable(day)),
+    backtest_window_end: optional(nullable(day)),
+    backtest_sample_size: optional(nullable(count)),
     shares: fields({ fresh: amount, cache_read: amount, cache_write_5m: amount, cache_write_1h: amount }),
   }))),
 };

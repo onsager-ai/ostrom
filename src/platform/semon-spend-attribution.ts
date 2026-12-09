@@ -1,6 +1,6 @@
 import type { SemonSpendV2 } from "./semon-api.ts";
 import type { PlatformStore } from "./store.ts";
-import type { AnalyticsWindowLaneSpend, AnalyticsWindowSpend, Lane } from "./types.ts";
+import type { AnalyticsCacheEstimateSource, AnalyticsWindowLaneSpend, AnalyticsWindowSpend, Lane } from "./types.ts";
 
 type Scope = Pick<SemonSpendV2["by_scope"][number], "host" | "workspace" | "repo" | "thread_id"> & { lane?: string | null | undefined };
 export type ScopeLaneMapper = (scope: Scope) => string;
@@ -150,10 +150,33 @@ export function emptyWindowSpend(): AnalyticsWindowSpend {
   };
 }
 
+type CacheEstimateSources = SemonSpendV2["window"]["current"]["cache_estimate_sources"];
+
+export function mergeEstimateSources(
+  total: { estimateSources?: AnalyticsCacheEstimateSource[] }, sources: CacheEstimateSources,
+) {
+  if (!sources?.length) return;
+  const key = ({ harness, model, route, windowStart, windowEnd }: AnalyticsCacheEstimateSource) =>
+    JSON.stringify([harness, model, route, windowStart, windowEnd]);
+  const unique = new Map<string, AnalyticsCacheEstimateSource>(total.estimateSources?.map((source) => [key(source), source]));
+  for (const source of sources) {
+    const mapped: AnalyticsCacheEstimateSource = {
+      harness: source.harness, model: source.model, route: source.route, fallbackLevel: source.fallback_level,
+      windowDays: source.window_days, windowStart: source.window_start, windowEnd: source.window_end,
+      sampleSize: source.sample_size, backtestErrorPct: source.estimate_backtest_error_pct ?? null,
+      backtestWindowStart: source.backtest_window_start ?? null, backtestWindowEnd: source.backtest_window_end ?? null,
+      backtestSampleSize: source.backtest_sample_size ?? null,
+    };
+    const id = key(mapped);
+    if (!unique.has(id)) unique.set(id, mapped);
+  }
+  total.estimateSources = [...unique.values()];
+}
+
 export function addWindowSpend(
   total: AnalyticsWindowSpend, row: Pick<SemonSpendV2["window"]["by_scope"][number],
     "exact_usd" | "cache_estimated_usd" | "prior_exact_usd" | "prior_cache_estimated_usd" |
-    "antigravity_list_usd" | "total_tokens" | "unpriced_tokens"> & CacheTokenCounts,
+    "antigravity_list_usd" | "total_tokens" | "unpriced_tokens" | "cache_estimate_sources"> & CacheTokenCounts,
   range: [number, number] | null | undefined,
 ) {
   const rangeOnlyTokens = unestimatedCacheTokens(row);
@@ -171,6 +194,7 @@ export function addWindowSpend(
   total.cacheRangeOnlyTokens += rangeOnlyTokens;
   total.totalUnpricedTokens = total.unpricedTokens + total.cacheRangeOnlyTokens;
   if (rangeOnlyTokens > 0) total.cacheUnknownRange = sumUsdRange(total.cacheUnknownRange, range);
+  mergeEstimateSources(total, row.cache_estimate_sources);
 }
 
 export function aggregateWindowLaneSpend(
