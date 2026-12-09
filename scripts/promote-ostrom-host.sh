@@ -105,9 +105,34 @@ PY
     if [[ -n "$restart_cmd" ]]; then
       "$restart_cmd"
     else
-      if [[ "$service_mode" == user ]]; then systemctl --user restart "$@"; else systemctl restart "$@"; fi
+      if [[ "$service_mode" == user ]]; then
+        systemctl_args=(--user)
+        socket=${XDG_RUNTIME_DIR:-"$HOME/.local/state"}/ostrom/platform.sock
+      else
+        systemctl_args=()
+        socket=/run/ostrom/platform.sock
+      fi
+      systemctl "${systemctl_args[@]}" restart "$@"
+      healthy=false
+      for ((attempt=1; attempt<=15; attempt++)); do
+        if status=$(curl --silent --max-time 1 --noproxy '*' --unix-socket "$socket" \
+            -o /dev/null -w '%{http_code}' http://localhost/v1/health) && [[ "$status" == 200 ]]; then
+          healthy=true
+          break
+        fi
+        if ((attempt < 15)); then sleep 1; fi
+      done
+      if ! "$healthy"; then
+        echo "Timed out waiting for platform /v1/health to return HTTP 200 on $socket" >&2
+        exit 1
+      fi
       for unit in "$@"; do
-        if [[ "$service_mode" == user ]]; then systemctl --user is-active --quiet "$unit"; systemctl --user show "$unit" -p Id -p InvocationID; else systemctl is-active --quiet "$unit"; systemctl show "$unit" -p Id -p InvocationID; fi
+        if ! systemctl "${systemctl_args[@]}" is-active --quiet "$unit" ||
+            [[ "$(systemctl "${systemctl_args[@]}" show -p SubState --value "$unit")" != running ]]; then
+          echo "Ostrom unit is not active (running): $unit" >&2
+          exit 1
+        fi
+        systemctl "${systemctl_args[@]}" show "$unit" -p Id -p InvocationID
       done
     fi
     ;;

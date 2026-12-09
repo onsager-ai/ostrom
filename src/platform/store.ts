@@ -13,14 +13,15 @@ import { adoptionCaptureTime, isAdoptionCount, isAdoptionDay, isAdoptionPublicat
 import { validateCheckpointWriteInput } from "./checkpoint-validation.ts";
 import {
   appendDecisionEvent as insertDecisionEvent, getDecision as readDecision,
-  listDecisionEvents as readDecisionEvents, listDecisions as readDecisions, verifyDecisionAudit as readDecisionAudit,
-  insertOwnerDecisionChallenge, latestDecisionEventId, getOwnerDecisionChallenge, getConsumedOwnerDecisionChallenge,
+  listDashboardDecisionActions as readDashboardDecisionActions, listDecisionEvents as readDecisionEvents,
+  listDecisions as readDecisions, verifyDecisionAudit as readDecisionAudit,
+  insertOwnerDecisionChallenge, latestDecisionEventId, latestDecisionEventTextId, getOwnerDecisionChallenge, getConsumedOwnerDecisionChallenge,
   getOriginalDecisionAuditId, updatePendingOwnerDecision, insertOwnerDecisionAudit,
   updateDecisionAnswer,
   supersedeDecisionRow, expireDecisionRow, insertDecisionFollowUpGoal, insertDecisionRow, deleteDecisionFollowUpGoal, upsertDecisionFollowUpGoal,
 } from "./decisions-store.ts";
 import {
-  enqueueDecisionDeliveryRow, pendingDecisionDeliveries, recordDecisionDeliveryMismatchRow, recordDecisionDeliveryRow, recordDecisionInboxFailureRow,
+  enqueueDecisionDeliveryRow, decisionDeliverySloCounts, pendingDecisionDeliveries, recordDecisionDeliveryMismatchRow, recordDecisionDeliveryRow, recordDecisionInboxFailureRow,
 } from "./decision-outbox-store.ts";
 import type { DecisionDelivery, DecisionDeliveryPath } from "./decision-outbox-store.ts";
 import { assertGroupMessageAllowed, evaluateStoreGroupMessagePolicy, isDelegatedWorkerThread } from "./group-policy.ts";
@@ -29,7 +30,7 @@ import { SYSTEM_DECISION_OUTBOX_SENDER_SLUG } from "./lane-inbox.ts";
 import type { EnqueueLaneInboxInput, EnqueueLaneInboxResult, EnqueueSystemDecisionNoticeInput, LaneInboxLeaseKey, LaneInboxMessage, LeaseLaneInboxInput, ListLaneInboxFilter } from "./lane-inbox.ts";
 import { isAdoptionPackage, isAdoptionRepository, isAdoptionRequestPath, isAdoptionSlug, isBlueskyActor, isBlueskyHandle, isBlueskyPostUri, isTrackedRepository, loadPlatformDisplayConfig, type PlatformDisplayConfig } from "./config.ts";
 import { CONNECTOR_DAY_MS, CONNECTOR_MAX_TTL_DAYS, CONNECTOR_MIN_TTL_DAYS, sha256Hex } from "./connector-protocol.ts";
-import { readM4ControlSettings, updateM4CredentialTtlSettings } from "./m4-settings-store.ts";
+import { capOutboundConnectorTokenExpiry, readM4ControlSettings, updateM4CredentialTtlSettings } from "./m4-settings-store.ts";
 import type { M4ControlSettings } from "./m4-settings-store.ts";
 import { controlModelRules } from "./control-model-rules.ts";
 import { canonicalJson, externalDecisionDigest, isExternalDecisionEvidence } from "./external-inbox-protocol.ts";
@@ -1558,9 +1559,8 @@ export class PlatformStore {
       if (error instanceof PlatformForbiddenError) return null;
       throw error;
     }
-    const event = this.get<{ id: string }>(
-      "SELECT CAST(id AS TEXT) AS id FROM decision_event WHERE decision_id = ? ORDER BY decision_event.id DESC LIMIT 1", id);
-    return event === null ? null : { decision, eventId: event.id };
+    const eventId = latestDecisionEventTextId({ get: this.get.bind(this) }, id);
+    return eventId === null ? null : { decision, eventId };
   }
 
   // Only TelegramStore gets this entry point. Its transaction has verified the owner and the
@@ -1961,11 +1961,7 @@ export class PlatformStore {
     return this.transaction(() => {
       const settings = updateM4CredentialTtlSettings(<T>(sql: string, ...args: SQLInputValue[]) => this.write<T>(sql, ...args),
         credentialTtlDays, updatedBy.email, now);
-      const limit = "strftime('%Y-%m-%dT%H:%M:%fZ', connector_token_issued_at, ?)";
-      const modifier = `+${credentialTtlDays} days`;
-      this.db.prepare(`UPDATE orchestrator_host_pairing SET token_expires_at = ${limit}, updated_at = ?
-        WHERE transport = 'outbound_connector' AND status <> 'unlinked' AND token_expires_at > ${limit}`)
-        .run(modifier, now, modifier);
+      capOutboundConnectorTokenExpiry(this.db, credentialTtlDays, now);
       this.recordOperatorSuccess({ actor: updatedBy.email, action: "credential_ttl_update", connectorKind: null,
         clientRequestId: clientRequestId ?? null });
       return settings;
@@ -2213,12 +2209,7 @@ export class PlatformStore {
         count(*) FILTER (WHERE outcome = 'failed') AS failed,
         count(*) FILTER (WHERE outcome = 'denied') AS denied
         FROM operator_audit_log WHERE occurred_at >= ? AND occurred_at <= ?`, since, until);
-      const decisionDeliveries = this.write<OwnerActionSloWindow["decisionDeliveries"]>(`SELECT
-        count(*) FILTER (WHERE o.delivery_status = 'delivered') AS delivered,
-        count(*) FILTER (WHERE o.delivery_status = 'failed') AS failed,
-        count(*) FILTER (WHERE o.delivery_status IN ('pending', 'pending_retry', 'inbox_pending', 'inbox_retry')) AS pending
-        FROM decision_outbox o JOIN decision_audit a ON a.audit_id = o.audit_id
-        WHERE a.confirmed_at >= ? AND a.confirmed_at <= ?`, since, until);
+      const decisionDeliveries = decisionDeliverySloCounts({ write: this.write.bind(this) }, since, until);
       const good = operatorActions.succeeded + decisionDeliveries.delivered;
       const bad = operatorActions.failed + decisionDeliveries.failed;
       const total = good + bad;
@@ -2915,15 +2906,7 @@ export class PlatformStore {
   }
 
   listDashboardDecisionActions(since: string, until: string) {
-    return this.all<{
-      decisionId: string; title: string; actor: string; createdAt: string;
-      action: ResolveDecisionInput["action"] | "retract"; resolution: string | null; note: string | null;
-    }>(`SELECT decision.id AS decisionId, decision.title, event.actor, event.created_at AS createdAt,
-      json_extract(event.detail_json, '$.action') AS action, json_extract(event.detail_json, '$.resolution') AS resolution,
-      json_extract(event.detail_json, '$.note') AS note
-      FROM decision_event AS event JOIN decision ON decision.id = event.decision_id
-      WHERE event.kind = 'answered' AND json_extract(event.detail_json, '$.source') = 'dashboard_v2'
-        AND event.created_at >= ? AND event.created_at <= ? ORDER BY event.created_at DESC, event.id DESC`, since, until);
+    return readDashboardDecisionActions({ all: this.all.bind(this) }, since, until);
   }
 
   verifyDecision(id: string): DecisionVerification {

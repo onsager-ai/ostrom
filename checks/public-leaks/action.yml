@@ -4,6 +4,9 @@ inputs:
   mode:
     description: Report findings with report-only, or fail on findings with enforce
     default: report-only
+  pr-merge-checkout:
+    description: Use the verified first parent when scanning the default GitHub pull request merge checkout
+    default: 'false'
 runs:
   using: composite
   steps:
@@ -16,4 +19,6 @@ runs:
       env:
         PUBLIC_LEAK_MODE: ${{ inputs.mode }}
         PUBLIC_LEAK_BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        PUBLIC_LEAK_PR_MERGE_CHECKOUT: ${{ inputs.pr-merge-checkout }}
+        PUBLIC_LEAK_PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
       run: node "$GITHUB_ACTION_PATH/../../scripts/check-public-leaks.mjs"

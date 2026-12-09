@@ -1,4 +1,4 @@
-import type { SQLInputValue } from "node:sqlite";
+import type { DatabaseSync, SQLInputValue } from "node:sqlite";
 
 export interface M4ControlSettings {
   credentialTtlDays: number;
@@ -22,4 +22,13 @@ export function updateM4CredentialTtlSettings(write: SettingsWriter, credentialT
   return write<M4ControlSettings>(`UPDATE m4_control_settings
     SET credential_ttl_days = ?, updated_by = ?, updated_at = ? WHERE id = 1 RETURNING ${settingsColumns}`,
   credentialTtlDays, updatedBy, now);
+}
+
+export function capOutboundConnectorTokenExpiry(db: Pick<DatabaseSync, "prepare">,
+  credentialTtlDays: number, now: string): void {
+  const limit = "strftime('%Y-%m-%dT%H:%M:%fZ', connector_token_issued_at, ?)";
+  const modifier = `+${credentialTtlDays} days`;
+  db.prepare(`UPDATE orchestrator_host_pairing SET token_expires_at = ${limit}, updated_at = ?
+    WHERE transport = 'outbound_connector' AND status <> 'unlinked' AND token_expires_at > ${limit}`)
+    .run(modifier, now, modifier);
 }
