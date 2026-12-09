@@ -160,7 +160,6 @@ export class DecisionReplayError extends Error {
 
 const decisionConfirmationTtlMs = 120_000;
 
-type DecisionChallenge = { id: string; event_id: number; expires_at: string };
 export type { DecisionDelivery, DecisionDeliveryPath } from "./decision-outbox-store.ts";
 
 type OptionalFields<T, K extends keyof T> = Omit<T, K> & Partial<Pick<T, K>>;

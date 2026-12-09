@@ -1,6 +1,6 @@
 import type { DatabaseSync, SQLInputValue } from "node:sqlite";
 
-import type { Decision, DecisionAudit, DecisionEvent, DecisionStatus, JsonValue, OwnerDecisionAction } from "./types.ts";
+import type { Decision, DecisionAudit, DecisionAuditAction, DecisionEvent, DecisionStatus, JsonValue, OwnerDecisionAction } from "./types.ts";
 import { decisionDeliveryStatusRead } from "./migrations.ts";
 
 export type DecisionFilter = Partial<Pick<Decision, "authority" | "urgency" | "laneId">> & {
@@ -26,8 +26,8 @@ interface DecisionReader {
 
 type DecisionAuditRow = Omit<DecisionAudit, "actor" | "active"> & { actor_sub: string; actor_email: string };
 type DecisionEventRow = Omit<DecisionEvent, "detail"> & { detail: string };
+type DecisionChallenge = { id: string; event_id: number; expires_at: string };
 
-type DecisionSqlReader = { get<T>(sql: string, ...args: SQLInputValue[]): T | null };
 type DecisionSqlWriter = { write<T>(sql: string, ...args: SQLInputValue[]): T };
 
 export function insertOwnerDecisionChallenge(db: Pick<DatabaseSync, "prepare">,
@@ -41,13 +41,13 @@ export function latestDecisionEventId(writer: DecisionSqlWriter, decisionId: str
   return writer.write<{ id: number }>("SELECT id FROM decision_event WHERE decision_id = ? ORDER BY id DESC LIMIT 1", decisionId).id;
 }
 
-export function getOwnerDecisionChallenge(reader: DecisionSqlReader, tokenDigest: string, decisionId: string,
-  action: OwnerDecisionAction, actorSub: string): { id: string; event_id: number; expires_at: string } | null {
+export function getOwnerDecisionChallenge(reader: Pick<DecisionReader, "get">, tokenDigest: string, decisionId: string,
+  action: OwnerDecisionAction, actorSub: string): DecisionChallenge | null {
   return reader.get(`SELECT id, event_id, expires_at FROM decision_challenge
     WHERE token_digest = ? AND decision_id = ? AND action = ? AND actor_sub = ?`, tokenDigest, decisionId, action, actorSub);
 }
 
-export function getConsumedOwnerDecisionChallenge(reader: DecisionSqlReader, challengeId: string): { audit_id: string } | null {
+export function getConsumedOwnerDecisionChallenge(reader: Pick<DecisionReader, "get">, challengeId: string): { audit_id: string } | null {
   return reader.get("SELECT audit_id FROM decision_audit WHERE challenge_id = ?", challengeId);
 }
 
