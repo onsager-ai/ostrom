@@ -1950,6 +1950,23 @@ async function measureOwnerTitle(line) {
   });
 }
 
+export async function measureRecentMeta(row) {
+  return row.locator(".recent-meta").evaluate((meta) => {
+    const fields = [...meta.querySelectorAll("strong, .recent-category, time")];
+    const lineTops = fields.flatMap((field) => {
+      const range = document.createRange();
+      range.selectNodeContents(field);
+      return [...range.getClientRects()].map(({ top }) => top);
+    });
+    return {
+      singleLine: Math.max(...lineTops) - Math.min(...lineTops) <= 2,
+      fontSize: Math.min(...fields.map((field) => parseFloat(getComputedStyle(field).fontSize))),
+      clipped: fields.filter((field) => field.scrollWidth > field.clientWidth).map((field) => field.localName),
+      fitsWidth: meta.scrollWidth <= meta.clientWidth && document.documentElement.scrollWidth <= innerWidth,
+    };
+  });
+}
+
 async function ownerRecent(page, { now }, state) {
   const recent = page.locator(".pulse-recent");
   const rows = recent.locator(".recent-row");
@@ -1974,6 +1991,13 @@ async function ownerRecent(page, { now }, state) {
   const { visible, natural, fitsWidth } = state.readableOwnerLine;
   assert(natural >= 1 && natural <= 2 && visible === natural && fitsWidth,
     "The shipped owner line must be fully readable at 390 px");
+  state.metadata = {};
+  for (const [category, line] of [["Shipped", shipped], ["Incidents", incident]]) {
+    const metadata = await measureRecentMeta(row(line));
+    assert.deepEqual(metadata, { singleLine: true, fontSize: 15, clipped: [], fitsWidth: true },
+      `${category} metadata and date must fit on one readable line at 390 px`);
+    state.metadata[category] = metadata;
+  }
   for (const [index, category] of ["Shipped", "Next for you", "Incidents"].entries()) {
     assert(today[index].context.includes(category), `Recent row should show ${category}`);
   }
@@ -2013,6 +2037,9 @@ async function ownerTitleWrapping(page, settings, state) {
     const response = await route.fetch();
     const feed = await response.json();
     feed.items.find(({ category }) => category === "Shipped").line = title;
+    Object.assign(feed.items.find(({ category }) => category === "Incidents"), {
+      product: "LongMultiwordProductName".repeat(4), category: "Long incident category ".repeat(5).trimEnd(),
+    });
     await route.fulfill({ response, json: feed });
   });
   await page.route(decisions, async (route) => {
@@ -2031,6 +2058,9 @@ async function ownerTitleWrapping(page, settings, state) {
     assert(natural > 2, `The ${name} fixture needs more than two unclamped lines at 390 px`);
     assert.equal(visible, 2, `The ${name} title should render exactly two lines at 390 px`);
   }
+  state.longMetadata = await measureRecentMeta(page.locator(".recent-row").filter({ hasText: "LongMultiwordProductName" }));
+  assert.deepEqual(state.longMetadata, { singleLine: true, fontSize: 15, clipped: ["strong", "span"], fitsWidth: true },
+    "Long Recent labels should truncate on one line with the date still visible");
 }
 
 const sharedOwnerJourneys = [

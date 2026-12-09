@@ -830,7 +830,7 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
 .pulse-alert-copy .muted, .pulse-spend-copy .muted { font-size: 15px }
 .pulse-recent { min-width: 0; gap: 8px }
 .pulse-recent h2 { font-size: 17px }
-.pulse-recent .panel-header, .recent-controls, .recent-meta {
+.pulse-recent .panel-header, .recent-controls {
   display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; min-width: 0;
 }
 .pulse-recent .panel-header { justify-content: space-between }
@@ -840,14 +840,18 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
 .recent-list li + li { border-top: 1px solid var(--line) }
 .recent-row { display: grid; gap: 3px; min-height: 44px; padding-block: 9px; overflow-wrap: anywhere }
 .recent-row:focus-visible { background: var(--hover) }
-.recent-meta, .recent-row time { color: var(--muted); font-size: 15px; font-variant-numeric: tabular-nums }
-.recent-row time { margin-inline-start: auto }
+.recent-meta { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; color: var(--muted); font-size: 15px }
+.recent-context { display: flex; gap: 4px; min-width: 0 }
+.recent-context > * { overflow: hidden; text-overflow: ellipsis; white-space: nowrap }
+.recent-category { flex: none; max-width: 55% }
+.recent-row time { flex: none; white-space: nowrap }
 .recent-row strong { color: var(--ink) }
-.recent-line { color: var(--series-blue); font-size: 16px; line-height: 1.4; text-decoration: underline; text-underline-offset: 2px }
+.recent-copy { display: flex; align-items: start; justify-content: space-between; gap: 8px }
+.recent-line { min-width: 0; color: var(--series-blue); font-size: 16px; line-height: 1.4; text-decoration: underline; text-underline-offset: 2px }
 @media (max-width: 720px) {
   .recent-line { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden }
 }
-.recent-new { color: var(--ink); background: var(--raised); border-radius: var(--pill); padding-inline: 6px }
+.recent-new { color: var(--ink); background: var(--raised); border-radius: var(--pill); padding-inline: 6px; font-size: 15px }
 .pulse-chevron { color: var(--muted); font-size: 20px; line-height: 1 }
 .pulse-problems-btn[aria-expanded="true"] .pulse-chevron { transform: rotate(90deg) }
 .pulse-problems { display: grid; gap: 4px; margin-top: 4px }
@@ -4214,9 +4218,10 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
         const rows = items.map(({ line, product, category, at, href, seen, key }) => {
           const isNew = canMarkSeen && !seen;
           const row = link("", href, "recent-row");
-          row.append(group("span", "recent-meta", el("strong", product), el("span", `· ${category}`),
-            ...(isNew ? [el("span", "New", "recent-new")] : []), timeElement(at, clock.format(new Date(at)))),
-          el("span", line, "recent-line"));
+          const context = group("span", "recent-context", el("strong", product), el("span", `· ${category}`, "recent-category"));
+          context.title = `${product} · ${category}`;
+          row.append(group("span", "recent-meta", context, timeElement(at, clock.format(new Date(at)))),
+            group("span", "recent-copy", el("span", line, "recent-line"), ...(isNew ? [el("span", "New", "recent-new")] : [])));
           if (isNew) row.addEventListener("click", () => { void mark([key]); });
           return group("li", "", row);
         });

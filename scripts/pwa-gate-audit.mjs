@@ -2,8 +2,8 @@ import { mkdir, readFile, stat, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 
-import { captureJourneys } from "./pwa-gate/journeys.mjs";
-import { validateSanitizedFixture } from "./pwa-gate/sanitize-fixture.mjs";
+import { captureJourneys, measureRecentMeta } from "./pwa-gate/journeys.mjs";
+import { recordedResponse, validateSanitizedFixture } from "./pwa-gate/sanitize-fixture.mjs";
 
 const [, , candidateUrl, output, candidateSha, baseSha, baseUrl] = process.argv;
 const fixture = process.env.PWA_GATE_FIXTURE
@@ -603,6 +603,63 @@ async function systemFreshness(page) {
   }
 }
 
+async function replayRecentWithReceipts(page, previewUrl) {
+  const preview = new URL(previewUrl);
+  if (preview.protocol !== "http:" || preview.hostname !== "127.0.0.1") {
+    throw new Error("Recent capture receipts require the disposable loopback preview");
+  }
+  const path = "/v1/dashboard/recent";
+  const recordedItems = fixture.responses[path].items;
+  const seen = new Set(recordedItems.filter((item) => item.category === "Shipped").map(({ key }) => key));
+  const keys = new Set(recordedItems.map(({ key }) => key));
+  await page.route((url) => url.origin === preview.origin && url.pathname === path, (route) => {
+    const request = new URL(route.request().url());
+    const feed = recordedResponse(fixture, request.pathname + request.search);
+    return route.fulfill({ json: { ...feed, canMarkSeen: true,
+      items: feed.items.map((item) => ({ ...item, seen: seen.has(item.key) })) } });
+  });
+  await page.route(new URL(path + "/seen", preview).href, (route) => {
+    const postedKeys = route.request().postDataJSON().keys.filter((key) => keys.has(key));
+    for (const key of postedKeys) seen.add(key);
+    return route.fulfill({ json: { seen: postedKeys } });
+  });
+}
+
+async function inspectOwnerUpdates(page, label, state) {
+  const nav = page.locator("#mobile-nav");
+  await nav.waitFor();
+  const position = await nav.evaluate((node) => getComputedStyle(node).position);
+  if (position !== "fixed") throw new Error("Expected the normal fixed Home tab bar before capture");
+  await nav.evaluate((node) => { node.hidden = true; });
+  await nav.waitFor({ state: "hidden" });
+  state.tabBar = { position, hiddenForCapture: true };
+  if (label === "base") return;
+
+  const recent = page.locator(".pulse-recent");
+  const rows = recent.locator(".recent-row");
+  const markAll = recent.getByRole("button", { name: "Mark all seen", exact: true });
+  await markAll.waitFor();
+  const newMarkers = await rows.locator(".recent-new:visible").count();
+  if (newMarkers !== 3 || await rows.count() !== 4 || !(await markAll.isEnabled())) {
+    throw new Error("The Recent capture needs one seen row, three New markers and an enabled Mark all seen button");
+  }
+  state.recent = { newMarkers, seenRows: 1, markAllSeenEnabled: true, metadata: {} };
+  for (const [category, line] of [["Shipped", recentShipment], ["Incidents", "Opened: Repeated failures detected"]]) {
+    const row = rows.filter({ has: page.getByText(line, { exact: true }) });
+    const metadata = await measureRecentMeta(row);
+    if (!metadata.singleLine || metadata.fontSize < 15 || metadata.clipped.length || !metadata.fitsWidth) {
+      throw new Error(`${category} metadata and date must fit on one readable line: ${JSON.stringify(metadata)}`);
+    }
+    state.recent.metadata[category] = metadata;
+  }
+  const nextRow = rows.filter({ has: page.getByText("· Next for you", { exact: true }) });
+  const nextMetadata = await measureRecentMeta(nextRow);
+  if (!nextMetadata.singleLine || nextMetadata.clipped.includes("span") || !nextMetadata.fitsWidth) {
+    throw new Error(`Next for you and its date must be visible: ${JSON.stringify(nextMetadata)}`);
+  }
+  state.recent.metadata["Next for you"] = nextMetadata;
+}
+
 async function capture(browser, label, url, states, visual = true) {
   const report = { expectedStates: states.length, states: [], errors: [] };
   const folder = visual ? label : "webkit";
@@ -610,7 +667,9 @@ async function capture(browser, label, url, states, visual = true) {
   for (const { flow, hash, settle, width, height, colorScheme } of states) {
     const state = { flow, width, height, colorScheme, issues: [], errors: [] };
     report.states.push(state);
-    const context = await browser.newContext({ viewport: { width, height }, colorScheme, timezoneId: timeZone, locale: "en-US" });
+    const ownerUpdates = flow === "home-owner-updates";
+    const context = await browser.newContext({ viewport: { width, height }, colorScheme, timezoneId: timeZone, locale: "en-US",
+      ...(ownerUpdates && label === "candidate" ? { serviceWorkers: "block" } : {}) });
     try {
       const page = await context.newPage();
       await page.clock.setFixedTime(now);
@@ -624,6 +683,7 @@ async function capture(browser, label, url, states, visual = true) {
       if (flow === "home" && label === "candidate") page.on("request", (request) => {
         homeRequests.push(new URL(request.url()));
       });
+      if (ownerUpdates && label === "candidate") await replayRecentWithReceipts(page, url);
       const response = await page.goto(new URL(start, url).href);
       if (!response?.ok()) throw new Error(`Preview navigation returned ${response?.status()}`);
       await settle(page, label);
@@ -649,6 +709,7 @@ async function capture(browser, label, url, states, visual = true) {
         await document.fonts.ready;
         window.scrollTo(0, 0);
       });
+      if (ownerUpdates) await inspectOwnerUpdates(page, label, state);
       if (visual) {
         Object.assign(state, await page.evaluate(inspectPage));
         if (state.viewport.width !== width || state.viewport.height !== height || !state.targets || !state.textSamples) {
@@ -660,6 +721,14 @@ async function capture(browser, label, url, states, visual = true) {
       await page.screenshot({ path, fullPage: true, animations: "disabled" });
       if (!(await stat(path)).size) throw new Error("Audit screenshot is empty");
       state.screenshot = screenshot;
+      if (ownerUpdates && label === "candidate") {
+        const recent = page.locator(".pulse-recent");
+        const markAll = recent.getByRole("button", { name: "Mark all seen", exact: true });
+        await markAll.click();
+        await recent.locator(".recent-new").first().waitFor({ state: "hidden" });
+        state.recent.syntheticReceipt = await markAll.isDisabled();
+        if (!state.recent.syntheticReceipt) throw new Error("The synthetic receipt did not clear Recent's new markers");
+      }
       if (flow === "home") {
         if (label === "candidate") await homeDecision(page);
         await inspectHomeAlerts(page, state, label, visual);
