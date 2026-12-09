@@ -730,6 +730,8 @@ export interface FactoryRangeMetrics extends CalendarZone {
   spendSeries?: FactorySpendBucket[];
   spend: { rollupPaused: boolean; observedAt: string | null; todayObservedAt: string | null; pricedUsd: number | null; pricedSteps: number; unpricedSteps: number; unpricedShare: number | null;
     stale?: boolean; todayStale?: boolean;
+    estimatedUsd?: number; usdEstimated?: boolean;
+    completedGoals?: number; mergedPrs?: number;
     costPerGoalDone: number | null;
     costPerMergedPr: number | null; bucketsWithSpend: number; bucketsMissingSpend: number; partialBackfill: boolean;
     missingReason?: string; missingSince?: string | null };
@@ -775,6 +777,92 @@ export interface AnalyticsSpendDigest {
   byModel: { harness: string; model: string; todayUsd: number | null; prev7dDailyAvgUsd: number | null }[];
   byRoute: { route: string; access: string; calls: number; todayUsd: number | null }[];
   antigravityQuota: { quotaPct: number | null; limitHits24h: number | null; nextWeeklyResetUtc: string | null } | null;
+}
+
+export interface AnalyticsCacheEstimateSource {
+  harness: string;
+  model: string | null;
+  route: string | null;
+  fallbackLevel: string;
+  windowDays: number;
+  windowStart: string;
+  windowEnd: string;
+  sampleSize: number;
+  backtestErrorPct: number | null;
+  backtestWindowStart: string | null;
+  backtestWindowEnd: string | null;
+  backtestSampleSize: number | null;
+}
+
+export interface AnalyticsCostUnpriced {
+  estimateSources?: AnalyticsCacheEstimateSource[];
+  totalTokens: number;
+  cacheRangeOnlyTokens: number;
+  estimatedTokens: number;
+  estimatedUsd: number;
+  unpricedTokens: number;
+  cacheUnknownTokens: number;
+  cacheUnknownRange: [number, number] | null;
+  antigravityListUsd: number;
+  byHarness: {
+    harness: string;
+    tokens: number;
+    unpricedTokens: number;
+    cacheUnknownTokens: number;
+    cacheUnknownRange: [number, number] | null;
+  }[];
+}
+
+export interface AnalyticsWindowSpend {
+  estimateSources?: AnalyticsCacheEstimateSource[];
+  exactUsd: number;
+  estimatedUsd: number;
+  totalUsd: number;
+  priorExactUsd: number;
+  priorEstimatedUsd: number;
+  priorTotalUsd: number;
+  usdEstimated: boolean;
+  cacheRangeOnlyTokens: number;
+  antigravityListUsd: number;
+  totalTokens: number;
+  unpricedTokens: number;
+  cacheUnknownTokens: number;
+  totalUnpricedTokens: number;
+  cacheUnknownRange: [number, number] | null;
+}
+
+export interface AnalyticsWindowLaneSpend extends AnalyticsWindowSpend {
+  lane: string;
+  name: string;
+  status: LaneStatus | "unmapped";
+}
+
+export interface AnalyticsWindowModelSpend extends AnalyticsWindowSpend {
+  harness: string;
+  model: string;
+}
+
+export interface AnalyticsWindowRouteSpend {
+  label: string;
+  access: string;
+  calls: number;
+  usdEst: number | null;
+  usdRange: [number, number] | null;
+  unpricedTokens: number;
+  exactUsd?: number;
+  estimatedUsd?: number;
+  usdEstimated?: boolean;
+  listEstUsd?: number;
+  source: "window_route" | "window_harness";
+}
+
+export interface AnalyticsCostWindowBreakdown {
+  comparisonBasis: "same_time_yesterday" | "semon_window";
+  timeZone: string;
+  byLane: AnalyticsWindowLaneSpend[];
+  unmapped: AnalyticsWindowLaneSpend;
+  byModel: AnalyticsWindowModelSpend[];
+  byRoute: AnalyticsWindowRouteSpend[];
 }
 
 export interface FeedbackLoopStats {
@@ -828,12 +916,21 @@ export interface AnalyticsSummary extends Pick<FactoryRangeMetrics, "range" | "f
   };
   cost: {
     digest: AnalyticsSpendDigest | null;
+    unpriced?: AnalyticsCostUnpriced | null;
+    todayUnpriced?: AnalyticsCostUnpriced | null;
+    windowBreakdown?: AnalyticsCostWindowBreakdown | null;
     completeDelta: {
       completeDays: number;
       completeHours?: number;
       comparisonBasis?: "same_time_yesterday" | "semon_window";
+      completedGoals?: number;
+      priorCompletedGoals?: number | null;
+      mergedPrs?: number;
+      priorMergedPrs?: number | null;
       pricedUsd: number | null;
       priorPricedUsd: number | null;
+      estimatedUsd?: number;
+      priorEstimatedUsd?: number;
       costPerGoalDone: number | null;
       costPerMergedPr: number | null;
       priorCostPerGoalDone: number | null;
@@ -841,7 +938,13 @@ export interface AnalyticsSummary extends Pick<FactoryRangeMetrics, "range" | "f
       pricedShare: number | null;
       priorPricedShare: number | null;
     } | null;
-    todayCompare: { currentUsd: number | null; priorUsd: number | null; mode: "same_time_yesterday" | "yesterday" };
+    todayCompare: {
+      currentUsd: number | null;
+      priorUsd: number | null;
+      estimatedUsd?: number;
+      priorEstimatedUsd?: number;
+      mode: "same_time_yesterday" | "yesterday";
+    };
   };
   quality: {
     feedbackLoops: AnalyticsFeedbackLoops;

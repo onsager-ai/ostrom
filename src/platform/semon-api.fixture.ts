@@ -139,6 +139,95 @@ export function semonSpendV2Fixture(generated = semonFixtureTime, {
   };
 }
 
+export function semonSpendWindowFixture(...args: Parameters<typeof semonSpendV2Fixture>) {
+  const report = semonSpendV2Fixture(...args);
+  const { window } = report;
+  const cache = { cache_unknown_tokens: 4, cache_unknown_steps: 1, cache_unknown_usd_range: [1, 2] };
+  const scope = window.by_scope[0]!;
+  const model = window.by_harness_model[0]!;
+  const emptyCost = { ...cost(0), metered_exact_plus_proxy_usd: 0, exact_plus_proxy_usd: 0,
+    antigravity_list_usd: 0, priced_steps: 0, total_tokens: 0, prior_exact_usd: 0 };
+  const route = { ...report.by_route[0]!, route: "gateway:codex", access: "subscription" };
+  return {
+    ...report,
+    totals: { ...report.totals, today: { ...report.totals.today, ...cache } },
+    window: {
+      ...window,
+      current: { ...window.current, total_tokens: 30, ...cache },
+      prior_comparable: { ...window.prior_comparable, cache_unknown_usd_range: null },
+      by_scope: [
+        { ...scope, lane: " ALPHA ", exact_usd: 3, prior_exact_usd: 2, total_tokens: 10, antigravity_list_usd: 0 },
+        { ...scope, ...emptyCost, lane: " Beta lane ", total_tokens: 12, unpriced_tokens: 8, unpriced_steps: 2, ...cache },
+        { ...scope, lane: null, repo: null, exact_usd: 1, prior_exact_usd: 1, total_tokens: 8 },
+      ],
+      by_harness_model: [
+        { ...model, antigravity_list_usd: 0 },
+        { ...model, ...emptyCost, cache_unknown: true, total_tokens: 4, ...cache },
+        { ...model, ...emptyCost, harness: "gamma", model: "gamma-model", total_tokens: 8, unpriced_tokens: 8, unpriced_steps: 2 },
+        { ...model, ...emptyCost, harness: "antigravity", model: "beta-model", total_tokens: 4, antigravity_list_usd: 2 },
+        { ...model, ...emptyCost, harness: "codex", model: "<synthetic>", total_tokens: 2, priced_steps: 3 },
+        { ...model, ...emptyCost, harness: "gamma", model: " <placeholder> ", total_tokens: 2, priced_steps: 3 },
+        { ...model, ...emptyCost, model: " " },
+        { ...model, ...emptyCost, model: "zero-model" },
+      ],
+      by_route: [
+        route,
+        { ...route, route: "codex", access: " Subscription ", calls: 1, usd_est: null, ...cache },
+        { ...route, route: "gateway:google_ultra", calls: 1, usd_est: 2 },
+        { ...route, route: "google_ai_ultra", calls: 1, usd_est: 1, usd_range: [1, 3] },
+        { ...route, route: "Unmatched:codex", calls: 1, usd_est: null, usd_range: [0, 1] },
+        { ...route, route: "gateway:gamma", access: " Unknown ", calls: 2, usd_est: null, usd_range: [1, 2] },
+        { ...route, route: "gateway:example-api", access: "api", calls: 1, usd_est: 1 },
+      ],
+    },
+  };
+}
+
+export function semonSpendCacheEstimateFixture(...args: Parameters<typeof semonSpendV2Fixture>) {
+  const report = semonSpendWindowFixture(...args);
+  const { window } = report;
+  const estimateSource = {
+    harness: "codex", model: null, route: null, fallback_level: "harness",
+    window_days: 7, window_start: offsetDay(window.from_date, -7), window_end: offsetDay(window.from_date, -1),
+    sample_size: 12, shares: { fresh: 0.25, cache_read: 0.5, cache_write_5m: 0.25, cache_write_1h: 0 },
+    estimate_backtest_error_pct: -5, backtest_window_start: offsetDay(window.from_date, -14),
+    backtest_window_end: offsetDay(window.from_date, -8), backtest_sample_size: 8,
+  };
+  const cacheEstimate = {
+    cache_estimated_usd: 6, usd_estimated: true, cache_estimated_tokens: 4, cache_estimated_steps: 1,
+    cache_range_only_tokens: 0, cache_range_only_steps: 0,
+    cache_estimate_sources: [
+      estimateSource, { ...estimateSource, model: "example-model", route: "codex", fallback_level: "model", estimate_backtest_error_pct: 10 },
+      estimateSource,
+    ],
+  };
+  return {
+    ...report,
+    buckets: {
+      ...report.buckets,
+      hourly_48h: [{
+        ...report.buckets.hourly_48h[0]!, bucket: `${offsetDay(window.to_date, -1)}T00`,
+        exact_usd: 0, priced_steps: 0, unpriced_steps: 1, cache_estimated_usd: 2,
+      }],
+    },
+    window: {
+      ...window, ...cacheEstimate,
+      current: { ...window.current, ...cacheEstimate },
+      prior_comparable: { ...window.prior_comparable, cache_estimated_usd: 2 },
+      buckets: window.buckets.map((row, index) => index === 1 ? { ...row, ...cacheEstimate } : row),
+      by_scope: [
+        { ...window.by_scope[0]!, prior_cache_estimated_usd: 2 },
+        { ...window.by_scope[1]!, ...cacheEstimate, cache_estimated_usd: 5 },
+        { ...window.by_scope[2]!, cache_estimated_usd: 1 },
+      ],
+      by_harness_model: window.by_harness_model.map((row, index) => index === 1
+        ? { ...row, ...cacheEstimate, prior_cache_estimated_usd: 2 } : row),
+      by_route: window.by_route.map((row, index) => index === 1
+        ? { ...row, ...cacheEstimate, prior_cache_estimated_usd: 2 } : row),
+    },
+  };
+}
+
 export function semonPilotFixture(generatedAt = semonFixtureTime) {
   const stats = { confirmed: 0, provisional: 1, inFlight: 0 };
   return {

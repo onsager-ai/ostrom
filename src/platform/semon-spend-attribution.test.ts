@@ -2,10 +2,10 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 
 import { liveDigestCostLines } from "./digest-cost-lines.ts";
-import { semonFixtureTime, semonSpendV2Fixture } from "./semon-api.fixture.ts";
+import { semonFixtureTime, semonSpendCacheEstimateFixture, semonSpendV2Fixture, semonSpendWindowFixture } from "./semon-api.fixture.ts";
 import { parseSemonSpendV2, type SemonSpendV2 } from "./semon-api.ts";
-import { aggregateLaneSpend, createScopeLaneMapper, type ScopeLaneMapper } from "./semon-spend-attribution.ts";
-import { liveAnalyticsSpendDigest, liveSpendReader } from "./semon-spend-view.ts";
+import { aggregateLaneSpend, aggregateWindowLaneSpend, createScopeLaneMapper, type ScopeLaneMapper } from "./semon-spend-attribution.ts";
+import { liveAnalyticsCost, liveAnalyticsSpendDigest, liveSpendReader } from "./semon-spend-view.ts";
 import { PlatformStore } from "./store.ts";
 
 type Scope = Parameters<ScopeLaneMapper>[0];
@@ -57,6 +57,91 @@ test("spend attribution prefers a root or registered thread, then workspace, the
   assert.equal(mapScopeToLane(facts()), "unassigned");
 });
 
+test("window lane totals use unique roster labels and reconcile with the current and prior spend", (t) => {
+  const store = PlatformStore.open(":memory:");
+  t.after(() => store.close());
+  store.createLane({ slug: "alpha", name: "Alpha lane" });
+  store.createLane({ slug: "beta", name: "Beta lane", status: "paused" });
+  store.createLane({ slug: "gamma", name: "Shared", repositories: ["example-org/example"],
+    ...owner("alpha", "root") });
+  store.createLane({ slug: "delta", name: "Shared", status: "paused" });
+  for (let i = 0; i < 10; i++) store.createLane({ slug: `quiet-${i}`, name: `Quiet ${i}` });
+  const lanes = store.listLanes();
+  const { mapScopeToLane } = createScopeLaneMapper(store, lanes);
+
+  const conflict = facts({ host: "alpha", thread_id: "root", repo: "example-org/example" });
+  assert.equal(mapScopeToLane({ ...conflict, lane: "ALPHA LANE" }), "alpha");
+  assert.equal(mapScopeToLane({ ...conflict, lane: "SHARED" }), "gamma");
+  assert.equal(mapScopeToLane(facts({ lane: "SHARED" })), "unassigned");
+  assert.equal(mapScopeToLane({ ...conflict, lane: "unrecognized" }), "gamma");
+
+  const { window } = parseSemonSpendV2(semonSpendWindowFixture());
+  const { byLane, unmapped } = aggregateWindowLaneSpend(window.by_scope, lanes, mapScopeToLane);
+  assert.equal(byLane.length, lanes.length);
+  assert.deepEqual(byLane.slice(0, 2).map(({ lane, name, status, exactUsd, totalUnpricedTokens, cacheUnknownRange }) =>
+    [lane, name, status, exactUsd, totalUnpricedTokens, cacheUnknownRange]),
+  [["alpha", "Alpha lane", "active", 3, 0, null], ["beta", "Beta lane", "paused", 0, 12, [1, 2]]]);
+  assert.equal(byLane.at(-1)?.lane, "delta");
+  assert.equal(byLane.at(-1)?.totalTokens, 0);
+  assert.equal(unmapped.lane, "unassigned");
+  assert.equal(unmapped.name, "Other / unmapped");
+  assert.equal(unmapped.status, "unmapped");
+  assert.equal(byLane.reduce((sum, lane) => sum + lane.exactUsd, unmapped.exactUsd), window.current.exact_usd);
+  assert.equal(byLane.reduce((sum, lane) => sum + lane.priorExactUsd, unmapped.priorExactUsd), window.prior_comparable.exact_usd);
+});
+
+test("window lanes rank by metered spend and keep only the unresolved cache band", (t) => {
+  const store = PlatformStore.open(":memory:");
+  t.after(() => store.close());
+  store.createLane({ slug: "alpha", name: "Alpha" });
+  store.createLane({ slug: "beta", name: "Beta lane", status: "paused" });
+  const lanes = store.listLanes();
+  const { mapScopeToLane } = createScopeLaneMapper(store, lanes);
+  const { window } = parseSemonSpendV2(semonSpendCacheEstimateFixture());
+  const { byLane, unmapped } = aggregateWindowLaneSpend(window.by_scope, lanes, mapScopeToLane);
+  assert.deepEqual(byLane.map(({ lane, exactUsd, estimatedUsd, totalUsd, totalUnpricedTokens }) =>
+    [lane, exactUsd, estimatedUsd, totalUsd, totalUnpricedTokens]),
+  [["beta", 0, 5, 5, 8], ["alpha", 3, 0, 3, 0]]);
+  assert.equal(byLane[0]?.usdEstimated, true);
+  assert.equal(byLane[0]?.cacheRangeOnlyTokens, 0);
+  assert.equal(byLane[0]?.cacheUnknownRange, null);
+  assert.equal(byLane[1]?.priorEstimatedUsd, 2);
+  assert.equal(byLane.reduce((sum, lane) => sum + lane.totalUsd, unmapped.totalUsd), 10);
+  assert.equal(byLane.reduce((sum, lane) => sum + lane.priorTotalUsd, unmapped.priorTotalUsd), 5);
+
+  const mixed = aggregateWindowLaneSpend(window.by_scope.map((row) => row.lane === " Beta lane "
+    ? { ...row, cache_estimated_tokens: 3, cache_range_only_tokens: undefined } : row), lanes, mapScopeToLane);
+  assert.equal(mixed.byLane[0]?.cacheRangeOnlyTokens, 1);
+  assert.equal(mixed.byLane[0]?.totalUnpricedTokens, 9);
+  assert.deepEqual(mixed.byLane[0]?.cacheUnknownRange, [1, 2]);
+});
+
+test("harness routes count cache-unknown calls once and retain unnamed model usage", (t) => {
+  const store = PlatformStore.open(":memory:");
+  t.after(() => store.close());
+  const report = parseSemonSpendV2(semonSpendV2Fixture(semonFixtureTime, { range: "today" }));
+  const row = report.window.by_harness_model[0]!;
+  report.window.by_harness_model = [
+    { ...row, priced_steps: 1, unpriced_steps: 0, cache_unknown: true, cache_unknown_steps: 1 },
+    { ...row, harness: "claude", model: null, priced_steps: 0, unpriced_steps: 1, exact_usd: 0,
+      antigravity_list_usd: 0, total_tokens: 5, unpriced_tokens: 5 },
+    { ...row, harness: "claude", model: " ", priced_steps: 0, unpriced_steps: 1, exact_usd: 0,
+      antigravity_list_usd: 0, total_tokens: 3, unpriced_tokens: 3 },
+  ];
+
+  const metrics = store.readFactoryMetricsForRange({ range: "today" }, semonFixtureTime);
+  const cost = liveAnalyticsCost(store, { today: report, requested: report }, metrics, undefined);
+  assert(cost.windowBreakdown && cost.unpriced && cost.completeDelta);
+  assert.deepEqual(cost.windowBreakdown.byRoute.map(({ label, calls }) => [label, calls]), [["Codex", 1], ["Claude", 2]]);
+  assert.deepEqual(cost.windowBreakdown.byModel.map(({ model }) => model), ["example-model"]);
+  assert.equal(cost.unpriced.byHarness[0]?.tokens, cost.unpriced.totalTokens);
+  assert.equal(cost.unpriced.byHarness[0]?.harness, "claude");
+  assert.equal(cost.completeDelta.priorCompletedGoals, null);
+  assert.equal(cost.completeDelta.priorMergedPrs, null);
+  assert.equal(cost.completeDelta.priorCostPerGoalDone, null);
+  assert.equal(cost.completeDelta.priorCostPerMergedPr, null);
+});
+
 test("live lane spend sums scopes, preserves unassigned spend, and records zero for quiet lanes", (t) => {
   const store = PlatformStore.open(":memory:");
   t.after(() => store.close());
@@ -75,7 +160,9 @@ test("live lane spend sums scopes, preserves unassigned spend, and records zero 
     row(facts({ repo: "org/beta" }), 1, 1, 0, 0, null),
     row(facts({ repo: "local-example" }), 5, 4, 0, null, null),
   ];
-  report.window.by_scope = report.by_scope.map((scope) => ({ ...scope, exact_usd: scope.exact_usd * 2, prior_exact_usd: 0 }));
+  report.window.by_scope = report.by_scope.map((scope) => ({
+    ...scope, exact_usd: scope.exact_usd * 2, prior_exact_usd: 0, prior_cache_estimated_usd: undefined,
+  }));
   report.window.current.exact_usd = 24;
   for (const [rows, total] of [[report.by_scope, report.totals.today], [report.window.by_scope, report.window.current]] as const) {
     const byLane = aggregateLaneSpend(rows, attribution.mapScopeToLane);

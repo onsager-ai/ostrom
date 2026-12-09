@@ -1,8 +1,8 @@
 import type { SemonSpendV2 } from "./semon-api.ts";
 import type { PlatformStore } from "./store.ts";
-import type { Lane } from "./types.ts";
+import type { AnalyticsCacheEstimateSource, AnalyticsWindowLaneSpend, AnalyticsWindowSpend, Lane } from "./types.ts";
 
-type Scope = Pick<SemonSpendV2["by_scope"][number], "host" | "workspace" | "repo" | "thread_id">;
+type Scope = Pick<SemonSpendV2["by_scope"][number], "host" | "workspace" | "repo" | "thread_id"> & { lane?: string | null | undefined };
 export type ScopeLaneMapper = (scope: Scope) => string;
 
 const hostThreadKey = (host: string, threadId: string) => JSON.stringify([host.toLowerCase(), threadId]);
@@ -48,6 +48,8 @@ export function createScopeLaneMapper(store: PlatformStore, lanes = store.listLa
   const agents = new Map(store.listLaneMappedAgents().map((agent) => [agent.id, agent]));
   const byHostThread = new Map<string, Set<Lane>>();
   const byThread = new Map<string, Set<Lane>>();
+  const bySlug = new Map<string, Set<Lane>>();
+  const byName = new Map<string, Set<Lane>>();
   const byRepo = new Map<string, Set<Lane>>();
   const paths: ProjectPath[] = [];
   const addThread = (host: string | null, threadId: string, lane: Lane) => {
@@ -58,6 +60,8 @@ export function createScopeLaneMapper(store: PlatformStore, lanes = store.listLa
     addThread(hostId, externalRef.slice(externalRef.indexOf("/") + 1), lane);
 
   for (const lane of lanes) {
+    indexLane(bySlug, lane.slug.toLowerCase(), lane);
+    indexLane(byName, lane.name.trim().toLowerCase(), lane);
     const { ownerHost, ownerThreadId, ownerAgentId } = lane;
     if (ownerThreadId !== null) addThread(ownerHost, ownerThreadId, lane);
     const owner = ownerAgentId === null ? undefined : agents.get(ownerAgentId);
@@ -74,7 +78,12 @@ export function createScopeLaneMapper(store: PlatformStore, lanes = store.listLa
   }
   const pathsByHost = Map.groupBy(paths, ({ host }) => host);
 
-  const mapScopeToLane: ScopeLaneMapper = ({ host, workspace, repo, thread_id }) => {
+  const mapScopeToLane: ScopeLaneMapper = ({ host, workspace, repo, thread_id, lane: scopeLane }) => {
+    const laneKey = scopeLane?.trim().toLowerCase();
+    if (laneKey) {
+      const lane = uniqueLane(bySlug.get(laneKey)) ?? uniqueLane(byName.get(laneKey));
+      if (lane) return lane.slug;
+    }
     if (thread_id !== null) {
       const lane = uniqueLane(host === null ? byThread.get(thread_id) : byHostThread.get(hostThreadKey(host, thread_id)));
       if (lane) return lane.slug;
@@ -114,4 +123,94 @@ export function aggregateLaneSpend(rows: SemonSpendV2["by_scope"], mapScopeToLan
     byLane.set(lane, total);
   }
   return byLane;
+}
+
+export function sumUsdRange(a: [number, number] | null, b: [number, number] | null | undefined): [number, number] | null {
+  if (a == null) return b ?? null;
+  return b == null ? a : [a[0] + b[0], a[1] + b[1]];
+}
+
+type CacheTokenCounts = Partial<Pick<SemonSpendV2["window"]["current"],
+  "cache_unknown_tokens" | "cache_estimated_tokens" | "cache_range_only_tokens">>;
+
+export const meteredUsd = (row: { exact_usd: number; cache_estimated_usd?: number | undefined }) =>
+  row.exact_usd + (row.cache_estimated_usd ?? 0);
+
+export const unestimatedCacheTokens = (row: CacheTokenCounts) =>
+  row.cache_range_only_tokens ?? Math.max(0, (row.cache_unknown_tokens ?? 0) - (row.cache_estimated_tokens ?? 0));
+
+export const trulyUnpricedTokens = (row: CacheTokenCounts & { unpriced_tokens: number }) =>
+  row.unpriced_tokens + unestimatedCacheTokens(row);
+
+export function emptyWindowSpend(): AnalyticsWindowSpend {
+  return {
+    exactUsd: 0, estimatedUsd: 0, totalUsd: 0, priorExactUsd: 0, priorEstimatedUsd: 0, priorTotalUsd: 0,
+    usdEstimated: false, antigravityListUsd: 0, totalTokens: 0, unpricedTokens: 0, cacheUnknownTokens: 0,
+    cacheRangeOnlyTokens: 0, totalUnpricedTokens: 0, cacheUnknownRange: null,
+  };
+}
+
+type CacheEstimateSources = SemonSpendV2["window"]["current"]["cache_estimate_sources"];
+
+export function mergeEstimateSources(
+  total: { estimateSources?: AnalyticsCacheEstimateSource[] }, sources: CacheEstimateSources,
+) {
+  if (!sources?.length) return;
+  const key = ({ harness, model, route, windowStart, windowEnd }: AnalyticsCacheEstimateSource) =>
+    JSON.stringify([harness, model, route, windowStart, windowEnd]);
+  const unique = new Map<string, AnalyticsCacheEstimateSource>(total.estimateSources?.map((source) => [key(source), source]));
+  for (const source of sources) {
+    const mapped: AnalyticsCacheEstimateSource = {
+      harness: source.harness, model: source.model, route: source.route, fallbackLevel: source.fallback_level,
+      windowDays: source.window_days, windowStart: source.window_start, windowEnd: source.window_end,
+      sampleSize: source.sample_size, backtestErrorPct: source.estimate_backtest_error_pct ?? null,
+      backtestWindowStart: source.backtest_window_start ?? null, backtestWindowEnd: source.backtest_window_end ?? null,
+      backtestSampleSize: source.backtest_sample_size ?? null,
+    };
+    const id = key(mapped);
+    if (!unique.has(id)) unique.set(id, mapped);
+  }
+  total.estimateSources = [...unique.values()];
+}
+
+export function addWindowSpend(
+  total: AnalyticsWindowSpend, row: Pick<SemonSpendV2["window"]["by_scope"][number],
+    "exact_usd" | "cache_estimated_usd" | "prior_exact_usd" | "prior_cache_estimated_usd" |
+    "antigravity_list_usd" | "total_tokens" | "unpriced_tokens" | "cache_estimate_sources"> & CacheTokenCounts,
+  range: [number, number] | null | undefined,
+) {
+  const rangeOnlyTokens = unestimatedCacheTokens(row);
+  total.exactUsd += row.exact_usd;
+  total.estimatedUsd += row.cache_estimated_usd ?? 0;
+  total.totalUsd = total.exactUsd + total.estimatedUsd;
+  total.priorExactUsd += row.prior_exact_usd;
+  total.priorEstimatedUsd += row.prior_cache_estimated_usd ?? 0;
+  total.priorTotalUsd = total.priorExactUsd + total.priorEstimatedUsd;
+  total.usdEstimated = total.estimatedUsd > 0;
+  total.antigravityListUsd += row.antigravity_list_usd;
+  total.totalTokens += row.total_tokens;
+  total.unpricedTokens += row.unpriced_tokens;
+  total.cacheUnknownTokens += row.cache_unknown_tokens ?? 0;
+  total.cacheRangeOnlyTokens += rangeOnlyTokens;
+  total.totalUnpricedTokens = total.unpricedTokens + total.cacheRangeOnlyTokens;
+  if (rangeOnlyTokens > 0) total.cacheUnknownRange = sumUsdRange(total.cacheUnknownRange, range);
+  mergeEstimateSources(total, row.cache_estimate_sources);
+}
+
+export function aggregateWindowLaneSpend(
+  rows: SemonSpendV2["window"]["by_scope"], lanes: Lane[], mapScopeToLane: ScopeLaneMapper,
+) {
+  const zero = (lane: string, name: string, status: AnalyticsWindowLaneSpend["status"]): AnalyticsWindowLaneSpend => ({
+    lane, name, status, ...emptyWindowSpend(),
+  });
+  const totals = new Map(lanes.map(({ slug, name, status }) => [slug, zero(slug, name, status)]));
+  const unmapped = zero("unassigned", "Other / unmapped", "unmapped");
+  for (const row of rows) {
+    const total = totals.get(mapScopeToLane(row)) ?? unmapped;
+    addWindowSpend(total, row, row.cache_unknown_usd_range);
+  }
+  const byLane = [...totals.values()].sort((a, b) =>
+    b.totalUsd - a.totalUsd || b.totalUnpricedTokens - a.totalUnpricedTokens || b.priorTotalUsd - a.priorTotalUsd
+    || Number(b.status === "active") - Number(a.status === "active") || a.name.localeCompare(b.name));
+  return { byLane, unmapped };
 }

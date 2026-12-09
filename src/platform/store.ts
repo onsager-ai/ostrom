@@ -1336,15 +1336,15 @@ function analyticsCostCompleteDelta(current: FactorySpendBucket[], prior: Factor
     const mergedPrs = days.reduce((sum, day) => sum + day.mergedPrs, 0);
     const pricedSteps = days.reduce((sum, day) => sum + (day.pricedSteps ?? 0), 0);
     const unpricedSteps = days.reduce((sum, day) => sum + (day.unpricedSteps ?? 0), 0);
-    return { pricedUsd, costPerGoalDone: pricedUsd === null ? null : ratio(pricedUsd, completedGoals),
+    return { pricedUsd, completedGoals, mergedPrs, costPerGoalDone: pricedUsd === null ? null : ratio(pricedUsd, completedGoals),
       costPerMergedPr: pricedUsd === null ? null : ratio(pricedUsd, mergedPrs),
       pricedShare: ratio(pricedSteps, pricedSteps + unpricedSteps) };
   };
-  const { pricedUsd: priorPricedUsd, costPerGoalDone: priorCostPerGoalDone,
-    costPerMergedPr: priorCostPerMergedPr, pricedShare: priorPricedShare } = total(1);
+  const { pricedUsd: priorPricedUsd, completedGoals: priorCompletedGoals, mergedPrs: priorMergedPrs,
+    costPerGoalDone: priorCostPerGoalDone, costPerMergedPr: priorCostPerMergedPr, pricedShare: priorPricedShare } = total(1);
   return { completeDays: hourly ? 0 : pairs.length,
     ...(hourly ? { completeHours: pairs.length, comparisonBasis: "same_time_yesterday" as const } : {}),
-    ...total(0), priorPricedUsd, priorCostPerGoalDone, priorCostPerMergedPr, priorPricedShare };
+    ...total(0), priorPricedUsd, priorCompletedGoals, priorMergedPrs, priorCostPerGoalDone, priorCostPerMergedPr, priorPricedShare };
 }
 
 export function validateHostEndpoint(endpointUrl: string): string {
@@ -4521,6 +4521,7 @@ export class PlatformStore {
         s5BaselinePerDay: promptBaseline?.perDay ?? null, s5BaselineLabel: promptBaseline?.label ?? null,
         s5BaselinePerBucket: promptBaseline === null ? null : hourly ? round1(promptBaseline.perDay / 24) : promptBaseline.perDay,
         spend: { rollupPaused: includeRollupSpend && spendRollupPaused(), observedAt, todayObservedAt, pricedUsd, pricedSteps, unpricedSteps, unpricedShare: ratio(unpricedSteps, pricedSteps + unpricedSteps),
+          completedGoals: spendGoals, mergedPrs: spendMergedPrs,
           costPerGoalDone: pricedUsd === null ? null : ratio(pricedUsd, spendGoals),
           costPerMergedPr: pricedUsd === null ? null : ratio(pricedUsd, spendMergedPrs),
           bucketsWithSpend, bucketsMissingSpend, partialBackfill: bucketsWithSpend > 0 && bucketsMissingSpend > 0,
@@ -4605,7 +4606,11 @@ export class PlatformStore {
         ? this.get<{ payload_json: string }>("SELECT payload_json FROM spend_digest_readout ORDER BY date_utc DESC LIMIT 1") : null;
       return {
         range, from, to, granularity, timeZone, timeZoneOffset, spendTimeZone,
-        spend: includeRollupSpend ? { rollupPaused: current.spend.rollupPaused, observedAt: current.spend.observedAt } : current.spend,
+        spend: includeRollupSpend ? {
+          rollupPaused: current.spend.rollupPaused, observedAt: current.spend.observedAt,
+          ...(current.spend.completedGoals !== undefined && { completedGoals: current.spend.completedGoals }),
+          ...(current.spend.mergedPrs !== undefined && { mergedPrs: current.spend.mergedPrs }),
+        } : current.spend,
         ...(!includeRollupSpend && { todayPricedUsd: current.todayPricedUsd, series: current.series }),
         delivery: { priorRange, completeDelta, mergedPrsByRepo },
         cost: liveSpend !== undefined ? liveAnalyticsCost(this, liveSpend, current, priorRange?.series) : {
