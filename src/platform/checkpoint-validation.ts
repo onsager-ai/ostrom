@@ -19,7 +19,7 @@ export function readableOwnerTitle(value: unknown): string | null {
 function validateOwnerLine(kind: AddCheckpointInput["kind"], value: unknown): string | null {
   if (kind !== "shipped" && value === undefined) return null;
   const text = readableOwnerTitle(value);
-  if (text !== null && !/[.!?]\s+\p{Lu}|[。！？]./u.test(text)) return text;
+  if (text !== null && !/[.!?]\s+\S|[。！？]./u.test(text)) return text;
   throw new PlatformValidationError(
     `${kind} checkpoints require a readable ownerLine (CLI: --owner-line). ${ownerLineRule}`,
   );

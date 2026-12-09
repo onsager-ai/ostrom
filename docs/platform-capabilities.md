@@ -242,3 +242,4 @@ To roll back to a v51 daemon, stop the daemon and back up the database. Run `DEL
 | E22 | Shadow identity | Key administration and shadow reporting use the HTTP API. |
 | E23 | Roster snapshot transport | Sync clients use raw HTTP response bytes and conditional reads. |
 | E24 | Manager inbox routing controls | Pausing and resuming inbox routing require direct operator access to the private socket. |
+| E25 | Dashboard Recent and seen receipts | Recent is a dashboard view. Seen receipts require a verified same-origin dashboard viewer. |

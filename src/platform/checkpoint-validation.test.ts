@@ -79,6 +79,7 @@ test("new shipped checkpoints require one readable owner line", () => {
   assert.throws(() => validateCheckpointWriteInput("thread-1", input), /--owner-line.*15 words.*naming the product/);
   for (const ownerLine of [" ", "Release Kit saves reports.\nExports open faster.",
     "Release Kit saves reports.\u2028Exports open faster.", "Release Kit saves reports. Exports open faster.",
+    "Release Kit saves reports. exports open faster.",
     "Release Kit landed abcdef123.", "Release Kit finished work with run:12.",
     "Release Kit fixed ITEM-45.", "Release Kit shipped https://example.test.",
     "Release Kit now makes its reports available to every person who has an account and asks for access."]) {

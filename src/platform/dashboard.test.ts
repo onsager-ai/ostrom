@@ -4709,7 +4709,8 @@ test("Home Recent switches ranges, marks exactly what was loaded, and reopens in
     return fixture.responseFor(path);
   }, { hash: "#home", mobile: true });
   await browserTurn();
-  const panel = () => browser.element("view").querySelector('[data-panel-id="recent"]')!;
+  const panel = () => browser.element("view").querySelector(".pulse-recent")!;
+  const detail = () => previewNodes(browser.element("view")).find(({ dataset }) => dataset.panelId === "incident-detail")!;
   const rows = () => panel().querySelectorAll(".recent-row");
   assert.deepEqual(rows().map((row) => row.querySelector(".recent-line")?.textContent), [
     "Opened: Repeated failures detected", "Review this decision",
@@ -4731,7 +4732,7 @@ test("Home Recent switches ranges, marks exactly what was loaded, and reopens in
   browser.click(latest);
   await browserTurn();
   assert.equal(writes[1]?.length, 1);
-  assert.match(previewText(browser.element("view").querySelector('[data-panel-id="incident-detail"]')!), /Late incident details/);
+  assert.match(previewText(detail()), /Late incident details/);
   browser.back();
   await browserTurn();
   assert.equal(rows().length, 4);
@@ -4740,7 +4741,7 @@ test("Home Recent switches ranges, marks exactly what was loaded, and reopens in
   assert(recorded);
   browser.click(recorded);
   await browserTurn();
-  assert.match(previewText(browser.element("view").querySelector('[data-panel-id="incident-detail"]')!), /Run ref:32 failed twice/);
+  assert.match(previewText(detail()), /Run ref:32 failed twice/);
 });
 
 test("Home uses observation age for spend and keeps the topbar quiet until a majority is delayed", async () => {
@@ -5168,7 +5169,7 @@ test("Home shares its reads and keeps decisions and alerts usable when delivery 
     assert.equal(paths.filter((path) => /^\/v1\/dashboard(?:\?|$)/.test(path)).length, 1);
     assert.equal(paths.filter((path) => path.startsWith("/v1/health/summary")).length, 0);
     assert.deepEqual(paths.filter((path) => path.startsWith("/v1/decisions")), [
-      "/v1/decisions?status=all&authority=owner&view=home",
+      "/v1/decisions?status=all&authority=owner", "/v1/decisions?status=all&authority=owner&view=home",
     ]);
     assert.deepEqual(paths.filter((path) => path.startsWith("/v1/prs")), ["/v1/prs?state=open&limit=200"]);
 

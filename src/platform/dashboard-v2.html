@@ -105,6 +105,7 @@ button, a, summary, [role="button"], [role="tab"] { -webkit-tap-highlight-color:
 .nav-btn, .copy-btn { color: var(--muted); font-weight: 550; text-align: left; min-width: 0 }
 /* Hover styles stay off touch screens, where a tap can leave the last item highlighted. */
 @media (hover: hover) {
+  .recent-row:hover { background: var(--hover) }
   .nav-btn:hover, .copy-btn:hover { background-color: var(--hover); color: var(--ink) }
   .circle-btn:hover::before, .icon-btn:hover::before { background-color: color-mix(in srgb, var(--control-glass) 92%, var(--ink)) }
   .chip:hover { background-color: color-mix(in srgb, var(--surface) 80%, var(--ink) 8%) }
@@ -838,7 +839,7 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
 .recent-list { list-style: none; padding: 0; margin: 0 }
 .recent-list li + li { border-top: 1px solid var(--line) }
 .recent-row { display: grid; gap: 3px; min-height: 44px; padding-block: 9px; overflow-wrap: anywhere }
-.recent-row:hover, .recent-row:focus-visible { background: var(--hover) }
+.recent-row:focus-visible { background: var(--hover) }
 .recent-meta, .recent-row time { color: var(--muted); font-size: 15px; font-variant-numeric: tabular-nums }
 .recent-row time { margin-inline-start: auto }
 .recent-row strong { color: var(--ink) }
@@ -4307,7 +4308,7 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
       renderOverview();
     }, "Loading delivery and spend…");
     load(lanes, (reads) => readLaneDirectory({
-      health: sharedRead(reads, dashboardPath), decisions: sharedRead(reads, homeDecisionsPath),
+      health: sharedRead(reads, dashboardPath), decisions: sharedRead(reads, decisionsPath),
     }), (result) => {
       const unchanged = sameData(directory?.entries, result.entries);
       directory = result;

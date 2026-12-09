@@ -31,6 +31,7 @@ export const scopedExceptions = {
   E22: { surface: "Shadow identity", reason: "Key administration and shadow reporting use the HTTP API." },
   E23: { surface: "Roster snapshot transport", reason: "Sync clients use raw HTTP response bytes and conditional reads." },
   E24: { surface: "Manager inbox routing controls", reason: "Pausing and resuming inbox routing require direct operator access to the private socket." },
+  E25: { surface: "Dashboard Recent and seen receipts", reason: "Recent is a dashboard view. Seen receipts require a verified same-origin dashboard viewer." },
 } as const;
 
 export const callerIdentityFields = ["callerThread", "caller_thread", "decidedBy", "decided_by", "actor"] as const;
@@ -696,6 +697,8 @@ export const lifecycleCommands: readonly LifecycleCommand[] = [
 
 export const httpExceptions = [
   { method: "GET", path: "/v1/health", exception: "E13" },
+  { method: "GET", path: "/v1/dashboard/recent", exception: "E25" },
+  { method: "POST", path: "/v1/dashboard/recent/seen", exception: "E25" },
   { method: "GET", path: "/v1/operator/telegram/deliveries", exception: "E10" },
   { method: "POST", path: "/v1/owner-interactions/rollups", exception: "E14" },
   { method: "POST", path: "/v1/owner-interactions/rollup", exception: "E14" },

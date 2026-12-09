@@ -151,7 +151,7 @@ test("every registered platform route has explicit loopback access and authority
     if (/^\/v1\/(?:owner-log|m4|hayek|managers)(?:\/|$)/.test(path)
       || (method !== "GET" && (path.startsWith("/v1/decisions/") && path !== "/v1/decisions/self/create"))
       || (method !== "GET" && /^\/v1\/lanes(?:\/[^/]+(?:\/roster)?)?$/.test(path))
-      || path === "/v1/control-model/evaluate") {
+      || path === "/v1/control-model/evaluate" || path.startsWith("/v1/dashboard/recent")) {
       assert.equal(access, "socket-only", `${method} ${path}`);
     }
   }
