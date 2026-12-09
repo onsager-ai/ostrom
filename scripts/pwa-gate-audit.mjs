@@ -642,6 +642,21 @@ async function capture(browser, label, url, states, visual = true) {
       await page.screenshot({ path, fullPage: true, animations: "disabled" });
       if (!(await stat(path)).size) throw new Error("Audit screenshot is empty");
       state.screenshot = screenshot;
+      if (flow === "analytics") {
+        const costScreenshot = `${folder}/analytics-cost-${width}-${colorScheme}.png`;
+        await page.goto(new URL("#analytics/cost?range=today", url).href);
+        await page.locator("#analytics-cost [data-drill-target='spend'] .kpi-val").waitFor();
+        if (label === "candidate") {
+          const costTab = page.getByRole("tab", { name: "Cost", exact: true });
+          if ((await costTab.innerText()).trim() !== "Cost") throw new Error("Cost title includes visible icon-name text");
+          const legend = page.locator("#analytics-cost .analytics-compare-legend");
+          await legend.waitFor();
+          const labels = (await legend.locator(".analytics-compare-item").allInnerTexts()).map((text) => text.trim());
+          if (labels.join("|") !== "Today|Yesterday") throw new Error(`Hourly Cost legend is incorrect: ${labels.join(", ")}`);
+        }
+        await page.screenshot({ path: join(output, costScreenshot), fullPage: true, animations: "disabled" });
+        state.costScreenshot = costScreenshot;
+      }
       if (flow === "home") {
         if (label === "candidate") await homeDecision(page);
         await inspectHomeAlerts(page, state, label, visual);
