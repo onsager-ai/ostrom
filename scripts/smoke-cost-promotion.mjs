@@ -56,17 +56,27 @@ function assess({ status, error, body }, midnight, sentAt, receivedAt) {
       from !== midnight || to % hourMs !== 0 || to <= from || to > from + 24 * hourMs ||
       to < nextHour(sentAt) || to > nextHour(receivedAt)) return "wrong-window";
 
-  const spend = summary.spend;
+  const { series, spend, todayPricedUsd } = summary;
   const count = spend?.bucketsWithSpend;
-  if (typeof spend?.rollupPaused === "boolean" && count === undefined && summary.series === undefined &&
+  if (typeof spend?.rollupPaused === "boolean" && count === undefined && series === undefined &&
       spend.todayObservedAt === undefined) return "live-spend-not-exposed";
-  if (!Number.isInteger(count) || count < 0 || count > (to - from) / hourMs) return "malformed-summary";
+  if (!Array.isArray(series) || series.length !== (to - from) / hourMs) return "malformed-summary";
+  let pricedRows = 0;
+  for (const [index, row] of series.entries()) {
+    if (row?.bucket !== new Date(from + index * hourMs).toISOString().slice(0, 13)) return "malformed-summary";
+    if (row.pricedUsd === null) continue;
+    if (!Number.isFinite(row.pricedUsd)) return "malformed-summary";
+    pricedRows++;
+  }
+  if (count !== pricedRows) return "malformed-summary";
   if (count === 0 && spend.observedAt === null && spend.todayObservedAt === null &&
-      spend.pricedUsd === null && summary.todayPricedUsd === null) return "cold-unavailable";
+      spend.pricedUsd === null && todayPricedUsd === null) return "cold-unavailable";
 
   const observed = [utcTimestamp(spend.observedAt), utcTimestamp(spend.todayObservedAt)];
   if (observed.some((at) => !Number.isFinite(at) || at > receivedAt)) return "invalid-observation";
   if (observed.some((at) => receivedAt - at > maxObservationAgeMs)) return "stale-observation";
+  // Both aggregate prices come from the same Semon window for Shanghai Today.
+  if (!Number.isFinite(spend.pricedUsd) || spend.pricedUsd !== todayPricedUsd) return "malformed-summary";
   return count === 0 ? "empty-priced-buckets" : "passed";
 }
 
@@ -92,7 +102,7 @@ export async function smokeCostPromotion({ socketPath, evidencePath, budgetMs = 
       const result = received >= deadline ? "past-deadline" : assess(response, midnight, sentAt, receivedAt);
       attempts.push({ startedAt: new Date(sentAt).toISOString(), elapsedMs: Math.round(sent - start),
         durationMs: Math.round(received - sent), timeoutMs, status: response.status, error: response.error,
-        result, bodyBase64: response.body.toString("base64") });
+        result, body: response.body });
       if (result === "past-deadline" || (result === "socket-timeout" && timeoutMs < requestMs)) break;
       if (result !== "cold-unavailable") {
         outcome = result;
@@ -103,9 +113,12 @@ export async function smokeCostPromotion({ socketPath, evidencePath, budgetMs = 
       if (remaining < 1) break;
       await sleep(Math.min(retryMs, remaining));
     }
+    const probeElapsedMs = Math.round(performance.now() - start);
     const upstream = { request: `GET /api/analytics/spend?${query}`, originalOutcome: "not-exposed-by-socket" };
     writeFileSync(evidence, JSON.stringify({ request: `GET ${summaryPath}`, day, budgetMs, maxObservationAgeMs,
-      elapsedMs: Math.round(performance.now() - start), outcome, upstream, attempts }, null, 2) + "\n");
+      probeElapsedMs, outcome, upstream,
+      attempts: attempts.map(({ body, ...attempt }) => ({ ...attempt, bodyBase64: body.toString("base64") })),
+    }, null, 2) + "\n");
     return outcome;
   } finally {
     closeSync(evidence);

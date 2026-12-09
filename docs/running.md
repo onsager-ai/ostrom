@@ -221,19 +221,24 @@ evidence_dir=$(mktemp -d "${XDG_STATE_HOME:-$HOME/.local/state}/ostrom/cost-smok
 ```
 
 Use `/run/ostrom/platform.sock` for a system service. Run as an operator with permission to read
-the socket. The command only reads the Cost summary on that socket. An exit of zero confirms
-Shanghai Today with hourly buckets, at least one priced bucket, and Semon observations at most
-30 minutes old, the documented [live Semon freshness default](platform.md).
+the socket. The command only reads the Cost summary on that socket. An exit of zero confirms a
+complete Shanghai Today hourly series with at least one finite numeric row price, a priced bucket
+count that matches the rows, and matching finite prices in the two Today totals. A numeric zero
+counts as priced. Both Semon observations must be at most 30 minutes old, the documented
+[live Semon freshness default](platform.md).
 Observation age is measured at the socket read. A fresh observation may predate the restart.
 
-An initial HTTP 200 with zero priced buckets, null prices and null observations can occur while
-the upstream read completes. Only this response shape is retried, with a one-second delay and a
-four-second limit per socket read, all within a single 35-second deadline. A response with a fresh
-observation and zero priced buckets fails immediately. Wrong window, stale or invalid observation,
-malformed responses and socket errors also fail immediately. An exhausted cold read exits nonzero
-without establishing the cause. The command saves attempt timings, HTTP status and exact body
-bytes as base64 in a new mode-`0600` file. Keep this file and any decoded contents on the operator
-host, outside Git and CI artifacts.
+An initial HTTP 200 with an hourly series of null prices, zero priced buckets, null totals and
+null observations can occur while the upstream read completes. Only this response shape is
+retried, with a one-second delay and a four-second limit per socket read. Socket reads and retry
+waits share a 35-second probe budget. A response with a fresh observation and zero priced buckets
+fails immediately. Wrong window, stale or invalid observation, malformed responses and socket
+errors also fail immediately. An exhausted cold read exits nonzero without establishing the cause.
+
+The command records `probeElapsedMs` when probing ends, then encodes exact body bytes as base64,
+serializes the evidence with attempt timings and HTTP status, and writes and closes the new
+mode-`0600` file. Keep this file and any decoded contents on the operator host, outside Git and CI
+artifacts.
 
 The original Semon `GET /api/analytics/spend?range=today&granularity=hour&tz=Asia%2FShanghai`
 HTTP status, latency and body acceptance or rejection are hidden by the pinned app. Its existing
