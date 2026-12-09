@@ -15,7 +15,8 @@ import {
   appendDecisionEvent as insertDecisionEvent, getDecision as readDecision,
   listDecisionEvents as readDecisionEvents, listDecisions as readDecisions, verifyDecisionAudit as readDecisionAudit,
   insertOwnerDecisionChallenge, latestDecisionEventId, getOwnerDecisionChallenge, getConsumedOwnerDecisionChallenge,
-  getOriginalDecisionAuditId, updatePendingOwnerDecision, insertOwnerDecisionAudit,
+  getOriginalDecisionAuditId, updatePendingOwnerDecision, insertOwnerDecisionAudit, insertDecision, linkDecisionFollowUpGoal,
+  updateDecisionAnswer, supersedeDecisionRow, expireDecisionRow, resolveLaneDecisionRow,
 } from "./decisions-store.ts";
 import {
   enqueueDecisionDeliveryRow, pendingDecisionDeliveries, recordDecisionDeliveryMismatchRow, recordDecisionDeliveryRow, recordDecisionInboxFailureRow,
@@ -2558,15 +2559,12 @@ export class PlatformStore {
           throw new PlatformValidationError(`unknown follow-up goal ${followUpGoalId}`);
         }
       }
-      this.db.prepare(`INSERT INTO decision (
-        id, lane_id, authority, category, urgency, title, evidence_json, recommendation,
-        options_json, status, requested_by, answer_json, created_at, expires_at
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?, 'null', ?, ?)`).run(
-      id, input.laneId ?? null, input.authority, input.category, input.urgency, input.title,
-      encode(input.evidence ?? null, "evidence"), input.recommendation,
-      encode(input.options === undefined ? [] : input.options, "options"), input.requestedBy, time, expiresAt);
-      if (followUpGoalId !== null) this.db.prepare(`INSERT INTO decision_follow_up_goal (decision_id, goal_id, linked_at)
-        VALUES (?, ?, ?)`).run(id, followUpGoalId, time);
+      insertDecision(this.db, {
+        id, laneId: input.laneId ?? null, authority: input.authority, category: input.category, urgency: input.urgency, title: input.title,
+        evidenceJson: encode(input.evidence ?? null, "evidence"), recommendation: input.recommendation,
+        optionsJson: encode(input.options === undefined ? [] : input.options, "options"), requestedBy: input.requestedBy, createdAt: time, expiresAt,
+      });
+      if (followUpGoalId !== null) linkDecisionFollowUpGoal(this.db, id, followUpGoalId, time);
       this.appendDecisionEvent(id, "created", input.requestedBy, null, time);
       return this.getDecision(id)!;
     });
@@ -2807,9 +2805,10 @@ export class PlatformStore {
     status: AnswerDecisionInput["status"] | "resolved" | "deferred";
   }, detail: JsonValue): Decision {
     const time = this.now();
-    this.db.prepare(`UPDATE decision
-      SET status = ?, decided_by = ?, answer_json = ?, rationale = ?, decided_at = ?
-      WHERE id = ?`).run(input.status, input.decidedBy, encode(input.answer, "answer"), input.rationale ?? null, time, id);
+    updateDecisionAnswer(this.db, {
+      status: input.status, decidedBy: input.decidedBy, answerJson: encode(input.answer, "answer"),
+      rationale: input.rationale ?? null, decidedAt: time, id,
+    });
     this.appendDecisionEvent(id, "answered", input.decidedBy, detail, time);
     return this.getDecision(id)!;
   }
@@ -2824,7 +2823,7 @@ export class PlatformStore {
       if (this.getDecision(input.supersededById) === null) {
         throw new PlatformValidationError(`unknown replacement decision ${input.supersededById}`);
       }
-      this.db.prepare("UPDATE decision SET status = 'superseded', superseded_by_id = ? WHERE id = ?").run(input.supersededById, id);
+      supersedeDecisionRow(this.db, input.supersededById, id);
       this.appendDecisionEvent(id, "superseded", input.actor,
         { supersededById: input.supersededById, rationale: input.rationale ?? null }, this.now());
       return this.getDecision(id)!;
@@ -2837,7 +2836,7 @@ export class PlatformStore {
     return this.transaction(() => {
       const decision = this.requireDecisionState(id, ["pending", "deferred"], "expire");
       if (decision.ownerDeliveryStatus !== undefined) throw new DecisionStateError(id, decision.status, "expire");
-      this.db.prepare("UPDATE decision SET status = 'expired' WHERE id = ?").run(id);
+      expireDecisionRow(this.db, id);
       this.appendDecisionEvent(id, "expired", input.actor, { rationale: input.rationale ?? null }, this.now());
       return this.getDecision(id)!;
     });
@@ -3707,9 +3706,9 @@ export class PlatformStore {
       this.assertGenericDecisionWrite(decision);
       if (decision.status !== "pending") throw new DecisionStateError(id, decision.status, "resolve");
       const time = this.now();
-      this.db.prepare(`UPDATE decision SET status = ?, decided_by = ?,
-        answer_json = ?, rationale = ?, decided_at = ? WHERE id = ?`).run(
-      status, callerThread, encode(note ?? null, "answer"), note ?? null, time, id);
+      resolveLaneDecisionRow(this.db, {
+        status, decidedBy: callerThread, answerJson: encode(note ?? null, "answer"), rationale: note ?? null, decidedAt: time, id,
+      });
       this.appendDecisionEvent(id, "answered", callerThread,
         { source: "lane_self", note: note ?? null }, time);
       return this.getDecision(id)!;
