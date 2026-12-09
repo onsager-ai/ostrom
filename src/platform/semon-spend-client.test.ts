@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { test } from "node:test";
 import { setImmediate as nextTurn, setTimeout as delay } from "node:timers/promises";
 
-import { semonFixtureTime, semonFixtureToken, semonFixtureUrl, semonSpendV2Fixture, semonSpendWindowFixture } from "./semon-api.fixture.ts";
+import { semonFixtureTime, semonFixtureToken, semonFixtureUrl, semonSpendCacheEstimateFixture, semonSpendV2Fixture } from "./semon-api.fixture.ts";
 import { createSemonSpendClient, semonSpendParams } from "./semon-spend-client.ts";
 
 test("normalizes Semon spend queries and enforces calendar limits", () => {
@@ -21,11 +21,11 @@ test("normalizes Semon spend queries and enforces calendar limits", () => {
   assert.throws(() => params({ from: "2026-11-29", to: "2026-12-06", granularity: "hour" }), /1 to 7 calendar days/);
 });
 
-test("the client preserves optional route rows and cache-unknown fields in the requested zone", async (t) => {
+test("the client preserves optional route rows and cache estimates in the requested zone", async (t) => {
   const directory = mkdtempSync(join(tmpdir(), "ostrom-semon-spend-"));
   t.after(() => rmSync(directory, { recursive: true, force: true }));
   const { tokenFile } = semonFixtureToken(directory);
-  const payload = semonSpendWindowFixture(undefined, { range: "today", tz: "Asia/Shanghai" });
+  const payload = semonSpendCacheEstimateFixture(undefined, { range: "today", tz: "Asia/Shanghai" });
   const { by_route: routes, ...window } = payload.window;
   const client = createSemonSpendClient({
     baseUrl: semonFixtureUrl, tokenFile, now: () => Date.parse(semonFixtureTime),
@@ -39,6 +39,10 @@ test("the client preserves optional route rows and cache-unknown fields in the r
   assert.equal(bundle.today?.window.tz, "Asia/Shanghai");
   assert.equal(bundle.today?.window.by_route?.[1]?.cache_unknown_steps, 1);
   assert.deepEqual(bundle.today?.window.current.cache_unknown_usd_range, [1, 2]);
+  assert.equal(bundle.today?.window.current.cache_estimated_usd, 6);
+  assert.equal(bundle.today?.window.current.usd_estimated, true);
+  assert.equal(bundle.today?.window.by_route?.[1]?.prior_cache_estimated_usd, 2);
+  assert.deepEqual(bundle.today?.window.current.cache_estimate_sources, payload.window.cache_estimate_sources);
   assert.deepEqual(bundle.requested?.window.by_route, []);
   assert(bundle["30d"]);
   assert.equal(bundle["30d"].window.by_route, undefined);

@@ -8,7 +8,7 @@ import { readSemonFreshness } from "./freshness.ts";
 import { dryRunSemonAnalytics, parseSemonAnalytics, parseSemonSpendV2, readSemonAnalytics, SemonApiUpstreamError, SemonApiValidationError, SemonSyncConfigError,
   syncSemonAnalytics } from "./semon-api.ts";
 import { interactionCount, semonCheckpointsFixture, semonCommunicationFixture, semonCompletenessFixture, semonFixtureTime, semonFixtureToken,
-  semonFixtureUrl, semonOwnerFixture, semonPilotFixture, semonSpendFixture, semonSpendV2Fixture, semonSpendWindowFixture, semonTasksFixture,
+  semonFixtureUrl, semonOwnerFixture, semonPilotFixture, semonSpendFixture, semonSpendV2Fixture, semonSpendCacheEstimateFixture, semonSpendWindowFixture, semonTasksFixture,
   semonTasksV2Fixture } from "./semon-api.fixture.ts";
 import { semonDigestCost } from "./spend-digest-cost.fixture.ts";
 import { PlatformStore, t3AgentId } from "./store.ts";
@@ -108,6 +108,35 @@ test("spend v2 preserves additive window, scope, model, totals and route fields"
   assert.throws(() => parseSemonSpendV2({ ...raw, window: { ...raw.window, by_route: [
     { ...raw.window.by_route[0], cache_unknown_steps: -1 },
   ] } }), /invalid window\.by_route\[0\]\.cache_unknown_steps$/);
+});
+
+test("spend v2 preserves historical cache estimates and validates their sources", () => {
+  const previous = parseSemonSpendV2(semonSpendWindowFixture());
+  assert.equal(previous.window.current.cache_estimated_usd, undefined);
+  assert.equal(previous.window.by_scope[0]?.prior_cache_estimated_usd, undefined);
+
+  const raw = semonSpendCacheEstimateFixture();
+  const { window, buckets } = parseSemonSpendV2(raw);
+  for (const row of [window, window.current, window.buckets[1], window.by_harness_model[1], window.by_route?.[1]]) {
+    assert.equal(row?.cache_estimated_usd, 6);
+    assert.equal(row?.usd_estimated, true);
+    assert.equal(row?.cache_estimated_steps, 1);
+    assert.equal(row?.cache_estimated_tokens, 4);
+    assert.equal(row?.cache_range_only_steps, 0);
+    assert.equal(row?.cache_range_only_tokens, 0);
+    assert.deepEqual(row?.cache_estimate_sources, raw.window.cache_estimate_sources);
+  }
+  assert.equal(window.current.exact_usd, 4);
+  assert.equal(window.by_scope[1]?.cache_estimated_usd, 5);
+  assert.equal(window.by_scope[0]?.prior_cache_estimated_usd, 2);
+  assert.equal(window.by_harness_model[1]?.prior_cache_estimated_usd, 2);
+  assert.equal(window.by_route?.[1]?.prior_cache_estimated_usd, 2);
+  assert.equal(buckets.hourly_48h[0]?.cache_estimated_usd, 2);
+
+  const source = raw.window.cache_estimate_sources[0]!;
+  assert.throws(() => parseSemonSpendV2({ ...raw, window: { ...raw.window, cache_estimate_sources: [
+    { ...source, shares: { ...source.shares, fresh: -1 } },
+  ] } }), /invalid window\.cache_estimate_sources\[0\]\.shares\.fresh$/);
 });
 
 test("analytics returns compact task rows with lanes, timestamps and pricing coverage", (t) => {

@@ -730,6 +730,7 @@ export interface FactoryRangeMetrics extends CalendarZone {
   spendSeries?: FactorySpendBucket[];
   spend: { rollupPaused: boolean; observedAt: string | null; todayObservedAt: string | null; pricedUsd: number | null; pricedSteps: number; unpricedSteps: number; unpricedShare: number | null;
     stale?: boolean; todayStale?: boolean;
+    estimatedUsd?: number; usdEstimated?: boolean;
     completedGoals?: number; mergedPrs?: number;
     costPerGoalDone: number | null;
     costPerMergedPr: number | null; bucketsWithSpend: number; bucketsMissingSpend: number; partialBackfill: boolean;
@@ -780,6 +781,9 @@ export interface AnalyticsSpendDigest {
 
 export interface AnalyticsCostUnpriced {
   totalTokens: number;
+  cacheRangeOnlyTokens: number;
+  estimatedTokens: number;
+  estimatedUsd: number;
   unpricedTokens: number;
   cacheUnknownTokens: number;
   cacheUnknownRange: [number, number] | null;
@@ -793,9 +797,15 @@ export interface AnalyticsCostUnpriced {
   }[];
 }
 
-interface AnalyticsWindowSpend {
+export interface AnalyticsWindowSpend {
   exactUsd: number;
+  estimatedUsd: number;
+  totalUsd: number;
   priorExactUsd: number;
+  priorEstimatedUsd: number;
+  priorTotalUsd: number;
+  usdEstimated: boolean;
+  cacheRangeOnlyTokens: number;
   antigravityListUsd: number;
   totalTokens: number;
   unpricedTokens: number;
@@ -823,6 +833,8 @@ export interface AnalyticsWindowRouteSpend {
   usdRange: [number, number] | null;
   unpricedTokens: number;
   exactUsd?: number;
+  estimatedUsd?: number;
+  usdEstimated?: boolean;
   listEstUsd?: number;
   source: "window_route" | "window_harness";
 }
@@ -900,6 +912,8 @@ export interface AnalyticsSummary extends Pick<FactoryRangeMetrics, "range" | "f
       priorMergedPrs?: number;
       pricedUsd: number | null;
       priorPricedUsd: number | null;
+      estimatedUsd?: number;
+      priorEstimatedUsd?: number;
       costPerGoalDone: number | null;
       costPerMergedPr: number | null;
       priorCostPerGoalDone: number | null;
@@ -907,7 +921,13 @@ export interface AnalyticsSummary extends Pick<FactoryRangeMetrics, "range" | "f
       pricedShare: number | null;
       priorPricedShare: number | null;
     } | null;
-    todayCompare: { currentUsd: number | null; priorUsd: number | null; mode: "same_time_yesterday" | "yesterday" };
+    todayCompare: {
+      currentUsd: number | null;
+      priorUsd: number | null;
+      estimatedUsd?: number;
+      priorEstimatedUsd?: number;
+      mode: "same_time_yesterday" | "yesterday";
+    };
   };
   quality: {
     feedbackLoops: AnalyticsFeedbackLoops;

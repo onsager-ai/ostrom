@@ -1,7 +1,10 @@
 import { offsetDay } from "./adoption.ts";
 import { readSpendSummary, type SpendSummaryReader } from "./budget-observer.ts";
 import type { SemonSpendV2 } from "./semon-api.ts";
-import { aggregateLaneSpend, aggregateWindowLaneSpend, createScopeLaneMapper, sumNullable, sumUsdRange, type ScopeLaneMapper } from "./semon-spend-attribution.ts";
+import {
+  addWindowSpend, aggregateLaneSpend, aggregateWindowLaneSpend, createScopeLaneMapper, emptyWindowSpend,
+  meteredUsd, sumNullable, sumUsdRange, trulyUnpricedTokens, unestimatedCacheTokens, type ScopeLaneMapper,
+} from "./semon-spend-attribution.ts";
 import { semonSpendDayLimit, type SemonSpendQuery, type SharedSpendBundle, type WindowedSpend } from "./semon-spend-client.ts";
 import { calendarZone, previousDayWindow, type PlatformStore } from "./store.ts";
 import { dashboardSpendWindows, spendWindow } from "./types.ts";
@@ -141,8 +144,10 @@ function spendBucketTime(bucket: string) {
   return Date.parse(`${bucket.slice(0, 13)}:00:00${offset}`);
 }
 
-const hasExactSpend = (bucket: { exact_usd: number; total_tokens: number }, pricedSteps = 0, unpricedSteps?: number) =>
-  bucket.exact_usd > 0 || bucket.total_tokens === 0 || pricedSteps > 0 || unpricedSteps === 0;
+type MeteredBucket = Parameters<typeof meteredUsd>[0] & { total_tokens: number };
+
+const hasMeteredSpend = (bucket: MeteredBucket, pricedSteps = 0, unpricedSteps?: number) =>
+  meteredUsd(bucket) > 0 || bucket.total_tokens === 0 || pricedSteps > 0 || unpricedSteps === 0;
 
 export function projectPriorHourlySpend(prior: FactoryRangeMetrics, { requested, today }: WindowedSpend): FactorySeriesBucket[] {
   // History contains whole UTC hours. A local window starting mid-hour has different bucket boundaries.
@@ -153,7 +158,7 @@ export function projectPriorHourlySpend(prior: FactoryRangeMetrics, { requested,
   return prior.series.map((row) => {
     const measured = hours.get(row.bucket);
     if (!measured) return row;
-    const pricedUsd = hasExactSpend(measured, measured.priced_steps, measured.unpriced_steps) ? measured.exact_usd : null;
+    const pricedUsd = hasMeteredSpend(measured, measured.priced_steps, measured.unpriced_steps) ? meteredUsd(measured) : null;
     return { ...row, pricedUsd, spendObservedAt: pricedUsd === null ? null : report.generated_at_utc,
       pricedSteps: measured.priced_steps, unpricedSteps: measured.unpriced_steps,
       costPerGoalDone: pricedUsd === null ? null : ratio(pricedUsd, row.completedGoals),
@@ -185,6 +190,7 @@ export function projectFactorySpend(metrics: FactoryRangeMetrics, bundle: Window
     [row.bucket.length > 10 ? new Date(spendBucketTime(row.bucket)).toISOString().slice(0, 13) : row.bucket, row]));
   const history = new Map((hourly ? report?.buckets.hourly_48h : window?.tz === "UTC" ? report?.buckets.daily_90d : [])
     ?.map((row) => [row.bucket, row]));
+  let bucketEstimatedUsd: number | undefined;
   const series = metrics.series.map((row) => {
     const measured = buckets.get(row.bucket);
     if (measured && partialWindow) {
@@ -197,9 +203,12 @@ export function projectFactorySpend(metrics: FactoryRangeMetrics, bundle: Window
     const utc = history.get(row.bucket);
     const aligned = !hourly || (measured !== undefined && spendBucketTime(measured.bucket) % hourMs === 0);
     const steps = aligned && utc?.total_tokens === measured?.total_tokens ? utc : undefined;
-    // Semon emits zero for both empty buckets and buckets with usage but no exact price.
-    const pricedUsd = measured && hasExactSpend(measured, steps?.priced_steps, steps?.unpriced_steps ?? window?.current.unpriced_steps)
-      ? measured.exact_usd : null;
+    // Semon emits zero for both empty buckets and buckets with usage but no metered price.
+    const pricedUsd = measured && hasMeteredSpend(measured, steps?.priced_steps, steps?.unpriced_steps ?? window?.current.unpriced_steps)
+      ? meteredUsd(measured) : null;
+    if (partialWindow && pricedUsd !== null && measured?.cache_estimated_usd !== undefined) {
+      bucketEstimatedUsd = (bucketEstimatedUsd ?? 0) + measured.cache_estimated_usd;
+    }
     return {
       ...row, partial: row.partial || measured?.partial === true,
       pricedUsd, spendObservedAt: pricedUsd === null ? null : at,
@@ -213,17 +222,20 @@ export function projectFactorySpend(metrics: FactoryRangeMetrics, bundle: Window
   const totals = metrics.range === "24h" ? report?.totals["24h"] : window?.current;
   const pricedUsd = partialWindow
     ? bucketsWithSpend === 0 ? null : series.reduce((sum, row) => sum + (row.pricedUsd ?? 0), 0)
-    : totals?.exact_usd ?? null;
+    : totals ? meteredUsd(totals) : null;
+  const estimatedUsd = partialWindow ? bucketEstimatedUsd : totals?.cache_estimated_usd;
   const pricedSteps = partialWindow ? series.reduce((sum, row) => sum + (row.pricedSteps ?? 0), 0) : totals?.priced_steps ?? 0;
   const unpricedSteps = partialWindow ? series.reduce((sum, row) => sum + (row.unpricedSteps ?? 0), 0) : totals?.unpriced_steps ?? 0;
   const { completedGoals, mergedPrs } = metrics.ownerInteractionsPerUnit;
   return {
     ...metrics, series, spendTimeZone: metrics.timeZone,
-    todayPricedUsd: today?.window?.current.exact_usd ?? today?.totals.today.metered_exact_usd ?? null,
+    todayPricedUsd: today?.window ? meteredUsd(today.window.current)
+      : today ? today.totals.today.metered_exact_usd + (today.totals.today.cache_estimated_usd ?? 0) : null,
     todayTimeZone: today?.window?.tz ?? metrics.timeZone,
     todaySpendDate: today?.window?.to_date ?? metrics.todaySpendDate,
     spend: {
       rollupPaused: false, observedAt: at, todayObservedAt: today?.generated_at_utc ?? null, pricedUsd, pricedSteps, unpricedSteps,
+      ...(estimatedUsd !== undefined && { estimatedUsd, usdEstimated: estimatedUsd > 0 }),
       stale: (bundle.requested === null && metrics.range === "today" ? stale?.today : stale?.requested) === true,
       todayStale: stale?.today === true, completedGoals, mergedPrs,
       unpricedShare: ratio(unpricedSteps, pricedSteps + unpricedSteps), bucketsWithSpend, bucketsMissingSpend,
@@ -277,27 +289,30 @@ function namedModels(rows: SpendWindow["by_harness_model"]): WindowModel[] {
   });
 }
 
-function modelCacheUnknownRange(row: WindowModel) {
-  return (row.cache_unknown_tokens ?? 0) > 0 || row.cache_unknown ? row.cache_unknown_usd_range ?? row.usd_range : null;
-}
-
 function windowUnpriced(current: SpendWindow["current"], models: WindowModel[]): AnalyticsCostUnpriced {
   const byHarness = new Map<string, AnalyticsCostUnpriced["byHarness"][number]>();
   for (const row of models) {
+    const tokens = trulyUnpricedTokens(row);
+    if (tokens === 0) continue;
+    const cacheRangeOnlyTokens = unestimatedCacheTokens(row);
     const harness = row.harness;
     const total = byHarness.get(harness) ?? { harness, tokens: 0, unpricedTokens: 0, cacheUnknownTokens: 0, cacheUnknownRange: null };
-    total.tokens += row.total_tokens;
+    total.tokens += tokens;
     total.unpricedTokens += row.unpriced_tokens;
-    total.cacheUnknownTokens += row.cache_unknown_tokens ?? 0;
-    total.cacheUnknownRange = sumUsdRange(total.cacheUnknownRange, modelCacheUnknownRange(row));
+    total.cacheUnknownTokens += cacheRangeOnlyTokens;
+    if (cacheRangeOnlyTokens > 0) {
+      total.cacheUnknownRange = sumUsdRange(total.cacheUnknownRange, row.cache_unknown_usd_range ?? row.usd_range);
+    }
     byHarness.set(harness, total);
   }
+  const cacheRangeOnlyTokens = unestimatedCacheTokens(current);
   return {
-    totalTokens: current.total_tokens, unpricedTokens: current.unpriced_tokens,
-    cacheUnknownTokens: current.cache_unknown_tokens ?? 0, cacheUnknownRange: current.cache_unknown_usd_range ?? null,
+    totalTokens: trulyUnpricedTokens(current), unpricedTokens: current.unpriced_tokens,
+    cacheUnknownTokens: current.cache_unknown_tokens ?? 0, cacheRangeOnlyTokens,
+    estimatedTokens: current.cache_estimated_tokens ?? 0, estimatedUsd: current.cache_estimated_usd ?? 0,
+    cacheUnknownRange: cacheRangeOnlyTokens > 0 ? current.cache_unknown_usd_range ?? null : null,
     antigravityListUsd: current.antigravity_list_usd,
-    byHarness: [...byHarness.values()].filter((row) => row.unpricedTokens + row.cacheUnknownTokens > 0)
-      .sort((a, b) => b.tokens - a.tokens || a.harness.localeCompare(b.harness)),
+    byHarness: [...byHarness.values()].sort((a, b) => b.tokens - a.tokens || a.harness.localeCompare(b.harness)),
   };
 }
 
@@ -306,26 +321,15 @@ function windowModels(rows: WindowModel[]): AnalyticsWindowModelSpend[] {
   for (const row of rows) {
     const { harness, model } = row;
     const key = JSON.stringify([harness, model]);
-    const total = byModel.get(key) ?? {
-      harness, model, exactUsd: 0, priorExactUsd: 0, antigravityListUsd: 0, totalTokens: 0,
-      unpricedTokens: 0, cacheUnknownTokens: 0, totalUnpricedTokens: 0, cacheUnknownRange: null,
-    };
-    const cacheUnknownTokens = row.cache_unknown_tokens ?? 0;
-    total.exactUsd += row.exact_usd;
-    total.priorExactUsd += row.prior_exact_usd;
-    total.antigravityListUsd += row.antigravity_list_usd;
-    total.totalTokens += row.total_tokens;
-    total.unpricedTokens += row.unpriced_tokens;
-    total.cacheUnknownTokens += cacheUnknownTokens;
-    total.totalUnpricedTokens += row.unpriced_tokens + cacheUnknownTokens;
-    total.cacheUnknownRange = sumUsdRange(total.cacheUnknownRange, modelCacheUnknownRange(row));
+    const total = byModel.get(key) ?? { harness, model, ...emptyWindowSpend() };
+    addWindowSpend(total, row, row.cache_unknown_usd_range ?? row.usd_range);
     byModel.set(key, total);
   }
   return [...byModel.values()].filter((row) =>
-    row.exactUsd > 0 || row.priorExactUsd > 0 || row.antigravityListUsd > 0 || row.totalTokens > 0 || row.totalUnpricedTokens > 0)
+    row.totalUsd > 0 || row.priorTotalUsd > 0 || row.antigravityListUsd > 0 || row.totalTokens > 0 || row.totalUnpricedTokens > 0)
     .sort((a, b) => {
-      const spend = a.exactUsd > 0 || b.exactUsd > 0
-        ? b.exactUsd - a.exactUsd
+      const spend = a.totalUsd > 0 || b.totalUsd > 0
+        ? b.totalUsd - a.totalUsd
         : b.antigravityListUsd - a.antigravityListUsd || b.totalUnpricedTokens - a.totalUnpricedTokens;
       return spend || a.model.localeCompare(b.model);
     });
@@ -348,9 +352,21 @@ function windowRoutes(rows: NonNullable<SpendWindow["by_route"]>): AnalyticsWind
     const group = JSON.stringify([label, access]);
     const total: AnalyticsWindowRouteSpend = byRoute.get(group) ?? { label, access, calls: 0, usdEst: null, usdRange: null, unpricedTokens: 0, source: "window_route" };
     total.calls += row.calls;
-    total.usdEst = sumNullable(total.usdEst, row.usd_est);
-    total.usdRange = sumUsdRange(total.usdRange, row.cache_unknown_usd_range ?? row.usd_range);
-    total.unpricedTokens += row.cache_unknown_tokens ?? 0;
+    const rangeOnlyTokens = unestimatedCacheTokens(row);
+    const estimatedUsd = row.cache_estimated_usd ?? 0;
+    const usdEst = estimatedUsd > 0 ? (row.usd_est ?? 0) + estimatedUsd : row.usd_est;
+    total.usdEst = sumNullable(total.usdEst, usdEst);
+    if (row.cache_estimated_usd !== undefined) {
+      total.estimatedUsd = (total.estimatedUsd ?? 0) + estimatedUsd;
+      total.usdEstimated = total.estimatedUsd > 0;
+    }
+    const hasCacheEstimate = estimatedUsd > 0 || (row.cache_estimated_tokens ?? 0) > 0
+      || (row.cache_unknown_tokens ?? 0) > rangeOnlyTokens;
+    // A legacy route can still carry a proxy range alongside the point price.
+    if (rangeOnlyTokens > 0 || usdEst === null || !hasCacheEstimate) {
+      total.usdRange = sumUsdRange(total.usdRange, row.cache_unknown_usd_range ?? row.usd_range);
+    }
+    total.unpricedTokens += rangeOnlyTokens;
     byRoute.set(group, total);
   }
   return [...byRoute.values()];
@@ -370,13 +386,17 @@ function windowHarnessRoutes(rows: WindowModel[]): AnalyticsWindowRouteSpend[] {
     total.calls += row.priced_steps + row.unpriced_steps + (row.cache_unknown_steps ?? 0);
     total.exactUsd += row.exact_usd;
     total.listEstUsd += row.antigravity_list_usd;
-    total.usdRange = sumUsdRange(total.usdRange, row.cache_unknown_usd_range);
-    total.unpricedTokens += row.unpriced_tokens + (row.cache_unknown_tokens ?? 0);
+    if (row.cache_estimated_usd !== undefined) {
+      total.estimatedUsd = (total.estimatedUsd ?? 0) + row.cache_estimated_usd;
+      total.usdEstimated = total.estimatedUsd > 0;
+    }
+    if (unestimatedCacheTokens(row) > 0) total.usdRange = sumUsdRange(total.usdRange, row.cache_unknown_usd_range);
+    total.unpricedTokens += trulyUnpricedTokens(row);
     byRoute.set(label, total);
   }
-  return [...byRoute.values()].filter((row) =>
-    row.calls > 0 || row.exactUsd > 0 || row.listEstUsd > 0 || row.usdRange !== null || row.unpricedTokens > 0)
-    .map((row) => ({ ...row, usdEst: row.exactUsd || row.listEstUsd || null }))
+  return [...byRoute.values()]
+    .map((row) => ({ ...row, usdEst: (row.exactUsd + (row.estimatedUsd ?? 0)) || row.listEstUsd || null }))
+    .filter((row) => row.calls > 0 || row.usdEst !== null || row.usdRange !== null || row.unpricedTokens > 0)
     .sort((a, b) => Number(a.access === "other") - Number(b.access === "other")
       || (b.usdEst ?? 0) - (a.usdEst ?? 0) || a.label.localeCompare(b.label));
 }
@@ -395,8 +415,10 @@ export function liveAnalyticsCost(
   const lanes = window || today ? store.listLanes() : [];
   const mapper = window || today ? createScopeLaneMapper(store, lanes).mapScopeToLane : null;
   const unpriced = window ? windowUnpriced(window.current, models) : null;
-  const comparableUsd = (bucket: SemonSpendV2["window"]["current"] | undefined) =>
-    bucket && hasExactSpend(bucket, bucket.priced_steps, bucket.unpriced_steps) ? bucket.exact_usd : null;
+  const comparableUsd = (bucket: SpendWindow["current"] | undefined) =>
+    bucket && hasMeteredSpend(bucket, bucket.priced_steps, bucket.unpriced_steps) ? meteredUsd(bucket) : null;
+  const todayCurrent = todayWindow?.current ?? today?.totals.today;
+  const todayPrior = todayWindow?.prior_comparable ?? today?.totals.same_time_yesterday;
   const cost = {
     digest: today && mapper && liveAnalyticsSpendDigest(today, mapper),
     unpriced,
@@ -407,9 +429,12 @@ export function liveAnalyticsCost(
       byModel: windowModels(models),
       byRoute: window.by_route === undefined ? windowHarnessRoutes(models) : windowRoutes(window.by_route),
     } : null,
-    todayCompare: { currentUsd: comparableUsd(today?.window?.current ?? today?.totals.today),
-      priorUsd: comparableUsd(today?.window?.prior_comparable ?? today?.totals.same_time_yesterday),
-      mode: "same_time_yesterday" as const },
+    todayCompare: {
+      currentUsd: comparableUsd(todayCurrent), priorUsd: comparableUsd(todayPrior),
+      ...(todayCurrent?.cache_estimated_usd !== undefined && { estimatedUsd: todayCurrent.cache_estimated_usd }),
+      ...(todayPrior?.cache_estimated_usd !== undefined && { priorEstimatedUsd: todayPrior.cache_estimated_usd }),
+      mode: "same_time_yesterday" as const,
+    },
   };
   if (!window || metrics.range === "24h" || partialCustomSpendWindow(metrics)) return { ...cost, completeDelta: null };
   const { current, prior_comparable: prior, from_date, to_date, buckets, granularity } = window;
@@ -418,16 +443,19 @@ export function liveAnalyticsCost(
   const { completedGoals, mergedPrs } = metrics.ownerInteractionsPerUnit;
   const priorCompletedGoals = priorCount("completedGoals");
   const priorMergedPrs = priorCount("mergedPrs");
+  const priorUsd = comparableUsd(prior);
   return {
     ...cost,
     completeDelta: {
       comparisonBasis, completedGoals, priorCompletedGoals, mergedPrs, priorMergedPrs,
       completeDays: (Date.parse(to_date) - Date.parse(from_date)) / dayMs + 1,
       ...(granularity === "hour" && { completeHours: buckets.filter(({ partial }) => !partial).length }),
-      pricedUsd: comparableUsd(current), priorPricedUsd: comparableUsd(prior),
+      pricedUsd: comparableUsd(current), priorPricedUsd: priorUsd,
+      ...(current.cache_estimated_usd !== undefined && { estimatedUsd: current.cache_estimated_usd }),
+      ...(prior.cache_estimated_usd !== undefined && { priorEstimatedUsd: prior.cache_estimated_usd }),
       costPerGoalDone: metrics.spend.costPerGoalDone, costPerMergedPr: metrics.spend.costPerMergedPr,
-      priorCostPerGoalDone: comparableUsd(prior) === null ? null : ratio(prior.exact_usd, priorCompletedGoals),
-      priorCostPerMergedPr: comparableUsd(prior) === null ? null : ratio(prior.exact_usd, priorMergedPrs),
+      priorCostPerGoalDone: priorUsd === null ? null : ratio(priorUsd, priorCompletedGoals),
+      priorCostPerMergedPr: priorUsd === null ? null : ratio(priorUsd, priorMergedPrs),
       pricedShare: ratio(current.priced_steps, current.priced_steps + current.unpriced_steps),
       priorPricedShare: ratio(prior.priced_steps, prior.priced_steps + prior.unpriced_steps),
     },

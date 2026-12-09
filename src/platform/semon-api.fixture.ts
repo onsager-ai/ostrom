@@ -183,6 +183,45 @@ export function semonSpendWindowFixture(...args: Parameters<typeof semonSpendV2F
   };
 }
 
+export function semonSpendCacheEstimateFixture(...args: Parameters<typeof semonSpendV2Fixture>) {
+  const report = semonSpendWindowFixture(...args);
+  const { window } = report;
+  const cacheEstimate = {
+    cache_estimated_usd: 6, usd_estimated: true, cache_estimated_tokens: 4, cache_estimated_steps: 1,
+    cache_range_only_tokens: 0, cache_range_only_steps: 0,
+    cache_estimate_sources: [{
+      harness: "codex", model: null, route: "codex", fallback_level: "harness",
+      window_days: 7, window_start: offsetDay(window.from_date, -7), window_end: offsetDay(window.from_date, -1),
+      sample_size: 12, shares: { fresh: 0.25, cache_read: 0.5, cache_write_5m: 0.25, cache_write_1h: 0 },
+    }],
+  };
+  return {
+    ...report,
+    buckets: {
+      ...report.buckets,
+      hourly_48h: [{
+        ...report.buckets.hourly_48h[0]!, bucket: `${offsetDay(window.to_date, -1)}T00`,
+        exact_usd: 0, priced_steps: 0, unpriced_steps: 1, cache_estimated_usd: 2,
+      }],
+    },
+    window: {
+      ...window, ...cacheEstimate,
+      current: { ...window.current, ...cacheEstimate },
+      prior_comparable: { ...window.prior_comparable, cache_estimated_usd: 2 },
+      buckets: window.buckets.map((row, index) => index === 1 ? { ...row, ...cacheEstimate } : row),
+      by_scope: [
+        { ...window.by_scope[0]!, prior_cache_estimated_usd: 2 },
+        { ...window.by_scope[1]!, ...cacheEstimate, cache_estimated_usd: 5 },
+        { ...window.by_scope[2]!, cache_estimated_usd: 1 },
+      ],
+      by_harness_model: window.by_harness_model.map((row, index) => index === 1
+        ? { ...row, ...cacheEstimate, prior_cache_estimated_usd: 2 } : row),
+      by_route: window.by_route.map((row, index) => index === 1
+        ? { ...row, ...cacheEstimate, prior_cache_estimated_usd: 2 } : row),
+    },
+  };
+}
+
 export function semonPilotFixture(generatedAt = semonFixtureTime) {
   const stats = { confirmed: 0, provisional: 1, inFlight: 0 };
   return {

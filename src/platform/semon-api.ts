@@ -133,12 +133,23 @@ const cacheUnknownFields = {
   cache_unknown_tokens: optional(count), cache_unknown_steps: optional(count),
   cache_unknown_usd_range: optional(nullable(usdRange)),
 };
+const cacheEstimateFields = {
+  cache_estimated_usd: optional(amount), usd_estimated: optional(bool),
+  cache_estimated_steps: optional(count), cache_estimated_tokens: optional(count),
+  cache_range_only_steps: optional(count), cache_range_only_tokens: optional(count),
+  cache_estimate_sources: optional(rows(fields({
+    harness: nonempty, model: nullable(string), route: nonempty, fallback_level: nonempty,
+    window_days: count, window_start: day, window_end: day, sample_size: count,
+    shares: fields({ fresh: amount, cache_read: amount, cache_write_5m: amount, cache_write_1h: amount }),
+  }))),
+};
+const priorCostFields = { prior_exact_usd: amount, prior_cache_estimated_usd: optional(amount) };
 const costFields = {
   exact_usd: amount, metered_exact_usd: amount, metered_exact_plus_proxy_usd: amount,
   antigravity_list_usd: amount, exact_plus_proxy_usd: amount,
   total_tokens: count, unpriced_tokens: count, priced_steps: count, unpriced_steps: count,
 };
-const costFieldsV2 = { ...costFields, ...cacheUnknownFields };
+const costFieldsV2 = { ...costFields, ...cacheUnknownFields, ...cacheEstimateFields };
 const costV2 = fields(costFieldsV2);
 const spendTotals = <T>(cost: Validate<T>) => fields({
   today: cost, "24h": cost, "7d": cost, "30d": cost, same_time_yesterday: optional(cost),
@@ -192,7 +203,7 @@ const scopeV2 = { ...scopeKeys, lane: optional(nullable(string)), ...costFieldsV
 const scopeModelV2 = { ...scopeKeys, harness: nonempty, model: string, total_tokens: count, unpriced_tokens: count, ...estimates };
 const modelV2 = { harness: nonempty, model: nullable(string), cache_unknown: bool, ...costFieldsV2, ...estimates, prev_7d_daily_avg_usd: nullable(amount) };
 const routeV2 = {
-  route: nonempty, access: nonempty, calls: count, tokens: count, ...estimates, ...cacheUnknownFields, by_method: methods,
+  route: nonempty, access: nonempty, calls: count, tokens: count, ...estimates, ...cacheUnknownFields, ...cacheEstimateFields, by_method: methods,
 };
 const windowBucket = checked((value): value is string => isAdoptionDay(value) || typeof value === "string"
   && /^\d{4}-\d\d-\d\dT(?:[01]\d|2[0-3])(?::00)?(?:Z|[+-](?:[01]\d|2[0-3]):[0-5]\d)$/.test(value)
@@ -212,15 +223,20 @@ const spendV2 = fields({
   schema: oneOf("semon-analytics-spend/v2"),
   ...spendFields,
   totals: spendTotals(costV2),
+  buckets: fields({
+    hourly_48h: rows(fields({ bucket: hour, ...costFieldsV2 })),
+    daily_90d: rows(fields({ bucket: day, ...costFieldsV2 })),
+  }),
   pricing_coverage: fields({ today: coverageV2, prev_7d: coverageV2 }),
   window: fields({
     range: nullable(oneOf("today", "7d", "30d", "90d")), from_date: day, to_date: day,
     granularity: oneOf("hour", "day"), tz: nonempty, current: costV2, prior_comparable: costV2,
-    buckets: rows(fields({ bucket: windowBucket, exact_usd: amount, metered_exact_plus_proxy_usd: amount,
+    ...cacheUnknownFields, ...cacheEstimateFields,
+    buckets: rows(fields({ ...cacheUnknownFields, ...cacheEstimateFields, bucket: windowBucket, exact_usd: amount, metered_exact_plus_proxy_usd: amount,
       antigravity_list_usd: amount, exact_plus_proxy_usd: amount, total_tokens: count, partial: bool })),
-    by_scope: rows(fields({ ...scopeV2, prior_exact_usd: amount })),
-    by_harness_model: rows(fields({ ...modelV2, prior_exact_usd: amount })),
-    by_route: optional(rows(fields(routeV2))),
+    by_scope: rows(fields({ ...scopeV2, ...priorCostFields })),
+    by_harness_model: rows(fields({ ...modelV2, ...priorCostFields })),
+    by_route: optional(rows(fields({ ...routeV2, prior_cache_estimated_usd: optional(amount) }))),
   }),
   by_scope: rows(fields(scopeV2)),
   by_harness_model: rows(fields(modelV2)),
