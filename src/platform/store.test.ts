@@ -343,6 +343,20 @@ test("migration 38 preserves challenges, audits and outbox links while allowing 
   assert.equal(db.prepare("SELECT action FROM decision_audit WHERE decision_id = ?").get(rejected.id)?.["action"], "rejected");
 });
 
+test("create decision reads requestedBy after evidence serialization", (t) => {
+  const store = memory(t);
+  const input = { ...decisionInput("late-requested-by"), requestedBy: "validated-requester", evidence: null } as CreateDecisionInput;
+  input.evidence = { toJSON: () => {
+    input.requestedBy = "persisted-requester";
+    return { serialized: true };
+  } } as unknown as CreateDecisionInput["evidence"];
+
+  const decision = store.createDecision(input);
+
+  assert.equal(decision.requestedBy, "persisted-requester");
+  assert.deepEqual(decision.evidence, { serialized: true });
+});
+
 test("owner answers preserve chosen options and free-text replies", (t) => {
   const store = memory(t);
   const actor = { sub: "fixture-subject", email: "fixture-owner@example.test" };

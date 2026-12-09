@@ -91,6 +91,15 @@ export function insertDecisionFollowUpGoal(db: Pick<DatabaseSync, "prepare">, de
     VALUES (?, ?, ?)`).run(decisionId, goalId, linkedAt);
 }
 
+export function insertDecisionRow(db: Pick<DatabaseSync, "prepare">, bind: () => readonly [string, string | null, string, string,
+  string, string, string, string, string, string, string, string | null]): void {
+  const statement = db.prepare(`INSERT INTO decision (
+    id, lane_id, authority, category, urgency, title, evidence_json, recommendation,
+    options_json, status, requested_by, answer_json, created_at, expires_at
+  ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?, 'null', ?, ?)`);
+  statement.run(...bind());
+}
+
 export function deleteDecisionFollowUpGoal(db: Pick<DatabaseSync, "prepare">, decisionId: string): void {
   db.prepare("DELETE FROM decision_follow_up_goal WHERE decision_id = ?").run(decisionId);
 }

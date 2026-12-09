@@ -16,7 +16,7 @@ import {
   listDecisionEvents as readDecisionEvents, listDecisions as readDecisions, verifyDecisionAudit as readDecisionAudit,
   insertOwnerDecisionChallenge, latestDecisionEventId, getOwnerDecisionChallenge, getConsumedOwnerDecisionChallenge,
   getOriginalDecisionAuditId, updatePendingOwnerDecision, insertOwnerDecisionAudit,
-  supersedeDecisionRow, expireDecisionRow, insertDecisionFollowUpGoal, deleteDecisionFollowUpGoal, upsertDecisionFollowUpGoal,
+  supersedeDecisionRow, expireDecisionRow, insertDecisionFollowUpGoal, insertDecisionRow, deleteDecisionFollowUpGoal, upsertDecisionFollowUpGoal,
 } from "./decisions-store.ts";
 import {
   enqueueDecisionDeliveryRow, pendingDecisionDeliveries, recordDecisionDeliveryMismatchRow, recordDecisionDeliveryRow, recordDecisionInboxFailureRow,
@@ -2559,13 +2559,11 @@ export class PlatformStore {
           throw new PlatformValidationError(`unknown follow-up goal ${followUpGoalId}`);
         }
       }
-      this.db.prepare(`INSERT INTO decision (
-        id, lane_id, authority, category, urgency, title, evidence_json, recommendation,
-        options_json, status, requested_by, answer_json, created_at, expires_at
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?, 'null', ?, ?)`).run(
-      id, input.laneId ?? null, input.authority, input.category, input.urgency, input.title,
-      encode(input.evidence ?? null, "evidence"), input.recommendation,
-      encode(input.options === undefined ? [] : input.options, "options"), input.requestedBy, time, expiresAt);
+      insertDecisionRow(this.db, () => [
+        id, input.laneId ?? null, input.authority, input.category, input.urgency, input.title,
+        encode(input.evidence ?? null, "evidence"), input.recommendation,
+        encode(input.options === undefined ? [] : input.options, "options"), input.requestedBy, time, expiresAt,
+      ]);
       if (followUpGoalId !== null) insertDecisionFollowUpGoal(this.db, id, followUpGoalId, time);
       this.appendDecisionEvent(id, "created", input.requestedBy, null, time);
       return this.getDecision(id)!;
