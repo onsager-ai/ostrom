@@ -3729,7 +3729,7 @@ test("run reads resolve lane attribution in precedence order", (t) => {
   const ownerCheckin = store.readLaneCheckin({ now: new Date("2026-11-27T05:00:00Z") }).lanes
     .find(({ lane }) => lane.id === owner.id);
   assert.equal(ownerCheckin?.activeRuns, 3);
-  assert.equal(ownerCheckin?.lastActivityAt, "2026-11-27T04:05:00Z");
+  assert.equal(ownerCheckin?.lastActivityAt, "2026-11-27T04:05:00.000Z");
   assert.deepEqual(
     store.listLaneDetailAgents(owner).map(({ id }) => id),
     ["cross-host-parent", "stored-parent", owner.ownerAgentId!].sort(),
