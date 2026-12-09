@@ -5634,19 +5634,18 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
       ["Cost per merged PR", "costPerMergedPr", "priorCostPerMergedPr", "mergedPrs", "priorMergedPrs", "merged PR", "merged PRs"],
     ]) {
       const comparisonCount = cost.completeDelta?.[countKey];
-      const count = windowBreakdown ? comparisonCount ?? spend[countKey] : spend[countKey] ?? comparisonCount;
-      const value = windowBreakdown
-        ? Number.isFinite(unitSpend) && count > 0 ? unitSpend / count : null
-        : spend[key];
+      const count = windowBreakdown ? comparisonCount : spend[countKey] ?? comparisonCount;
+      const value = windowBreakdown ? cost.completeDelta?.[key] : spend[key];
       const priorCount = cost.completeDelta?.[priorCountKey];
       if (!Number.isFinite(value) || count === 0) {
-        missingUnits.push({ label, product });
+        missingUnits.push({ label, product, count });
         continue;
       }
       const foot = Number.isFinite(count) ? [
         `${number(count)} ${noun}${count === 1 ? "" : "s"}`,
         count < minUnitComparisonCount ? `change hidden below ${minUnitComparisonCount}`
-          : priorCount != null && priorCount < minUnitComparisonCount ? `prior period below ${minUnitComparisonCount}` : "",
+          : priorCount != null && priorCount < minUnitComparisonCount ? `prior period below ${minUnitComparisonCount}`
+          : windowBreakdown && comparing && priorCount == null ? "prior period counts unavailable" : "",
       ].filter(Boolean).join(" · ") : "";
       unitCosts.push(kpi(label, spendMoney(value), foot, {
         target, badge: hasUnitComparisonCount(count) && hasUnitComparisonCount(priorCount) ? periodBadge(value, key, priorKey) : null,
@@ -5655,7 +5654,9 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
     const unitNote = missingUnits.length ? el("p",
       `${missingUnits.map(({ label }) => label).join(" and ")} unavailable — ${!Number.isFinite(unitSpend)
         ? windowBreakdown && unpricedCount > 0 ? "no priced spend" : spendReason.toLowerCase()
-        : `no ${missingUnits.map(({ product }) => product).join(" or ")} in this period`}`, "muted cost-unit-note") : null;
+        : windowBreakdown && missingUnits.some(({ count }) => count == null)
+          ? "spend report has no matching count window"
+          : `no ${missingUnits.map(({ product }) => product).join(" or ")} in this period`}`, "muted cost-unit-note") : null;
     const costCharts = costSeries.filter(({ key }) => key === "pricedUsd" || spendRows.some((row) => Number.isFinite(row[key])))
       .map((metric) => ({ ...metric, format: spendMoney,
         label: metric.key === "pricedUsd" ? granularity === "hour" ? "Hourly spend" : "Daily spend" : metric.label }));

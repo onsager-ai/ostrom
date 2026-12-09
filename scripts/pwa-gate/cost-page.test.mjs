@@ -105,8 +105,9 @@ function costResponses(range, fromDate) {
   const today = range === "today";
   const rolling = range === "24h";
   const noGoals = range === "30d";
+  const missingBounds = range === "custom" && fromDate === "2026-12-04";
   const empty = range === "custom" && fromDate === "2026-12-05";
-  const rangeOnly = range === "custom" && !empty;
+  const rangeOnly = range === "custom" && !empty && !missingBounds;
   const comparisonBasis = today ? "same_time_yesterday" : "semon_window";
   const from = range === "7d" ? "2026-12-02T06:00:00Z" : "2026-12-06T06:00:00Z";
   const completedGoals = noGoals ? 0 : today ? 1 : 12;
@@ -117,7 +118,7 @@ function costResponses(range, fromDate) {
   const selectedPricedUsd = rangeOnly ? null : empty ? 0 : range === "7d" ? 20 : pricedUsd;
   const spend = {
     observedAt: now, todayObservedAt: now, pricedUsd, costPerGoalDone: completedGoals ? pricedUsd / completedGoals : null,
-    costPerMergedPr: pricedUsd / mergedPrs, ...(today || rangeOnly ? { completedGoals } : {}), mergedPrs,
+    costPerMergedPr: pricedUsd / 9, ...(today || rangeOnly ? { completedGoals: 7 } : {}), mergedPrs: 9,
   };
   const unpriced = empty ? null : {
     unpricedTokens: rangeOnly ? 0 : 900, cacheUnknownTokens: 3000, cacheRangeOnlyTokens: today ? 0 : 3000,
@@ -127,10 +128,11 @@ function costResponses(range, fromDate) {
   };
   const completeDelta = {
     comparisonBasis, completeDays: 2, pricedUsd: selectedPricedUsd, priorPricedUsd: 16,
-    completedGoals, priorCompletedGoals, mergedPrs, priorMergedPrs: today ? 2 : 4,
-    costPerGoalDone: selectedPricedUsd === null || !completedGoals ? null : selectedPricedUsd / completedGoals,
-    costPerMergedPr: selectedPricedUsd === null ? null : selectedPricedUsd / mergedPrs,
-    priorCostPerGoalDone: 16 / priorCompletedGoals, priorCostPerMergedPr: today ? 8 : 4,
+    completedGoals: missingBounds ? null : completedGoals, priorCompletedGoals: missingBounds ? null : priorCompletedGoals,
+    mergedPrs: missingBounds ? null : mergedPrs, priorMergedPrs: missingBounds ? null : today ? 2 : 4,
+    costPerGoalDone: selectedPricedUsd === null || !completedGoals || missingBounds ? null : selectedPricedUsd / completedGoals,
+    costPerMergedPr: selectedPricedUsd === null || missingBounds ? null : selectedPricedUsd / mergedPrs,
+    priorCostPerGoalDone: missingBounds ? null : 16 / priorCompletedGoals, priorCostPerMergedPr: missingBounds ? null : today ? 8 : 4,
   };
   return {
     "/v1/factory": {
@@ -385,6 +387,10 @@ test("Chromium renders selected-window Cost figures, breakdowns, and comparisons
       assert.equal(await breakdownValue(lanes, "Total").innerText(), "$0.00");
       assert.equal(await goal.locator(".kpi-val").innerText(), "$0.00");
       assert.equal(await pr.locator(".kpi-val").innerText(), "$0.00");
+      await load("custom", "Cost per goal done and Cost per merged PR unavailable — spend report has no matching count window", panel, "2026-12-04");
+      assert.equal(await spend.locator(".kpi-val").innerText(), "$28.00");
+      assert.equal(await goal.count(), 0);
+      assert.equal(await pr.count(), 0);
       await load("24h", "Breakdowns are shown for calendar ranges.");
       assert.equal(await body.getByText("Breakdowns are shown for calendar ranges.", { exact: true }).count(), 3);
       assert.doesNotMatch(await body.innerText(), /Old digest lane/);

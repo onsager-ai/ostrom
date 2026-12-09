@@ -947,9 +947,9 @@ export interface AnalyticsSummary extends Pick<FactoryRangeMetrics, "range" | "f
       completeDays: number;
       completeHours?: number;
       comparisonBasis?: "same_time_yesterday" | "semon_window";
-      completedGoals?: number;
+      completedGoals?: number | null;
       priorCompletedGoals?: number | null;
-      mergedPrs?: number;
+      mergedPrs?: number | null;
       priorMergedPrs?: number | null;
       pricedUsd: number | null;
       priorPricedUsd: number | null;

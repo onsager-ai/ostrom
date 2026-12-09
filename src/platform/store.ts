@@ -4186,6 +4186,13 @@ export class PlatformStore {
       FROM goal WHERE completed_at >= ? AND completed_at < ? GROUP BY bucket`, from, to);
   }
 
+  readFactoryOutputCounts(from: string, to: string): { completedGoals: number; mergedPrs: number } {
+    return this.get(`SELECT
+      (SELECT count(*) FROM goal WHERE completed_at >= ? AND completed_at < ?) AS completedGoals,
+      (SELECT count(*) FROM (${this.factoryMergeSource()}) WHERE merged_at >= ? AND merged_at < ?) AS mergedPrs`,
+    from, to, from, to)!;
+  }
+
   private factoryGoalCycle(from: string, to: string) {
     const cycles = this.all<{ completedAt: string; setAt: string }>(`SELECT goal.completed_at AS completedAt, min(audit.created_at) AS setAt
       FROM goal JOIN goal_audit_log AS audit ON audit.goal_id = goal.id AND audit.action = 'set'
@@ -4638,7 +4645,7 @@ export class PlatformStore {
         } : current.spend,
         ...(!includeRollupSpend && { todayPricedUsd: current.todayPricedUsd, series: current.series }),
         delivery: { priorRange, completeDelta, mergedPrsByRepo },
-        cost: liveSpend !== undefined ? liveAnalyticsCost(this, liveSpend, current, priorRange?.series) : {
+        cost: liveSpend !== undefined ? liveAnalyticsCost(this, liveSpend, current) : {
           digest: digest === null ? null : analyticsSpendDigest(parseSemonDigestCost(JSON.parse(digest.payload_json))),
           completeDelta: costDelta, todayCompare: this.analyticsTodaySpend(now, zone) },
         quality: this.readAnalyticsQuality(from, to, priorFrom, priorTo),

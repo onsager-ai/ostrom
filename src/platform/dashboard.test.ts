@@ -8197,7 +8197,7 @@ test("Analytics Cost shows one Today spend total and keeps timestamps in System 
   for (const [browserZone, now, observedAt, day, localTime] of cases) await t.test(browserZone || "missing browser zone", async (t) => {
     const tz = browserZone || "UTC";
     const { store, responseFor, globals } = analyticsFixture(t, now);
-    store.upsertGitHubMergedPrs([{ repository: "org/example", number: 1, mergedAt: observedAt }]);
+    store.upsertGitHubMergedPrs([{ repository: "org/example", number: 1, mergedAt: new Date(Date.parse(observedAt) - 1).toISOString() }]);
     const report = parseSemonSpendV2(semonSpendV2Fixture(observedAt, { range: "today", granularity: "hour", tz, windowDay: day, todayUsd: 17 }));
     const bundle = { today: report, requested: report };
     const browser = await previewFunctions(true, (path) => {

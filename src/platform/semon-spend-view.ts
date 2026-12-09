@@ -6,7 +6,7 @@ import {
   mergeEstimateSources, meteredUsd, sumNullable, sumUsdRange, trulyUnpricedTokens, unestimatedCacheTokens, type ScopeLaneMapper,
 } from "./semon-spend-attribution.ts";
 import { semonSpendDayLimit, type SemonSpendQuery, type SharedSpendBundle, type WindowedSpend } from "./semon-spend-client.ts";
-import { calendarZone, previousDayWindow, type PlatformStore } from "./store.ts";
+import { calendarZone, PlatformValidationError, previousDayWindow, type PlatformStore } from "./store.ts";
 import { dashboardSpendWindows, spendWindow } from "./types.ts";
 import type { AnalyticsCostUnpriced, AnalyticsCostWindowBreakdown, AnalyticsSpendDigest, AnalyticsSummary, AnalyticsWindowModelSpend, AnalyticsWindowRouteSpend,
   FactoryRangeMetrics, FactorySeriesBucket,
@@ -410,10 +410,33 @@ function windowHarnessRoutes(rows: WindowModelRow[]): AnalyticsWindowRouteSpend[
     .sort(compareWindowRoutes);
 }
 
-export function liveAnalyticsCost(
-  store: PlatformStore, bundle: WindowedSpend, metrics: FactoryRangeMetrics,
-  priorSeries: FactorySeriesBucket[] | undefined,
-): AnalyticsSummary["cost"] {
+function spendOutputCounts(store: PlatformStore, window: SpendWindow, days: number) {
+  const missing = { completedGoals: null, mergedPrs: null };
+  const start = Date.parse(window.start ?? "");
+  const end = Date.parse(window.end ?? "");
+  const asOf = Date.parse(window.as_of ?? "");
+  const count = (from: number, to: number) => store.readFactoryOutputCounts(
+    new Date(from).toISOString(), new Date(to).toISOString());
+  if (!(start <= end) || end > asOf) return { current: missing, prior: missing };
+  const current = count(start, end);
+  if (!Number.isFinite(asOf) || days < 1 || days > 90) return { current, prior: missing };
+  let zone: ReturnType<typeof calendarZone>;
+  try {
+    zone = calendarZone(window.tz);
+  } catch (error) {
+    if (!(error instanceof PlatformValidationError)) throw error;
+    return { current, prior: missing };
+  }
+  // Semon's spend v2 contract declares the current interval and defines the
+  // prior in calendar dates. Today uses elapsed time since local midnight.
+  if (zone.start(window.from_date) !== start) return { current, prior: missing };
+  const prior = window.range === "today"
+    ? previousDayWindow(zone, start, asOf - start)
+    : { start: zone.start(offsetDay(window.from_date, -days)), end: start };
+  return { current, prior: count(prior.start, prior.end) };
+}
+
+export function liveAnalyticsCost(store: PlatformStore, bundle: WindowedSpend, metrics: FactoryRangeMetrics): AnalyticsSummary["cost"] {
   const { today } = bundle;
   const activeReport = selectedSpendReport(bundle, metrics.range);
   const window = activeReport?.window;
@@ -450,24 +473,23 @@ export function liveAnalyticsCost(
   };
   if (!activeWindow) return { ...cost, completeDelta: null };
   const { current, prior_comparable: prior, from_date, to_date, buckets, granularity } = activeWindow;
-  const priorCount = (field: "completedGoals" | "mergedPrs") =>
-    priorSeries?.reduce((total, row) => total + row[field], 0) ?? null;
-  const { completedGoals, mergedPrs } = metrics.ownerInteractionsPerUnit;
-  const priorCompletedGoals = priorCount("completedGoals");
-  const priorMergedPrs = priorCount("mergedPrs");
+  const completeDays = (Date.parse(to_date) - Date.parse(from_date)) / dayMs + 1;
+  const { current: { completedGoals, mergedPrs }, prior: {
+    completedGoals: priorCompletedGoals, mergedPrs: priorMergedPrs,
+  } } = spendOutputCounts(store, activeWindow, completeDays);
   const priorUsd = comparableUsd(prior);
   const hasSelectedPrice = selectedPricedUsd !== null && Number.isFinite(selectedPricedUsd);
   return {
     ...cost,
     completeDelta: {
       comparisonBasis, completedGoals, priorCompletedGoals, mergedPrs, priorMergedPrs,
-      completeDays: (Date.parse(to_date) - Date.parse(from_date)) / dayMs + 1,
+      completeDays,
       ...(granularity === "hour" && { completeHours: buckets.filter(({ partial }) => !partial).length }),
       pricedUsd: selectedPricedUsd, priorPricedUsd: priorUsd,
       ...(current.cache_estimated_usd !== undefined && { estimatedUsd: current.cache_estimated_usd }),
       ...(prior.cache_estimated_usd !== undefined && { priorEstimatedUsd: prior.cache_estimated_usd }),
-      costPerGoalDone: hasSelectedPrice && completedGoals > 0 ? selectedPricedUsd / completedGoals : null,
-      costPerMergedPr: hasSelectedPrice && mergedPrs > 0 ? selectedPricedUsd / mergedPrs : null,
+      costPerGoalDone: hasSelectedPrice && completedGoals !== null ? ratio(selectedPricedUsd, completedGoals) : null,
+      costPerMergedPr: hasSelectedPrice && mergedPrs !== null ? ratio(selectedPricedUsd, mergedPrs) : null,
       priorCostPerGoalDone: priorUsd === null || priorCompletedGoals === null ? null : ratio(priorUsd, priorCompletedGoals),
       priorCostPerMergedPr: priorUsd === null || priorMergedPrs === null ? null : ratio(priorUsd, priorMergedPrs),
       pricedShare: ratio(current.priced_steps, current.priced_steps + current.unpriced_steps),

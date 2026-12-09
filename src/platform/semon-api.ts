@@ -63,8 +63,11 @@ const percent = checked((value): value is number => typeof value === "number" &&
 const day = checked(isAdoptionDay);
 const hour = checked((value): value is string => typeof value === "string" &&
   /^\d{4}-\d\d-\d\dT(?:[01]\d|2[0-3])$/.test(value) && isAdoptionDay(value.slice(0, 10)));
-const timestamp = checked((value): value is string => typeof value === "string" &&
-  /^\d{4}-\d\d-\d\dT(?:[01]\d|2[0-3]):[0-5]\d:[0-5]\d(?:\.\d{1,9})?Z$/.test(value) && isAdoptionDay(value.slice(0, 10)));
+const isTimestamp = (value: unknown): value is string => typeof value === "string" &&
+  /^\d{4}-\d\d-\d\dT(?:[01]\d|2[0-3]):[0-5]\d:[0-5]\d(?:\.\d{1,9})?Z$/.test(value) && isAdoptionDay(value.slice(0, 10));
+const timestamp = checked(isTimestamp);
+// Older reports omit these bounds. Keep spend usable when an exact cutoff is absent.
+const spendBound = (value: unknown) => isTimestamp(value) && value.length <= 24 ? value : undefined;
 const record = checked((value): value is Record<string, unknown> => value !== null &&
   typeof value === "object" && Object.getPrototypeOf(value) === Object.prototype);
 
@@ -245,6 +248,7 @@ const spendV2 = fields({
   pricing_coverage: fields({ today: coverageV2, prev_7d: coverageV2 }),
   window: fields({
     range: nullable(oneOf("today", "7d", "30d", "90d")), from_date: day, to_date: day,
+    start: spendBound, end: spendBound, as_of: spendBound,
     granularity: oneOf("hour", "day"), tz: nonempty, current: costV2, prior_comparable: costV2,
     ...cacheUnknownFields, ...cacheEstimateFields,
     buckets: rows(fields({ ...cacheUnknownFields, ...cacheEstimateFields, bucket: windowBucket, exact_usd: amount, metered_exact_plus_proxy_usd: amount,
