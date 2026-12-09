@@ -2824,7 +2824,7 @@ export class PlatformStore {
       if (this.getDecision(input.supersededById) === null) {
         throw new PlatformValidationError(`unknown replacement decision ${input.supersededById}`);
       }
-      supersedeDecisionRow(this.db, input.supersededById, id);
+      supersedeDecisionRow(this.db, () => [input.supersededById, id]);
       this.appendDecisionEvent(id, "superseded", input.actor,
         { supersededById: input.supersededById, rationale: input.rationale ?? null }, this.now());
       return this.getDecision(id)!;
@@ -2900,7 +2900,7 @@ export class PlatformStore {
       if (goalId === null) {
         deleteDecisionFollowUpGoal(this.db, decisionId);
       } else {
-        upsertDecisionFollowUpGoal(this.db, decisionId, goalId, this.now());
+        upsertDecisionFollowUpGoal(this.db, () => [decisionId, goalId, this.now()]);
       }
       return this.getDecision(decisionId)!;
     });
@@ -3488,7 +3488,7 @@ export class PlatformStore {
       input.metricSource ?? null, input.metricCurrent ?? null, input.metricTarget, week, weeklyPlan, approvedDecisionId, time,
       Number(input.metricSource !== undefined));
       if (approvedDecisionId !== null) {
-        upsertDecisionFollowUpGoal(this.db, approvedDecisionId, row.id, time);
+        upsertDecisionFollowUpGoal(this.db, () => [approvedDecisionId, row.id, time]);
       }
       return goalFromRow(row);
     });
