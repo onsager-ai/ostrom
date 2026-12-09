@@ -2802,7 +2802,7 @@ export class PlatformStore {
   }
 
   private recordDecisionAnswer(id: string, input: Omit<AnswerDecisionInput, "status"> & {
-    status: AnswerDecisionInput["status"] | "resolved" | "deferred" | "retracted";
+    status: AnswerDecisionInput["status"] | "resolved" | "deferred";
   }, detail: JsonValue): Decision {
     const time = this.now();
     updateDecisionAnswer(this.db, {
@@ -3706,9 +3706,13 @@ export class PlatformStore {
       this.assertGenericDecisionWrite(decision);
       if (decision.status !== "pending") throw new DecisionStateError(id, decision.status, "resolve");
       const time = this.now();
-      return this.recordDecisionAnswer(id, {
-        status, decidedBy: callerThread, answer: note ?? null, rationale: note ?? null,
-      }, { source: "lane_self", note: note ?? null });
+      updateDecisionAnswer(this.db, {
+        status, decidedBy: callerThread, answerJson: () => encode(note ?? null, "answer"),
+        rationale: note ?? null, decidedAt: time, id,
+      });
+      this.appendDecisionEvent(id, "answered", callerThread,
+        { source: "lane_self", note: note ?? null }, time);
+      return this.getDecision(id)!;
     });
   }
 
