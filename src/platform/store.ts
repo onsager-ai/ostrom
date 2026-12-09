@@ -14,6 +14,8 @@ import { validateCheckpointWriteInput } from "./checkpoint-validation.ts";
 import {
   appendDecisionEvent as insertDecisionEvent, getDecision as readDecision,
   listDecisionEvents as readDecisionEvents, listDecisions as readDecisions, verifyDecisionAudit as readDecisionAudit,
+  insertOwnerDecisionChallenge, latestDecisionEventId, getOwnerDecisionChallenge, getConsumedOwnerDecisionChallenge,
+  getOriginalDecisionAuditId, updatePendingOwnerDecision, insertOwnerDecisionAudit,
 } from "./decisions-store.ts";
 import {
   enqueueDecisionDeliveryRow, pendingDecisionDeliveries, recordDecisionDeliveryMismatchRow, recordDecisionDeliveryRow, recordDecisionInboxFailureRow,
@@ -2672,15 +2674,14 @@ export class PlatformStore {
       const now = this.now();
       this.requireOwnerDecision(id, action, now);
       const confirmationToken = randomBytes(32).toString("base64url");
-      this.db.prepare(`INSERT INTO decision_challenge (id, token_digest, decision_id, action, actor_sub, event_id, expires_at)
-        VALUES (?, ?, ?, ?, ?, ?, ?)`).run(randomUUID(), sha256Hex(confirmationToken), id, action, actor.sub,
-        this.latestDecisionEvent(id), new Date(Date.parse(now) + decisionConfirmationTtlMs).toISOString());
+      insertOwnerDecisionChallenge(this.db, () => [randomUUID(), sha256Hex(confirmationToken), id, action, actor.sub,
+        this.latestDecisionEvent(id), new Date(Date.parse(now) + decisionConfirmationTtlMs).toISOString()]);
       return { confirmationToken };
     });
   }
 
   private latestDecisionEvent(id: string): number {
-    return this.write<{ id: number }>("SELECT id FROM decision_event WHERE decision_id = ? ORDER BY id DESC LIMIT 1", id).id;
+    return latestDecisionEventId({ write: this.write.bind(this) }, id);
   }
 
   private requireOwnerDecision(id: string, action: OwnerDecisionAction, now: string): Decision {
@@ -2705,11 +2706,11 @@ export class PlatformStore {
     assertVerifiedOwnerActor(actor);
     return this.transaction(() => {
       const now = this.now();
-      const challenge = this.get<DecisionChallenge>(`SELECT id, event_id, expires_at FROM decision_challenge
-        WHERE token_digest = ? AND decision_id = ? AND action = ? AND actor_sub = ?`, sha256Hex(token), id, action, actor.sub);
+      const tokenDigest = sha256Hex(token);
+      const challenge = getOwnerDecisionChallenge({ get: this.get.bind(this) }, tokenDigest, id, action, actor.sub);
       if (challenge === null) throw new M4WritePolicyError("confirmation_required", "a valid confirmation token is required");
       // The unique audit link consumes the challenge in the same transaction as its outcome and delivery.
-      const consumed = this.get<{ audit_id: string }>("SELECT audit_id FROM decision_audit WHERE challenge_id = ?", challenge.id);
+      const consumed = getConsumedOwnerDecisionChallenge({ get: this.get.bind(this) }, challenge.id);
       if (consumed !== null) throw new DecisionReplayError(this.verifyDecisionAudit(consumed.audit_id)!);
       if (challenge.expires_at <= now) throw new DecisionExpiredError("Confirmation expired");
       const decision = this.requireOwnerDecision(id, action, now);
@@ -2724,17 +2725,14 @@ export class PlatformStore {
       const answer = action === "approve" ? explicitAnswer ?? decision.recommendation
         : action === "reject" ? explicitAnswer ?? "Rejected" : null;
       if (action === "retract") {
-        retracts = this.write<{ audit_id: string }>("SELECT audit_id FROM decision_audit WHERE decision_id = ? AND action <> 'retracted'", id).audit_id;
+        retracts = getOriginalDecisionAuditId({ write: this.write.bind(this) }, id).audit_id;
       } else {
-        const result = this.db.prepare(`UPDATE decision SET status = ?, decided_by = ?, decided_at = ?, answer_json = ?, rationale = ?
-          WHERE id = ? AND status = 'pending'`).run(status, actorLabel, now, encode(answer, "answer"), note, id);
-        if (result.changes !== 1) throw new DecisionStateError(id, decision.status, action);
+        const changes = updatePendingOwnerDecision(this.db, status, actorLabel, now, () => encode(answer, "answer"), note, id);
+        if (changes !== 1) throw new DecisionStateError(id, decision.status, action);
       }
       this.appendDecisionEvent(id, "answered", actorLabel, { action, status, source, resolution: answer, note }, now);
-      this.db.prepare(`INSERT INTO decision_audit (audit_id, decision_id, actor_sub, actor_email, action, note,
-        challenge_id, decision_sha256, confirmed_at, client_origin, retracts_audit_id)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`).run(auditId, id, actor.sub, actor.email, status, note,
-        challenge.id, decisionDigest(decision), now, clientOrigin, retracts);
+      insertOwnerDecisionAudit(this.db, auditId, id, actor.sub, actor.email, status, note, challenge.id,
+        () => decisionDigest(decision), now, clientOrigin, retracts);
       enqueueDecisionDeliveryRow(this.db, auditId, clientRequestId, deliveryPath);
       if (action === "approve" || action === "defer" || (action === "reject" && source === "hayek")) {
         this.recordOperatorAudit({
