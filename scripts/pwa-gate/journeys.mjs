@@ -2036,12 +2036,23 @@ export async function captureJourneys(browser, candidateUrl, output, { viewport,
     if (name.startsWith("ui-28-") && ![360, 390].includes(viewport.width)) continue;
     if (check === keyboardDrillBack ? ![390, 1440].includes(viewport.width) : viewport.width === 1440) continue;
     if (!phone && ["phone-chrome", "mobile-controls"].includes(name)) continue;
+    results.push(await captureJourney(browser, app, output, { name, hash, check, options }, {
+      viewport, day, now, timeZone, phone,
+    }));
+  }
+  return results;
+}
+
+export async function captureJourney(browser, app, output, { name, hash, check, options },
+  { viewport, day, now, timeZone, phone }) {
+  const browserName = browser.browserType().name();
+  const { completionOrder, ...contextOptions } = options ?? {};
+  const ownerRefresh = check === ownerRefreshPresentation;
+  const controlledRefresh = ownerRefresh || check === ownerRefreshProgress || check === ownerStatusIcon;
+
+  async function attempt(screenshotSuffix) {
     const state = { name, browser: browserName, ...viewport, day, timeZone, status: "setup-error" };
-    const { completionOrder, ...contextOptions } = options ?? {};
-    const ownerRefresh = check === ownerRefreshPresentation;
-    const controlledRefresh = ownerRefresh || check === ownerRefreshProgress || check === ownerStatusIcon;
     if (options?.reducedMotion) state.reducedMotion = options.reducedMotion;
-    results.push(state);
     let context;
     let page;
     let finishPayloads;
@@ -2086,6 +2097,10 @@ export async function captureJourneys(browser, candidateUrl, output, { viewport,
       state.status = "passed";
     } catch (error) {
       if (error instanceof FixtureMissing) state.status = "setup-error";
+      else if (browserName === "webkit" && error.name === "Error" &&
+        error.message.split("\n", 1)[0] === "page.goto: WebKit encountered an internal error") {
+        state.status = "infrastructure-failure";
+      }
       state.error = error.message;
     }
     try {
@@ -2099,7 +2114,7 @@ export async function captureJourneys(browser, candidateUrl, output, { viewport,
       }
       if (state.error && page && !page.isClosed()) {
         state.hash = new URL(page.url()).hash;
-        const screenshot = `journeys/${browserName}/${name}-${viewport.width}.png`;
+        const screenshot = `journeys/${browserName}/${name}-${viewport.width}${screenshotSuffix}.png`;
         try {
           await page.screenshot({ path: join(output, screenshot), animations: "disabled", timeout: 4_000 });
           state.screenshot = screenshot;
@@ -2110,8 +2125,12 @@ export async function captureJourneys(browser, candidateUrl, output, { viewport,
     } finally {
       await context?.close();
     }
-    console.log(`${browserName} journey ${name} ${viewport.width}: ${state.status}`);
+    console.log(`${browserName} journey ${name} ${viewport.width}${screenshotSuffix ? " (retry)" : ""}: ${state.status}`);
     if (state.error) console.log(state.error.split("\n")[0]);
+    return state;
   }
-  return results;
+
+  const firstAttempt = await attempt("");
+  if (firstAttempt.status !== "infrastructure-failure") return firstAttempt;
+  return { ...await attempt("-retry"), firstAttempt };
 }

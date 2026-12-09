@@ -116,5 +116,5 @@ fi
 PWA_GATE_DUHEM_STATUS="$status" node scripts/pwa-gate-audit.mjs \
   "$candidate_origin" "$output" "$candidate_sha" "$base_sha" "$base_origin" || status=1
 node --test scripts/pwa-gate/update-safety.test.mjs || status=1
-node --test scripts/pwa-gate/owner-experience.test.mjs scripts/pwa-gate/slow-semon.test.mjs || status=1
+node --test scripts/pwa-gate/journeys.test.mjs scripts/pwa-gate/owner-experience.test.mjs scripts/pwa-gate/slow-semon.test.mjs || status=1
 exit "$status"
