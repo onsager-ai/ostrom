@@ -27,7 +27,8 @@ function fixture(t: TestContext) {
   const npmMarker = join(dir, "installs");
   const requests = join(dir, "requests");
   const systemCalls = join(dir, "systemctl.log");
-  const systemPaths = join(dir, "system-paths.sh");
+  const hostPaths = join(dir, "host-paths.sh");
+  const runtimeDir = join(dir, "runtime");
   mkdirSync(checkout);
   mkdirSync(bin);
 
@@ -58,15 +59,32 @@ test ! -e "$FIXTURE_BLOCK_RESTART"
   writeFileSync(join(bin, "npm"), '#!/bin/sh\nprintf "install\\n" >> "$FIXTURE_NPM_MARKER"\n', { mode: 0o700 });
   writeFileSync(join(bin, "systemctl"), `#!/bin/sh
 printf '%s\\n' "$*" >> "$FIXTURE_SYSTEM_CALLS"
-test "$1" != --user
+if [ "$1" = --user ]; then shift; fi
+if [ "$1 $2 $3 $4" = 'show -p SubState --value' ]; then
+  printf '%s\\n' "$FIXTURE_UNIT_SUBSTATE"
+fi
 `, { mode: 0o700 });
-  // Map only the system defaults to the disposable fixture.
-  writeFileSync(systemPaths, `
+  writeFileSync(join(bin, "curl"), `#!/bin/sh
+printf 'curl %s\\n' "$*" >> "$FIXTURE_SYSTEM_CALLS"
+attempt=$(grep -c '^curl ' "$FIXTURE_SYSTEM_CALLS")
+if [ "$attempt" -gt "$FIXTURE_HEALTH_FAILURES" ]; then
+  printf 200
+elif [ "$attempt" -eq 1 ]; then
+  printf 000
+  exit 7
+else
+  printf 503
+fi
+`, { mode: 0o700 });
+  writeFileSync(join(bin, "sleep"), '#!/bin/sh\nprintf "sleep %s\\n" "$*" >> "$FIXTURE_SYSTEM_CALLS"\n', { mode: 0o700 });
+  // Map default deployment paths to the disposable fixture.
+  writeFileSync(hostPaths, `
 cd() {
-  [[ "$1" == /opt/ostrom/current ]] && builtin cd -- "$FIXTURE_CHECKOUT"
+  [[ "$1" == /opt/ostrom/current || "$1" == "$HOME/github.com/onsager-ai/ostrom" ]] &&
+    builtin cd -- "$FIXTURE_CHECKOUT"
 }
 python3() {
-  [[ "$1" == - && "$2" == /var/lib/ostrom/platform.sqlite ]] &&
+  [[ "$1" == - && ( "$2" == /var/lib/ostrom/platform.sqlite || "$2" == "$HOME/.local/state/ostrom/platform.sqlite" ) ]] &&
     command python3 - "$FIXTURE_DATABASE" "$3"
 }
 `);
@@ -118,10 +136,11 @@ if (endpoint.endsWith("/git/ref/heads/main")) {
 
   function run({ ciRuns = [workflow()], ciJobs = [job("check"), job("pwa-gate")],
     dryRun = false, explicitSha = true, changedPaths = [], duhemPass, duhemPassPath, duhemPassRaw,
-    compareResponse, compareError = false, targetDir = checkout, deploySsh, deployedHeadOutput, serviceMode } : { ciRuns?: object[]; ciJobs?: object[]; dryRun?: boolean;
+    compareResponse, compareError = false, targetDir = checkout, deploySsh, deployedHeadOutput, serviceMode,
+    healthFailures = 0, unitSubState = "running" } : { ciRuns?: object[]; ciJobs?: object[]; dryRun?: boolean;
       explicitSha?: boolean; changedPaths?: unknown[]; duhemPass?: unknown; duhemPassPath?: string;
       duhemPassRaw?: string; compareResponse?: string; compareError?: boolean; targetDir?: string | false;
-      deploySsh?: string; deployedHeadOutput?: string; serviceMode?: string } = {}) {
+      deploySsh?: string; deployedHeadOutput?: string; serviceMode?: string; healthFailures?: number; unitSubState?: string } = {}) {
     const base = "repos/onsager-ai/ostrom/actions";
     const responses = {
       [`${base}/workflows/ci.yml/runs`]: [{ workflow_runs: [] }, { workflow_runs: ciRuns }],
@@ -129,7 +148,7 @@ if (endpoint.endsWith("/git/ref/heads/main")) {
     };
     const args = targetDir === false ? [] : ["--target-dir", targetDir, "--db-path", database, "--restart-cmd", restart];
     if (serviceMode !== undefined) args.push("--service-mode", serviceMode);
-    if (serviceMode === "system" && targetDir === false) args.push("--cli-dir", "");
+    if (targetDir === false) args.push("--cli-dir", "");
     if (explicitSha) args.push("--sha", candidate);
     if (duhemPass !== undefined || duhemPassPath !== undefined || duhemPassRaw !== undefined) {
       const attestation = duhemPassPath !== undefined ? duhemPassPath : join(dir, "duhem-pass.json");
@@ -143,7 +162,8 @@ if (endpoint.endsWith("/git/ref/heads/main")) {
       encoding: "utf8", env: { ...environment, FIXTURE_RESPONSES: JSON.stringify(responses), FIXTURE_CHANGED_PATHS: JSON.stringify(changedPaths),
         FIXTURE_COMPARE_RESPONSE: compareResponse, FIXTURE_COMPARE_ERROR: compareError ? "1" : "",
         OSTROM_DEPLOY_SSH: deploySsh, FIXTURE_DEPLOYED_HEAD: deployedHeadOutput,
-        BASH_ENV: serviceMode === "system" && targetDir === false ? systemPaths : undefined },
+        BASH_ENV: targetDir === false ? hostPaths : undefined, XDG_RUNTIME_DIR: runtimeDir,
+        FIXTURE_HEALTH_FAILURES: String(healthFailures), FIXTURE_UNIT_SUBSTATE: unitSubState },
     });
   }
 
@@ -152,7 +172,7 @@ if (endpoint.endsWith("/git/ref/heads/main")) {
   ], { encoding: "utf8", env: environment });
   const backups = () => readdirSync(dir).filter((name) => name.endsWith(".bak"));
   return { dbPath: database, dir, checkout, remote, git, previous, candidate, head, marker, blockRestart,
-    npmMarker, requests, systemCalls, workflow, job, run, runHost, backups };
+    npmMarker, requests, systemCalls, runtimeDir, workflow, job, run, runHost, backups };
 }
 
 function refuseBeforeBackup(target: ReturnType<typeof fixture>, result: ReturnType<typeof target.run>, reason: RegExp) {
@@ -175,19 +195,62 @@ function legacyPass(sha: string) {
   };
 }
 
-test("system promotion uses the default checkout and database and restarts system units", (t) => {
+const platformUnits = ["ostrom-platform.service", "ostrom-dashboard.service", "ostrom-status-mcp.service"];
+const healthCall = (socket: string) =>
+  `curl --silent --max-time 1 --noproxy * --unix-socket ${socket} -o /dev/null -w %{http_code} http://localhost/v1/health`;
+
+test("system promotion verifies socket readiness and the restarted units", (t) => {
   const target = fixture(t);
   const result = target.run({ targetDir: false, serviceMode: "system" });
   assert.equal(result.status, 0, result.stderr);
   assert.equal(target.head(), target.candidate);
   assert.equal(target.backups().length, 1);
-  const calls = readFileSync(target.systemCalls, "utf8").trim().split("\n");
-  const units = ["ostrom-platform.service", "ostrom-dashboard.service", "ostrom-status-mcp.service"];
-  assert.deepEqual(calls, [
-    ...units.map((unit) => `cat ${unit}`),
-    `restart ${units.join(" ")}`,
-    ...units.flatMap((unit) => [`is-active --quiet ${unit}`, `show ${unit} -p Id -p InvocationID`]),
+  assert.deepEqual(readFileSync(target.systemCalls, "utf8").trim().split("\n"), [
+    ...platformUnits.map((unit) => `cat ${unit}`),
+    `restart ${platformUnits.join(" ")}`,
+    healthCall("/run/ostrom/platform.sock"),
+    ...platformUnits.flatMap((unit) => [
+      `is-active --quiet ${unit}`, `show -p SubState --value ${unit}`, `show ${unit} -p Id -p InvocationID`,
+    ]),
   ]);
+});
+
+test("user promotion waits for a late socket and an HTTP 200 before checking the units", (t) => {
+  const target = fixture(t);
+  const result = target.run({ targetDir: false, serviceMode: "user", healthFailures: 2 });
+  assert.equal(result.status, 0, result.stderr);
+  assert.match(result.stdout, /Platform deployed/);
+  const probe = healthCall(join(target.runtimeDir, "ostrom/platform.sock"));
+  const calls = readFileSync(target.systemCalls, "utf8").trim().split("\n");
+  assert.deepEqual(calls.slice(platformUnits.length, platformUnits.length + 7), [
+    `--user restart ${platformUnits.join(" ")}`,
+    probe, "sleep 1", probe, "sleep 1", probe,
+    `--user is-active --quiet ${platformUnits[0]}`,
+  ]);
+});
+
+test("promotion times out after 15 failed probes and retains its rollback details", (t) => {
+  const target = fixture(t);
+  const result = target.run({ targetDir: false, serviceMode: "system", healthFailures: 15 });
+  assert.equal(result.status, 1, result.stderr);
+  assert.match(result.stderr, /Timed out waiting for platform \/v1\/health to return HTTP 200/);
+  assert.match(result.stderr, /Promotion stopped/);
+  assert.match(result.stdout, new RegExp(`Platform rollback SHA ${target.previous}, SQLite backup`));
+  assert.doesNotMatch(result.stdout, /Platform deployed/);
+  assert.equal(target.head(), target.candidate);
+  assert.equal(target.backups().length, 1);
+  const calls = readFileSync(target.systemCalls, "utf8").trim().split("\n");
+  assert.equal(calls.filter((call) => call === healthCall("/run/ostrom/platform.sock")).length, 15);
+  assert.equal(calls.filter((call) => call === "sleep 1").length, 14);
+  assert.equal(calls.some((call) => call.startsWith("is-active")), false);
+});
+
+test("a healthy socket does not pass promotion if a restarted unit is active but not running", (t) => {
+  const target = fixture(t);
+  const result = target.run({ targetDir: false, serviceMode: "system", unitSubState: "exited" });
+  assert.equal(result.status, 1, result.stderr);
+  assert.match(result.stderr, /Ostrom unit is not active \(running\): ostrom-platform\.service/);
+  assert.doesNotMatch(result.stdout, /Platform deployed/);
 });
 
 test("promotion rejects an invalid service mode before querying checks, including in a dry run", (t) => {
