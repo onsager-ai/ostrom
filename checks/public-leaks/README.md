@@ -16,8 +16,9 @@ depth 2 so the scanner can also inspect lines added since the base commit.
     pr-merge-checkout: 'true'
 ```
 
-With `pr-merge-checkout` enabled, the action checks that both merge parents
-are present and the second parent matches the PR head. It compares the merge
+With `pr-merge-checkout` enabled, the action checks that the checkout matches
+`GITHUB_SHA`, both merge parents are present, and the second parent matches
+the PR head. It compares the merge
 checkout to its first parent, which can be newer than the event base. Workflows
 with a different checkout can omit this input to use the event base.
 

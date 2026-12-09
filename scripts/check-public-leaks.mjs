@@ -57,9 +57,10 @@ function git(args, cwd, errorMessage) {
   return result.stdout;
 }
 
-function prCheckoutBase(prHead) {
-  const [, base, head, extraParent] = git(["rev-list", "--parents", "-n", "1", "HEAD"], undefined,
+function prCheckoutBase(prHead, mergeSha) {
+  const [checkout, base, head, extraParent] = git(["rev-list", "--parents", "-n", "1", "HEAD"], undefined,
     "cannot read pull request checkout parents").toString().trim().split(" ");
+  if (checkout !== mergeSha) throw new Error("checkout does not match the GitHub Actions merge SHA");
   if (!base || !head || extraParent) throw new Error("expected a two-parent pull request merge checkout");
   if (head !== prHead) throw new Error("merge checkout second parent does not match the pull request head");
   git(["rev-parse", "--verify", `${head}^{commit}`], undefined, "missing pull request head commit in checkout");
@@ -126,7 +127,10 @@ if (import.meta.main) {
     process.exitCode = 2;
   } else {
     try {
-      const findings = scanRepository(useMergeCheckout ? prCheckoutBase(process.env.PUBLIC_LEAK_PR_HEAD_SHA) : base);
+      const scanBase = useMergeCheckout
+        ? prCheckoutBase(process.env.PUBLIC_LEAK_PR_HEAD_SHA, process.env.GITHUB_SHA)
+        : base;
+      const findings = scanRepository(scanBase);
       process.exitCode = mode === "report-only" ? 0 : findings;
     } catch (error) {
       const message = error.code ? "cannot read a tracked file" : error.message;

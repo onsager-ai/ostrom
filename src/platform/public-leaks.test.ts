@@ -140,16 +140,18 @@ test("checks a shallow PR merge against its verified first parent when the event
   git("commit", "--allow-empty", "-qm", "Advance the base");
   const actualBase = git("rev-parse", "HEAD");
   git("merge", "--no-ff", "-qm", "Merge feature", "feature");
+  const merge = git("rev-parse", "HEAD");
   const cwd = join(source, "checkout");
   git("clone", "--quiet", "--depth=2", pathToFileURL(source).href, cwd);
   assert.equal(git("-C", cwd, "rev-parse", "--is-shallow-repository"), "true");
 
   // Isolate the committed diff from the working tree scan.
   writeFileSync(join(cwd, "sample.txt"), "Example\n");
-  const run = (mergeCheckout: string, prHead: string) => spawnSync(process.execPath, [scanner], {
+  const run = (mergeCheckout: string, prHead: string, mergeSha = merge) => spawnSync(process.execPath, [scanner], {
     cwd, encoding: "utf8", env: {
       ...env,
       GITHUB_EVENT_NAME: "pull_request",
+      GITHUB_SHA: mergeSha,
       PUBLIC_LEAK_BASE_SHA: eventBase,
       PUBLIC_LEAK_PR_MERGE_CHECKOUT: mergeCheckout,
       PUBLIC_LEAK_PR_HEAD_SHA: prHead,
@@ -169,8 +171,19 @@ test("checks a shallow PR merge against its verified first parent when the event
     assert.match(failure.stderr, /second parent does not match the pull request head/);
   }
 
+  const missingSha = run("true", head, "");
+  assert.equal(missingSha.status, 2, missingSha.stderr);
+  assert.match(missingSha.stderr, /checkout does not match the GitHub Actions merge SHA/);
+
+  const otherBase = git("-C", cwd, "commit-tree", `${actualBase}^{tree}`, "-p", actualBase, "-m", "Different base");
+  const otherMerge = git("-C", cwd, "commit-tree", `${merge}^{tree}`, "-p", otherBase, "-p", head, "-m", "Unexpected merge");
+  git("-C", cwd, "switch", "--discard-changes", "--detach", otherMerge);
+  const wrongMerge = run("true", head);
+  assert.equal(wrongMerge.status, 2, wrongMerge.stderr);
+  assert.match(wrongMerge.stderr, /checkout does not match the GitHub Actions merge SHA/);
+
   git("-C", cwd, "switch", "--discard-changes", "--detach", head);
-  const missingMerge = run("true", head);
+  const missingMerge = run("true", head, head);
   assert.equal(missingMerge.status, 2, missingMerge.stderr);
   assert.match(missingMerge.stderr, /expected a two-parent pull request merge checkout/);
 });
