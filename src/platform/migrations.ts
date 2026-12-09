@@ -1482,6 +1482,19 @@ ${operatorAuditIndexesAndTriggers}
     `);
     for (const object of schemaObjects) db.exec(object["sql"] as string);
   },
+  `
+    CREATE TABLE IF NOT EXISTS product (
+      id TEXT PRIMARY KEY,
+      summary TEXT NOT NULL CHECK (length(summary) <= 200),
+      interfaces_json TEXT NOT NULL CHECK (json_valid(interfaces_json) AND json_type(interfaces_json) = 'array' AND json_array_length(interfaces_json) <= 8),
+      owner_lane_id TEXT NOT NULL REFERENCES lane(id) ON DELETE RESTRICT,
+      users_json TEXT NOT NULL CHECK (json_valid(users_json) AND json_type(users_json) = 'array' AND json_array_length(users_json) <= 8),
+      links_json TEXT NOT NULL CHECK (json_valid(links_json) AND json_type(links_json) = 'object'),
+      updated_at TEXT NOT NULL,
+      updated_by TEXT NOT NULL,
+      reviewed_at_ref TEXT CHECK (reviewed_at_ref IS NULL OR (length(reviewed_at_ref) = 40 AND reviewed_at_ref NOT GLOB '*[^0-9a-f]*'))
+    ) STRICT;
+  `,
 ];
 
 // Read the version with the writer lock held so simultaneous opens cannot apply the same migration.
