@@ -26,6 +26,7 @@ jobs:
         uses: ./checks/public-leaks
         with:
           mode: enforce
+          pr-merge-checkout: 'true'
 
   preflight:
     runs-on: ubuntu-latest

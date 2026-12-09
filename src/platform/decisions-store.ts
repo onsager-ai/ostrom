@@ -129,6 +129,18 @@ export function listDecisionEvents(reader: Pick<DecisionReader, "all">, decision
   decisionId).map((row) => ({ ...row, detail: JSON.parse(row.detail) as JsonValue }));
 }
 
+export function listDashboardDecisionActions(reader: Pick<DecisionReader, "all">, since: string, until: string): {
+  decisionId: string; title: string; actor: string; createdAt: string;
+  action: typeof import("./types.ts").decisionQuickActions[number] | "retract"; resolution: string | null; note: string | null;
+}[] {
+  return reader.all(`SELECT decision.id AS decisionId, decision.title, event.actor, event.created_at AS createdAt,
+      json_extract(event.detail_json, '$.action') AS action, json_extract(event.detail_json, '$.resolution') AS resolution,
+      json_extract(event.detail_json, '$.note') AS note
+      FROM decision_event AS event JOIN decision ON decision.id = event.decision_id
+      WHERE event.kind = 'answered' AND json_extract(event.detail_json, '$.source') = 'dashboard_v2'
+        AND event.created_at >= ? AND event.created_at <= ? ORDER BY event.created_at DESC, event.id DESC`, since, until);
+}
+
 export function verifyDecisionAudit(reader: Pick<DecisionReader, "get">, auditId: string): DecisionAudit | null {
   const row = reader.get<DecisionAuditRow>(`SELECT a.audit_id, a.decision_id, a.action, a.actor_sub, a.actor_email,
       a.decision_sha256, a.confirmed_at, r.confirmed_at AS retracted_at, r.audit_id AS retracted_audit_id,
