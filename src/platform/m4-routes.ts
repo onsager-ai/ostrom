@@ -15,7 +15,7 @@ export interface M4Dispatch {
 
 export interface M4RouteIdentity {
   actor?: string;
-  targetLaneId?: () => string | undefined;
+  targetLaneId?: () => string | null | undefined;
 }
 
 export interface M4RouteResponse {

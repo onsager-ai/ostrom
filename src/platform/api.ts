@@ -39,7 +39,7 @@ import { authenticateHttpToken, loadHttpTokens, parseHttpApiUrl, parseHttpListen
 import type { HttpToken } from "./http-tokens.ts";
 import { createIdentityShadowVerifier } from "./identity-shadow.ts";
 import { readLaneDetail } from "./lane-detail.ts";
-import { M4BusyError, M4Control, isOwnerDecisionWrite } from "./m4-control.ts";
+import { M4BusyError, M4Control, isM4LaneWriteRoute, isOwnerDecisionWrite } from "./m4-control.ts";
 import { dispatchM4Route } from "./m4-routes.ts";
 import { M4WritePolicyError, createServerWritePolicyConfig, verifyDecisionOwner, verifyOwnerActor } from "./m4-write-policy.ts";
 import type { M4Dispatch } from "./m4-routes.ts";
