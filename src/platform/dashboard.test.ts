@@ -3282,6 +3282,15 @@ test("chart plots follow a fine pointer and offer keyboard selection with a rese
   assert(noSpark.every((tile) => tile.querySelector(".pulse-spark path") === undefined));
   const twoPointSpark: PreviewTestElement = functions.pulseTile("Today's spend", "$1.00", [0, 1], "#analytics");
   assert.match(twoPointSpark.querySelector(".pulse-spark path")?.attrs.get("d") ?? "", /^M.*L/);
+  const spendMetric = { key: "pricedUsd", label: "Hourly spend", color: "--trend-spend", bars: true, format: (value: number) => `$${value}` };
+  const today = [0, 1].map((pricedUsd, index) => ({
+    bucket: `2026-12-10T0${index + 8}`, pricedUsd, partial: false,
+  }));
+  const yesterday = today.map((row) => ({ ...row, bucket: row.bucket.replace("2026-12-10", "2026-12-09") }));
+  const spendComparison: PreviewTestElement = functions.analyticsMultiples([spendMetric], today, yesterday, {});
+  assert.deepEqual(spendComparison.querySelectorAll(".analytics-compare-item").map((item) => previewText(item)), ["Today", "Yesterday"]);
+  assert.equal(spendComparison.querySelectorAll(".analytics-compare-swatch.today").length, 1);
+  assert.equal(spendComparison.querySelectorAll(".analytics-compare-swatch.yesterday").length, 1);
   const fire = (node: PreviewTestElement, event: string, data: object = {}) => {
     const handler = node.events.get(event);
     assert(handler, event);
