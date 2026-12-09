@@ -12,7 +12,10 @@ import { PlatformStore } from "./store.ts";
 const now = new Date("2026-12-03T08:00:00Z");
 const hourMs = 3_600_000;
 
-function probe(hoursAgo: number, ok = true, at = now) {
+type FixtureCheck = { ok: boolean; status: number | null; latency_ms: number; error?: unknown };
+
+function probe(hoursAgo: number, ok = true, at = now,
+  checks: Partial<Record<"platform_api" | "dashboard" | "status_mcp", FixtureCheck>> = {}) {
   return JSON.stringify({
     schema: "ostrom-availability/v1", ts: new Date(at.getTime() - hoursAgo * hourMs).toISOString(), source: "fleet-fixture",
     ok, latency_ms: 14,
@@ -20,6 +23,7 @@ function probe(hoursAgo: number, ok = true, at = now) {
       platform_api: { ok, status: ok ? 200 : null, latency_ms: 5 },
       dashboard: { ok: true, status: 403, latency_ms: 4 },
       status_mcp: { ok: true, status: 200, latency_ms: 5 },
+      ...checks,
     },
     error: ok ? null : "Fixture transport failure",
   });
@@ -57,6 +61,65 @@ test("Fleet JSONL summarizes rolling windows and counts a series of failed probe
   assert(Buffer.byteLength(JSON.stringify(result)) < 1024);
 });
 
+test("preserves nonblank per-check errors from JSONL", async (t) => {
+  const { path, read } = fixture(t);
+  writeFileSync(path, probe(1, false, now, {
+    platform_api: { ok: false, status: null, latency_ms: 5, error: "  Request timed out  " },
+    dashboard: { ok: true, status: 403, latency_ms: 4, error: "   " },
+    status_mcp: { ok: true, status: 200, latency_ms: 5, error: 42 },
+  }));
+  const result = await read(now);
+  assert.deepEqual(result.latest?.checks, {
+    platform_api: { ok: false, status: null, latencyMs: 5, error: "  Request timed out  " },
+    dashboard: { ok: true, status: 403, latencyMs: 4 },
+    status_mcp: { ok: true, status: 200, latencyMs: 5 },
+  });
+  assert.deepEqual(result.detail, {
+    cause: "Platform API failed: Request timed out (1 failed check in 24h)",
+    clearsAt: "2026-12-04T07:00:00.000Z",
+    lastFailureAt: "2026-12-03T07:00:00.000Z",
+  });
+});
+
+test("below-target detail uses the 24h failures and ages out the second of four failures when two are allowed", async (t) => {
+  const { path, read } = fixture(t);
+  const healthy = { ok: true, status: 200, latency_ms: 5 };
+  writeFileSync(path, [
+    ...Array.from({ length: 396 }, (_, index) => probe(index / 60)),
+    probe(1, false, now, { platform_api: healthy, status_mcp: { ok: false, status: 503, latency_ms: 5, error: "Service unavailable" } }),
+    probe(20, false, now, { platform_api: healthy, dashboard: { ok: false, status: 503, latency_ms: 4 } }),
+    probe(25, false),
+    probe(16, false, now, { platform_api: { ok: false, status: null, latency_ms: 5, error: "Request timed out" } }),
+    probe(9, false, now, { platform_api: healthy, dashboard: { ok: false, status: 502, latency_ms: 4 } }),
+    probe(-1, false),
+  ].join("\n"));
+  const result = await read(now);
+  assert.equal(result.window24h.total, 400);
+  assert.equal(result.window24h.uptimePct, 99);
+  assert.equal(result.latest?.ok, true);
+  assert.deepEqual(result.detail, {
+    cause: "Platform API failed: Request timed out · Dashboard returned HTTP 502 · Status MCP returned HTTP 503: Service unavailable (4 failed checks in 24h)",
+    clearsAt: "2026-12-03T16:00:00.000Z",
+    lastFailureAt: "2026-12-03T07:00:00.000Z",
+  });
+});
+
+test("24h failure detail is empty at and above the target or without samples in the window", async (t) => {
+  const { path, read } = fixture(t);
+  writeFileSync(path, probe(25, false) + "\n");
+  const older = await read(now);
+  assert.equal(older.window24h.uptimePct, null);
+  assert.equal(older.detail, null);
+  appendFileSync(path, [probe(23, false), ...Array.from({ length: 199 }, (_, index) => probe(index / 60)), ""].join("\n"));
+  const atTarget = await read(now);
+  assert.equal(atTarget.window24h.uptimePct, 99.5);
+  assert.equal(atTarget.detail, null);
+  appendFileSync(path, probe(0.01) + "\n");
+  const aboveTarget = await read(now);
+  assert(aboveTarget.window24h.uptimePct! > 99.5);
+  assert.equal(aboveTarget.detail, null);
+});
+
 test("missing, empty, malformed and expired data have an unavailable summary", async (t) => {
   const { path, read } = fixture(t);
   assert.equal((await read(now)).status, "unavailable");
@@ -65,6 +128,7 @@ test("missing, empty, malformed and expired data have an unavailable summary", a
     const result = await read(now);
     assert.equal(result.status, "unavailable");
     assert.equal(result.latest, null);
+    assert.equal(result.detail, null);
     assert.deepEqual(result.window30d, { total: 0, okCount: 0, uptimePct: null, incidentCount: 0 });
   }
 });

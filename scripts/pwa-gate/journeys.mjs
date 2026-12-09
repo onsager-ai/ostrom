@@ -282,12 +282,94 @@ async function alertSheet(page, dismiss) {
   await sheet.getByText(`${alert.detail.consecutiveFailures} consecutive failed heads`, { exact: true }).waitFor();
   await sheet.locator("dl > div").filter({ has: page.getByText("Owner", { exact: true }) })
     .getByText("Release Engineering", { exact: true }).waitFor();
+  const opened = sheet.locator("dl > div").filter({ has: page.getByText("Opened", { exact: true }) }).locator("dd");
+  assert.equal(await opened.innerText(), await opened.locator("time").innerText());
   if (dismiss === "back") await pressBack(page, "browser");
   else await button(sheet, "Close alert").click();
   await sheet.waitFor({ state: "hidden" });
   await at(page, "#home");
   assert.equal(await disclosure.getAttribute("aria-expanded"), "true");
   await row.waitFor();
+}
+
+async function bottomSheetChecker() {
+  const checkerPath = process.env.OSTROM_BOTTOM_SHEET_CHECK;
+  fixture(checkerPath, "OSTROM_BOTTOM_SHEET_CHECK must point to the pinned UI-28 checker");
+  return import(pathToFileURL(checkerPath).href);
+}
+
+async function pulseAlertSheet(page) {
+  await openHomeAlerts(page);
+  const trigger = button(page.locator("#pulse-problems-list"), alertName);
+  await trigger.waitFor({ state: "visible" });
+  assert(await trigger.isEnabled(), "Pulse alert trigger should be enabled");
+  const alertDialog = page.locator("#pulse-alert-sheet");
+  const { assertModalBottomSheet } = await bottomSheetChecker();
+  await assertModalBottomSheet(page, {
+    name: "pulse-alert-sheet",
+    sheet: alertDialog,
+    scrollBody: ".inspector-content",
+    open: async () => {
+      assert(await trigger.isEnabled(), "Pulse alert trigger should remain attached and enabled");
+      await trigger.evaluate((element) => element.click());
+      await alertDialog.waitFor({ state: "visible" });
+    },
+    close: () => button(alertDialog, "Close alert").click(),
+  });
+  assert.equal(await page.evaluate(() => Boolean(history.state?.ostromSheet)), false);
+}
+
+async function freshnessSheet(page) {
+  const trigger = button(page, "Source freshness");
+  await trigger.waitFor({ state: "visible" });
+  const freshnessDialog = page.locator("#freshness-sheet");
+  const { assertModalBottomSheet } = await bottomSheetChecker();
+  await assertModalBottomSheet(page, {
+    name: "freshness-sheet",
+    sheet: freshnessDialog,
+    scrollBody: ".inspector-content",
+    open: async () => {
+      assert(await trigger.isEnabled(), "Source freshness trigger should remain attached and enabled");
+      await trigger.evaluate((element) => element.click());
+      await freshnessDialog.waitFor({ state: "visible" });
+    },
+    close: () => page.locator("#freshness-close").click(),
+  });
+}
+
+async function fleetLaneSheet(page) {
+  const history = page.locator("section.band-group").filter({ has: heading(page, "Session History") });
+  await history.waitFor({ state: "visible" });
+  const trigger = history.locator("button.fleet-action");
+  await trigger.waitFor({ state: "visible" });
+  assert(await trigger.isEnabled(), "Session History trigger should be enabled");
+  const laneDialog = page.locator("#fleet-lane-sheet");
+  const { assertModalBottomSheet } = await bottomSheetChecker();
+  await assertModalBottomSheet(page, {
+    name: "fleet-lane-sheet",
+    sheet: laneDialog,
+    scrollBody: ".inspector-content",
+    open: async () => {
+      assert(await trigger.isEnabled(), "Session History trigger should remain attached and enabled");
+      await trigger.evaluate((element) => element.click());
+      await laneDialog.waitFor({ state: "visible" });
+    },
+    close: () => button(laneDialog, "Close lane sessions").click(),
+  });
+}
+
+async function sessionInspectorSheet(page) {
+  const trigger = button(view(page, "lane-detail"), "Inspect session");
+  await trigger.waitFor({ state: "visible" });
+  const inspector = page.locator("#session-inspector");
+  const { assertModalBottomSheet } = await bottomSheetChecker();
+  await assertModalBottomSheet(page, {
+    name: "session-inspector",
+    sheet: inspector,
+    scrollBody: ".inspector-content",
+    open: () => trigger.evaluate((element) => element.click()),
+    close: () => button(inspector, "Close Session Inspector").click(),
+  });
 }
 
 async function requireTodayRange(page, phone) {
@@ -847,7 +929,12 @@ async function navigationRule(page, { phone }) {
         const header = topbar.getBoundingClientRect();
         if (age.height && (age.top < header.top - 1 || age.bottom > header.bottom + 1
           || age.top >= heading.bottom - 1 || age.bottom <= heading.top + 1 || age.left < heading.right - 1)) return "freshness line";
-        if (window.scrollY === 0 && document.querySelector("#view").getBoundingClientRect().top < header.bottom - 1) return "view under header";
+        // Modal scroll lock preserves the page offset on the fixed body.
+        const bodyStyle = getComputedStyle(document.body);
+        const scrollLockedBelowTop = Boolean(document.querySelector("dialog[open]"))
+          && bodyStyle.position === "fixed" && Number.parseFloat(bodyStyle.top) < 0;
+        if (window.scrollY === 0 && !scrollLockedBelowTop
+          && document.querySelector("#view").getBoundingClientRect().top < header.bottom - 1) return "view under header";
         const controls = document.querySelectorAll(".topbar, .topbar button, .topbar a, #breadcrumbs, .inline-header button, .filter-panel input, .filter-panel select, .inspector-head button");
         for (const item of controls) {
           const rect = item.getBoundingClientRect();
@@ -855,7 +942,7 @@ async function navigationRule(page, { phone }) {
           if (rect.left < -1 || rect.right > root.clientWidth + 1) return item.getAttribute("aria-label") ?? item.textContent;
         }
       });
-      assert.equal(overflow, undefined, `Horizontal overflow at ${new URL(page.url()).hash} (${colorScheme})`);
+      assert.equal(overflow, undefined, `Horizontal overflow (${overflow}) at ${new URL(page.url()).hash} (${colorScheme})`);
     }
   }
   for (const [hash, title, phoneTitle = title] of [...roots.slice(1), roots[0]]) {
@@ -1732,6 +1819,10 @@ const sharedOwnerJourneys = [
 
 const journeys = [
   ["filter-persistence", "#home", filterPersistence],
+  ["ui-28-pulse-alert-sheet", "#home", pulseAlertSheet],
+  ["ui-28-freshness-sheet", "#system?tab=hosts", freshnessSheet],
+  ["ui-28-fleet-lane-sheet", "#lane/release-engineering/workers", fleetLaneSheet],
+  ["ui-28-session-inspector", "#lane/release-engineering/workers", sessionInspectorSheet],
   ["home-drillins", "#home", homeDrillins],
   ["keyboard-drill-back", "#home", keyboardDrillBack],
   ["navigation-rule", "#home", navigationRule],
@@ -1796,6 +1887,7 @@ export async function captureJourneys(browser, candidateUrl, output, { viewport,
 
   const scheduled = viewport.width === 390 ? journeys.concat(sharedOwnerJourneys) : journeys;
   for (const [name, hash, check, options] of scheduled) {
+    if (name.startsWith("ui-28-") && ![360, 390].includes(viewport.width)) continue;
     if (check === keyboardDrillBack ? ![390, 1440].includes(viewport.width) : viewport.width === 1440) continue;
     if (!phone && ["phone-chrome", "mobile-controls"].includes(name)) continue;
     const state = { name, browser: browserName, ...viewport, day, timeZone, status: "setup-error" };
@@ -1839,7 +1931,8 @@ export async function captureJourneys(browser, candidateUrl, output, { viewport,
       const response = await page.goto(new URL(hash, app).href, { timeout: 8_000 });
       if (!response?.ok()) throw new Error(`Preview navigation returned HTTP ${response?.status()}`);
       state.status = "product-failure";
-      await at(page, hash, hash.slice(1).split("?")[0]);
+      const viewKey = hash.startsWith("#lane/") ? "lane-detail" : hash.slice(1).split("?")[0];
+      await at(page, hash, viewKey);
       await check(page, { day, now, timeZone, phone, completionOrder }, state);
       assert.deepEqual(errors, []);
       state.status = "passed";

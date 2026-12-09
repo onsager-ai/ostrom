@@ -40,6 +40,14 @@ export PWA_GATE_SHARED_UI="$work/onsager-shared-ui.mjs"
 curl --fail --silent --show-error --location \
   "https://raw.githubusercontent.com/onsager-ai/onsager/$shared_ui_sha/checks/ui/shared.mjs" \
   --output "$PWA_GATE_SHARED_UI"
+bottom_sheet_sha=6a5f797cee9173cbd4c41b4d1f631a07807852e1
+export OSTROM_BOTTOM_SHEET_CHECK="$work/onsager-bottom-sheet.mjs"
+curl -fsSL --retry 2 \
+  "https://raw.githubusercontent.com/onsager-ai/onsager/$bottom_sheet_sha/checks/ui/bottom-sheet.mjs" \
+  --output "$OSTROM_BOTTOM_SHEET_CHECK"
+printf '%s  %s\n' \
+  d7d3d0ff773aed1fb4a63e1b48acba25f55ecf145d1709f82fd772528437d45c \
+  "$OSTROM_BOTTOM_SHEET_CHECK" | sha256sum --check
 export PWA_GATE_NOW
 PWA_GATE_NOW=$(jq -er '.capturedAt' "$PWA_GATE_FIXTURE")
 visual_files=$(git diff --name-only "$base_sha" "$candidate_sha" -- src/platform/dashboard.ts src/platform/pwa/ \
