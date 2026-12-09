@@ -3277,6 +3277,11 @@ test("chart plots follow a fine pointer and offer keyboard selection with a rese
   const flexible: PreviewTestElement = functions.flexibleFactoryChart({ series: rows, granularity: "day" });
   const simple: PreviewTestElement = functions.chart(rows, [{ ...metric, field: metric.key, shape: "bar" }], "PRs merged");
   const spark: PreviewTestElement = functions.pulseTile("PRs merged", "29", [7, 13, 29], "#analytics");
+  const noSpark: PreviewTestElement[] = [[], [0], [null as unknown as number]].map((values) =>
+    functions.pulseTile("Today's spend", "$0.00", values, "#analytics"));
+  assert(noSpark.every((tile) => tile.querySelector(".pulse-spark path") === undefined));
+  const twoPointSpark: PreviewTestElement = functions.pulseTile("Today's spend", "$1.00", [0, 1], "#analytics");
+  assert.match(twoPointSpark.querySelector(".pulse-spark path")?.attrs.get("d") ?? "", /^M.*L/);
   const fire = (node: PreviewTestElement, event: string, data: object = {}) => {
     const handler = node.events.get(event);
     assert(handler, event);

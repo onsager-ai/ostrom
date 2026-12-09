@@ -3865,7 +3865,7 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
     const chart = svg("svg", { class: "pulse-spark", viewBox: "0 0 88 28", fill: "none", stroke: "currentColor",
       "stroke-width": "2.2", "stroke-linecap": "round", preserveAspectRatio: "none", "aria-hidden": "true" });
     const valid = values.filter(Number.isFinite);
-    if (!valid.length) return chart;
+    if (valid.length < 2) return chart;
     const min = Math.min(...valid);
     const max = Math.max(...valid);
     let path = "";
