@@ -518,7 +518,8 @@ async function inspectHomeAlerts(page, state, label, visual) {
   if (label === "candidate") {
     const summary = (await disclosure.locator(".pulse-problems-summary").innerText()).trim();
     const [, count, title] = /^(\d+) alerts · (.+)$/.exec(summary) ?? [];
-    const members = (await alerts.allInnerTexts()).map((text) => text.replace(/\s+/g, " ").trim());
+    const members = (await alerts.locator(".pulse-alert-copy").allInnerTexts())
+      .map((text) => text.replace(/\s+/g, " ").trim());
     if (Number(count) !== members.length || new Set(members).size !== members.length
       || members.includes(title)) {
       throw new Error("The Home alerts summary must count each expanded member without repeating its full text");
