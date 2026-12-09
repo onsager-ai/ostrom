@@ -129,10 +129,13 @@ export function seedPreview(store: PlatformStore, now: Date) {
     });
   }
   store.reconcileT3Host(host, snapshots, { observedAt });
-  store.addCheckpointAsOwner("release-engineering-manager", {
-    kind: "shipped", summary: "Published the mobile candidate.", refId: "release-12",
-    evidence: { "Candidate notes": "https://example.test/release" },
-  });
+  for (const summary of ["Published the mobile candidate.", "Published the candidate after a retry."]) {
+    store.addCheckpointAsOwner("release-engineering-manager", {
+      kind: "shipped", summary,
+      ownerLine: "Release Kit published the mobile candidate.",
+      evidence: { prUrl: "https://github.com/example-org/release/pull/11", "Candidate notes": "https://example.test/release" },
+    });
+  }
   store.addCheckpointAsOwner("release-engineering-manager", {
     kind: "status", summary: "Narrow-screen review is in progress.",
   });
@@ -159,7 +162,8 @@ export function seedPreview(store: PlatformStore, now: Date) {
     detail: { repository, number: 42, consecutiveFailures: 4, ownerPage: true } });
   store.recordPolicyEvent({ ruleCode: "goal_duplicate_open", laneId: "maintenance",
     summary: "Maintenance has duplicate open goals", detail: { ownerPage: false } });
-  store.upsertGitHubMergedPrs([{ repository, number: 11, mergedAt: startedAt, headSha: "b".repeat(40), baseRef: "main" }]);
+  store.upsertGitHubMergedPrs([{ repository, number: 11, mergedAt: startedAt, headSha: "b".repeat(40),
+    mergeSha: "c".repeat(40), baseRef: "main" }]);
   store.recordGitHubPrCheck(repository, 11, { headSha: "b".repeat(40), isDraft: false,
     rollupState: "success", totalChecks: 2, failedChecks: 0, mergedChecked: true });
   const previousDay = offsetDay(day, -1);

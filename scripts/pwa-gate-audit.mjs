@@ -32,6 +32,17 @@ async function parentBack(page, label) {
 }
 
 const flows = [
+  ["home-owner-updates", "#home", async (page, label) => {
+    await page.locator('#view[data-view-ready="home"] .pulse-decision-title').first().waitFor();
+    const alerts = page.locator('.pulse-problems-btn[aria-expanded="false"]');
+    if (await alerts.isVisible()) await alerts.click();
+    if (label === "candidate") {
+      const recent = page.locator(".pulse-recent");
+      await recent.getByText("Release Kit now keeps the sign-in screen readable on narrow phones.", { exact: true }).waitFor();
+      await recent.getByRole("button", { name: "7d", exact: true }).click();
+      await recent.getByText("A host is nearly out of disk space", { exact: true }).waitFor();
+    }
+  }],
   ["home", "#home", async (page, label) => {
     await page.locator('#view[data-view-ready="home"]').waitFor();
     if (label === "base") return;
@@ -311,6 +322,7 @@ const journeySizes = [...journeyViewports, [1440, 900]];
 const colorSchemes = ["light", "dark"];
 function statesFor(selectedFlows, widths) {
   return selectedFlows.flatMap(([flow, hash, settle]) => widths.flatMap(([width, height]) => {
+    if (flow === "home-owner-updates" && (!fixture || width !== 390)) return [];
     if (["decisions", "system", "orchestration"].includes(flow) && width !== 390 && width !== 1280) return [];
     return colorSchemes.map((colorScheme) => ({ flow, hash, settle, width, height, colorScheme }));
   }));

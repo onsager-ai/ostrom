@@ -9,6 +9,8 @@ import { syncTrackedRepoMerges } from "./github-observer.ts";
 import { markRecent, readRecent } from "./recent.ts";
 import { PlatformStore } from "./store.ts";
 
+const internalTitles = ["BA1 M4", "Coase 3406 option A"];
+
 test("Recent migrates old shipments and deduplicates confirmed merges before the display limit", async (t) => {
   const directory = mkdtempSync(join(tmpdir(), "ostrom-recent-"));
   t.after(() => rmSync(directory, { recursive: true, force: true }));
@@ -34,6 +36,11 @@ test("Recent migrates old shipments and deduplicates confirmed merges before the
   legacy.run("legacy-good", lane.id, "Resolved merge validation for event-42", "https://github.com/example/release/pull/5", at(-20));
   legacy.run("legacy-unsafe", lane.id, "Raw technical text", "https://github.com/example/release/pull/6", at(-17));
   legacy.run("legacy-unlinked", lane.id, "Another raw summary", null, at(-18));
+  for (const [index, title] of internalTitles.entries()) {
+    const number = 7 + index;
+    legacy.run(`legacy-${number}`, lane.id, `Legacy summary for ${title}`,
+      `https://github.com/example/release/pull/${number}`, at(-22 + index));
+  }
   const store = PlatformStore.open(path, options);
   const commonHead = "9".repeat(40);
   const numbers = [1, 2, 5, 6];
@@ -78,9 +85,27 @@ test("Recent migrates old shipments and deduplicates confirmed merges before the
   assert.equal(readRecent(reopened, captured, "24h", 3, "viewer").items[1]?.seen, true);
   assert.throws(() => db.exec("UPDATE lane_checkpoints SET owner_line = 'changed'"), /append-only/);
   assert.deepEqual(db.prepare("PRAGMA foreign_key_check").all(), []);
+  for (const [index, title] of internalTitles.entries()) {
+    await t.test(`legacy PR title does not expose ${title}`, () => {
+      const number = 7 + index;
+      reopened.upsertGitHubMergedPrs([{ repository: "example/release", number, mergedAt: at(-30),
+        title: `${title} (#${number})` }]);
+      assert.equal(reopened.getCheckpoint(`legacy-${number}`)?.ownerLine, null);
+      assert(!readRecent(reopened, captured, "7d", 12).items.some(({ line }) => line.includes(title)),
+        "A technical PR title must leave the legacy checkpoint in lane detail only");
+    });
+  }
+
+  for (const title of internalTitles) {
+    await t.test(`shipped ownerLine rejects ${title}`, () => {
+      assert.throws(() => reopened.addCheckpointAsOwner("thread-release", {
+        kind: "shipped", summary: "Published the candidate", ownerLine: title,
+      }), /readable ownerLine/);
+    });
+  }
 });
 
-test("Recent uses source-owned incident copy and keeps receipt batches scoped to their event keys", (t) => {
+test("Recent uses source-owned incident copy and keeps receipt batches scoped to their event keys", async (t) => {
   const now = Date.parse("2026-12-04T14:20:00Z");
   const at = (minutes: number) => new Date(now + minutes * 60_000).toISOString();
   const store = PlatformStore.open(":memory:", { now: () => at(-6) });
@@ -109,4 +134,13 @@ test("Recent uses source-owned incident copy and keeps receipt batches scoped to
   assert.deepEqual(after.items.map(({ seen }) => seen), [false, false, true, true, true]);
   assert.equal(after.items[1]?.line, "Resolved: Repeated failures detected");
   assert(readRecent(store, now, "7d", 12, "two").items.every(({ seen }) => !seen));
+  for (const [index, title] of internalTitles.entries()) {
+    await t.test(`decision title uses the public fallback for ${title}`, () => {
+      const decision = store.createDecision({ id: `decision-${index + 1}`, authority: "owner", category: "release",
+        urgency: "blocking_today", title, recommendation: "Check the release", requestedBy: "fixture" });
+      assert.equal(store.getDecision(decision.id)?.title, title);
+      assert.equal(readRecent(store, now, "24h", 12).items.find(({ href }) =>
+        href === `#decisions/decision/${decision.id}`)?.line, "Review this decision");
+    });
+  }
 });

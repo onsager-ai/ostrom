@@ -396,14 +396,22 @@ test("dashboard Recent receipts require verified same-origin viewers and stay pr
     return `${input}.${sign("RSA-SHA256", Buffer.from(input), keys.privateKey).toString("base64url")}`;
   };
   const { socketPath, publicUrl: origin } = await publicOptions(t);
-  const store = PlatformStore.open(":memory:");
-  t.after(() => store.close());
+  const database = join(dirname(socketPath), "platform.sqlite");
+  const now = () => Date.parse("2026-12-04T14:20:00Z");
+  let store = PlatformStore.open(database, { now: () => new Date(now() - 60_000) });
   store.recordPolicyEvent({ ruleCode: "two_failure_stop", summary: "Private technical evidence" });
+  store.recordDedupedPolicyEvent({ ruleCode: "host_limits", summary: "Previous capacity warning" },
+    "older-incident", "2026-12-04T13:00:00Z");
   const task = store.createDecision({ authority: "owner", category: "release", urgency: "blocking_today",
     title: "Review ref:123", recommendation: "Review the report", requestedBy: "fixture" });
-  const api = await startPlatformApiServer({ store, socketPath, fetchAccessJwks: fetchJwks,
+  const startApi = () => startPlatformApiServer({ store, socketPath, now, fetchAccessJwks: fetchJwks,
     env: { OSTROM_CF_ACCESS_TEAM_DOMAIN: teamDomain, OSTROM_CF_ACCESS_AUD: aud, OSTROM_M4_OWNER_SUB: "fixture-owner" } });
-  t.after(() => api.close());
+  let api: Awaited<ReturnType<typeof startApi>> | undefined;
+  t.after(async () => {
+    try { await api?.close(); }
+    finally { store.close(); }
+  });
+  api = await startApi();
   const dashboard = await startPlatformDashboard({ socketPath, publicUrl: origin, cfAccess: { teamDomain, aud, fetchJwks } });
   t.after(() => dashboard.close());
   const url = new URL(dashboard.url);
@@ -413,27 +421,37 @@ test("dashboard Recent receipts require verified same-origin viewers and stay pr
   const send = (headers: OutgoingHttpHeaders, body: unknown, extra: OutgoingHttpHeaders = {}) =>
     read(url, recentSeenPath, { ...headers, origin, "content-type": "application/json",
       "sec-fetch-site": "same-origin", "x-ostrom-decision": "1", ...extra }, "POST", JSON.stringify(body));
-  const feed = async (headers: OutgoingHttpHeaders) => {
-    const response = await read(url, recentPath, headers);
+  const feed = async (headers: OutgoingHttpHeaders, limit: number) => {
+    const response = await read(url, `${recentPath}?range=24h&limit=${limit}`, headers);
     assert.equal(response.status, 200);
     assert.equal(response.headers["cache-control"], "no-store");
-    return JSON.parse(response.body) as { canMarkSeen: boolean; items: { key: string; seen: boolean }[] };
+    return JSON.parse(response.body) as { canMarkSeen: boolean; hasMore: boolean; items: { key: string; seen: boolean }[] };
   };
-  const snapshot = await feed(first);
+  const snapshot = await feed(first, 2);
   assert.equal(snapshot.canMarkSeen, true);
+  assert.equal(snapshot.hasMore, true);
   assert.equal(snapshot.items.length, 2);
-  const payload = { keys: [snapshot.items[0]!.key] };
+  const payload = { keys: snapshot.items.map(({ key }) => key) };
   assert.equal((await send(first, payload, { origin: "https://foreign.example" })).status, 403);
   assert.equal((await send(first, payload, { "sec-fetch-site": "cross-site" })).status, 403);
   assert.equal((await send({ host: new URL(origin).host }, payload)).status, 403);
   const service = credentials(token("service", "service@example.test", { common_name: "fixture-service" }));
-  assert.equal((await feed(service)).canMarkSeen, false);
+  assert.equal((await feed(service, 2)).canMarkSeen, false);
   assert.equal((await send(service, payload)).status, 403);
   assert.equal((await send(first, { ...payload, viewer: "viewer-two" })).status, 400);
+  const marked = await send(first, payload);
+  assert.equal(marked.status, 200);
+  assert.deepEqual(new Set<string>(JSON.parse(marked.body).seen), new Set(payload.keys));
   assert.equal((await send(first, payload)).status, 200);
-  assert.equal((await send(first, payload)).status, 200);
-  assert.deepEqual((await feed(credentials(token("viewer-one", "renamed@example.test")))).items.map(({ seen }) => seen), [true, false]);
-  assert.deepEqual((await feed(second)).items.map(({ seen }) => seen), [false, false]);
+  await api.close();
+  api = undefined;
+  store.close();
+  store = PlatformStore.open(database);
+  api = await startApi();
+  const reloaded = await feed(credentials(token("viewer-one", "renamed@example.test")), 3);
+  assert.deepEqual(reloaded.items.map(({ key, seen }) => seen === payload.keys.includes(key)), [true, true, true]);
+  assert.deepEqual(reloaded.items.map(({ seen }) => seen), [true, true, false]);
+  assert.deepEqual((await feed(second, 3)).items.map(({ seen }) => seen), [false, false, false]);
   const decisions = await read(url, "/v1/decisions?status=all&authority=owner&view=home", first);
   assert.equal(JSON.parse(decisions.body)[0]?.title, "Review this decision");
   const detail = await read(url, `/v1/decisions/${task.id}`, first);
@@ -4689,6 +4707,10 @@ test("Home Recent switches ranges, marks exactly what was loaded, and reopens in
   const incident = store.recordDedupedPolicyEvent({ ruleCode: "two_failure_stop", summary: "Run ref:32 failed twice" },
     "fixture-incident", at(-3))!;
   store.recordDedupedPolicyEvent({ ruleCode: "host_limits", summary: "Historical resource details" }, "older-incident", old);
+  for (let index = 0; index < 10; index++) {
+    store.recordDedupedPolicyEvent({ ruleCode: "host_limits", summary: "Previous host warning" },
+      `historical-incident-${index}`, at(-26 * 60 - index));
+  }
   const decision = store.createDecision({ authority: "owner", category: "release", urgency: "blocking_today",
     title: "Review ref:42", recommendation: "Read the changes", requestedBy: "fixture" });
   const writes: string[][] = [];
@@ -4719,14 +4741,21 @@ test("Home Recent switches ranges, marks exactly what was loaded, and reopens in
   assert.doesNotMatch(previewText(panel()), /ref:32|ref:42|Since your last visit/);
   controlTestButton(panel(), "7d").events.get("click")?.();
   await browserTurn();
-  assert.equal(rows().length, 3);
+  assert.equal(rows().length, 12);
+  const loaded = await dispatchPlatformRequest(store, "GET", `${recentPath}?range=7d&limit=12`,
+    async () => undefined, undefined, undefined, { now: () => captured, recentViewer: "first" });
   controlTestButton(panel(), "Mark all seen").events.get("click")?.();
   await browserTurn();
-  assert.equal(writes[0]?.length, 3);
+  assert.deepEqual(writes[0], (loaded.body as { items: { key: string }[] }).items.map(({ key }) => key));
   browser.element("refresh-view").events.get("click")?.();
   await browserTurn();
-  assert.equal(rows().length, 4);
+  assert.equal(rows().length, 12);
   assert.equal(panel().querySelectorAll(".recent-new").length, 1);
+  controlTestButton(panel(), "Show more").events.get("click")?.();
+  await browserTurn();
+  assert.equal(rows().length, 14);
+  assert.equal(panel().querySelectorAll(".recent-new").length, 2);
+  assert(rows().at(-1)?.querySelector(".recent-new"), "The row outside the loaded page must stay new");
   const latest = rows()[0]!;
   latest.events.get("click")?.();
   browser.click(latest);
@@ -4735,8 +4764,8 @@ test("Home Recent switches ranges, marks exactly what was loaded, and reopens in
   assert.match(previewText(detail()), /Late incident details/);
   browser.back();
   await browserTurn();
-  assert.equal(rows().length, 4);
-  assert.equal(panel().querySelectorAll(".recent-new").length, 0);
+  assert.equal(rows().length, 14);
+  assert.equal(panel().querySelectorAll(".recent-new").length, 1);
   const recorded = rows().find((row) => row.href?.includes(incident.id));
   assert(recorded);
   browser.click(recorded);

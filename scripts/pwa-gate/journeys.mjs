@@ -1928,7 +1928,108 @@ async function alertsAndClearance(page, { now, phone }) {
   }
 }
 
+async function ownerRecent(page, { now }, state) {
+  const recent = page.locator(".pulse-recent");
+  const rows = recent.locator(".recent-row");
+  const row = (label) => rows.filter({ has: page.getByText(label, { exact: true }) });
+  const shipped = "Release Kit now keeps the sign-in screen readable on narrow phones.";
+  const incident = "Opened: Repeated failures detected";
+  const older = "A host is nearly out of disk space";
+  const loaded = async (count, range) => {
+    await recent.locator(`button[aria-pressed="true"]:text-is("${range}")`).waitFor();
+    await page.waitForFunction((expected) => document.querySelectorAll(".pulse-recent .recent-row").length === expected, count);
+    return rows.evaluateAll((links) => links.map((link) => ({
+      line: link.querySelector(".recent-line").innerText,
+      context: link.querySelector(".recent-meta").innerText,
+      at: link.querySelector("time").dateTime,
+    })));
+  };
+  await heading(recent, "Recent").waitFor();
+  const today = await loaded(3, "24h");
+  assert.deepEqual(today.map(({ line }) => line), [shipped, internalTitle, incident]);
+  for (const [index, category] of ["Shipped", "Next for you", "Incidents"].entries()) {
+    assert(today[index].context.includes(category), `Recent row should show ${category}`);
+  }
+  await button(recent, "7d").click();
+  const week = await loaded(4, "7d");
+  assert.deepEqual(week.slice(0, today.length), today);
+  assert.equal(week.at(-1).line, older);
+  assert(Date.parse(week.at(-1).at) < now.getTime() - 86_400_000);
+  assert(week.every(({ at }, i) => i === 0 || Date.parse(week[i - 1].at) >= Date.parse(at)), "Recent must be newest first");
+  assert.doesNotMatch(await recent.innerText(), /\b(?:[a-f0-9]{7,}|(?:checkpoint|event|decision)-\d+|run:\d+|BA1 M4|Coase 3406 option A)\b/i);
+  state.ranges = { "24h": today.length, "7d": week.length };
+
+  for (const [line, detail, original] of [
+    [shipped, "checkpoint-detail", "Complete mobile QA"],
+    [incident, "incident-detail", "Two checks failed on four consecutive heads."],
+    [older, "incident-detail", "Disk usage exceeded the critical threshold."],
+  ]) {
+    await row(line).click();
+    await page.locator(`[data-panel-id="${detail}"]`).getByText(original, { exact: true }).waitFor();
+    await pressBack(page, "app", "Home");
+    await at(page, "#home");
+    await loaded(4, "7d");
+  }
+  await openDetail(page, row(internalTitle), internalTitle);
+  await pressBack(page, "app", "Home");
+  await at(page, "#home");
+  await button(recent, "24h").click();
+  await loaded(3, "24h");
+  await row(older).waitFor({ state: "hidden" });
+}
+
+async function ownerTitleWrapping(page, settings, state) {
+  const title = "Release Kit now keeps multilingual confirmation messages readable for customers using smaller older phones.";
+  const recent = (url) => url.pathname === "/v1/dashboard/recent";
+  const decisions = (url) => url.pathname === "/v1/decisions" && url.searchParams.get("authority") === "owner";
+  await page.route(recent, async (route) => {
+    const response = await route.fetch();
+    const feed = await response.json();
+    feed.items.find(({ category }) => category === "Shipped").line = title;
+    await route.fulfill({ response, json: feed });
+  });
+  await page.route(decisions, async (route) => {
+    const response = await route.fetch();
+    const rows = await response.json();
+    rows.find(({ title }) => title === internalTitle).title = title;
+    await route.fulfill({ response, json: rows });
+  });
+  await page.reload();
+  await page.evaluate(() => document.fonts.ready.then(() => undefined));
+  state.wrapping = {};
+  for (const [name, selector] of Object.entries({ decision: ".pulse-decision-title > span", recent: ".recent-line" })) {
+    const line = page.locator(selector).filter({ hasText: title });
+    await line.waitFor();
+    state.wrapping[name] = await line.evaluate((node) => {
+      const lineRects = (element) => {
+        const range = document.createRange();
+        range.selectNodeContents(element);
+        return [...range.getClientRects()].filter(({ width }) => width > 0);
+      };
+      const bounds = node.getBoundingClientRect();
+      const style = getComputedStyle(node);
+      const visible = lineRects(node).filter(({ top }) => style.overflowY === "visible" || top < bounds.bottom);
+      const clone = node.cloneNode(true);
+      Object.assign(clone.style, { position: "absolute", visibility: "hidden", width: `${bounds.width}px`, display: "block",
+        maxHeight: "none", overflow: "visible", webkitLineClamp: "unset" });
+      node.after(clone);
+      const natural = lineRects(clone);
+      clone.remove();
+      const count = (rects) => new Set(rects.map(({ top }) => Math.round(top))).size;
+      return { visible: count(visible), natural: count(natural) };
+    });
+  }
+  for (const [name, { visible, natural }] of Object.entries(state.wrapping)) {
+    assert(natural > 2, `The ${name} fixture needs more than two unclamped lines at 390 px`);
+    assert.equal(visible, 2, `The ${name} title should render exactly two lines at 390 px`);
+  }
+}
+
 const sharedOwnerJourneys = [
+  ...["light", "dark"].flatMap((colorScheme) => [
+    [`ostrom-owner-recent-${colorScheme}`, "#home", ownerRecent, { colorScheme }],
+    [`ostrom-owner-title-wrapping-${colorScheme}`, "#home", ownerTitleWrapping, { colorScheme, serviceWorkers: "block" }],
+  ]),
   ["ui-25-freshness-home", "#home", ownerTopbarFreshness],
   ["ui-25-freshness-lanes", "#lanes", ownerTopbarFreshness],
   ["ui-25-freshness-analytics", "#analytics", ownerTopbarFreshness],
