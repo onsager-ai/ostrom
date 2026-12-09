@@ -782,7 +782,7 @@ export interface AnalyticsSpendDigest {
 export interface AnalyticsCacheEstimateSource {
   harness: string;
   model: string | null;
-  route: string;
+  route: string | null;
   fallbackLevel: string;
   windowDays: number;
   windowStart: string;
@@ -924,9 +924,9 @@ export interface AnalyticsSummary extends Pick<FactoryRangeMetrics, "range" | "f
       completeHours?: number;
       comparisonBasis?: "same_time_yesterday" | "semon_window";
       completedGoals?: number;
-      priorCompletedGoals?: number;
+      priorCompletedGoals?: number | null;
       mergedPrs?: number;
-      priorMergedPrs?: number;
+      priorMergedPrs?: number | null;
       pricedUsd: number | null;
       priorPricedUsd: number | null;
       estimatedUsd?: number;

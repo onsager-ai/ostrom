@@ -134,7 +134,19 @@ test("spend v2 preserves historical cache estimates and validates their sources"
   assert.equal(window.by_route?.[1]?.prior_cache_estimated_usd, 2);
   assert.equal(buckets.hourly_48h[0]?.cache_estimated_usd, 2);
 
+  assert.deepEqual(previous.window.current.cache_estimate_sources, []);
   const source = raw.window.cache_estimate_sources[0]!;
+  const nullableSources = parseSemonSpendV2({ ...raw, window: {
+    ...raw.window, cache_estimate_sources: null,
+    current: { ...raw.window.current, cache_estimate_sources: [
+      { ...source, route: null }, { ...source, route: undefined }, { ...source, route: "  " },
+    ] },
+  } });
+  assert.deepEqual(nullableSources.window.cache_estimate_sources, []);
+  assert.deepEqual(nullableSources.window.current.cache_estimate_sources.map(({ route }) => route), [null, null, null]);
+  assert.throws(() => parseSemonSpendV2({ ...raw, window: { ...raw.window, cache_estimate_sources: [
+    { ...source, fallback_level: "model", route: null },
+  ] } }), /invalid window\.cache_estimate_sources\[0\]\.route$/);
   assert.throws(() => parseSemonSpendV2({ ...raw, window: { ...raw.window, cache_estimate_sources: [
     { ...source, shares: { ...source.shares, fresh: -1 } },
   ] } }), /invalid window\.cache_estimate_sources\[0\]\.shares\.fresh$/);

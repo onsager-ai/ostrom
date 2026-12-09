@@ -134,19 +134,29 @@ const cacheUnknownFields = {
   cache_unknown_tokens: optional(count), cache_unknown_steps: optional(count),
   cache_unknown_usd_range: optional(nullable(usdRange)),
 };
+const cacheEstimateSource = fields({
+  harness: nonempty, model: nullable(string), route: optional(nullable(string)), fallback_level: nonempty,
+  window_days: count, window_start: day, window_end: day, sample_size: count,
+  estimate_backtest_error_pct: optional(nullable(signedAmount)),
+  backtest_window_start: optional(nullable(day)),
+  backtest_window_end: optional(nullable(day)),
+  backtest_sample_size: optional(nullable(count)),
+  shares: fields({ fresh: amount, cache_read: amount, cache_write_5m: amount, cache_write_1h: amount }),
+});
+type SemonCacheEstimateSource = Omit<ReturnType<typeof cacheEstimateSource>, "route"> & { route: string | null };
+const cacheEstimateSources = rows((value: unknown, at: string, invalid: (at: string) => never): SemonCacheEstimateSource => {
+  const source = cacheEstimateSource(value, at, invalid);
+  const route = source.fallback_level === "harness" && !source.route?.trim()
+    ? null : nonempty(source.route, `${at}.route`, invalid);
+  return { ...source, route };
+});
+const parseCacheEstimateSources: Validate<SemonCacheEstimateSource[]> =
+  (value, at, invalid) => value == null ? [] : cacheEstimateSources(value, at, invalid);
 const cacheEstimateFields = {
   cache_estimated_usd: optional(amount), usd_estimated: optional(bool),
   cache_estimated_steps: optional(count), cache_estimated_tokens: optional(count),
   cache_range_only_steps: optional(count), cache_range_only_tokens: optional(count),
-  cache_estimate_sources: optional(rows(fields({
-    harness: nonempty, model: nullable(string), route: nonempty, fallback_level: nonempty,
-    window_days: count, window_start: day, window_end: day, sample_size: count,
-    estimate_backtest_error_pct: optional(nullable(signedAmount)),
-    backtest_window_start: optional(nullable(day)),
-    backtest_window_end: optional(nullable(day)),
-    backtest_sample_size: optional(nullable(count)),
-    shares: fields({ fresh: amount, cache_read: amount, cache_write_5m: amount, cache_write_1h: amount }),
-  }))),
+  cache_estimate_sources: parseCacheEstimateSources,
 };
 const priorCostFields = { prior_exact_usd: amount, prior_cache_estimated_usd: optional(amount) };
 const costFields = {

@@ -280,16 +280,14 @@ export function liveAnalyticsSpendDigest(report: SemonSpendV2, mapScopeToLane: S
 }
 
 type SpendWindow = SemonSpendV2["window"];
-type WindowModel = SpendWindow["by_harness_model"][number] & { model: string };
+type WindowModelRow = SpendWindow["by_harness_model"][number];
+type WindowModel = WindowModelRow & { model: string };
 
-function namedModels(rows: SpendWindow["by_harness_model"]): WindowModel[] {
-  return rows.filter((row): row is WindowModel => {
-    const model = row.model?.trim();
-    return !!model && !/^<.*>$/.test(model);
-  });
+function windowModelRows(window: SpendWindow | undefined): WindowModelRow[] {
+  return (window?.by_harness_model ?? []).filter((row) => row.model?.trim() !== "<synthetic>");
 }
 
-function windowUnpriced(current: SpendWindow["current"], models: WindowModel[]): AnalyticsCostUnpriced {
+function windowUnpriced(current: SpendWindow["current"], models: WindowModelRow[]): AnalyticsCostUnpriced {
   const byHarness = new Map<string, AnalyticsCostUnpriced["byHarness"][number]>();
   for (const row of models) {
     const tokens = trulyUnpricedTokens(row);
@@ -318,9 +316,13 @@ function windowUnpriced(current: SpendWindow["current"], models: WindowModel[]):
   return unpriced;
 }
 
-function windowModels(rows: WindowModel[]): AnalyticsWindowModelSpend[] {
+function windowModels(rows: WindowModelRow[]): AnalyticsWindowModelSpend[] {
+  const named = rows.filter((row): row is WindowModel => {
+    const model = row.model?.trim();
+    return !!model && !/^<.*>$/.test(model);
+  });
   const byModel = new Map<string, AnalyticsWindowModelSpend>();
-  for (const row of rows) {
+  for (const row of named) {
     const { harness, model } = row;
     const key = JSON.stringify([harness, model]);
     const total = byModel.get(key) ?? { harness, model, ...emptyWindowSpend() };
@@ -343,14 +345,20 @@ const routeLabels = new Map([
   ["claude", "Claude"], ["anthropic", "Anthropic"], ["openai", "OpenAI"],
 ]);
 
+function compareWindowRoutes(a: AnalyticsWindowRouteSpend, b: AnalyticsWindowRouteSpend): number {
+  return Number(a.label === "Other") - Number(b.label === "Other")
+    || (b.usdEst ?? 0) - (a.usdEst ?? 0) || b.calls - a.calls || a.label.localeCompare(b.label);
+}
+
 function windowRoutes(rows: NonNullable<SpendWindow["by_route"]>): AnalyticsWindowRouteSpend[] {
   const byRoute = new Map<string, AnalyticsWindowRouteSpend>();
   for (const row of rows) {
     const route = row.route.trim().toLowerCase();
-    const other = route.startsWith("unmatched:") || row.access.toLowerCase() === "unknown";
+    const normalizedAccess = row.access.trim().toLowerCase();
+    const other = route.startsWith("unmatched:") || normalizedAccess === "unknown";
     const key = route.slice(route.indexOf(":") + 1);
     const label = other ? "Other" : routeLabels.get(key) ?? key.replace(/[_-]+/g, " ").replace(/\b\w/g, (c) => c.toUpperCase());
-    const access = other ? "other" : row.access;
+    const access = other ? "other" : normalizedAccess;
     const group = JSON.stringify([label, access]);
     const total: AnalyticsWindowRouteSpend = byRoute.get(group) ?? { label, access, calls: 0, usdEst: null, usdRange: null, unpricedTokens: 0, source: "window_route" };
     total.calls += row.calls;
@@ -371,12 +379,12 @@ function windowRoutes(rows: NonNullable<SpendWindow["by_route"]>): AnalyticsWind
     total.unpricedTokens += rangeOnlyTokens;
     byRoute.set(group, total);
   }
-  return [...byRoute.values()];
+  return [...byRoute.values()].sort(compareWindowRoutes);
 }
 
 const harnessRouteLabels = new Map([["codex", "Codex"], ["antigravity", "Google AI Ultra"], ["claude", "Claude"]]);
 
-function windowHarnessRoutes(rows: WindowModel[]): AnalyticsWindowRouteSpend[] {
+function windowHarnessRoutes(rows: WindowModelRow[]): AnalyticsWindowRouteSpend[] {
   type RouteTotal = AnalyticsWindowRouteSpend & { exactUsd: number; listEstUsd: number };
   const byRoute = new Map<string, RouteTotal>();
   for (const row of rows) {
@@ -385,7 +393,7 @@ function windowHarnessRoutes(rows: WindowModel[]): AnalyticsWindowRouteSpend[] {
       label, access: label === "Other" ? "other" : "subscription", calls: 0, usdEst: null, usdRange: null,
       exactUsd: 0, listEstUsd: 0, unpricedTokens: 0, source: "window_harness",
     };
-    total.calls += row.priced_steps + row.unpriced_steps + (row.cache_unknown_steps ?? 0);
+    total.calls += Math.max(row.priced_steps + row.unpriced_steps, row.cache_unknown_steps ?? 0);
     total.exactUsd += row.exact_usd;
     total.listEstUsd += row.antigravity_list_usd;
     if (row.cache_estimated_usd !== undefined) {
@@ -399,8 +407,7 @@ function windowHarnessRoutes(rows: WindowModel[]): AnalyticsWindowRouteSpend[] {
   return [...byRoute.values()]
     .map((row) => ({ ...row, usdEst: (row.exactUsd + (row.estimatedUsd ?? 0)) || row.listEstUsd || null }))
     .filter((row) => row.calls > 0 || row.usdEst !== null || row.usdRange !== null || row.unpricedTokens > 0)
-    .sort((a, b) => Number(a.access === "other") - Number(b.access === "other")
-      || (b.usdEst ?? 0) - (a.usdEst ?? 0) || a.label.localeCompare(b.label));
+    .sort(compareWindowRoutes);
 }
 
 export function liveAnalyticsCost(
@@ -410,13 +417,14 @@ export function liveAnalyticsCost(
   const { today } = bundle;
   const activeReport = selectedSpendReport(bundle, metrics.range);
   const window = activeReport?.window;
+  const activeWindow = window && metrics.range !== "24h" && !partialCustomSpendWindow(metrics) ? window : undefined;
   const todayWindow = today?.window;
-  const models = namedModels(window?.by_harness_model ?? []);
+  const models = windowModelRows(activeWindow);
   const comparisonBasis: AnalyticsCostWindowBreakdown["comparisonBasis"] =
     metrics.range === "today" ? "same_time_yesterday" : "semon_window";
-  const lanes = window || today ? store.listLanes() : [];
-  const mapper = window || today ? createScopeLaneMapper(store, lanes).mapScopeToLane : null;
-  const unpriced = window ? windowUnpriced(window.current, models) : null;
+  const lanes = activeWindow || today ? store.listLanes() : [];
+  const mapper = activeWindow || today ? createScopeLaneMapper(store, lanes).mapScopeToLane : null;
+  const unpriced = activeWindow ? windowUnpriced(activeWindow.current, models) : null;
   const comparableUsd = (bucket: SpendWindow["current"] | undefined) =>
     bucket && hasMeteredSpend(bucket, bucket.priced_steps, bucket.unpriced_steps) ? meteredUsd(bucket) : null;
   const todayCurrent = todayWindow?.current ?? today?.totals.today;
@@ -424,12 +432,12 @@ export function liveAnalyticsCost(
   const cost = {
     digest: today && mapper && liveAnalyticsSpendDigest(today, mapper),
     unpriced,
-    todayUnpriced: todayWindow === window ? unpriced
-      : todayWindow ? windowUnpriced(todayWindow.current, namedModels(todayWindow.by_harness_model)) : null,
-    windowBreakdown: window && mapper ? {
-      comparisonBasis, timeZone: window.tz, ...aggregateWindowLaneSpend(window.by_scope, lanes, mapper),
+    todayUnpriced: todayWindow === activeWindow ? unpriced
+      : todayWindow ? windowUnpriced(todayWindow.current, windowModelRows(todayWindow)) : null,
+    windowBreakdown: activeWindow && mapper ? {
+      comparisonBasis, timeZone: activeWindow.tz, ...aggregateWindowLaneSpend(activeWindow.by_scope, lanes, mapper),
       byModel: windowModels(models),
-      byRoute: window.by_route === undefined ? windowHarnessRoutes(models) : windowRoutes(window.by_route),
+      byRoute: activeWindow.by_route === undefined ? windowHarnessRoutes(models) : windowRoutes(activeWindow.by_route),
     } : null,
     todayCompare: {
       currentUsd: comparableUsd(todayCurrent), priorUsd: comparableUsd(todayPrior),
@@ -438,10 +446,10 @@ export function liveAnalyticsCost(
       mode: "same_time_yesterday" as const,
     },
   };
-  if (!window || metrics.range === "24h" || partialCustomSpendWindow(metrics)) return { ...cost, completeDelta: null };
-  const { current, prior_comparable: prior, from_date, to_date, buckets, granularity } = window;
+  if (!activeWindow) return { ...cost, completeDelta: null };
+  const { current, prior_comparable: prior, from_date, to_date, buckets, granularity } = activeWindow;
   const priorCount = (field: "completedGoals" | "mergedPrs") =>
-    priorSeries?.reduce((total, row) => total + row[field], 0) ?? 0;
+    priorSeries?.reduce((total, row) => total + row[field], 0) ?? null;
   const { completedGoals, mergedPrs } = metrics.ownerInteractionsPerUnit;
   const priorCompletedGoals = priorCount("completedGoals");
   const priorMergedPrs = priorCount("mergedPrs");
@@ -456,8 +464,8 @@ export function liveAnalyticsCost(
       ...(current.cache_estimated_usd !== undefined && { estimatedUsd: current.cache_estimated_usd }),
       ...(prior.cache_estimated_usd !== undefined && { priorEstimatedUsd: prior.cache_estimated_usd }),
       costPerGoalDone: metrics.spend.costPerGoalDone, costPerMergedPr: metrics.spend.costPerMergedPr,
-      priorCostPerGoalDone: priorUsd === null ? null : ratio(priorUsd, priorCompletedGoals),
-      priorCostPerMergedPr: priorUsd === null ? null : ratio(priorUsd, priorMergedPrs),
+      priorCostPerGoalDone: priorUsd === null || priorCompletedGoals === null ? null : ratio(priorUsd, priorCompletedGoals),
+      priorCostPerMergedPr: priorUsd === null || priorMergedPrs === null ? null : ratio(priorUsd, priorMergedPrs),
       pricedShare: ratio(current.priced_steps, current.priced_steps + current.unpriced_steps),
       priorPricedShare: ratio(prior.priced_steps, prior.priced_steps + prior.unpriced_steps),
     },

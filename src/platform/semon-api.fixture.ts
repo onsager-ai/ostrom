@@ -172,11 +172,11 @@ export function semonSpendWindowFixture(...args: Parameters<typeof semonSpendV2F
       ],
       by_route: [
         route,
-        { ...route, route: "codex", calls: 1, usd_est: null, ...cache },
+        { ...route, route: "codex", access: " Subscription ", calls: 1, usd_est: null, ...cache },
         { ...route, route: "gateway:google_ultra", calls: 1, usd_est: 2 },
         { ...route, route: "google_ai_ultra", calls: 1, usd_est: 1, usd_range: [1, 3] },
         { ...route, route: "Unmatched:codex", calls: 1, usd_est: null, usd_range: [0, 1] },
-        { ...route, route: "gateway:gamma", access: "unknown", calls: 2, usd_est: null, usd_range: [1, 2] },
+        { ...route, route: "gateway:gamma", access: " Unknown ", calls: 2, usd_est: null, usd_range: [1, 2] },
         { ...route, route: "gateway:example-api", access: "api", calls: 1, usd_est: 1 },
       ],
     },
@@ -187,7 +187,7 @@ export function semonSpendCacheEstimateFixture(...args: Parameters<typeof semonS
   const report = semonSpendWindowFixture(...args);
   const { window } = report;
   const estimateSource = {
-    harness: "codex", model: null, route: "codex", fallback_level: "harness",
+    harness: "codex", model: null, route: null, fallback_level: "harness",
     window_days: 7, window_start: offsetDay(window.from_date, -7), window_end: offsetDay(window.from_date, -1),
     sample_size: 12, shares: { fresh: 0.25, cache_read: 0.5, cache_write_5m: 0.25, cache_write_1h: 0 },
     estimate_backtest_error_pct: -5, backtest_window_start: offsetDay(window.from_date, -14),
@@ -197,7 +197,7 @@ export function semonSpendCacheEstimateFixture(...args: Parameters<typeof semonS
     cache_estimated_usd: 6, usd_estimated: true, cache_estimated_tokens: 4, cache_estimated_steps: 1,
     cache_range_only_tokens: 0, cache_range_only_steps: 0,
     cache_estimate_sources: [
-      estimateSource, { ...estimateSource, model: "example-model", fallback_level: "model", estimate_backtest_error_pct: 10 },
+      estimateSource, { ...estimateSource, model: "example-model", route: "codex", fallback_level: "model", estimate_backtest_error_pct: 10 },
       estimateSource,
     ],
   };

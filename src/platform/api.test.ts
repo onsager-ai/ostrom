@@ -327,8 +327,8 @@ test("owner spend endpoints share the requested zone and its Today window", asyn
       assert.deepEqual(byRoute, [
         { label: "Codex", access: "subscription", calls: 2, usdEst: 4, usdRange: [1, 2], unpricedTokens: 4, source: "window_route" },
         { label: "Google AI Ultra", access: "subscription", calls: 2, usdEst: 3, usdRange: [1, 3], unpricedTokens: 0, source: "window_route" },
-        { label: "Other", access: "other", calls: 3, usdEst: null, usdRange: [1, 3], unpricedTokens: 0, source: "window_route" },
         { label: "Example Api", access: "api", calls: 1, usdEst: 1, usdRange: null, unpricedTokens: 0, source: "window_route" },
+        { label: "Other", access: "other", calls: 3, usdEst: null, usdRange: [1, 3], unpricedTokens: 0, source: "window_route" },
       ]);
     } else {
       assert.deepEqual(byRoute, [
@@ -336,7 +336,7 @@ test("owner spend endpoints share the requested zone and its Today window", asyn
           unpricedTokens: 4, source: "window_harness" },
         { label: "Google AI Ultra", access: "subscription", calls: 0, exactUsd: 0, listEstUsd: 2, usdEst: 2, usdRange: null,
           unpricedTokens: 0, source: "window_harness" },
-        { label: "Other", access: "other", calls: 2, exactUsd: 0, listEstUsd: 0, usdEst: null, usdRange: null,
+        { label: "Other", access: "other", calls: 5, exactUsd: 0, listEstUsd: 0, usdEst: null, usdRange: null,
           unpricedTokens: 8, source: "window_harness" },
       ]);
     }
@@ -426,12 +426,12 @@ test("Factory and Analytics include cache estimates in metered spend and unit co
     assert.equal(unpriced.cacheUnknownRange, null);
     assert.deepEqual(unpriced.byHarness.map(({ harness }) => harness), ["gamma"]);
     const estimateSource = {
-      harness: "codex", model: null, route: "codex", fallbackLevel: "harness",
+      harness: "codex", model: null, route: null, fallbackLevel: "harness",
       windowDays: 7, windowStart: "2026-11-27", windowEnd: "2026-12-03", sampleSize: 12,
       backtestErrorPct: -5, backtestWindowStart: "2026-11-20", backtestWindowEnd: "2026-11-26", backtestSampleSize: 8,
     };
     const estimateSources = [
-      estimateSource, { ...estimateSource, model: "example-model", fallbackLevel: "model", backtestErrorPct: 10 },
+      estimateSource, { ...estimateSource, model: "example-model", route: "codex", fallbackLevel: "model", backtestErrorPct: 10 },
     ];
     assert.deepEqual(unpriced.estimateSources, estimateSources);
     assert.deepEqual(byModel[0]?.estimateSources, estimateSources);
@@ -499,6 +499,9 @@ test("live Factory and Analytics spend respect rolling and custom range boundari
   const rollingAnalytics = await client.request<AnalyticsSummaryResponse>("GET", "/v1/analytics/summary?range=24h");
   assert.equal(rollingAnalytics.spend.pricedUsd, 19);
   assert.equal(rollingAnalytics.cost.completeDelta, null);
+  assert.equal(rollingAnalytics.cost.windowBreakdown, null);
+  assert.equal(rollingAnalytics.cost.unpriced, null);
+  assert(rollingAnalytics.cost.todayUnpriced);
 
   const subDay = "from=2026-12-01T14:00:00Z&to=2026-12-01T15:00:00Z";
   const factory = await client.request<FactoryRangeMetrics>("GET", `/v1/factory?${subDay}`);
@@ -510,6 +513,9 @@ test("live Factory and Analytics spend respect rolling and custom range boundari
   const analytics = await client.request<AnalyticsSummaryResponse>("GET", `/v1/analytics/summary?${subDay}`);
   assert.equal(analytics.spend.pricedUsd, 6);
   assert.equal(analytics.cost.completeDelta, null);
+  assert.equal(analytics.cost.windowBreakdown, null);
+  assert.equal(analytics.cost.unpriced, null);
+  assert(analytics.cost.todayUnpriced);
 });
 
 test("five cold Semon analytics requests share one two-second wait even when the response bodies are slow", async (t) => {

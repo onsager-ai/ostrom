@@ -5,7 +5,7 @@ import { liveDigestCostLines } from "./digest-cost-lines.ts";
 import { semonFixtureTime, semonSpendCacheEstimateFixture, semonSpendV2Fixture, semonSpendWindowFixture } from "./semon-api.fixture.ts";
 import { parseSemonSpendV2, type SemonSpendV2 } from "./semon-api.ts";
 import { aggregateLaneSpend, aggregateWindowLaneSpend, createScopeLaneMapper, type ScopeLaneMapper } from "./semon-spend-attribution.ts";
-import { liveAnalyticsSpendDigest, liveSpendReader } from "./semon-spend-view.ts";
+import { liveAnalyticsCost, liveAnalyticsSpendDigest, liveSpendReader } from "./semon-spend-view.ts";
 import { PlatformStore } from "./store.ts";
 
 type Scope = Parameters<ScopeLaneMapper>[0];
@@ -114,6 +114,32 @@ test("window lanes rank by metered spend and keep only the unresolved cache band
   assert.equal(mixed.byLane[0]?.cacheRangeOnlyTokens, 1);
   assert.equal(mixed.byLane[0]?.totalUnpricedTokens, 9);
   assert.deepEqual(mixed.byLane[0]?.cacheUnknownRange, [1, 2]);
+});
+
+test("harness routes count cache-unknown calls once and retain unnamed model usage", (t) => {
+  const store = PlatformStore.open(":memory:");
+  t.after(() => store.close());
+  const report = parseSemonSpendV2(semonSpendV2Fixture(semonFixtureTime, { range: "today" }));
+  const row = report.window.by_harness_model[0]!;
+  report.window.by_harness_model = [
+    { ...row, priced_steps: 1, unpriced_steps: 0, cache_unknown: true, cache_unknown_steps: 1 },
+    { ...row, harness: "claude", model: null, priced_steps: 0, unpriced_steps: 1, exact_usd: 0,
+      antigravity_list_usd: 0, total_tokens: 5, unpriced_tokens: 5 },
+    { ...row, harness: "claude", model: " ", priced_steps: 0, unpriced_steps: 1, exact_usd: 0,
+      antigravity_list_usd: 0, total_tokens: 3, unpriced_tokens: 3 },
+  ];
+
+  const metrics = store.readFactoryMetricsForRange({ range: "today" }, semonFixtureTime);
+  const cost = liveAnalyticsCost(store, { today: report, requested: report }, metrics, undefined);
+  assert(cost.windowBreakdown && cost.unpriced && cost.completeDelta);
+  assert.deepEqual(cost.windowBreakdown.byRoute.map(({ label, calls }) => [label, calls]), [["Codex", 1], ["Claude", 2]]);
+  assert.deepEqual(cost.windowBreakdown.byModel.map(({ model }) => model), ["example-model"]);
+  assert.equal(cost.unpriced.byHarness[0]?.tokens, cost.unpriced.totalTokens);
+  assert.equal(cost.unpriced.byHarness[0]?.harness, "claude");
+  assert.equal(cost.completeDelta.priorCompletedGoals, null);
+  assert.equal(cost.completeDelta.priorMergedPrs, null);
+  assert.equal(cost.completeDelta.priorCostPerGoalDone, null);
+  assert.equal(cost.completeDelta.priorCostPerMergedPr, null);
 });
 
 test("live lane spend sums scopes, preserves unassigned spend, and records zero for quiet lanes", (t) => {
