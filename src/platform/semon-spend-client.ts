@@ -20,8 +20,6 @@ export type SemonSpendOptions = {
   requestTimeoutMs?: number;
   staleWaitMs?: number;
   upstreamTimeoutMs?: number;
-  warmIntervalMs?: number;
-  initialZones?: readonly string[];
   fetcher?: typeof fetch;
   now?: () => number;
   env?: NodeJS.ProcessEnv;
@@ -33,15 +31,14 @@ type ReadResult =
   | { status: "ok"; report: SemonSpendV2; stale: boolean };
 
 const ttlMs = 60_000;
-const warmAgeMs = ttlMs - 15_000;
-const inactiveZoneMs = 30 * 60_000;
 const maxEntries = 64;
 const dayMs = 86_400_000;
 const maxRequestTimeoutMs = 2_000;
 const defaultStaleWaitMs = 250;
 const fixedRanges = ["today", "7d", "30d"] as const;
-export type SharedSpendBundle = Record<typeof fixedRanges[number], SemonSpendV2 | null> & {
-  stale?: Partial<Record<typeof fixedRanges[number] | "requested", boolean>> | undefined;
+type FixedSpendRange = typeof fixedRanges[number];
+export type SharedSpendBundle = Record<FixedSpendRange, SemonSpendV2 | null> & {
+  stale?: Partial<Record<FixedSpendRange | "requested", boolean>> | undefined;
 };
 export type WindowedSpend = Pick<SharedSpendBundle, "today" | "stale"> & { requested: SemonSpendV2 | null };
 
@@ -93,7 +90,7 @@ export function createSemonSpendClient({
   env = process.env, baseUrl = env["OSTROM_SEMON_BASE_URL"], tokenFile = env["OSTROM_SEMON_TOKEN_FILE"],
   requestTimeoutMs = Number(env["OSTROM_SEMON_SPEND_TIMEOUT_MS"] ?? maxRequestTimeoutMs),
   staleWaitMs = Number(env["OSTROM_SEMON_SPEND_STALE_WAIT_MS"] ?? defaultStaleWaitMs),
-  upstreamTimeoutMs = 30_000, warmIntervalMs = warmAgeMs, initialZones = [], fetcher = fetch, now = Date.now,
+  upstreamTimeoutMs = 30_000, fetcher = fetch, now = Date.now,
 }: SemonSpendOptions = {}) {
   const configured = Boolean(baseUrl && tokenFile);
   const waitMs = Number.isInteger(requestTimeoutMs) && requestTimeoutMs > 0
@@ -103,11 +100,6 @@ export function createSemonSpendClient({
   const cache = new Map<string, { report: SemonSpendV2; fetchedAtMs: number }>();
   const inFlight = new Map<string, Promise<SemonSpendV2 | null>>();
   let refreshQueue = Promise.resolve();
-  const seededZones = new Set(["UTC", ...initialZones.map((tz) => calendarZone(tz).timeZone)]);
-  const activeZones = new Map<string, number>();
-  const warmCheckMs = Number.isInteger(warmIntervalMs) && warmIntervalMs > 0
-    ? Math.min(warmIntervalMs, warmAgeMs) : warmAgeMs;
-  let warmTimer: NodeJS.Timeout | undefined;
 
   async function refresh(query: string, key: string): Promise<SemonSpendV2 | null> {
     try {
@@ -138,28 +130,6 @@ export function createSemonSpendClient({
     inFlight.set(key, pending);
     refreshQueue = pending.then(() => undefined);
     return pending;
-  }
-
-  function warmActiveZones() {
-    const queryTime = now();
-    let nextCheckMs = warmCheckMs;
-    for (const [tz, lastSeenMs] of activeZones) {
-      if (!seededZones.has(tz) && queryTime - lastSeenMs >= inactiveZoneMs) {
-        activeZones.delete(tz);
-        continue;
-      }
-      for (const range of fixedRanges) {
-        const params = semonSpendParams({ range, tz }, queryTime);
-        const key = cacheKey(params, queryTime);
-        if (inFlight.has(key)) continue;
-        const prior = cache.get(key);
-        const untilRefreshMs = prior === undefined ? 0 : prior.fetchedAtMs + warmAgeMs - queryTime;
-        if (untilRefreshMs <= 0) enqueueRefresh(params, key);
-        else nextCheckMs = Math.min(nextCheckMs, untilRefreshMs);
-      }
-    }
-    // Entries can reach warming age between checks, particularly when a viewer joins mid-cycle.
-    warmTimer = setTimeout(warmActiveZones, nextCheckMs).unref();
   }
 
   async function readKey(
@@ -194,15 +164,6 @@ export function createSemonSpendClient({
 
   return {
     configured,
-    startWarming(): void {
-      if (!configured || warmTimer !== undefined) return;
-      for (const tz of seededZones) activeZones.set(tz, now());
-      warmTimer = setTimeout(warmActiveZones, warmCheckMs).unref();
-    },
-    close(): void {
-      clearTimeout(warmTimer);
-      warmTimer = undefined;
-    },
     read(query: SemonSpendQuery): Promise<ReadResult> {
       const started = performance.now();
       const deadlineMs = started + waitMs;
@@ -211,20 +172,24 @@ export function createSemonSpendClient({
       return configured ? readKey(semonSpendParams(query, queryTime), queryTime, deadlineMs, staleDeadlineMs)
         : Promise.resolve({ status: "unconfigured" });
     },
-    async readBundle(extraQuery?: SemonSpendQuery | null, tz = "UTC"): Promise<SharedSpendBundle & WindowedSpend> {
+    async readBundle(extraQuery?: SemonSpendQuery | null, tz = "UTC", ranges: readonly FixedSpendRange[] = fixedRanges):
+      Promise<SharedSpendBundle & WindowedSpend> {
       const started = performance.now();
       const deadlineMs = started + waitMs;
       const staleDeadlineMs = started + resolvedStaleWaitMs;
       const queryTime = now();
       const queries = fixedRanges.map((range) => semonSpendParams({ range, tz }, queryTime));
       const extra = extraQuery == null ? null : semonSpendParams({ tz, ...extraQuery }, queryTime);
-      if (configured) activeZones.set(queries[0]!.get("tz")!, queryTime);
       let requestedIndex = extra === null ? -1 : queries.findIndex((query) => query.toString() === extra.toString());
       if (extra !== null && requestedIndex < 0) requestedIndex = queries.push(extra) - 1;
-      const results = await Promise.all(queries.map((query) => readKey(query, queryTime, deadlineMs, staleDeadlineMs)));
-      const reports = results.map((result) => result.status === "ok" ? result.report : null);
+      const results = await Promise.all(queries.map((query, index) => {
+        const range = fixedRanges[index];
+        return index === requestedIndex || (range !== undefined && ranges.includes(range))
+          ? readKey(query, queryTime, deadlineMs, staleDeadlineMs) : null;
+      }));
+      const reports = results.map((result) => result?.status === "ok" ? result.report : null);
       const staleOf = (index: number) => {
-        const result = results[index]!;
+        const result = results[index];
         return result?.status === "ok" && result.stale;
       };
       return { today: reports[0]!, "7d": reports[1]!, "30d": reports[2]!,
