@@ -11,6 +11,7 @@ import { dirname, join, resolve } from "node:path";
 
 import { cloudflareAccessVerifier } from "./cloudflare-access.ts";
 import type { CloudflareAccessOptions } from "./cloudflare-access.ts";
+import { loadDashboardV2 } from "./dashboard-v2-source.ts";
 import {
   hayekAssertionHeader, hayekDecisionActionAllowed, hayekDeepRequestPath, hayekDeepRequestsPath, hayekPrefix,
   hayekRequestIdHeader, hayekRouteMethod, hayekServiceAssertionHeader, hayekServiceIdentity, hayekWriteBodyLimit,
@@ -104,7 +105,9 @@ export async function startPlatformDashboard({
     return supplied !== undefined && expectedToken !== undefined && timingSafeEqual(Buffer.from(supplied), expectedToken);
   };
   async function readPage(file: string): Promise<Buffer> {
-    const page = await readFile(new URL(file, import.meta.url));
+    const page = file === "./dashboard-v2.html"
+      ? Buffer.from(await loadDashboardV2())
+      : await readFile(new URL(file, import.meta.url));
     if (publicOrigin === undefined && !readOnly) return page;
     const html = page.toString("utf8");
     const root = '<html lang="en">';

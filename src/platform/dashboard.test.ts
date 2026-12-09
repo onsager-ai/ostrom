@@ -14,6 +14,7 @@ import { createGunzip } from "node:zlib";
 import { adoptionSnapshot, publicationEvent } from "./adoption.fixture.ts";
 import { dispatchPlatformRequest, startPlatformApiServer } from "./api.ts";
 import { renderServiceWorker, startPlatformDashboard } from "./dashboard.ts";
+import { composeDashboardV2, loadDashboardV2 } from "./dashboard-v2-source.ts";
 import { dashboardSpendWindows } from "./types.ts";
 import type { SourceFreshness } from "./freshness.ts";
 import { fixtureAccess, fixturePairCode, fixtureThread, mockT3 } from "./m4-adapter.fixture.ts";
@@ -115,7 +116,9 @@ test("serves the loopback pages and proxies authenticated reads", async () => {
       for (const theme of ["auto", "light", "dark"]) assert(page.body.includes(`data-theme="${theme}"`));
       assert(!page.body.includes("<script>invalid()</script>"));
 
-      const previewHtml = await readFile(new URL("./dashboard-v2.html", import.meta.url), "utf8");
+      const previewHtml = await loadDashboardV2();
+      assert.match(previewHtml, /function decisionsView\(target, \{ itemId, itemKind, entry \} = \{\}\)/);
+      assert.match(previewHtml, /function controlView\(target, \{ tab, entry \}\)/);
       for (const path of ["/", "/preview", "/preview/", "/preview?style=a", "/preview?style=b"]) {
         const preview = await read(url, path);
         assert.equal(preview.status, 200);
@@ -663,11 +666,23 @@ test("public dashboard verifies Access JWTs and refreshes its key cache at a bou
 });
 
 async function dashboardScript(file = "./dashboard.html"): Promise<string> {
-  const html = await readFile(new URL(file, import.meta.url), "utf8");
+  const html = file === "./dashboard-v2.html" ? await loadDashboardV2() : await readFile(new URL(file, import.meta.url), "utf8");
   const script = /<script type="module">([\s\S]*?)<\/script>/.exec(html)?.[1];
   assert(script);
   return script;
 }
+
+test("dashboard source composer replaces one fixed slot literally", () => {
+  const source = "<script>\n/* @dashboard-panel:decisions */\n/* @dashboard-panel:control */\n</script>";
+  const composed = composeDashboardV2(source, { decisions: "const marker = '$&';", control: "function controlView() {}" });
+  assert.equal(composed, "<script>\nconst marker = '$&';\nfunction controlView() {}\n</script>");
+  assert.throws(() => composeDashboardV2(source.replace("@dashboard-panel:decisions", "missing"), {
+    decisions: "", control: "",
+  }), /exactly one decisions panel slot/);
+  assert.throws(() => composeDashboardV2(source + "\n/* @dashboard-panel:control */", {
+    decisions: "", control: "",
+  }), /exactly one control panel slot/);
+});
 
 test("legacy dashboard reads linked PRs beyond the first page", async () => {
   const script = await dashboardScript();
@@ -1065,21 +1080,27 @@ test("serves installable dashboard assets before loopback bearer authorization",
   assert.equal((await read(url, "/v1/hosts")).status, 401);
 });
 
-test("changing dashboard HTML bytes changes the served service worker's shell cache version", async (t) => {
+test("changing a dashboard panel source changes the served service worker's shell cache version", async (t) => {
   const directory = await mkdtemp(join(tmpdir(), "ostrom-shell-version-"));
   t.after(() => rm(directory, { recursive: true, force: true }));
   const dashboard = await startPlatformDashboard({ socketPath: join(directory, "api.sock") });
   t.after(() => dashboard.close());
   const url = new URL(dashboard.url);
-  const [served, html, template, ...assets] = await Promise.all([
+  const [served, html, template, decisions, control, ...assets] = await Promise.all([
     read(url, "/sw.js"),
-    readFile(new URL("./dashboard-v2.html", import.meta.url)),
+    loadDashboardV2().then((html) => Buffer.from(html)),
     readFile(new URL("./pwa/sw.js", import.meta.url)),
+    readFile(new URL("./dashboard-panels/decisions.js", import.meta.url), "utf8"),
+    readFile(new URL("./dashboard-panels/control.js", import.meta.url), "utf8"),
     ...["manifest.webmanifest", ...pwaIcons.slice(0, -1).map(([path]) => path.split("/").at(-1))]
       .map((file) => readFile(new URL("./pwa/" + file, import.meta.url))),
   ]);
   const original = renderServiceWorker(template, [html, ...assets]);
-  const changed = renderServiceWorker(template, [Buffer.concat([html, Buffer.from("\n")]), ...assets]);
+  const panelChange = composeDashboardV2(
+    await readFile(new URL("./dashboard-v2.html", import.meta.url), "utf8"),
+    { decisions: decisions + "\n// panel-only cache fixture\n", control },
+  );
+  const changed = renderServiceWorker(template, [Buffer.from(panelChange), ...assets]);
   assert.equal(served.body, original.body.toString());
   assert.equal(served.headers["cache-control"], "no-cache, no-store, must-revalidate");
   assert.notEqual(changed.version, original.version);
@@ -1089,7 +1110,7 @@ test("changing dashboard HTML bytes changes the served service worker's shell ca
 });
 
 test("preview uses the calm shell and the official monochrome mark with no unsafe DOM sinks", async () => {
-  const html = await readFile(new URL("./dashboard-v2.html", import.meta.url), "utf8");
+  const html = await loadDashboardV2();
   assert.match(html, /\.rec-strip p \{[^}]*overflow-wrap: anywhere/);
   assert.match(html, /\.topbar\s*\{[^}]*padding: max\(env\(safe-area-inset-top, 0px\), 10px\)/);
   assert.match(html, /color-scheme:\s*light dark/);
