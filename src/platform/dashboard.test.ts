@@ -4736,7 +4736,7 @@ test("Home Recent switches ranges, marks exactly what was loaded, and reopens in
   await browserTurn();
   assert.equal(rows().length, 4);
   assert.equal(panel().querySelectorAll(".recent-new").length, 0);
-  const recorded = rows().find((row) => row.href.includes(incident.id));
+  const recorded = rows().find((row) => row.href?.includes(incident.id));
   assert(recorded);
   browser.click(recorded);
   await browserTurn();
