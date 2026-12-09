@@ -94,7 +94,7 @@ test("window lanes rank by metered spend and keep only the unresolved cache band
   const store = PlatformStore.open(":memory:");
   t.after(() => store.close());
   store.createLane({ slug: "alpha", name: "Alpha" });
-  store.createLane({ slug: "beta", name: "Beta", status: "paused" });
+  store.createLane({ slug: "beta", name: "Beta lane", status: "paused" });
   const lanes = store.listLanes();
   const { mapScopeToLane } = createScopeLaneMapper(store, lanes);
   const { window } = parseSemonSpendV2(semonSpendCacheEstimateFixture());
