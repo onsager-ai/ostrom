@@ -313,7 +313,6 @@ const ownerInteractions = fields({
 });
 
 const signedCount = checked((value): value is number => typeof value === "number" && Number.isSafeInteger(value));
-const signedAmount = checked((value): value is number => typeof value === "number" && Number.isFinite(value));
 const signedFraction = checked((value): value is number => typeof value === "number" && Math.abs(value) <= 1);
 const generation = checked((value): value is string => typeof value === "string" && /^\d+$/.test(value));
 // WbMessage::is_valid in crates/semon-asi/src/projection/t3.rs.
