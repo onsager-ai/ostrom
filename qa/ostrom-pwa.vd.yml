@@ -115,17 +115,21 @@ flows:
   lanes_filter_desktop:
     steps:
       - uses: ui/click
-        with: { locator: { css: '#view button:text-is("All lanes")' } }
+        with: { locator: { css: '#analytics-topbar-controls .fleet-filter button:text-is("All lanes")' } }
   lanes:
     steps:
       - uses: ui/assert-element
+        with: { locator: { css: '#view button[aria-controls="lane-group-idle"][aria-expanded="false"]' }, expected: visible }
+      - uses: ui/click
+        with: { locator: { css: '#view button[aria-controls="lane-group-idle"]' } }
+      - uses: ui/assert-element
         with: { locator: { css: '#view nav.subtabs' }, expected: not_exists }
       - uses: ui/assert-element
-        with: { locator: { css: '#view h2:text-is("Active lanes")' }, expected: visible }
+        with: { locator: { css: '#view button[aria-controls="lane-group-active"]:has-text("Running (")' }, expected: visible }
       - uses: ui/assert-element
         with: { locator: { css: '#view .pulse-hero' }, expected: hidden }
       - uses: ui/assert-element
-        with: { locator: { css: '.fleet-card:has(.fleet-lane-title:text-is("Release Engineering")) .pill:text-is("Running")' }, expected: visible }
+        with: { locator: { css: '.fleet-card:has(.fleet-lane-title:text-is("Release Engineering")) .pill:is(:text-is("Running"), :text-is("Blocking decision"))' }, expected: visible }
       - uses: ui/assert-element
         with: { locator: { css: '#view .fleet-card-head .pill:text-is("Waiting on Worker")' }, expected: visible }
       - uses: ui/assert-element
@@ -133,15 +137,13 @@ flows:
       - uses: ui/assert-element
         with: { locator: { css: '#view .fleet-lane-title:text-is("Maintenance")' }, expected: visible }
       - uses: ui/assert-element
-        with: { locator: { css: '.lane-fleet .fleet-section:first-child > h2:text-is("Blocked lanes")' }, expected: visible }
+        with: { locator: { css: '.lane-fleet .fleet-section:first-child button:has-text("Needs attention (")' }, expected: visible }
       - uses: ui/assert-element
         with: { locator: { css: 'a.fleet-card[href="#lane/release-engineering"]:has(> :nth-child(4)):not(:has(> :nth-child(5)))' }, expected: visible }
       - uses: ui/assert-element
-        with: { locator: { css: 'a.fleet-card[href="#lane/release-engineering"] .goal-result-row:has-text("Validate the backup"):has-text("not scored yet")' }, expected: visible }
+        with: { locator: { css: 'a.fleet-card[href="#lane/release-engineering"] .fleet-card-progress:has-text("2 of 5") .bar-track' }, expected: visible }
       - uses: ui/assert-element
-        with: { locator: { css: 'a.fleet-card[href="#lane/release-engineering"] .goal-results > li:nth-child(3)' }, expected: visible }
-      - uses: ui/assert-element
-        with: { locator: { css: 'a.fleet-card .goal-results > li:nth-child(4), a.fleet-card button' }, expected: not_exists }
+        with: { locator: { css: 'a.fleet-card .goal-results, a.fleet-card button' }, expected: not_exists }
   analytics_mobile:
     steps:
       - uses: ui/click
@@ -293,13 +295,15 @@ flows:
   lane_detail:
     steps:
       - uses: ui/assert-element
-        with: { locator: { css: '#view h2:text-is("Weekly Goal")' }, expected: visible }
+        with: { locator: { css: '#view h2:text-is("This week")' }, expected: visible }
       - uses: ui/assert-element
-        with: { locator: { css: '#view .weekly-goal button.goal-objective > span:text-is("Ship the mobile release")' }, expected: visible }
+        with: { locator: { css: '#view .weekly-goal .lane-goal-title:text-is("Ship the mobile release")' }, expected: visible }
       - uses: ui/assert-element
         with: { locator: { css: '#view a:has-text("Prepare mobile release")' }, expected: visible }
-      - uses: ui/click
-        with: { locator: { css: '#view .weekly-goal .goal-objective' } }
+      - uses: ui/assert-element
+        with: { locator: { css: '#view .weekly-goal strong:text-is("2 of 5 done")' }, expected: visible }
+      - uses: ui/assert-element
+        with: { locator: { css: '#view[data-view-ready="lane-detail"] button:text-is("Inspect session")' }, expected: not_exists }
       - uses: ui/assert-element
         with: { locator: { css: '#view .weekly-goal .goal-result-title:text-is("Publish the candidate")' }, expected: visible }
       - uses: ui/assert-element
@@ -307,7 +311,7 @@ flows:
   lane_detail_view_mobile:
     steps:
       - uses: ui/assert-element
-        with: { locator: { css: '#view .lane-detail-head time:has-text("Lane data updated")' }, expected: visible }
+        with: { locator: { css: '#view .lane-detail-head .lane-detail-meta' }, expected: visible }
       - uses: ui/click
         with: { locator: { css: '#view .lane-detail-tabs button[aria-label="Lane detail"]' } }
       - uses: ui/click
@@ -330,16 +334,26 @@ flows:
     steps:
       - uses: ui/click
         with: { locator: { css: 'a.fleet-card[href="#lane/release-engineering"]' } }
+      - call: lane_detail_view_mobile
       - uses: ui/click
-        with: { locator: { css: '#view[data-view-ready="lane-detail"] button:text-is("Inspect session")' } }
+        with: { locator: { css: '#view .band-group:has(h2:text-is("Session History")) button.fleet-action' } }
+      - uses: ui/click
+        with: { locator: { css: '#fleet-lane-sheet button[aria-label="Lane sessions"]' } }
+      - uses: ui/click
+        with: { locator: { css: '#fleet-session-menu [role="menuitem"]:has-text("Live (")' } }
   session_inspector_desktop:
     steps:
       - uses: ui/click
         with: { locator: { css: 'a.fleet-card[href="#lane/release-engineering"]' } }
+      - call: lane_detail_view_desktop
       - uses: ui/click
-        with: { locator: { css: '#view[data-view-ready="lane-detail"] button:text-is("Inspect session")' } }
+        with: { locator: { css: '#view .band-group:has(h2:text-is("Session History")) button.fleet-action' } }
+      - uses: ui/click
+        with: { locator: { css: '#fleet-sheet-tabs [role="tab"]:has-text("Live (")' } }
   session_inspector:
     steps:
+      - uses: ui/click
+        with: { locator: { css: '#fleet-lane-sheet[open] .fleet-worker:has-text("Release Engineering Manager")' } }
       - uses: ui/assert-element
         with: { locator: { css: '#session-inspector[open] h2:text-is("Session Inspector")' }, expected: visible }
       - uses: ui/assert-element

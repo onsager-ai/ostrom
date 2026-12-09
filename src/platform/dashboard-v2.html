@@ -260,7 +260,7 @@ html[data-input-modality="keyboard"] .page-title:focus { outline: none }
 .pill.warn { color: var(--amber); background: var(--amber-wash); box-shadow: none; font-weight: 550 }
 .dot { width: 7px; height: 7px; border-radius: 50%; background: currentColor; flex: none }
 .mobile-bar, #more-popover { display: none }
-.view { display: grid; align-content: start; gap: 16px; width: 100%; max-width: 1200px; margin-inline: auto; padding: 4px 20px 32px; min-width: 0; overflow-wrap: anywhere }
+.view { display: grid; align-content: start; gap: 16px; width: 100%; max-width: 1200px; margin-inline: auto; padding: 12px 20px 32px; min-width: 0; overflow-wrap: anywhere }
 .snapshot-banner { margin: 4px 20px 6px; padding: 10px 14px; border-radius: var(--card-radius); font-size: 13px; color: var(--risk); background: var(--risk-wash) }
 .snapshot-banner.calm { color: var(--muted); background: var(--raised) }
 .shell-reload { margin: 4px clamp(14px, 3vw, 20px) 6px; padding: 0 16px; min-height: 44px; font-size: 15px;
@@ -521,7 +521,7 @@ html[data-input-modality="keyboard"] :is(.reply-input, .search, .custom-bar inpu
 .fleet-summary, .fleet-cards { display: grid; gap: 12px; grid-template-columns: minmax(0, 1fr); align-items: start }
 .fleet-meta { color: var(--muted); overflow-wrap: anywhere }
 .fleet-panel, .fleet-card, .fleet-section, .fleet-sheet-panel { display: grid; gap: 12px; align-content: start; min-width: 0 }
-.fleet-strip, .fleet-card-head, .fleet-page { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 12px }
+.fleet-card-head, .fleet-page { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 12px }
 .fleet-item, .fleet-lane-title {
   display: flex; align-items: center; justify-content: space-between; gap: 8px; overflow-wrap: anywhere;
 }
@@ -534,16 +534,19 @@ html[data-input-modality="keyboard"] :is(.reply-input, .search, .custom-bar inpu
 .fleet-card { gap: 8px; padding-block: 12px }
 .fleet-card-head > h3 { min-width: 0; min-height: 0 }
 .fleet-card-progress { display: grid; gap: 4px; min-width: 0 }
-.fleet-card-progress .goal-results { margin: 0 }
-.fleet-card-progress .goal-result-row { font-size: 15px }
-.fleet-card .goal-result-row { align-items: start }
-.fleet-card .goal-result-title {
+.fleet-card-goal, .fleet-card-next {
   display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; overflow-wrap: anywhere;
 }
-.fleet-card .goal-result-score { flex: none; white-space: nowrap }
-.fleet-card-goal, .fleet-card-next { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap }
-.lane-fleet { margin-top: 8px }
-.fleet-card-badges { display: flex; flex-wrap: wrap; gap: 6px; align-items: center }
+.lane-fleet { display: grid; gap: 12px }
+.lane-fleet .fleet-section { gap: 0 }
+.fleet-group-toggle {
+  display: flex; align-items: center; justify-content: space-between; gap: 8px;
+  width: 100%; min-height: 44px; padding: 0 12px; text-align: start; font-weight: 600;
+}
+.fleet-group-toggle span:last-child { color: var(--muted) }
+.lane-fleet .fleet-section > :last-child:not(h2) { margin: 0 8px 8px }
+.fleet-card .pill { white-space: normal }
+.topbar .phone-inline-controls:has(.fleet-filter) { display: flex }
 .fleet-attention { border-inline-start: 3px solid var(--amber) }
 .fleet-attention-copy { overflow-wrap: anywhere }
 .fleet-warn, .fleet-session-state.waiting { color: var(--amber) }
@@ -756,31 +759,20 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
 .inspector-actions { display: grid; gap: 8px }
 .inspector-actions a { display: flex; align-items: center; min-height: 44px; padding-block: 8px; justify-self: start }
 .inspector-actions .btn-primary { justify-self: stretch; justify-content: center }
-.goal-objective {
-  display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 8px;
-  min-width: 0; width: 100%; min-height: 44px; text-align: start; padding: 4px 0; font-weight: 600;
-}
-.goal-objective[aria-expanded="false"] > span {
-  display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden;
-}
-.goal-objective .icon { width: 16px; height: 16px; color: var(--muted) }
-.goal-objective[aria-expanded="true"] .icon { transform: rotate(180deg) }
-.goal-summary, .goal-content, .goal-results { display: grid; gap: 4px; min-width: 0; overflow-wrap: anywhere }
-.goal-results { list-style: none; margin: 0; padding: 0 }
+.goal-heading { justify-content: space-between }
+.lane-goal-title { font-weight: 600 }
+.goal-results, .goal-plan { margin: 0; overflow-wrap: anywhere }
+.goal-results { display: grid; gap: 8px; padding: 0; list-style: none }
+.goal-results > li + li { border-top: 1px solid var(--line); padding-top: 8px }
 .goal-result-row { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 12px; align-items: baseline }
-.goal-objective[aria-expanded="false"] + .goal-content .goal-result-title {
-  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
-}
-.goal-result-score { color: var(--muted); font-variant-numeric: tabular-nums; text-align: end }
-.goal-result-detail { color: var(--muted); margin-bottom: 4px }
-.goal-more { justify-self: start; min-width: 44px; min-height: 44px; padding-inline: 8px; color: var(--muted); text-decoration: underline }
-.weekly-goal .bar-track { background: var(--muted) }
-.weekly-goal .bar-fill { background: var(--contrast) }
-.lane-detail-head { justify-content: space-between }
-.lane-detail-meta { flex: 1 1 180px; display: grid; gap: 4px; font-size: 15px }
-.goal-summary a, .weekly-goal .goal-plan a {
-  display: inline-block; min-width: 44px; min-height: 44px; align-content: center; overflow-wrap: anywhere;
-}
+.goal-result-score { display: flex; gap: 4px; color: var(--muted); font-variant-numeric: tabular-nums; text-align: end }
+.goal-result-score [aria-label="Complete"] { color: var(--ok) }
+:is(.weekly-goal, .fleet-card) .bar-track { background: var(--line) }
+:is(.weekly-goal, .fleet-card) .bar-fill { background: var(--contrast) }
+.lane-next .lane-evidence :is(summary, a) { min-height: 44px; align-content: center }
+.lane-evidence a { display: inline-block; text-decoration: underline }
+.lane-detail-head { color: var(--muted); font-size: 15px; min-width: 0; flex-wrap: nowrap }
+.lane-detail-meta { min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis }
 .pulse {
   --pulse-green: light-dark(#0E7A3E, #30D158);
   --pulse-amber: light-dark(#9A5B00, #FFD60A);
@@ -916,7 +908,7 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
 .analytics-switch-sticky {
   --analytics-top: var(--topbar-height);
   position: sticky; top: var(--analytics-top); z-index: 4; background: var(--canvas);
-  margin-inline: -20px; padding: 6px 20px;
+  margin-inline: -20px; padding: 0 20px 6px;
 }
 .analytics-switch {
   display: grid; grid-template-columns: repeat(5, minmax(44px, 1fr));
@@ -1011,7 +1003,7 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
   .analytics-scrub-label { flex: 1 1 auto; min-width: 0; white-space: nowrap }
   .analytics-scrub-short { display: block; overflow: hidden; text-overflow: ellipsis }
   .analytics-scrub-nav { flex: none }
-  .topbar:has(:is(.system-picker, .analytics-page-picker)) #page-title {
+  .topbar:not(:has(#back-btn:not([hidden]))):has(:is(.system-picker, .analytics-page-picker)) #page-title {
     position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%);
   }
   .topbar .analytics-topbar-view { min-width: 0; max-width: 100% }
@@ -1269,24 +1261,27 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
   .topbar-left, .topbar-heading { gap: 4px }
   .topbar-left .brand-mark { display: block; width: 18px; height: 18px }
   .topbar #page-title > [data-ui-icon="ostrom"] { display: none }
-  .topbar #back-btn { order: 1 }
-  .app > div:has(> #view[data-lane-detail]) .topbar .brand-mark { display: none }
-  .app > div:has(> #view[data-lane-topology]) .topbar .brand-mark { display: none }
-  .app > div:has(> #view:is([data-lane-detail], [data-lane-topology])) .topbar #back-btn { order: 0 }
-  .app > div:has(> #view[data-lane-detail]) #page-title {
-    font-size: 18px; line-height: 1.15; font-weight: 600;
+  .topbar:has(#back-btn:not([hidden])) { flex-wrap: wrap; row-gap: 0 }
+  .topbar:has(#back-btn:not([hidden])) .topbar-left {
+    flex: 1 1 100%; flex-direction: column; align-items: stretch; gap: 0;
+  }
+  .topbar:has(#back-btn:not([hidden])) .topbar-heading { flex-wrap: wrap; flex-shrink: 1 }
+  .topbar:has(#back-btn:not([hidden])) .brand-mark { display: none }
+  .topbar:has(#back-btn:not([hidden])) #page-title {
+    flex: 0 1 auto; overflow: visible; white-space: normal; overflow-wrap: anywhere;
   }
   .topbar :is(.analytics-range-btn, .analytics-info-btn, #back-btn) {
     white-space: nowrap; min-height: 44px;
   }
-  .topbar #back-btn:not([hidden]) { display: inline-flex; gap: 2px; align-items: center; justify-content: center; width: auto; min-width: 44px }
-  .topbar #back-btn .icon { width: 14px }
+  .topbar #back-btn:not([hidden]) {
+    display: inline-flex; align-items: center; align-self: flex-start; width: auto; min-width: 44px; font-size: 15px;
+  }
   .topbar .phone-inline-controls { max-width: none }
   .topbar .phone-inline-controls .analytics-range-btn { white-space: nowrap }
   .topbar .phone-inline-controls .analytics-range-btn > span:first-child { overflow-wrap: normal }
   .topbar .analytics-picker-btn { font-size: 16px }
   .topbar :is(.system-picker, .analytics-page-picker) .analytics-picker-btn { padding-inline-start: 0; text-align: start }
-  .topbar:has(.analytics-page-picker) .topbar-left { flex: 0 0 auto; min-width: auto; max-width: 100% }
+  .topbar:not(:has(#back-btn:not([hidden]))):has(.analytics-page-picker) .topbar-left { flex: 0 0 auto; min-width: auto; max-width: 100% }
   .topbar:has(.analytics-page-picker) .analytics-topbar-controls { flex: 0 1 auto; min-width: 44px; max-width: 100% }
   .topbar:has(.analytics-page-picker) .topbar-heading { flex-shrink: 0 }
   .topbar:has(.analytics-page-picker) .analytics-range-btn { max-width: 100%; min-width: 44px; overflow: hidden }
@@ -1301,7 +1296,6 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
   .topbar:has(.system-picker) .analytics-topbar-controls:not(:has(> :not([hidden]))) { display: none }
   .topbar #back-btn { flex-shrink: 0 }
   .topbar #back-btn::before { display: none }
-  .lane-detail-head .fleet-action { min-width: 44px; min-height: 44px }
   .lane-detail-tabs .analytics-picker { position: relative; width: fit-content; max-width: 100% }
   .lane-detail-tabs .analytics-range-btn {
     gap: 8px; min-height: 44px; max-width: 100%; padding: 0 12px; border: 1px solid var(--line);
@@ -1581,7 +1575,7 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
     return glyph;
   }
   const sectionIcons = new Map([
-    ["Weekly Goal", "goal"], ["Open Decisions", "decisions"], ["Policy Alerts", "risk"],
+    ["This week", "goal"], ["Open Decisions", "decisions"], ["Policy Alerts", "risk"],
     ["Open Friction", "flag"], ["GitHub PRs", "pullRequest"], ["Checkpoints", "waiting"],
     ["Assigned Agents", "orchestration"], ["Active Runs", "active"], ["Live Workers", "system"], ["Session History", "archived"],
   ]);
@@ -1890,7 +1884,8 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
 
     function start(mode, event, point) {
       if (!dialog.open || !bottomSheetMedia?.matches || drag) return;
-      if (event.target?.closest?.("button, a, input, select, textarea, label, [role='button'], [role='menuitem'], [role='tab'], [contenteditable='true']")) return;
+      const target = event.target instanceof Element ? event.target : event.target?.parentElement;
+      if (target?.closest("button, a, input, select, textarea, label, [role='button'], [role='menuitem'], [role='tab'], [contenteditable='true']")) return;
       const fromHandle = handle.contains(event.target);
       const fromHeader = fromHandle || head.contains(event.target);
       if (!fromHeader && (!scrollBody.contains(event.target) || scrollBody.scrollTop > 0)) return;
@@ -2790,8 +2785,9 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
     const manyDelayed = stale.length > sources.filter(({ status }) => status !== "unconfigured").length / 2;
     const href = drillHref("#system", "freshness", { tab: "hosts" });
     if (snapshotAge.getAttribute("href") !== href) snapshotAge.setAttribute("href", href);
+    const lanePage = activeView?.viewKey === "lanes" || activeView?.viewKey === "lane-detail";
     const text = offline ? elapsed === null ? "Offline" : `Offline · cached ${ago(elapsed)}`
-      : manyDelayed ? `${number(stale.length)} data ${stale.length === 1 ? "source is" : "sources are"} delayed` : "";
+      : manyDelayed && !lanePage ? `${number(stale.length)} data ${stale.length === 1 ? "source is" : "sources are"} delayed` : "";
     if (snapshotAge.textContent !== text) snapshotAge.textContent = text;
     snapshotAge.dataset.state = offline ? "offline" : manyDelayed ? "stale" : "fresh";
     syncTopbarHeight();
@@ -3021,6 +3017,7 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
     }
     if (page === "blog-views") return { page: "adoption", kind: "page" };
     if (page === "control") return { page, tab: controlTabs.some(([value]) => value === kind) ? kind : "threads" };
+    if (page === "topology") return { page: "lanes", topologySlug: "" };
     if (page === "lanes" && kind === "orchestration" && key === undefined) return { page: "orchestration" };
     if (page === "analytics") return { page,
       tab: key === undefined && ["cost", "quality", "adoption", "health"].includes(kind) ? kind : undefined,
@@ -3115,7 +3112,6 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
   }
   const pageTitle = byId("page-title");
   const backButton = byId("back-btn");
-  backButton.append(icon("back"), el("span", "Back"));
   const breadcrumbs = byId("breadcrumbs");
   const crumbCurrent = byId("crumb-current");
   const crumbSeparator = () => {
@@ -3640,14 +3636,6 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
     const value = !hasTarget ? number(current) : mode === "card" || milestonesOnly
       ? `${number(current)} / ${number(target)}` : metricRatio(current, target);
     return `${mode === "detail" && withName ? `${name} · ` : ""}${value}${label ? ` ${label}` : ""}`;
-  }
-  function goalAge(goal) {
-    if (goal?.completedAt) {
-      const { timestamp, relative } = observedAge(goal.completedAt);
-      return pill(timestamp === null ? "Completed" : `Completed ${relative}`, "good");
-    }
-    const elapsed = Date.now() - Date.parse(goal?.updatedAt);
-    return elapsed > dayMs ? pill(`Updated ${ago(elapsed)} · stale`, "warn") : null;
   }
   const pairingExpiry = (paired) => paired.some(({ expiryWarning }) => expiryWarning === "expired") ? " · Pairing expired"
     : paired.some(({ expiryWarning }) => expiryWarning === "expiring_soon") ? " · Expiring soon" : "";
@@ -4784,7 +4772,7 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
     analyticsTopbarView.append(picker.control, info);
     syncTopbarHeight();
     analyticsTopbar = { trigger: picker.trigger, close: () => picker.close(false) };
-    const systemSwitch = group("div", "system-switch", tabs);
+    const systemSwitch = group("div", "card system-switch", tabs);
     attachFilterClear(entry, { keys: ["tab"], picker, desktop: systemSwitch, label: "System section", reset: () => select("hosts") });
     target.append(systemSwitch, output);
     const targetId = hashParams(entry.hash).get("target");
@@ -4797,14 +4785,14 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
     const allPrs = (reads, signal) => panelRead(reads, "operation-prs", signal, readOperationPrs);
     const digest = (reads, signal, window = digestWindow ?? defaultDigestWindow()) =>
       panelRead(reads, `/v1/digest?${new URLSearchParams({ window })}`, signal);
-    const hosts = createPanel("hosts", { title: "Hosts", loading: () => skeleton("bands"),
+    const hosts = createPanel("hosts", { loading: () => skeleton("bands"),
       failure: (error) => loadError(error.status ? errorMessage(error) : "Unavailable offline."),
       project: ({ health }) => health,
       render: (health) => {
         const connected = health.hosts.filter(({ connectionState }) => connectionState === "connected").length;
         hints[0].textContent = `${number(connected)}/${number(health.hosts.length)} up`;
         const uptime = health.availability?.window24h?.uptimePct;
-        return [systemHostCards(health), drillTarget(band("Ostrom Availability", note(Number.isFinite(uptime)
+        return [sectionHeading("Hosts", "band-title"), systemHostCards(health), drillTarget(band("Ostrom Availability", note(Number.isFinite(uptime)
           ? `${uptimeLabel(uptime)} over 24h · ${uptimeLabel(health.availability.targetPct)} target` : "Uptime data unavailable.")), "uptime")];
       },
     });
@@ -5949,7 +5937,7 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
   }
 
   function analyticsView(target, { entry, tab } = {}) {
-    const tabList = group("div", "analytics-switch");
+    const tabList = group("div", "card analytics-switch");
     tabList.setAttribute("role", "tablist");
     tabList.setAttribute("aria-label", "Analytics");
     const body = el("div", "", "analytics-body");
@@ -5993,6 +5981,8 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
       if (scroll && changed) {
         const tab = tabKeys[index];
         updateFilters(entry, { tab }, tab === "health" ? "#analytics/health" : "#analytics");
+        setTitle(titleFor(entry.hash));
+        renderBreadcrumbs();
       }
       tabs.forEach((tab, tabIndex) => {
         const chosen = tabIndex === index;
@@ -6769,7 +6759,6 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
     });
   }
 
-  const planFor = (goal) => Array.isArray(goal?.weeklyPlan) ? goal.weeklyPlan[0] : goal?.weeklyPlan;
   const asList = (value) => Array.isArray(value) ? value : value == null ? [] : [value];
   const firstText = (...values) => values.find((value) => typeof value === "string" && value.trim())?.trim();
   const planItem = (item) => typeof item === "string" ? firstText(item)
@@ -6789,53 +6778,38 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
       idle: active.filter(({ blocker, live }) => !blocker && !live.length),
     };
   }
-  function goalStatus(goal, scopedAlerts) {
-    if (goal?.completedAt) return { label: "Completed", tone: "good" };
-    if (!goal) return { label: "No goal", tone: "" };
-    const plan = planFor(goal);
-    const atRisk = scopedAlerts.some(isOwnerAlert) || [...asList(plan?.blocker), ...asList(plan?.blockers)].some(Boolean);
-    return atRisk ? { label: "At risk", tone: "warn" } : { label: "In progress", tone: "good" };
-  }
-  function goalProgress(goal) {
+  function goalProgress(portion) {
     const fill = el("div", "", "bar-fill");
-    const portion = goal?.completedAt ? 1 : goal?.metricTarget > 0 && Number.isFinite(goal.metricCurrent)
-      ? Math.max(0, Math.min(1, goal.metricCurrent / goal.metricTarget)) : 0;
-    fill.style.width = `${portion * 100}%`;
+    fill.style.width = `${Math.max(0, Math.min(1, portion)) * 100}%`;
     const track = group("div", "bar-track", fill);
     track.setAttribute("aria-hidden", "true");
     return group("div", "bar-wrap", track);
   }
-  function goalDetails(goal, lane, openGoals, decisions, alerts, steps = laneSteps(goal, decisions, alerts)) {
-    const nodes = [];
-    if (goal) {
-      // Approval is only worth a badge when present; a missing approval is the normal state and was noise on every goal.
-      const stale = goal.completedAt ? null : goalAge(goal);
-      nodes.push(group("div", "lineup", pill(`Week of ${goal.weekStart}`),
-        ...(goal.approvedDecisionId ? [pill("Approved", "good")] : []),
-        ...(stale ? [stale] : [])));
-      const progress = goalMetric(goal, true);
-      if (progress) nodes.push(note(progress));
-      nodes.push(...laneGoalContent(goal, lane, openGoals));
-    } else {
-      nodes.push(note("No weekly goal."));
+  function laneGoalProgress(goal, results) {
+    if (results.length) {
+      const done = results.filter(({ portion }) => portion >= 1).length;
+      return { label: `${number(done)} of ${number(results.length)}`, count: true, portion: done / results.length };
     }
-    const { next, blocker } = steps;
-    const due = goalDue(goal);
-    if (due) nodes.push(note(/^\d{4}-\d{2}-\d{2}T/.test(due) && isoTime(due)
-      ? timeElement(due, `Due ${timestamp(due)}`) : `Due ${due}`));
-    if (next) nodes.push(note(`Next: ${next}`));
-    if (blocker) nodes.push(note(`Blocker: ${blocker}`));
-    return nodes;
+    if (!goal) return { label: "No weekly goal", portion: 0 };
+    const { metricCurrent: current, metricTarget: target } = goal;
+    const portion = goal.completedAt ? 1 : target > 0 && Number.isFinite(current) ? current / target : 0;
+    const metric = goalMetricValue({ ...goal, completedAt: null }, { mode: "card" });
+    const percentageMetric = metric.includes("%") || /^(?:%|pct_0_1|pct_0_100)$/.test(goal.metricUnit?.trim());
+    if (target > 0 && !percentageMetric && (goal.completedAt || Number.isFinite(current))) {
+      return { label: `${number(goal.completedAt ? target : current)} of ${number(target)}`, count: true, portion };
+    }
+    return { label: goal.completedAt ? "100%" : ownerLaneCopy(metric) || "Progress unavailable", portion };
   }
   function laneSteps(goal, decisions, alerts) {
-    const plan = planFor(goal);
+    const value = decodeDetail(goal?.weeklyPlan);
+    const plan = Array.isArray(value) ? value[0] : value;
     return {
-      next: firstText(plan?.nextStep, plan?.next, Array.isArray(goal?.weeklyPlan) ? planItem(plan) : null, decisions[0]?.recommendation),
+      next: firstText(plan?.nextStep, plan?.next, Array.isArray(value) ? planItem(plan) : null, decisions[0]?.recommendation),
       blocker: firstText(planItem(plan?.blocker), ...asList(plan?.blockers).map(planItem), decisions[0]?.title, alerts[0]?.summary),
     };
   }
-  function goalDue(goal) {
-    const due = planFor(goal)?.due ?? planFor(goal)?.targetDate;
+  function goalDue(plan) {
+    const due = plan?.due ?? plan?.targetDate;
     return typeof due === "string" && due.trim() ? due : undefined;
   }
   async function readLaneDirectory(prefetched = {}) {
@@ -6985,16 +6959,6 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
     || run?.status === "waiting_input" || run?.status === "waiting_approval";
   const inputWaitLabel = (wait, run) => wait?.kind === "approval" || run?.status === "waiting_approval"
     ? "Waiting for approval" : "Waiting for input";
-  function laneWaiting(decisions, manager, live, unmatchedWait) {
-    const decision = decisions.find(({ status }) => status === "pending");
-    if (decision) return { label: "Waiting for decision", detail: decision.title };
-    const input = live.find((session) => session.status === "waiting" && inputWait(session));
-    const wait = input?.wait ?? unmatchedWait;
-    if (input || wait) return { label: inputWaitLabel(wait, input?.run), detail: waitQuestion(wait) };
-    if (manager?.status !== "waiting") return;
-    return { label: sessionStatus(manager.status, manager.agent, manager.wait) };
-  }
-
   function focusBlocker(live, stall, unmatchedWait, decisions) {
     const blocked = live.find(({ status }) => status === "blocked");
     if (blocked || stall) return {
@@ -7131,7 +7095,7 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
   function cleanGoalStatement(statement, references = []) {
     const extract = (reference) => { references.push(reference); return ""; };
     const prose = (statement ?? "").trim()
-      .replace(/^(?:\[[^\]\n]+\]\s*)+/u, (prefix) => {
+      .replace(/^(?:\[[^\]\n]+\](?!\()\s*)+/u, (prefix) => {
         for (const label of prefix.matchAll(/\[([^\]]+)\]/g)) references.push(label[1]);
         return "";
       })
@@ -7156,6 +7120,27 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
     const title = shortGoalTitle(objective) || shortGoalTitle(statement);
     return { title: title || "Weekly goal (title not provided)", statement, objective, references: [...new Set(references)] };
   }
+  function ownerLaneCopy(text = "", evidence = []) {
+    const extract = (reference) => { evidence.push(reference); return ""; };
+    return text
+      .replace(/\[([^\]]+)\]\((https?:\/\/[^)\s]+)\)/gi, (_, label, href) => {
+        extract(href);
+        return label;
+      })
+      .replace(/https?:\/\/[^\s<>()]+/gi, (url) => extract(url.replace(/[.,;]+$/, "")))
+      .replace(/\b(?:PRs?|pull requests?)\s*#?\d+(?:\s*(?:,|and)\s*#\d+)*/gi, (reference) => {
+        extract(reference);
+        return /^PRs\b|^pull requests\b/i.test(reference) ? "pull requests" : "the pull request";
+      })
+      .replace(/\b\d{4}-\d\d-\d\d[T ]\d\d:\d\d(?::\d\d(?:\.\d+)?)?(?:Z|[+-]\d\d:?\d\d)?\b/gi,
+        (stamp) => { extract(stamp); return `${stamp.slice(5, 7)}/${stamp.slice(8, 10)}`; })
+      .replace(/\b[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}\b|\b(?=[0-9a-f]*\d)(?=[0-9a-f]*[a-f])[0-9a-f]{7,40}\b(?::\d+)?/gi, extract)
+      .replace(/\b(\d+(?:\.\d+)?)\s*\/\s*(\d+(?:\.\d+)?)(?=\s|[),.;]|$)/g, (ratio, current, target) =>
+        ratio.includes(".") && Number(target) > 0 ? percent(Number(current) / Number(target)) : ratio)
+      .replace(/\b[a-z][a-z0-9]*(?:_[a-z0-9]+)+\b/gi, (key) => key.replaceAll("_", " "))
+      .replace(/[\x60]/g, "").replace(/\(\s*\)|\[\s*\]/g, "")
+      .replace(/\s+/g, " ").replace(/\s+([.,;:!?])/g, "$1").replace(/(?:[\s·,;:/–—-])+$/, "").trim();
+  }
   function goalKeyResults(goal, plan, statement) {
     const results = new Map();
     const isScore = (value) => Number.isFinite(value)
@@ -7163,13 +7148,16 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
     const addResult = (id, progress, title, detail, target, unit) => {
       if (!title || results.has(id)) return;
       const numeric = Number(String(progress).replaceAll(",", ""));
-      const score = !isScore(progress) ? "not scored yet" : /[/%]/.test(String(progress)) ? String(progress).trim()
-        : unit === "%" || unit === "pct_0_100" ? percent(numeric / 100)
-        : unit === "pct_0_1" ? percent(numeric)
-        : Number.isFinite(target) ? `${metricRatio(numeric, target)}${unit ? ` ${words(unit)}` : ""}`
-        : numeric >= 0 && numeric <= 1 ? `${number(numeric)} / 1`
-        : `${number(numeric)} ${unit ? words(unit) : "points"}`;
-      results.set(id, { title: title.replace(/^\p{Ll}/u, (letter) => letter.toUpperCase()), score, detail });
+      const ratio = typeof progress === "string" && progress.includes("/")
+        ? progress.split("/").map((part) => Number(part.replaceAll(",", ""))) : null;
+      const percentage = typeof progress === "string" && progress.endsWith("%");
+      const portion = !isScore(progress) ? null : ratio && ratio[1] > 0 ? ratio[0] / ratio[1]
+        : percentage || unit === "%" || unit === "pct_0_100" ? Number.parseFloat(String(progress).replaceAll(",", "")) / 100
+        : target > 0 ? numeric / target : numeric >= 0 && numeric <= 1 ? numeric : null;
+      const count = ratio ?? (target > 0 && unit !== "%" && !unit?.startsWith("pct_") ? [numeric, target] : null);
+      const score = count?.every(Number.isInteger) ? `${number(count[0])} of ${number(count[1])}`
+        : Number.isFinite(portion) ? percent(portion) : isScore(progress) ? number(numeric) : "Not scored yet";
+      results.set(id, { title, score, portion, detail });
     };
     const items = asList(Array.isArray(plan) ? plan : plan?.krs ?? plan?.keyResults ?? goal.keyResults);
     for (const [index, item] of items.entries()) {
@@ -7201,80 +7189,75 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
     }
     return [...results.values()];
   }
-  function goalResultList(results, expanded = false) {
-    return group("ul", "goal-results", ...results.map(({ title, score, detail }) => group("li", "",
-      group("div", "goal-result-row", el("span", title, "goal-result-title"), el("span", score, "goal-result-score")),
-      ...(expanded && detail ? [group("div", "goal-result-detail", detailValue(detail))] : []))));
+  function ownerGoal(goal) {
+    const plan = decodeDetail(goal?.weeklyPlan);
+    const { title, statement, references } = extractGoalTitleAndRefs(goal, plan);
+    return { plan, title, references, results: goal ? goalKeyResults(goal, plan, statement) : [] };
   }
-  function laneGoalContent(goal, lane, openGoals) {
-    const plan = decodeDetail(goal.weeklyPlan);
-    const { title, statement, objective: plannedObjective, references } = extractGoalTitleAndRefs(goal, plan);
-    const keyResults = goalKeyResults(goal, plan, statement);
-    const remaining = keyResults.length - 3;
-    const milestones = asList(plan?.milestones);
-    const planItems = asList(Array.isArray(plan) && !keyResults.length ? plan : plan?.items ?? plan?.steps ?? plan?.tasks)
-      .map((item) => planItem(item) ?? item);
-    const progress = goalMetricValue(goal, { mode: "milestones" })
-      || (milestones.length ? `${number(milestones.length)} milestones` : "");
-    const content = el("div", "", "goal-content");
-    content.id = `lane-goal-${lane.slug}`;
-    const objective = button("", toggle, "goal-objective");
-    objective.append(el("span", title), icon("down"));
-    const more = remaining > 0 ? button("", toggle, "goal-more") : null;
-    const milestoneSummary = !keyResults.length && progress ? button(progress, toggle, "goal-more") : null;
-    function setOpen(expanded) {
-      if (expanded) openGoals.add(lane.slug);
-      else openGoals.delete(lane.slug);
-      const visible = expanded ? keyResults : keyResults.slice(0, 3);
-      const children = [];
-      if (visible.length) children.push(goalResultList(visible, expanded));
-      if ((expanded && (milestones.length || planItems.length)) || (!expanded && !keyResults.length && planItems.length)) {
-        children.push(group("ul", "goal-plan", ...[...milestones, ...planItems].map((item) => group("li", "", detailValue(item)))));
-      }
-      if (expanded) {
-        for (const text of new Set([plannedObjective, statement])) {
-          if (text && text !== title) children.push(el("p", text, "prewrap"));
-        }
-        if (references.length) children.push(note(`References: ${references.join(" · ")}`));
-      }
-      content.replaceChildren(...children);
-      content.hidden = !children.length;
-      for (const control of [objective, more, milestoneSummary].filter(Boolean)) {
-        control.setAttribute("aria-expanded", String(expanded));
-        control.setAttribute("aria-controls", content.id);
-      }
-      if (more) more.textContent = expanded ? "Show less" : `+${remaining} more`;
-    }
-    function toggle() { setOpen(!openGoals.has(lane.slug)); }
-    setOpen(openGoals.has(lane.slug));
-    return [group("div", "goal-summary", objective, content, ...[more, milestoneSummary].filter(Boolean))];
+  function laneGoalContent(goal, steps) {
+    const { plan, title, references, results } = ownerGoal(goal);
+    const evidence = [...references];
+    const progress = laneGoalProgress(goal, results);
+    const objective = ownerLaneCopy(title, evidence) || "Weekly goal (title not provided)";
+    const targets = results.map(({ title, score, portion, detail }) => {
+      const label = ownerLaneCopy(title, evidence) || "Target details in evidence";
+      if (detail) evidence.push(detail);
+      const check = el("span", "✓");
+      check.setAttribute("aria-label", "Complete");
+      return group("li", "",
+        group("div", "goal-result-row", el("span", label.replace(/^\p{Ll}/u, (letter) => letter.toUpperCase()), "goal-result-title"),
+          group("span", "goal-result-score", ...(portion >= 1 ? [check] : []), el("span", score))),
+        ...(portion > 0 && portion < 1 ? [goalProgress(portion)] : []));
+    });
+    const planItems = [...asList(plan?.milestones), ...asList(Array.isArray(plan) && !results.length ? plan : plan?.items ?? plan?.steps ?? plan?.tasks)]
+      .flatMap((item) => {
+        const text = planItem(item);
+        if (!text && item) evidence.push(item);
+        const label = ownerLaneCopy(text, evidence);
+        return label ? [el("li", label)] : [];
+      });
+    const next = ownerLaneCopy(steps.next, evidence);
+    const blocker = ownerLaneCopy(steps.blocker, evidence);
+    const due = goalDue(plan);
+    const date = /^\d{4}-\d\d-\d\d$/.test(due) ? `${due.slice(5, 7)}/${due.slice(8, 10)}` : ownerLaneCopy(due, evidence);
+    evidence.push(...asList(plan?.evidence));
+    const disclosures = evidence.filter(Boolean);
+    return [
+      group("section", "band weekly-goal stack",
+        group("div", "lineup goal-heading", sectionHeading("This week"),
+          el("strong", progress.count ? `${progress.label} done` : progress.label)),
+        ...(goal ? [el("p", objective, "lane-goal-title"), goalProgress(progress.portion)] : []),
+        ...(targets.length ? [group("ul", "goal-results", ...targets)] : []),
+        ...(planItems.length ? [group("ul", "goal-plan", ...planItems)] : [])),
+      group("section", "band lane-next stack", el("h2", "Next"), el("p", next || "No next step recorded"),
+        ...(blocker ? [el("p", `Blocker: ${blocker}`)] : []), ...(date ? [el("p", `Due ${date}`)] : []),
+        ...(disclosures.length ? [group("details", "lane-evidence", el("summary", "Details & evidence links"),
+          detailValue([...new Set(disclosures)]))] : [])),
+    ];
   }
   function fleetCurrent({ live, manager }) {
     const input = live.find((session) => session.status === "waiting" && inputWait(session));
     return input ?? (live.includes(manager) ? manager : undefined) ?? live.find(({ status }) => status === "running")
       ?? live.find(({ status }) => status === "waiting") ?? manager ?? live[0];
   }
+  function fleetLaneStatus({ lane, blocker }, current) {
+    if (lane.status !== "active") return words(lane.status);
+    if (blocker) return blocker.label;
+    return current && liveFleetSession(current) ? sessionStatus(current.status, current.agent, current.wait) : "Idle";
+  }
   function fleetCard(entry) {
     const { lane, goal, blocker } = entry;
-    const plan = decodeDetail(goal?.weeklyPlan);
-    const { title, statement } = extractGoalTitleAndRefs(goal, plan);
-    const keyResults = goal ? goalKeyResults(goal, plan, statement).slice(0, 3) : [];
+    const { title, results } = ownerGoal(goal);
     const current = fleetCurrent(entry);
-    const status = current?.status === "running" ? "Running" : current?.status === "waiting"
-      ? inputWait(current) ? inputWaitLabel(current.wait, current.run) : sessionStatus(current.status, current.agent, current.wait) : "Idle";
-    const alertCount = entry.alerts.length;
-    const staleGoal = goalAge(goal);
-    const next = shortGoalTitle(blocker?.summary ?? laneSteps(goal, entry.decisions, entry.alerts).next);
-    const progress = goalMetricValue(goal, { mode: "card" }) || (goal ? "Progress unavailable" : "No goal");
+    const status = fleetLaneStatus(entry, current);
+    const next = ownerLaneCopy(blocker?.summary ?? laneSteps(goal, entry.decisions, entry.alerts).next);
+    const progress = laneGoalProgress(goal, results);
     const card = drillTarget(link("", laneHref(lane), `fleet-box fleet-card${blocker ? " fleet-attention" : ""}`), `lane:${lane.slug}`);
     card.append(
-      group("div", "fleet-card-head", el("h3", lane.name, "fleet-lane-title"), group("span", "fleet-card-badges",
-        pill(status, current?.status === "waiting" ? "warn" : status === "Running" ? "good" : ""),
-        ...(staleGoal ? [staleGoal] : []),
-        ...(alertCount ? [pill(`${number(alertCount)} ${alertCount === 1 ? "alert" : "alerts"}`, "warn")] : []))),
-      el("p", goal ? title : "", "fleet-card-goal"),
-      group("div", "fleet-card-progress", el("strong", progress), ...(keyResults.length ? [goalResultList(keyResults)] : [])),
-      el("p", next ? `${blocker ? blocker.label : "Next"} · ${next}` : "No next step recorded", "fleet-meta fleet-card-next"));
+      group("div", "fleet-card-head", el("h3", lane.name, "fleet-lane-title"), pill(status, blocker ? "warn" : status === "Running" ? "good" : "")),
+      el("p", goal ? ownerLaneCopy(title) || "Weekly goal (title not provided)" : "", "fleet-card-goal"),
+      group("div", "fleet-card-progress", el("strong", progress.label), ...(goal ? [goalProgress(progress.portion)] : [])),
+      el("p", next ? `${blocker ? "Blocker" : "Next"}: ${next}` : "No next step recorded", "fleet-meta fleet-card-next"));
     return card;
   }
   function fleetDependencies(entries, decisions, parents, laneByAgent) {
@@ -7425,7 +7408,7 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
     updateInspectorNavigation();
     pressedBackdrop = false;
     renderInspector(lane, session, health);
-    openDialog(inspector);
+    openDialog(inspector, closeFleetDialogs);
   }
   function renderInspector(lane, session, health, display = orchestrationDisplay(health, []).display) {
     const selection = inspected;
@@ -7716,7 +7699,7 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
       controlHost = undefined;
       renderInspector(lane, entry, health, display);
       const { form, confirm } = inspectorControlForm();
-      openDialog(inspector);
+      openDialog(inspector, closeFleetDialogs);
       const readOnly = (message) => form.replaceChildren(el("p", message, "fleet-meta"));
       const available = hosts.filter(pairedT3);
       if (controlAuthRequired) return readOnly(controlAuthRequired);
@@ -7761,14 +7744,14 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
         form.append(pairingAvailable && !hosts.some(pairedT3) ? pairedT3Guidance()
           : group("p", "fleet-meta", link(!pairingAvailable ? "Check pairing status in Control" : controlAuthRequired
             || "Review Start access in Control", "#control", "fleet-text-link")));
-        openDialog(inspector);
+        openDialog(inspector, closeFleetDialogs);
         return;
       }
       const catalog = el("div", "", "stack");
       const entries = available.map((host) => [host, hostAliases.get(host.id)]);
       const picker = controlSelect(entries.map(([, name], index) => [String(index), name]));
       form.replaceChildren(...(entries.length > 1 ? [controlField("T3 Code host", picker)] : []), catalog);
-      openDialog(inspector);
+      openDialog(inspector, closeFleetDialogs);
       let generation = 0;
       async function loadCatalog(index) {
         const [host, hostLabel] = entries[index];
@@ -8076,75 +8059,64 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
       return;
     }
 
-    const overview = el("div", "", "fleet fleet-view lane-fleet");
-    const status = el("p", "", "fleet-meta");
-    const catalog = el("div", "", "fleet fleet-view");
+    const catalog = el("div", "", "fleet lane-fleet");
     const { entry } = selected;
     const laneFilters = [["active", "Active"], ["all", "All lanes"], ["blocked", "Blocked"], ["attention", "Needs attention"]];
     let filter = selection(entry, "filter", laneFilters.map(([key]) => key));
-    let showQuiet = selection(entry, "idle") === "on";
     let entries;
-    function applyLaneFilter(value, idle = showQuiet) {
+    function applyLaneFilter(value) {
       filter = value;
-      showQuiet = idle;
-      updateFilters(entry, { filter, idle: showQuiet ? "on" : "off" });
+      updateFilters(entry, { filter });
       if (entries) render();
     }
-    const filters = responsiveSegments("lane-filter-menu", "Lane filter", laneFilters, filter,
-      (value) => applyLaneFilter(value, false), "seg fleet-filter");
-    attachSegmentClear(entry, "filter", filters, () => {
-      filters.select("active");
-      applyLaneFilter("active");
-    });
+    const filters = responsiveSegments("lane-filter-menu", "Lane filter", laneFilters, filter, applyLaneFilter, "seg fleet-filter");
+    attachSegmentClear(entry, "filter", filters);
     topbarMenu(filters.picker);
-    overview.append(group("div", "fleet-strip", status, filters.desktop), catalog);
+    analyticsTopbarControls.append(filters.desktop);
     const tasks = group("section", "band stack task-board");
     const renderTasks = tasksBoard(tasks, entry);
-    body.append(overview, tasks);
-    let directory = [];
+    body.append(catalog, tasks);
     let taskSnapshot;
 
-    function render(focusQuiet = false) {
+    function render() {
       const { active, blocked: attention, running, idle } = activeLaneGroups(entries);
       attention.sort((a, b) => b.blocker.rank - a.blocker.rank);
-      const showAll = filter === "all";
-      const inactive = showAll ? entries.filter(({ lane }) => lane.status !== "active") : [];
-      status.textContent = `${number(attention.length)} attention · ${number(running.length)} running · ${number(idle.length)} idle`;
-      const section = (title, lanes, empty, id) => group("section", "fleet-section",
-        drillTarget(el("h2", title), id ?? title),
-        lanes.length ? group("div", "fleet-cards", ...lanes.map(fleetCard))
-          : el("p", empty, "fleet-meta"));
-      const quietLabel = `${number(idle.length)} idle ${idle.length === 1 ? "lane" : "lanes"}`;
-      const quiet = group("section", "fleet-section", el("h2", "Quiet / idle"));
-      let toggle;
-      if (idle.length && !showAll) {
-        toggle = fleetAction(showQuiet ? "Hide idle lanes" : quietLabel, (_trigger, event) => {
-          showQuiet = !showQuiet;
-          updateFilters(entry, { idle: showQuiet ? "on" : "off" });
-          render(!pointerActivation(event));
-        }, "fleet-action", showQuiet ? "down" : "chev");
-        toggle.setAttribute("aria-expanded", String(showQuiet));
-        quiet.append(toggle);
-      }
-      if (idle.length && (showAll || showQuiet)) {
-        quiet.append(group("div", "fleet-cards", ...idle.map(fleetCard)));
-      } else if (!idle.length) quiet.append(el("p", "No idle lanes.", "fleet-meta"));
+      const section = (id, title, lanes, empty) => {
+        const key = `ostrom-lane-group:${id}`;
+        const content = group("div", "fleet-group-content");
+        content.id = `lane-group-${id}`;
+        const toggle = button("", () => setOpen(content.hidden, true), "fleet-group-toggle");
+        toggle.setAttribute("aria-controls", content.id);
+        const chevron = el("span");
+        chevron.setAttribute("aria-hidden", "true");
+        toggle.append(el("span", `${title} (${number(lanes.length)})`), chevron);
+        function setOpen(open, persist = false) {
+          content.hidden = !open;
+          content.replaceChildren(...(open ? [lanes.length ? group("div", "fleet-cards", ...lanes.map(fleetCard))
+            : el("p", empty, "fleet-meta")] : []));
+          toggle.setAttribute("aria-expanded", String(open));
+          chevron.textContent = open ? "▾" : "▸";
+          if (persist) savePreference(key, open ? "open" : "closed");
+        }
+        const saved = preference(key);
+        setOpen(saved ? saved === "open" : id !== "idle" || selection(entry, "idle") === "on");
+        return drillTarget(group("section", "card fleet-section", group("h2", "", toggle), content), id);
+      };
       if (filter === "attention" || filter === "blocked") {
         const now = Date.now();
         const issues = filter === "blocked" ? attention : active.filter(({ lane, blocker, goal, alerts }) =>
           blocker || alerts?.length || now - Date.parse(goal?.updatedAt ?? lane.createdAt) > dayMs);
-        catalog.replaceChildren(section(filter === "blocked" ? "Blocked lanes" : "Lanes needing attention",
-          issues, "No lanes match this filter.", filter));
+        catalog.replaceChildren(section(filter, "Needs attention", issues, "No lanes match this filter."));
         return;
       }
-      catalog.replaceChildren(...(attention.length ? [section("Blocked lanes", attention, "")] : []),
-        section("Active lanes", running, "No active lanes.", "active"), quiet,
-        ...(inactive.length ? [section("Paused and archived", inactive, "")] : []));
-      if (focusQuiet) toggle?.focus({ preventScroll: true });
+      const inactive = filter === "all" ? entries.filter(({ lane }) => lane.status !== "active") : [];
+      catalog.replaceChildren(section("attention", "Needs attention", attention, "No lanes need attention."),
+        section("active", "Running", running, "No lanes running."),
+        section("idle", "Idle", idle, "No idle lanes."),
+        ...(inactive.length ? [section("inactive", "Paused and archived", inactive, "")] : []));
     }
     load(catalog, () => readLaneDirectory(), (result) => {
       entries = result.entries;
-      directory = result.directory;
       health = result.health;
       render();
       if (taskSnapshot) renderTasks(taskSnapshot, health);
@@ -8167,9 +8139,8 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
   function laneDetail(target, { slug, session, entry }) {
     setTitle("Lane");
     const snapshot = mountingView;
-    const openGoals = new Set();
-    const metadata = group("div", "lane-detail-meta");
-    const freshness = el("time", "", "phone-only muted");
+    const metadata = el("p", "", "lane-detail-meta");
+    const freshness = cardFreshness();
     let laneRuns;
     let primaryHealth;
     let focusSession = Boolean(session);
@@ -8178,9 +8149,7 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
       openers.set(inspector, opener);
       showSessionInspector(laneRuns.lane, selected, primaryHealth, fromSheet);
     }
-    const inspectTrigger = fleetOpener("Inspect session", (opener) =>
-      inspect(laneRuns.blocker?.session ?? fleetCurrent(laneRuns), opener), "fleet-action");
-    const header = group("div", "lineup lane-detail-head", metadata, inspectTrigger);
+    const header = group("div", "lineup lane-detail-head", metadata, freshness);
     header.hidden = true;
     const missing = note("This lane could not be found.");
     missing.hidden = true;
@@ -8190,22 +8159,15 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
       const opener = openers.get(dialog);
       openers.delete(dialog);
       if (!opener || dialog.open) return;
-      const fallback = fleetSheet.open ? byId("fleet-sheet-heading") : inspectTrigger;
+      const fallback = fleetSheet.open ? byId("fleet-sheet-heading") : body.contains(historyTrigger) && !groups.workers.hidden ? historyTrigger : pageTitle;
       (opener.isConnected ? opener : fallback).focus({ preventScroll: true });
     };
-    snapshot.updateCountdowns = () => {
-      if (snapshot.updatedAt == null) return;
-      const text = `Lane data updated ${observedAge(snapshot.updatedAt).relative}`;
-      if (freshness.textContent !== text) freshness.textContent = text;
-      const datetime = new Date(snapshot.updatedAt).toISOString();
-      if (freshness.getAttribute("datetime") !== datetime) freshness.setAttribute("datetime", datetime);
-    };
 
-    const goal = createPanel("weekly-goal", { title: "Weekly Goal",
-      container: drillTarget(group("section", "band weekly-goal"), `lane:${slug}`),
+    const goal = createPanel("weekly-goal", {
+      container: drillTarget(group("section", "stack"), `lane:${slug}`),
+      body: el("div", "", "stack panel-body"),
       project: ({ model }) => model,
-      render: ({ goal, status, steps }) => [goal?.completedAt ? goalAge(goal) : pill(status.label, status.tone),
-        goalProgress(goal), ...goalDetails(goal, { slug }, openGoals, [], [], steps)],
+      render: ({ goal, steps }) => laneGoalContent(goal, steps),
     });
     const decisionsPanel = createPanel("decisions", { title: "Open Decisions",
       render: (decisions) => panelRows(decisions.map(({ title, recommendation, urgency, status, createdAt }) =>
@@ -8344,7 +8306,7 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
         ? latest : currentWeekGoal ?? latest;
       const goal = current ?? digest?.sections.lanes.find(({ id }) => id === detail.lane.id)?.goal;
       const alerts = scopeAlerts(detail, health, digest);
-      return { digest, model: { goal, status: goalStatus(goal, alerts), steps: laneSteps(goal, laneDecisions(detail, health), alerts) } };
+      return { digest, model: { goal, steps: laneSteps(goal, laneDecisions(detail, health), alerts) } };
     }
     const policyProjection = (detail, health, digest) => ({ digest, alerts: scopeAlerts(detail, health, digest) });
     function linkedPrProjection(detail, health, linked) {
@@ -8389,13 +8351,20 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
         now, health.stalledRuns.find(({ laneId, agentId }) => laneId === lane.id && !assigned.has(agentId)), wait);
       laneRuns.merged = (health.mergedPrsToday ?? []).filter(({ repository }) =>
         repositoryLane(repository, [lane], health.displayConfig?.repoAliases)?.id === lane.id).map(githubPrKey);
-      const waiting = laneWaiting(decisions, laneRuns.manager, tracked, wait);
-      const running = laneRuns.live.some(({ status }) => status === "running");
-      const parked = lane.status === "paused" || lane.status === "archived";
-      const label = parked ? words(lane.status) : waiting?.label ?? (running ? "Running" : "Idle");
-      const tone = parked ? "" : waiting ? "warn" : running ? "good" : "";
-      metadata.replaceChildren(group("div", "lineup", el("span", "Lane status", "muted"), pill(label, tone)),
-        ...(!parked && waiting?.detail ? [note(waiting.detail)] : []), freshness);
+      const current = fleetCurrent(laneRuns);
+      const label = fleetLaneStatus(laneRuns, current);
+      const parked = lane.status !== "active";
+      const when = observedAge(current?.at, now);
+      metadata.textContent = [label, ...(when.timestamp === null ? [] : [`${parked || !laneRuns.live.length ? "last active" : "active"} ${when.relative}`])].join(" · ");
+      const source = cardSource(health.sourceFreshness, "t3");
+      if (source) showCardFreshness(freshness, header, source);
+      else {
+        cardFreshnessBindings.delete(freshness);
+        freshness.hidden = true;
+        freshness.replaceChildren();
+        delete header.dataset.freshnessState;
+        delete header.dataset.freshnessSource;
+      }
       goal.update(weekly(detail, health, goal.state.lastGood?.digest), false);
       policy.update(policyProjection(detail, health, policy.state.lastGood?.digest), false);
       prs.update(linkedPrProjection(detail, health, prs.state.lastGood?.linked), false);
@@ -10035,16 +10004,17 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
     return { hash, origin, y: laneView.y ?? 0, laneView };
   }
   function titleFor(hash) {
-    const { page, section, slug, topologySlug, itemKind, kind, key, ownerLogItem } = route(hash);
+    const { page, section, slug, topologySlug, itemKind, kind, key, ownerLogItem, tab } = route(hash);
     if (page === "settings" && section) return settingsSections[section];
     if (itemKind) return itemKind === "reminder" ? "Reminder" : "Decision";
     if (ownerLogItem) return ownerLogItem === "gaps" ? "Capture gaps" : "Owner Log entry";
     if (slug) return "Lane";
     if (topologySlug !== undefined) return "Lane Topology";
+    if (page === "analytics" && tab) return words(tab);
     if (page === "adoption" && !key) return adoptionTabs.find(([value]) => value === (kind ?? hashParams(hash).get("tab")))?.[1] ?? adoptionTabs[0][1];
     return routes[page];
   }
-  function parentRoute({ page, section, slug, topologySlug, itemKind, kind, key, ownerLogItem }) {
+  function parentRoute({ page, section, slug, topologySlug, itemKind, kind, key, ownerLogItem, tab }) {
     if (slug || topologySlug !== undefined) return { hash: "#lanes", title: routes.lanes };
     if (itemKind) return { hash: "#decisions", title: routes.decisions };
     if (ownerLogItem) return { hash: "#owner-log", title: routes["owner-log"] };
@@ -10053,7 +10023,7 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
       const hash = `#adoption/${kind}`;
       return { hash, title: titleFor(hash) };
     }
-    if (page === "factory" || page === "adoption") return { hash: "#analytics", title: routes.analytics };
+    if (page === "factory" || page === "adoption" || page === "analytics" && tab) return { hash: "#analytics", title: routes.analytics };
   }
   function backDestination() {
     const entry = currentPage();
@@ -10074,8 +10044,10 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
     if (!started) return;
     const parent = backDestination();
     backButton.hidden = !parent || !Boolean(phoneQuery?.matches);
+    backButton.textContent = parent ? `‹ ${parent.title}` : "";
     if (parent) backButton.setAttribute("aria-label", `Back to ${parent.title}`);
     else backButton.removeAttribute("aria-label");
+    syncTopbarHeight();
   }
   function renderBreadcrumbs() {
     const trail = [];
@@ -10298,7 +10270,7 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
     if (focus) {
       window.scrollTo(0, entry.y);
       pageTitle.tabIndex = -1;
-      const title = Boolean(phoneQuery?.matches) && analyticsTopbar?.trigger ? analyticsTopbar.trigger : pageTitle;
+      const title = Boolean(phoneQuery?.matches) && backButton.hidden && analyticsTopbar?.trigger ? analyticsTopbar.trigger : pageTitle;
       if (!restoreAnchor(opener)) title.focus({ preventScroll: true });
     }
     if (activeView) {
