@@ -16,6 +16,7 @@ import {
   listDecisionEvents as readDecisionEvents, listDecisions as readDecisions, verifyDecisionAudit as readDecisionAudit,
   insertOwnerDecisionChallenge, latestDecisionEventId, getOwnerDecisionChallenge, getConsumedOwnerDecisionChallenge,
   getOriginalDecisionAuditId, updatePendingOwnerDecision, insertOwnerDecisionAudit,
+  supersedeDecisionRow, expireDecisionRow, insertDecisionFollowUpGoal, deleteDecisionFollowUpGoal, upsertDecisionFollowUpGoal,
 } from "./decisions-store.ts";
 import {
   enqueueDecisionDeliveryRow, pendingDecisionDeliveries, recordDecisionDeliveryMismatchRow, recordDecisionDeliveryRow, recordDecisionInboxFailureRow,
@@ -2565,8 +2566,7 @@ export class PlatformStore {
       id, input.laneId ?? null, input.authority, input.category, input.urgency, input.title,
       encode(input.evidence ?? null, "evidence"), input.recommendation,
       encode(input.options === undefined ? [] : input.options, "options"), input.requestedBy, time, expiresAt);
-      if (followUpGoalId !== null) this.db.prepare(`INSERT INTO decision_follow_up_goal (decision_id, goal_id, linked_at)
-        VALUES (?, ?, ?)`).run(id, followUpGoalId, time);
+      if (followUpGoalId !== null) insertDecisionFollowUpGoal(this.db, id, followUpGoalId, time);
       this.appendDecisionEvent(id, "created", input.requestedBy, null, time);
       return this.getDecision(id)!;
     });
@@ -2824,7 +2824,7 @@ export class PlatformStore {
       if (this.getDecision(input.supersededById) === null) {
         throw new PlatformValidationError(`unknown replacement decision ${input.supersededById}`);
       }
-      this.db.prepare("UPDATE decision SET status = 'superseded', superseded_by_id = ? WHERE id = ?").run(input.supersededById, id);
+      supersedeDecisionRow(this.db, () => [input.supersededById, id]);
       this.appendDecisionEvent(id, "superseded", input.actor,
         { supersededById: input.supersededById, rationale: input.rationale ?? null }, this.now());
       return this.getDecision(id)!;
@@ -2837,7 +2837,7 @@ export class PlatformStore {
     return this.transaction(() => {
       const decision = this.requireDecisionState(id, ["pending", "deferred"], "expire");
       if (decision.ownerDeliveryStatus !== undefined) throw new DecisionStateError(id, decision.status, "expire");
-      this.db.prepare("UPDATE decision SET status = 'expired' WHERE id = ?").run(id);
+      expireDecisionRow(this.db, id);
       this.appendDecisionEvent(id, "expired", input.actor, { rationale: input.rationale ?? null }, this.now());
       return this.getDecision(id)!;
     });
@@ -2898,11 +2898,9 @@ export class PlatformStore {
         }
       }
       if (goalId === null) {
-        this.db.prepare("DELETE FROM decision_follow_up_goal WHERE decision_id = ?").run(decisionId);
+        deleteDecisionFollowUpGoal(this.db, decisionId);
       } else {
-        this.db.prepare(`INSERT INTO decision_follow_up_goal (decision_id, goal_id, linked_at) VALUES (?, ?, ?)
-          ON CONFLICT(decision_id) DO UPDATE SET goal_id = excluded.goal_id, linked_at = excluded.linked_at`)
-          .run(decisionId, goalId, this.now());
+        upsertDecisionFollowUpGoal(this.db, () => [decisionId, goalId, this.now()]);
       }
       return this.getDecision(decisionId)!;
     });
@@ -3490,9 +3488,7 @@ export class PlatformStore {
       input.metricSource ?? null, input.metricCurrent ?? null, input.metricTarget, week, weeklyPlan, approvedDecisionId, time,
       Number(input.metricSource !== undefined));
       if (approvedDecisionId !== null) {
-        this.db.prepare(`INSERT INTO decision_follow_up_goal (decision_id, goal_id, linked_at) VALUES (?, ?, ?)
-          ON CONFLICT(decision_id) DO UPDATE SET goal_id = excluded.goal_id, linked_at = excluded.linked_at`)
-          .run(approvedDecisionId, row.id, time);
+        upsertDecisionFollowUpGoal(this.db, () => [approvedDecisionId, row.id, time]);
       }
       return goalFromRow(row);
     });
