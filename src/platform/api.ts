@@ -390,7 +390,9 @@ function identityAudience(instanceId: string | undefined, env: NodeJS.ProcessEnv
 }
 
 async function controlModelSources(now: Date, readouts: Readouts, semonSpend?: SemonSpendClient) {
-  const [liveSpend, hostMetrics] = await Promise.all([semonSpend?.readBundle(), readouts.readHostMetrics(now)]);
+  const [liveSpend, hostMetrics] = await Promise.all([
+    semonSpend?.readBundle(undefined, "UTC", ["today", "7d"]), readouts.readHostMetrics(now),
+  ]);
   return { now, liveSpend, hostMetrics };
 }
 
@@ -1406,9 +1408,8 @@ export async function startPlatformApiServer({
     build: readPlatformBuild(), readAvailability: availabilityReader(env), readHostMetrics: hostMetricsReader(env),
     readQualityAudits: qualityAuditsReader(env),
   };
-  const spendZone = env["OSTROM_DISPLAY_TIMEZONE"]?.trim();
   const semonSpendClient = createSemonSpendClient({
-    env, fetcher: semonFetch, now, initialZones: spendZone ? [spendZone] : [], ...semonSpendOptions,
+    env, fetcher: semonFetch, now, ...semonSpendOptions,
   });
   const ownerLog = createOwnerLogHandler({ env, ...ownerLogOptions }, () => store);
   const socketIsPrivate = () => {
@@ -1650,7 +1651,6 @@ export async function startPlatformApiServer({
       : await startConnectorEdgeServer({ ...listener, store, hub, allowedHosts: connectorHost?.split(",") ?? [] });
     startOutbox();
     startInboxRouter();
-    if (process.env["NODE_TEST_CONTEXT"] === undefined) semonSpendClient.startWarming();
     let pendingEvaluation: Promise<void> | undefined;
     const advisoryTimer = controlModelIntervalMs > 0 ? setInterval(() => {
       if (pendingEvaluation !== undefined) return;
@@ -1664,7 +1664,6 @@ export async function startPlatformApiServer({
       ...(httpUrl === undefined ? {} : { httpUrl }),
       close: async () => {
         clearInterval(advisoryTimer);
-        semonSpendClient.close();
         await Promise.all([connector?.close(), telegram?.close(), closeLoopback(), close()]);
         await pendingEvaluation;
         await decisionOutbox?.close();
@@ -1672,7 +1671,6 @@ export async function startPlatformApiServer({
       },
     };
   } catch (error) {
-    semonSpendClient.close();
     await Promise.all([telegram?.close(), closeLoopback(), close()]);
     await decisionOutbox?.close();
     await laneInboxRouter?.close();
