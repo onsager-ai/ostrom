@@ -210,7 +210,7 @@ checkout, use the printed rollback SHA and database backup with the command belo
 
 ### Roll out shipped checkpoint owner lines
 
-Before promoting schema 57, roll out a compatible AWB Manager hook and update every writer
+Before promoting schema 58, roll out a compatible AWB Manager hook and update every writer
 that sends shipped checkpoints to supply the owner line. Use `--owner-line` in the CLI and
 `ownerLine` in MCP and HTTP. Confirm the writers send it before upgrading Ostrom. The upgraded
 daemon rejects new shipped checkpoints with a missing or unreadable owner line. Previously
@@ -280,6 +280,13 @@ have no zero-data-loss live rollback after post-cutover writes have occurred. Pr
 forward when those writes must be kept. The script prints the safety snapshot path and the
 former SHA.
 
+Schema 57 adds the product-card table. To roll back a release that first introduces schema 57,
+use the existing promotion backup from immediately before that release with
+`scripts/rollback-ostrom.mjs --sha <previous-sha> --backup <pre-release-backup>`. The restore
+returns the database to schema 56, so product-card writes made after promotion are discarded;
+the rollback script retains its own pre-rollback safety copy. Do not remove the schema marker
+or drop the table by hand. See the [approved product-card design](https://github.com/onsager-ai/brooks/blob/401a4e3208c1e9120fc0760cad6d592d3a116b51/reviews/2026-12-08-product-cards-design.md).
+
 The script verifies a clean `main` and the target commit’s membership in `origin/main` history.
 It stops the three Ostrom user units, resets the checkout, and applies the staged database if
 one was supplied. It refreshes production dependencies when their manifests changed. After
@@ -293,19 +300,19 @@ and snapshot path for recovery if a step fails. For a disposable drill, pass abs
 `--target-dir`, `--db-path`, and `--restart-cmd` paths. That local executable supplies the
 restart and health result.
 
-#### Prepare a stopped rollback from schema 57 to 56
+#### Prepare a stopped rollback from schema 58 to 57
 
-Schema 57 adds nullable columns, indexes and tables. For a rollback specifically to a
-schema 56 binary, follow the marker-only approach used by the
+Schema 58 adds nullable columns, indexes and tables. For a rollback specifically to a
+schema 57 binary, follow the marker-only approach used by the
 [v51 rollback](platform-capabilities.md#shadow-identity). Stop the Ostrom units and any other
 platform database writers on the platform host. Keep writers stopped from backup through
 the rollback script's restart. On that host, copy the current database using SQLite's
-online backup API and remove only marker 57 from the copy. Keep all v57 columns, tables and
-data. Use a new absolute backup path outside the checkout.
+online backup API and remove only marker 58 from the copy. Keep the product-card table and
+all Home columns, tables and data. Use a new absolute backup path outside the checkout.
 
 ```sh
 umask 077
-python3 - /absolute/path/to/platform.sqlite /absolute/path/to/schema-56.bak <<'PY'
+python3 - /absolute/path/to/platform.sqlite /absolute/path/to/schema-57.bak <<'PY'
 import sqlite3
 import sys
 from contextlib import closing
@@ -318,25 +325,25 @@ with closing(sqlite3.connect(f"{source.as_uri()}?mode=ro", uri=True)) as live:
     with closing(sqlite3.connect(target)) as copy, copy:
         live.backup(copy)
         version = "SELECT max(version) FROM platform_schema_version"
+        if copy.execute(version).fetchone() != (58,):
+            raise SystemExit("Expected schema 58")
+        copy.execute("DELETE FROM platform_schema_version WHERE version = 58")
         if copy.execute(version).fetchone() != (57,):
             raise SystemExit("Expected schema 57")
-        copy.execute("DELETE FROM platform_schema_version WHERE version = 57")
-        if copy.execute(version).fetchone() != (56,):
-            raise SystemExit("Expected schema 56")
 PY
 ```
 
 After the backup command succeeds, run the standard rollback from a separate checkout.
 
 ```sh
-node scripts/rollback-ostrom.mjs --sha <schema-56-sha> --backup /absolute/path/to/schema-56.bak
+node scripts/rollback-ostrom.mjs --sha <schema-57-sha> --backup /absolute/path/to/schema-57.bak
 ```
 
-The rollback script checks the prepared backup, saves a separate safety copy with marker 57,
-and restores the prepared copy before restarting the units. Use the pre-release backup
-instead if a rollback must also undo writes made after the upgrade. A v56 writer can still
+The rollback script checks the prepared backup, saves a separate safety copy with marker 58,
+and restores the prepared copy before restarting the units. Use the backup from before the
+Home release if a rollback must also undo writes made after the upgrade. A v57 writer can still
 append shipped checkpoints during the rollback period. Those rows use the legacy read
-fallback after v57 returns. Reapplying v57 preserves the retained owner lines, merge metadata,
+fallback after v58 returns. Reapplying v58 preserves the retained owner lines, merge metadata,
 incidents and seen receipts.
 
 ## Dashboard decision delivery

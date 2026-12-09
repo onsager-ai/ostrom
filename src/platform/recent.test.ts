@@ -30,7 +30,7 @@ test("Recent migrates old shipments and deduplicates confirmed merges before the
   db.exec(`ALTER TABLE lane_checkpoints DROP COLUMN owner_line;
     ALTER TABLE github_merged_pr DROP COLUMN merge_sha;
     ALTER TABLE github_merged_pr DROP COLUMN title;
-    DELETE FROM platform_schema_version WHERE version = 57;`);
+    DELETE FROM platform_schema_version WHERE version = 58;`);
   const legacy = db.prepare(`INSERT INTO lane_checkpoints (id, lane_id, kind, summary, ref_id, actor_thread, created_at)
     VALUES (?, ?, 'shipped', ?, ?, 'thread-release', ?)`);
   legacy.run("legacy-good", lane.id, "Resolved merge validation for event-42", "https://github.com/example/release/pull/5", at(-20));
@@ -83,7 +83,7 @@ test("Recent migrates old shipments and deduplicates confirmed merges before the
   markRecent(store, captured, "viewer", [key]);
   store.close();
 
-  db.exec("DELETE FROM platform_schema_version WHERE version = 57");
+  db.exec("DELETE FROM platform_schema_version WHERE version = 58");
   const reopened = PlatformStore.open(path, options);
   t.after(() => reopened.close());
   assert.equal(readRecent(reopened, captured, "24h", 3, "viewer").items[1]?.seen, true);

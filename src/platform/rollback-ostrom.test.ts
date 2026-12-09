@@ -7,6 +7,8 @@ import { backup, DatabaseSync } from "node:sqlite";
 import { test, type TestContext } from "node:test";
 import { fileURLToPath } from "node:url";
 
+import { ProductCardStore } from "./product-card-store.ts";
+import type { ProductCard } from "./product-card-types.ts";
 import { PlatformStore } from "./store.ts";
 
 const command = fileURLToPath(new URL("../../scripts/rollback-ostrom.mjs", import.meta.url));
@@ -231,7 +233,7 @@ test("schema migration rollback requires a backup and preserves post-cutover sta
   assert(restored.stdout.includes(`Restoring pre-cutover SQLite backup ${backup} (post-cutover writes preserved in ${snapshot})`));
 });
 
-test("a stopped schema 57 rollback retains Recent data when v56 writes and v57 returns", async (t) => {
+test("a stopped schema 58 rollback retains Recent data when v57 writes and v58 returns", async (t) => {
   const { database, dir, head, runSystem, snapshots, systemCalls, target } = fixture(t, { schemaChange: true });
   const at = "2026-12-04T14:20:00.000Z";
   const store = PlatformStore.open(database, { now: () => at });
@@ -248,9 +250,15 @@ test("a stopped schema 57 rollback retains Recent data when v56 writes and v57 r
   store.markRecentSeen("viewer", ["shipment"]);
   store.close();
 
-  const prepared = join(dir, "schema-56.sqlite");
-  const source = new DatabaseSync(database, { readOnly: true });
+  const prepared = join(dir, "schema-57.sqlite");
+  const source = new DatabaseSync(database);
+  const productId = "release-kit";
+  let product: ProductCard;
   try {
+    product = new ProductCardStore(source, () => at).set({
+      id: productId, summary: "Release reports", ownerLaneId: lane.id, interfaces: [], users: ["owner"],
+      links: { repo: "example/release", docs: [] }, updatedBy: "fixture-writer",
+    });
     await backup(source, prepared);
   } finally {
     source.close();
@@ -258,9 +266,9 @@ test("a stopped schema 57 rollback retains Recent data when v56 writes and v57 r
   const copy = new DatabaseSync(prepared);
   const version = (db: DatabaseSync) => db.prepare("SELECT max(version) AS version FROM platform_schema_version").get()?.["version"];
   try {
+    assert.equal(version(copy), 58);
+    copy.exec("DELETE FROM platform_schema_version WHERE version = 58");
     assert.equal(version(copy), 57);
-    copy.exec("DELETE FROM platform_schema_version WHERE version = 57");
-    assert.equal(version(copy), 56);
   } finally {
     copy.close();
   }
@@ -273,20 +281,23 @@ test("a stopped schema 57 rollback retains Recent data when v56 writes and v57 r
   assert(snapshot);
   const safety = new DatabaseSync(snapshot, { readOnly: true });
   try {
-    assert.equal(version(safety), 57);
+    assert.equal(version(safety), 58);
   } finally {
     safety.close();
   }
 
-  // Use the explicit insert and upsert column lists of the v56 writers.
+  // Use the explicit insert and upsert column lists of the v57 writers.
   const old = new DatabaseSync(database);
   try {
-    assert.equal(version(old), 56);
+    assert.equal(version(old), 57);
+    assert.deepEqual(new ProductCardStore(old).get(productId), product);
     old.prepare("INSERT INTO lane_checkpoints (id, lane_id, kind, summary, evidence_json, ref_id, actor_thread, created_at)"
-      + " VALUES ('v56-write', ?, 'shipped', 'Old writer', NULL, NULL, 'release-thread', ?)").run(lane.id, at);
+      + " VALUES ('v57-write', ?, 'shipped', 'Old writer', NULL, NULL, 'release-thread', ?)").run(lane.id, at);
     old.prepare("INSERT INTO github_merged_pr (pr_host, repository, number, merged_at, head_sha, base_ref, updated_at)"
       + " VALUES ('github.com', 'example/release', 1, ?, NULL, NULL, ?)"
-      + " ON CONFLICT (pr_host, repository, number) DO UPDATE SET updated_at = excluded.updated_at").run(at, at);
+      + " ON CONFLICT (pr_host, repository, number) DO UPDATE SET merged_at = excluded.merged_at,"
+      + " head_sha = coalesce(excluded.head_sha, github_merged_pr.head_sha),"
+      + " base_ref = coalesce(excluded.base_ref, github_merged_pr.base_ref), updated_at = excluded.updated_at").run(at, at);
   } finally {
     old.close();
   }
@@ -294,12 +305,13 @@ test("a stopped schema 57 rollback retains Recent data when v56 writes and v57 r
   const reopened = PlatformStore.open(database, { now: () => at });
   t.after(() => reopened.close());
   assert.equal(reopened.getCheckpoint(checkpoint.id)?.ownerLine, checkpoint.ownerLine);
-  assert.equal(reopened.getCheckpoint("v56-write")?.ownerLine, null);
+  assert.equal(reopened.getCheckpoint("v57-write")?.ownerLine, null);
   assert.equal(reopened.getHostIncident("disk-alert")?.summary, "Disk space is low");
   assert.deepEqual(reopened.recentSeenKeys("viewer", ["shipment"]), new Set(["shipment"]));
   const reapplied = new DatabaseSync(database, { readOnly: true });
   try {
-    assert.equal(version(reapplied), 57);
+    assert.equal(version(reapplied), 58);
+    assert.deepEqual(new ProductCardStore(reapplied).get(productId), product);
     const merge = reapplied.prepare("SELECT merge_sha, title FROM github_merged_pr WHERE number = 1").get();
     assert.equal(merge?.["merge_sha"], mergeSha);
     assert.equal(merge?.["title"], "Publish reports");
