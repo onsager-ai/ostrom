@@ -31,7 +31,7 @@ import { pilotAttemptFixture, pilotHost, pilotReport } from "./pilot-attempts.fi
 import { datedAuditFixture } from "./quality-audits.fixture.ts";
 import type { readSemonAnalytics } from "./semon-api.ts";
 import { semonCheckpointsFixture, semonCommunicationFixture, semonCompletenessFixture, semonFixtureRepo, semonFixtureToken, semonFixtureUrl, semonPilotFixture,
-  semonSpendFixture, semonSpendV2Fixture, semonTasksFixture } from "./semon-api.fixture.ts";
+  semonSpendFixture, semonSpendV2Fixture, semonSpendWindowFixture, semonTasksFixture } from "./semon-api.fixture.ts";
 import { parseSemonSpendV2 } from "./semon-api.ts";
 import { createSemonSpendClient } from "./semon-spend-client.ts";
 import { emptySemonPricingPilot, semonPricingPilot } from "./spend.fixture.ts";
@@ -91,6 +91,7 @@ test("configured spend endpoints share live Semon reports and leave stale SQLite
     report.window.by_scope[0]!.exact_usd = range === "today" ? 6 : range === "7d" ? 13 : 29;
     // A headline copied from another report would carry the wrong totals.
     if (range !== "7d") report.totals["7d"].exact_usd = 999;
+    else report.window.current.unpriced_tokens = 5;
     if (range !== "30d") report.totals["30d"].exact_usd = 999;
     return Response.json(report);
   } });
@@ -157,6 +158,9 @@ test("configured spend endpoints share live Semon reports and leave stale SQLite
   assert.deepEqual(warm.analytics?.cost.digest.byLane, [{ lane: "example", todayUsd: 4, prev7dDailyAvgUsd: 2 }]);
   assert.equal(warm.analytics?.cost.digest.byRoute[0].route, "direct-api");
   assert.equal(warm.analytics?.cost.completeDelta.priorPricedUsd, 3);
+  assert.equal(warm.analytics?.cost.windowBreakdown.comparisonBasis, "semon_window");
+  assert.equal(warm.analytics?.cost.unpriced.unpricedTokens, 5);
+  assert.equal(warm.analytics?.cost.todayUnpriced.unpricedTokens, 8);
   assert.equal(warm.analytics?.cost.todayCompare.priorUsd, 3);
   assert.equal(warm.analytics?.todayPricedUsd, 4);
   assert.equal(warm.semon?.spend.schema, "semon-analytics-spend/v2");
@@ -251,10 +255,21 @@ test("owner spend endpoints share the requested zone and its Today window", asyn
       const range = query.get("range")!;
       requests.push([zone, range]);
       if (fail) return new Response(null, { status: 503 });
-      return Response.json(semonSpendV2Fixture(at, { tz: zone, range, windowDay: day, todayUsd: 17,
-        granularity: range === "today" ? "hour" : "day" }));
+      const report = semonSpendWindowFixture(at, { tz: zone, range, windowDay: day, todayUsd: 17,
+        granularity: range === "today" ? "hour" : "day" });
+      if (tz !== undefined) return Response.json(report);
+      const { by_route: _routes, ...window } = report.window;
+      return Response.json({ ...report, window });
     });
-    store.upsertGitHubMergedPrs([{ repository: "org/example", number: 1, mergedAt: midnight }]);
+    const alpha = store.createLane({ slug: "alpha", name: "Alpha lane" });
+    store.createLane({ slug: "beta", name: "Beta lane" });
+    store.createLane({ slug: "gamma", name: "Gamma lane", status: "paused", repositories: [semonFixtureRepo] });
+    store.setGoal({ laneId: alpha.id, statement: "Finish a goal", metricName: "Goals", metricTarget: 1 });
+    store.completeGoal(alpha.id);
+    store.upsertGitHubMergedPrs([
+      { repository: "org/example", number: 1, mergedAt: midnight },
+      { repository: "org/example", number: 2, mergedAt: new Date(Date.parse(midnight) - 86_400_000).toISOString() },
+    ]);
     const expectedZone = tz ?? "UTC";
     const zoned = (path: string) => tz === undefined ? path : `${path}${path.includes("?") ? "&" : "?"}tz=${encodeURIComponent(tz)}`;
     const get = <T>(path: string) => client.request<T>("GET", zoned(path));
@@ -274,9 +289,55 @@ test("owner spend endpoints share the requested zone and its Today window", asyn
     assert.equal(factory.todayPricedUsd, current);
     assert.equal(factory.spend.pricedUsd, current);
     assert.equal(factory.spend.costPerMergedPr, current);
+    assert.equal(factory.spend.completedGoals, 1);
+    assert.equal(factory.spend.mergedPrs, 1);
     assert.equal(analytics.spend.pricedUsd, current);
     assert.deepEqual(analytics.cost.todayCompare, { currentUsd: current, priorUsd: 3, mode: "same_time_yesterday" });
-    assert.equal(analytics.cost.completeDelta?.comparisonBasis, "same_time_yesterday");
+    const { completeDelta, windowBreakdown, unpriced, todayUnpriced } = analytics.cost;
+    assert(completeDelta && windowBreakdown && unpriced);
+    assert.equal(completeDelta.comparisonBasis, "same_time_yesterday");
+    assert.equal(completeDelta.completedGoals, 1);
+    assert.equal(completeDelta.priorCompletedGoals, 0);
+    assert.equal(completeDelta.mergedPrs, 1);
+    assert.equal(completeDelta.priorMergedPrs, 1);
+    assert.equal(analytics.spend.completedGoals, 1);
+    assert.equal(analytics.spend.mergedPrs, 1);
+    assert.equal(windowBreakdown.comparisonBasis, completeDelta.comparisonBasis);
+    assert.equal(windowBreakdown.timeZone, expectedZone);
+    const { byLane, unmapped, byModel, byRoute } = windowBreakdown;
+    assert.deepEqual(byLane.map(({ name, status, exactUsd, totalUnpricedTokens }) => [name, status, exactUsd, totalUnpricedTokens]),
+      [["Alpha lane", "active", 3, 0], ["Beta lane", "active", 0, 12], ["Gamma lane", "paused", 0, 0]]);
+    assert.equal(byLane.reduce((sum, row) => sum + row.exactUsd, unmapped.exactUsd), completeDelta.pricedUsd);
+    assert.equal(byLane.reduce((sum, row) => sum + row.priorExactUsd, unmapped.priorExactUsd), completeDelta.priorPricedUsd);
+    assert.deepEqual(byModel.map(({ model }) => model), ["example-model", "beta-model", "gamma-model"]);
+    assert.deepEqual(byModel[0], { harness: "codex", model: "example-model", exactUsd: 4, priorExactUsd: 3,
+      antigravityListUsd: 0, totalTokens: 14, unpricedTokens: 0, cacheUnknownTokens: 4,
+      totalUnpricedTokens: 4, cacheUnknownRange: [1, 2] });
+    assert.deepEqual(unpriced, {
+      totalTokens: 30, unpricedTokens: 8, cacheUnknownTokens: 4, cacheUnknownRange: [1, 2], antigravityListUsd: 2,
+      byHarness: [
+        { harness: "codex", tokens: 14, unpricedTokens: 0, cacheUnknownTokens: 4, cacheUnknownRange: [1, 2] },
+        { harness: "gamma", tokens: 8, unpricedTokens: 8, cacheUnknownTokens: 0, cacheUnknownRange: null },
+      ],
+    });
+    assert.deepEqual(todayUnpriced, unpriced);
+    if (tz !== undefined) {
+      assert.deepEqual(byRoute, [
+        { label: "Codex", access: "subscription", calls: 2, usdEst: 4, usdRange: [1, 2], unpricedTokens: 4, source: "window_route" },
+        { label: "Google AI Ultra", access: "subscription", calls: 2, usdEst: 3, usdRange: [1, 3], unpricedTokens: 0, source: "window_route" },
+        { label: "Other", access: "other", calls: 3, usdEst: null, usdRange: [1, 3], unpricedTokens: 0, source: "window_route" },
+        { label: "Example Api", access: "api", calls: 1, usdEst: 1, usdRange: null, unpricedTokens: 0, source: "window_route" },
+      ]);
+    } else {
+      assert.deepEqual(byRoute, [
+        { label: "Codex", access: "subscription", calls: 4, exactUsd: 4, listEstUsd: 0, usdEst: 4, usdRange: [1, 2],
+          unpricedTokens: 4, source: "window_harness" },
+        { label: "Google AI Ultra", access: "subscription", calls: 0, exactUsd: 0, listEstUsd: 2, usdEst: 2, usdRange: null,
+          unpricedTokens: 0, source: "window_harness" },
+        { label: "Other", access: "other", calls: 2, exactUsd: 0, listEstUsd: 0, usdEst: null, usdRange: null,
+          unpricedTokens: 8, source: "window_harness" },
+      ]);
+    }
     assert.equal(dashboard.spend.windows.find(({ key }) => key === "today")?.since, midnight);
     assert.equal(dashboard.spend.windows.find(({ key }) => key === "today")?.until, new Date(at).toISOString());
     assert.equal(dashboard.spend.windows.find(({ key }) => key === "today")?.usdEst, 7);

@@ -3117,6 +3117,8 @@ test("Today cost ratios and repository counts use the clipped prior local day", 
     assert.deepEqual(summary.cost.todayCompare, { currentUsd: 4, priorUsd: 3, mode: "same_time_yesterday" });
     assert.equal(summary.cost.completeDelta?.priorCostPerMergedPr, 3);
     assert.equal(summary.cost.completeDelta?.priorCostPerGoalDone, 3);
+    assert.equal(summary.cost.completeDelta?.priorCompletedGoals, 1);
+    assert.equal(summary.cost.completeDelta?.priorMergedPrs, 1);
     assert.equal(summary.delivery.mergedPrsByRepo.find(({ repository }) => repository === "org/before")?.prior, 1);
     assert.equal(summary.delivery.mergedPrsByRepo.find(({ repository }) => repository === "org/boundary")?.prior ?? 0, 0);
   });
@@ -3136,7 +3138,9 @@ test("Today projects exact prior hourly spend from the live report and keeps unp
   const report = parseSemonSpendV2({ ...base, buckets: { ...base.buckets, hourly_48h: hours },
     window: { ...base.window, buckets: [{ ...base.window.buckets[0]!, bucket: "2026-12-03T00:00Z" }] } });
   const emptyHistory = { ...report, buckets: { ...report.buckets, hourly_48h: [] } };
-  for (const bundle of [{ requested: report, today: emptyHistory }, { requested: emptyHistory, today: report }]) {
+  for (const bundle of [
+    { requested: report, today: emptyHistory }, { requested: emptyHistory, today: report }, { requested: null, today: report },
+  ]) {
     const { series, delivery, cost } = store.readAnalyticsSummary({ range: "today" }, now, bundle);
     assert.deepEqual(delivery.priorRange?.series.map(({ pricedUsd }) => pricedUsd), [2, 0, null, 3]);
     assert.equal(delivery.priorRange?.series.at(-1)?.partial, true);
@@ -3268,7 +3272,7 @@ test("Factory spend uses UTC buckets, step coverage and separate delivery counts
   assert.deepEqual(result.series.map(({ pricedUsd, pricedSteps, unpricedSteps, costPerMergedPr }) =>
     [pricedUsd, pricedSteps, unpricedSteps, costPerMergedPr]), [[8, 2, 1, 8], [null, 0, 2, null], [null, null, null, null]]);
   assert.deepEqual(result.spend, { rollupPaused: true, observedAt: new Date(observedAt).toISOString(), todayObservedAt: null, pricedUsd: 8, pricedSteps: 2, unpricedSteps: 3, unpricedShare: 3 / 5,
-    costPerGoalDone: null, costPerMergedPr: 8, bucketsWithSpend: 2, bucketsMissingSpend: 1, partialBackfill: true,
+    completedGoals: 0, mergedPrs: 1, costPerGoalDone: null, costPerMergedPr: 8, bucketsWithSpend: 2, bucketsMissingSpend: 1, partialBackfill: true,
     missingReason: "No goals done in this range · not measured yet: Ostrom measuring by 2026-12-08", missingSince: null });
   const unpriced = store.readFactoryMetricsForRange({ from: "2026-12-02", to: "2026-12-03", granularity: "day" });
   assert.equal(unpriced.spend.pricedUsd, null);
@@ -3552,6 +3556,7 @@ test("Shanghai Cost compares paired UTC spend days and matching completed hours 
   const { cost, spendTimeZone } = store.readAnalyticsSummary(options);
   assert.equal(spendTimeZone, "UTC");
   assert.deepEqual(cost.completeDelta, { completeDays: 1, pricedUsd: 30, priorPricedUsd: 20,
+    completedGoals: 0, priorCompletedGoals: 0, mergedPrs: 2, priorMergedPrs: 1,
     costPerGoalDone: null, costPerMergedPr: 15, priorCostPerGoalDone: null, priorCostPerMergedPr: 20, pricedShare: 0.75, priorPricedShare: 0.5 });
   assert.deepEqual(cost.todayCompare, { currentUsd: 12, priorUsd: 30, mode: "yesterday" });
 
@@ -3578,6 +3583,7 @@ test("Shanghai Cost compares paired UTC spend days and matching completed hours 
   const local = store.readAnalyticsSummary(options);
   assert.equal(local.delivery.priorRange?.spendTimeZone, "Asia/Shanghai");
   assert.deepEqual(local.cost.completeDelta, { completeDays: 6, pricedUsd: 144, priorPricedUsd: 288,
+    completedGoals: 0, priorCompletedGoals: 0, mergedPrs: 1, priorMergedPrs: 0,
     costPerGoalDone: null, costPerMergedPr: 144, priorCostPerGoalDone: null, priorCostPerMergedPr: null, pricedShare: 1, priorPricedShare: 1 });
   assert.deepEqual(local.cost.todayCompare, { currentUsd: 11, priorUsd: 11, mode: "same_time_yesterday" });
 });

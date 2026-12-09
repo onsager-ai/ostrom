@@ -730,6 +730,7 @@ export interface FactoryRangeMetrics extends CalendarZone {
   spendSeries?: FactorySpendBucket[];
   spend: { rollupPaused: boolean; observedAt: string | null; todayObservedAt: string | null; pricedUsd: number | null; pricedSteps: number; unpricedSteps: number; unpricedShare: number | null;
     stale?: boolean; todayStale?: boolean;
+    completedGoals?: number; mergedPrs?: number;
     costPerGoalDone: number | null;
     costPerMergedPr: number | null; bucketsWithSpend: number; bucketsMissingSpend: number; partialBackfill: boolean;
     missingReason?: string; missingSince?: string | null };
@@ -775,6 +776,64 @@ export interface AnalyticsSpendDigest {
   byModel: { harness: string; model: string; todayUsd: number | null; prev7dDailyAvgUsd: number | null }[];
   byRoute: { route: string; access: string; calls: number; todayUsd: number | null }[];
   antigravityQuota: { quotaPct: number | null; limitHits24h: number | null; nextWeeklyResetUtc: string | null } | null;
+}
+
+export interface AnalyticsCostUnpriced {
+  totalTokens: number;
+  unpricedTokens: number;
+  cacheUnknownTokens: number;
+  cacheUnknownRange: [number, number] | null;
+  antigravityListUsd: number;
+  byHarness: {
+    harness: string;
+    tokens: number;
+    unpricedTokens: number;
+    cacheUnknownTokens: number;
+    cacheUnknownRange: [number, number] | null;
+  }[];
+}
+
+interface AnalyticsWindowSpend {
+  exactUsd: number;
+  priorExactUsd: number;
+  antigravityListUsd: number;
+  totalTokens: number;
+  unpricedTokens: number;
+  cacheUnknownTokens: number;
+  totalUnpricedTokens: number;
+  cacheUnknownRange: [number, number] | null;
+}
+
+export interface AnalyticsWindowLaneSpend extends AnalyticsWindowSpend {
+  lane: string;
+  name: string;
+  status: LaneStatus | "unmapped";
+}
+
+export interface AnalyticsWindowModelSpend extends AnalyticsWindowSpend {
+  harness: string;
+  model: string;
+}
+
+export interface AnalyticsWindowRouteSpend {
+  label: string;
+  access: string;
+  calls: number;
+  usdEst: number | null;
+  usdRange: [number, number] | null;
+  unpricedTokens: number;
+  exactUsd?: number;
+  listEstUsd?: number;
+  source: "window_route" | "window_harness";
+}
+
+export interface AnalyticsCostWindowBreakdown {
+  comparisonBasis: "same_time_yesterday" | "semon_window";
+  timeZone: string;
+  byLane: AnalyticsWindowLaneSpend[];
+  unmapped: AnalyticsWindowLaneSpend;
+  byModel: AnalyticsWindowModelSpend[];
+  byRoute: AnalyticsWindowRouteSpend[];
 }
 
 export interface FeedbackLoopStats {
@@ -828,10 +887,17 @@ export interface AnalyticsSummary extends Pick<FactoryRangeMetrics, "range" | "f
   };
   cost: {
     digest: AnalyticsSpendDigest | null;
+    unpriced?: AnalyticsCostUnpriced | null;
+    todayUnpriced?: AnalyticsCostUnpriced | null;
+    windowBreakdown?: AnalyticsCostWindowBreakdown | null;
     completeDelta: {
       completeDays: number;
       completeHours?: number;
       comparisonBasis?: "same_time_yesterday" | "semon_window";
+      completedGoals?: number;
+      priorCompletedGoals?: number;
+      mergedPrs?: number;
+      priorMergedPrs?: number;
       pricedUsd: number | null;
       priorPricedUsd: number | null;
       costPerGoalDone: number | null;

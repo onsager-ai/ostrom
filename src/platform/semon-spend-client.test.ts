@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { test } from "node:test";
 import { setImmediate as nextTurn, setTimeout as delay } from "node:timers/promises";
 
-import { semonFixtureTime, semonFixtureToken, semonFixtureUrl, semonSpendV2Fixture } from "./semon-api.fixture.ts";
+import { semonFixtureTime, semonFixtureToken, semonFixtureUrl, semonSpendV2Fixture, semonSpendWindowFixture } from "./semon-api.fixture.ts";
 import { createSemonSpendClient, semonSpendParams } from "./semon-spend-client.ts";
 
 test("normalizes Semon spend queries and enforces calendar limits", () => {
@@ -19,6 +19,29 @@ test("normalizes Semon spend queries and enforces calendar limits", () => {
   assert.equal(params({ from: "2026-09-08", to: "2026-12-06" }), "from=2026-09-08&to=2026-12-06&granularity=day&tz=UTC");
   assert.throws(() => params({ from: "2026-09-07", to: "2026-12-06" }), /1 to 90 calendar days/);
   assert.throws(() => params({ from: "2026-11-29", to: "2026-12-06", granularity: "hour" }), /1 to 7 calendar days/);
+});
+
+test("the client preserves optional route rows and cache-unknown fields in the requested zone", async (t) => {
+  const directory = mkdtempSync(join(tmpdir(), "ostrom-semon-spend-"));
+  t.after(() => rmSync(directory, { recursive: true, force: true }));
+  const { tokenFile } = semonFixtureToken(directory);
+  const payload = semonSpendWindowFixture(undefined, { range: "today", tz: "Asia/Shanghai" });
+  const { by_route: routes, ...window } = payload.window;
+  const client = createSemonSpendClient({
+    baseUrl: semonFixtureUrl, tokenFile, now: () => Date.parse(semonFixtureTime),
+    fetcher: async (url) => {
+      const range = new URL(String(url)).searchParams.get("range");
+      const routeFields = range === "today" ? { by_route: routes } : range === "7d" ? { by_route: [] } : {};
+      return Response.json({ ...payload, window: { ...window, range, ...routeFields } });
+    },
+  });
+  const bundle = await client.readBundle({ range: "7d" }, payload.window.tz);
+  assert.equal(bundle.today?.window.tz, "Asia/Shanghai");
+  assert.equal(bundle.today?.window.by_route?.[1]?.cache_unknown_steps, 1);
+  assert.deepEqual(bundle.today?.window.current.cache_unknown_usd_range, [1, 2]);
+  assert.deepEqual(bundle.requested?.window.by_route, []);
+  assert(bundle["30d"]);
+  assert.equal(bundle["30d"].window.by_route, undefined);
 });
 
 test("shares a timed-out refresh, holds its last observation for exactly 60s, and retains it on failure", async (t) => {

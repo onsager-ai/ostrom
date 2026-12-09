@@ -127,23 +127,30 @@ const completeness = fields({
   }))),
 });
 
+const usdRange = checked((value): value is [number, number] => Array.isArray(value) && value.length === 2
+  && value.every((v) => typeof v === "number" && Number.isFinite(v) && v >= 0));
+const cacheUnknownFields = {
+  cache_unknown_tokens: optional(count), cache_unknown_steps: optional(count),
+  cache_unknown_usd_range: optional(nullable(usdRange)),
+};
 const costFields = {
   exact_usd: amount, metered_exact_usd: amount, metered_exact_plus_proxy_usd: amount,
   antigravity_list_usd: amount, exact_plus_proxy_usd: amount,
   total_tokens: count, unpriced_tokens: count, priced_steps: count, unpriced_steps: count,
 };
-const cost = fields(costFields);
+const costFieldsV2 = { ...costFields, ...cacheUnknownFields };
+const costV2 = fields(costFieldsV2);
+const spendTotals = <T>(cost: Validate<T>) => fields({
+  today: cost, "24h": cost, "7d": cost, "30d": cost, same_time_yesterday: optional(cost),
+  eod_projection: optional(fields({
+    elapsed_day_fraction: nullable(fraction), exact_projected_eod_usd: nullable(amount),
+    exact_prev_7d_daily_usd: amount, exact_projected_vs_7d_ratio: nullable(amount),
+    exact_plus_proxy_projected_eod_usd: nullable(amount), exact_plus_proxy_prev_7d_daily_usd: amount,
+    exact_plus_proxy_projected_vs_7d_ratio: nullable(amount),
+  })),
+});
 const spendFields = {
   date_utc: day, generated_at_utc: timestamp, snapshot: nonempty, asi_schema_version: optional(count),
-  totals: fields({
-    today: cost, "24h": cost, "7d": cost, "30d": cost, same_time_yesterday: optional(cost),
-    eod_projection: optional(fields({
-      elapsed_day_fraction: nullable(fraction), exact_projected_eod_usd: nullable(amount),
-      exact_prev_7d_daily_usd: amount, exact_projected_vs_7d_ratio: nullable(amount),
-      exact_plus_proxy_projected_eod_usd: nullable(amount), exact_plus_proxy_prev_7d_daily_usd: amount,
-      exact_plus_proxy_projected_vs_7d_ratio: nullable(amount),
-    })),
-  }),
   freshness: fields({
     date_utc: day, generated_at_utc: timestamp, latest_activity_utc: nullable(timestamp),
     latest_step_utc: nullable(timestamp), latest_turn_utc: nullable(timestamp), elapsed_day_fraction: nullable(fraction),
@@ -162,6 +169,7 @@ const spendFields = {
 const spendV1 = fields({
   schema: oneOf("semon-analytics-spend/v1"),
   ...spendFields,
+  totals: spendTotals(fields(costFields)),
   pricing_coverage: fields({ today: coverage, prev_7d: coverage }),
   by_lane: rows(fields({ lane: string, ...costFields })),
   by_harness_model: rows(fields({ harness: nonempty, model: nullable(string), ...costFields })),
@@ -172,8 +180,6 @@ function entries<T>(validate: Validate<T>): Validate<Record<string, T>> {
     .map(([key, entry]) => [key, validate(entry, `${at}.${key}`, invalid)]));
 }
 
-const usdRange = checked((value): value is [number, number] => Array.isArray(value) && value.length === 2
-  && value.every((v) => typeof v === "number" && Number.isFinite(v) && v >= 0));
 const estimates = { usd_est: nullable(amount), usd_range: nullable(usdRange) };
 const methods = entries(fields({ tokens: count, ...estimates }));
 const coverageV2 = fields({
@@ -182,9 +188,12 @@ const coverageV2 = fields({
   priced_steps: optional(count), unpriced_steps: optional(count), by_method: methods, unpriced_by_cause: entries(count),
 });
 const scopeKeys = { host: nullable(string), workspace: nullable(string), repo: nullable(string), thread_id: nullable(string) };
-const scopeV2 = { ...scopeKeys, ...costFields, ...estimates, prev_7d_daily_avg_usd: nullable(amount) };
+const scopeV2 = { ...scopeKeys, lane: optional(nullable(string)), ...costFieldsV2, ...estimates, prev_7d_daily_avg_usd: nullable(amount) };
 const scopeModelV2 = { ...scopeKeys, harness: nonempty, model: string, total_tokens: count, unpriced_tokens: count, ...estimates };
-const modelV2 = { harness: nonempty, model: nullable(string), cache_unknown: bool, ...costFields, ...estimates, prev_7d_daily_avg_usd: nullable(amount) };
+const modelV2 = { harness: nonempty, model: nullable(string), cache_unknown: bool, ...costFieldsV2, ...estimates, prev_7d_daily_avg_usd: nullable(amount) };
+const routeV2 = {
+  route: nonempty, access: nonempty, calls: count, tokens: count, ...estimates, ...cacheUnknownFields, by_method: methods,
+};
 const windowBucket = checked((value): value is string => isAdoptionDay(value) || typeof value === "string"
   && /^\d{4}-\d\d-\d\dT(?:[01]\d|2[0-3])(?::00)?(?:Z|[+-](?:[01]\d|2[0-3]):[0-5]\d)$/.test(value)
   && isAdoptionDay(value.slice(0, 10)));
@@ -202,18 +211,20 @@ function billingField<T>(parse: (value: unknown) => T): Validate<T> {
 const spendV2 = fields({
   schema: oneOf("semon-analytics-spend/v2"),
   ...spendFields,
+  totals: spendTotals(costV2),
   pricing_coverage: fields({ today: coverageV2, prev_7d: coverageV2 }),
   window: fields({
     range: nullable(oneOf("today", "7d", "30d", "90d")), from_date: day, to_date: day,
-    granularity: oneOf("hour", "day"), tz: nonempty, current: cost, prior_comparable: cost,
+    granularity: oneOf("hour", "day"), tz: nonempty, current: costV2, prior_comparable: costV2,
     buckets: rows(fields({ bucket: windowBucket, exact_usd: amount, metered_exact_plus_proxy_usd: amount,
       antigravity_list_usd: amount, exact_plus_proxy_usd: amount, total_tokens: count, partial: bool })),
     by_scope: rows(fields({ ...scopeV2, prior_exact_usd: amount })),
     by_harness_model: rows(fields({ ...modelV2, prior_exact_usd: amount })),
+    by_route: optional(rows(fields(routeV2))),
   }),
   by_scope: rows(fields(scopeV2)),
   by_harness_model: rows(fields(modelV2)),
-  by_route: rows(fields({ route: nonempty, access: nonempty, calls: count, tokens: count, ...estimates, by_method: methods })),
+  by_route: rows(fields(routeV2)),
   by_scope_model: rows(fields(scopeModelV2)),
   billing_headline: billingField(parseBillingHeadline),
   quota_headroom: billingField(parseQuotaHeadroom),

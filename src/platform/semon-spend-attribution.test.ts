@@ -2,9 +2,9 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 
 import { liveDigestCostLines } from "./digest-cost-lines.ts";
-import { semonFixtureTime, semonSpendV2Fixture } from "./semon-api.fixture.ts";
+import { semonFixtureTime, semonSpendV2Fixture, semonSpendWindowFixture } from "./semon-api.fixture.ts";
 import { parseSemonSpendV2, type SemonSpendV2 } from "./semon-api.ts";
-import { aggregateLaneSpend, createScopeLaneMapper, type ScopeLaneMapper } from "./semon-spend-attribution.ts";
+import { aggregateLaneSpend, aggregateWindowLaneSpend, createScopeLaneMapper, type ScopeLaneMapper } from "./semon-spend-attribution.ts";
 import { liveAnalyticsSpendDigest, liveSpendReader } from "./semon-spend-view.ts";
 import { PlatformStore } from "./store.ts";
 
@@ -55,6 +55,39 @@ test("spend attribution prefers a root or registered thread, then workspace, the
   assert.equal(mapScopeToLane(facts({ repo: "onsager-ai/shared" })), "unassigned");
   assert.equal(mapScopeToLane(facts({ repo: "local-3ab95226" })), "unassigned");
   assert.equal(mapScopeToLane(facts()), "unassigned");
+});
+
+test("window lane totals use unique roster labels and reconcile with the current and prior spend", (t) => {
+  const store = PlatformStore.open(":memory:");
+  t.after(() => store.close());
+  store.createLane({ slug: "alpha", name: "Alpha lane" });
+  store.createLane({ slug: "beta", name: "Beta lane", status: "paused" });
+  store.createLane({ slug: "gamma", name: "Shared", repositories: ["example-org/example"],
+    ...owner("alpha", "root") });
+  store.createLane({ slug: "delta", name: "Shared", status: "paused" });
+  for (let i = 0; i < 10; i++) store.createLane({ slug: `quiet-${i}`, name: `Quiet ${i}` });
+  const lanes = store.listLanes();
+  const { mapScopeToLane } = createScopeLaneMapper(store, lanes);
+
+  const conflict = facts({ host: "alpha", thread_id: "root", repo: "example-org/example" });
+  assert.equal(mapScopeToLane({ ...conflict, lane: "ALPHA LANE" }), "alpha");
+  assert.equal(mapScopeToLane({ ...conflict, lane: "SHARED" }), "gamma");
+  assert.equal(mapScopeToLane(facts({ lane: "SHARED" })), "unassigned");
+  assert.equal(mapScopeToLane({ ...conflict, lane: "unrecognized" }), "gamma");
+
+  const { window } = parseSemonSpendV2(semonSpendWindowFixture());
+  const { byLane, unmapped } = aggregateWindowLaneSpend(window.by_scope, lanes, mapScopeToLane);
+  assert.equal(byLane.length, lanes.length);
+  assert.deepEqual(byLane.slice(0, 2).map(({ lane, name, status, exactUsd, totalUnpricedTokens, cacheUnknownRange }) =>
+    [lane, name, status, exactUsd, totalUnpricedTokens, cacheUnknownRange]),
+  [["alpha", "Alpha lane", "active", 3, 0, null], ["beta", "Beta lane", "paused", 0, 12, [1, 2]]]);
+  assert.equal(byLane.at(-1)?.lane, "delta");
+  assert.equal(byLane.at(-1)?.totalTokens, 0);
+  assert.equal(unmapped.lane, "unassigned");
+  assert.equal(unmapped.name, "Other / unmapped");
+  assert.equal(unmapped.status, "unmapped");
+  assert.equal(byLane.reduce((sum, lane) => sum + lane.exactUsd, unmapped.exactUsd), window.current.exact_usd);
+  assert.equal(byLane.reduce((sum, lane) => sum + lane.priorExactUsd, unmapped.priorExactUsd), window.prior_comparable.exact_usd);
 });
 
 test("live lane spend sums scopes, preserves unassigned spend, and records zero for quiet lanes", (t) => {

@@ -8,7 +8,7 @@ import { readSemonFreshness } from "./freshness.ts";
 import { dryRunSemonAnalytics, parseSemonAnalytics, parseSemonSpendV2, readSemonAnalytics, SemonApiUpstreamError, SemonApiValidationError, SemonSyncConfigError,
   syncSemonAnalytics } from "./semon-api.ts";
 import { interactionCount, semonCheckpointsFixture, semonCommunicationFixture, semonCompletenessFixture, semonFixtureTime, semonFixtureToken,
-  semonFixtureUrl, semonOwnerFixture, semonPilotFixture, semonSpendFixture, semonSpendV2Fixture, semonTasksFixture,
+  semonFixtureUrl, semonOwnerFixture, semonPilotFixture, semonSpendFixture, semonSpendV2Fixture, semonSpendWindowFixture, semonTasksFixture,
   semonTasksV2Fixture } from "./semon-api.fixture.ts";
 import { semonDigestCost } from "./spend-digest-cost.fixture.ts";
 import { PlatformStore, t3AgentId } from "./store.ts";
@@ -85,6 +85,29 @@ test("validates live spend v2 while preserving historical v1 snapshots", async (
   await syncSemonAnalytics(store, { ...options, endpoints: "spend" }, { fetcher: async () => Response.json(raw) });
   assert.equal(readSemonAnalytics(store).spend?.schema, "semon-analytics-spend/v2");
   assert.equal(readSemonAnalytics(store, null).spend, null);
+});
+
+test("spend v2 preserves additive window, scope, model, totals and route fields", () => {
+  const previous = parseSemonSpendV2(semonSpendV2Fixture());
+  assert.equal(previous.window.current.cache_unknown_tokens, undefined);
+  assert.equal(previous.window.by_scope[0]?.lane, undefined);
+  assert.equal(previous.window.by_route, undefined);
+
+  const raw = semonSpendWindowFixture();
+  const { totals, window } = parseSemonSpendV2(raw);
+  for (const row of [totals.today, window.current, window.by_scope[1], window.by_harness_model[1], window.by_route?.[1]]) {
+    assert.equal(row?.cache_unknown_tokens, 4);
+    assert.equal(row?.cache_unknown_steps, 1);
+    assert.deepEqual(row?.cache_unknown_usd_range, [1, 2]);
+  }
+  assert.equal(window.prior_comparable.cache_unknown_usd_range, null);
+  assert.equal(window.by_scope[0]?.lane, " ALPHA ");
+  assert.equal(window.by_scope[2]?.lane, null);
+  assert.deepEqual(window.by_route?.map(({ route }) => route), raw.window.by_route.map(({ route }) => route));
+
+  assert.throws(() => parseSemonSpendV2({ ...raw, window: { ...raw.window, by_route: [
+    { ...raw.window.by_route[0], cache_unknown_steps: -1 },
+  ] } }), /invalid window\.by_route\[0\]\.cache_unknown_steps$/);
 });
 
 test("analytics returns compact task rows with lanes, timestamps and pricing coverage", (t) => {
