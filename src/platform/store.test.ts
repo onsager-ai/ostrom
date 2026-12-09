@@ -26,7 +26,7 @@ import { repositoriesForLane } from "./repo-aliases.ts";
 import type { CreateDecisionInput, T3HostUpdate, T3PrInput } from "./store.ts";
 import { telegramAuditActions } from "./telegram-protocol.ts";
 import { dashboardSpendWindows, spendWindow } from "./types.ts";
-import type { AddCheckpointInput, CreateAnnouncementInput, FactoryRangeMetrics, GitHubMergedPrInput, SpendBucketRollup, SpendRollup, SyncDigestRemindersInput } from "./types.ts";
+import type { AddCheckpointInput, CreateAnnouncementInput, FactoryRangeMetrics, GitHubMergedPrInput, JsonValue, SpendBucketRollup, SpendRollup, SyncDigestRemindersInput } from "./types.ts";
 
 const request = {
   title: "Approve the weekly plan",
@@ -1269,6 +1269,19 @@ test("lane owners can create and resolve only their own decisions", (t) => {
   const unscoped = store.createDecision({ ...decisionInput(), id: "unscoped-item" });
   assert.throws(() => store.resolveDecisionAsOwner(unscoped.id, "thread-1", "retracted"), /caller lane/i);
   assert.equal(store.resolveDecisionAsOwner(other.id, "thread-2", "retracted").status, "retracted");
+});
+
+test("decision answer serialization happens before rationale is read", (t) => {
+  const store = memory(t);
+  const decision = store.createDecision(decisionInput("answer-rationale-order"));
+  let input!: { status: "approved"; decidedBy: string; answer: JsonValue; rationale?: string | null };
+  const answer: JsonValue = { get result() { input.rationale = "set while encoding"; return "decoded"; } };
+  input = { status: "approved", decidedBy: "owner", answer, rationale: "before encoding" };
+
+  const recorded = store.answerDecision(decision.id, input);
+
+  assert.deepEqual(recorded.answer, { result: "decoded" });
+  assert.equal(recorded.rationale, "set while encoding");
 });
 
 test("lane self-resolution validates status and checks ownership and generic-write policy before state", (t) => {

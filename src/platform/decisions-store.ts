@@ -62,6 +62,13 @@ export function updatePendingOwnerDecision(db: Pick<DatabaseSync, "prepare">, st
   return statement.run(status, actorLabel, now, answerJson(), note, decisionId).changes;
 }
 
+export function updateDecisionAnswer(db: Pick<DatabaseSync, "prepare">,
+  bind: () => readonly [string, string, string, string | null, string, string]): void {
+  const statement = db.prepare(`UPDATE decision SET status = ?, decided_by = ?,
+    answer_json = ?, rationale = ?, decided_at = ? WHERE id = ?`);
+  statement.run(...bind());
+}
+
 export function insertOwnerDecisionAudit(db: Pick<DatabaseSync, "prepare">, auditId: string, decisionId: string, actorSub: string,
   actorEmail: string, status: DecisionAuditAction, note: string | null, challengeId: string, digest: () => string, now: string,
   clientOrigin: string, retracts: string | null): void {
