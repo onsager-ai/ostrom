@@ -1036,7 +1036,7 @@ test("changing a dashboard panel source changes the served service worker's shel
 });
 
 test("preview uses the calm shell and the official monochrome mark with no unsafe DOM sinks", async () => {
-  const html = await readFile(new URL("./dashboard-v2.html", import.meta.url), "utf8");
+  const html = await loadDashboardV2();
   assert.match(html, /\.rec-strip p \{[^}]*overflow-wrap: anywhere/);
   assert.match(html, /\.topbar\s*\{[^}]*padding: max\(env\(safe-area-inset-top, 0px\), 10px\)/);
   assert.match(html, /color-scheme:\s*light dark/);
