@@ -117,6 +117,9 @@ function readHealthSignals(store: PlatformStore, { now, liveSpend, hostMetrics }
   const spendGaps = spendGap("Seven-day", weekRefreshStale, weekStale, weekObservedAt)
     + spendGap("Today's", todayRefreshStale, todayStale, todayObservedAt);
   const tasksGap = tasksStale ? staleGap("The synced Semon task snapshot", tasksObservedAt) : "";
+  const taskCountScope = tasks?.schema === "semon-analytics-tasks/v2" && tasks.pagination.tasks.nextCursor !== null
+    ? "Task counts cover the first page of the synced report."
+    : "Task counts come from a synced 30-day report.";
   const hostAlertsGap = hostAlertsStale ? staleGap("The host alert feed", hostAlertsObservedAt) : "";
 
   return {
@@ -250,7 +253,7 @@ function readHealthSignals(store: PlatformStore, { now, liveSpend, hostMetrics }
       observedAt: tasksStale ? tasksObservedAt : generatedAt,
       gap: "The cross-lane accepted-deliverable registry is missing. "
         + (tasksStale ? tasksGap.trimEnd()
-          : tasks ? "Task counts come from a synced 30-day report." : "The synced Semon task report is unavailable."),
+          : tasks ? taskCountScope : "The synced Semon task report is unavailable."),
     },
     deliveryFlow: {
       ownerDecisionWaitMedianMin: ownerDecisionWait.current.medianMinutes,
