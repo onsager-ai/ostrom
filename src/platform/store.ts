@@ -12,6 +12,8 @@ export { PlatformConflictError, PlatformForbiddenError, PlatformNotFoundError, P
 import { adoptionCaptureTime, isAdoptionCount, isAdoptionDay, isAdoptionPublicationUrl, offsetDay } from "./adoption.ts";
 import { validateCheckpointWriteInput } from "./checkpoint-validation.ts";
 import { getDecision as readDecision, listDecisions as readDecisions } from "./decisions-store.ts";
+import { pendingDecisionDeliveries } from "./decision-outbox-store.ts";
+import type { DecisionDelivery, DecisionDeliveryPath } from "./decision-outbox-store.ts";
 import { assertGroupMessageAllowed, evaluateStoreGroupMessagePolicy, isDelegatedWorkerThread } from "./group-policy.ts";
 import { ackLaneInboxMessage as ackInboxRow, enqueueLaneInboxMessage as enqueueInboxRow, enqueueSystemDecisionNotice as enqueueSystemNoticeRow, leaseNextLaneInboxMessage as leaseInboxRow, listLaneInboxMessages as listInboxRows, pruneExpiredLaneInboxBodies as pruneInboxBodies, recordLaneInboxQueuedReceipt as recordInboxReceipt, releaseLaneInboxLease as releaseInboxLease } from "./lane-inbox.ts";
 import { SYSTEM_DECISION_OUTBOX_SENDER_SLUG } from "./lane-inbox.ts";
@@ -153,17 +155,7 @@ const decisionConfirmationTtlMs = 120_000;
 
 type DecisionChallenge = { id: string; event_id: number; expires_at: string };
 type DecisionAuditRow = Omit<DecisionAudit, "actor" | "active"> & { actor_sub: string; actor_email: string };
-export type DecisionDeliveryPath = "legacy" | "inbox";
-export type DecisionDelivery = {
-  audit_id: string; client_request_id: string; wb_msg_id: string; decision_id: string; action: DecisionAuditAction;
-  actor_sub: string; actor_email: string; confirmed_at: string; note: string | null; decision_sha256: string;
-  title: string; answer: string | null;
-  retracted_audit_id: string | null; original_wb_msg_id: string | null;
-  delivery_path: DecisionDeliveryPath;
-  inbox_status: LaneInboxMessage["status"] | null;
-  inbox_queued_at_t3: string | null;
-  inbox_attempts: number | null;
-};
+export type { DecisionDelivery, DecisionDeliveryPath } from "./decision-outbox-store.ts";
 
 type OptionalFields<T, K extends keyof T> = Omit<T, K> & Partial<Pick<T, K>>;
 
@@ -2751,18 +2743,7 @@ export class PlatformStore {
   }
 
   pendingDecisionDeliveries(): DecisionDelivery[] {
-    return this.all<DecisionDelivery>(`SELECT a.audit_id, o.client_request_id, o.wb_msg_id, a.decision_id, a.action,
-      a.actor_sub, a.actor_email, a.confirmed_at, a.note, a.decision_sha256, a.retracts_audit_id AS retracted_audit_id,
-      original.wb_msg_id AS original_wb_msg_id, d.title, json_extract(d.answer_json, '$') AS answer,
-      o.delivery_path, inbox.status AS inbox_status, inbox.queued_at_t3 AS inbox_queued_at_t3, inbox.attempts AS inbox_attempts
-      FROM decision_outbox o JOIN decision_audit a USING (audit_id)
-      JOIN decision d ON d.id = a.decision_id
-      LEFT JOIN decision_outbox original ON original.audit_id = a.retracts_audit_id
-      LEFT JOIN lane_inbox inbox ON o.delivery_path = 'inbox' AND inbox.wb_msg_id = o.wb_msg_id
-        AND inbox.sender_lane_slug = ? AND inbox.sender_role = 'system' AND inbox.client_request_id = o.client_request_id
-      WHERE o.delivery_status IN ('pending', 'pending_retry', 'inbox_pending', 'inbox_retry')
-        AND (original.audit_id IS NULL OR original.delivery_status IN ('delivered', 'failed'))
-      ORDER BY o.rowid`, SYSTEM_DECISION_OUTBOX_SENDER_SLUG);
+    return pendingDecisionDeliveries({ all: this.all.bind(this) }, SYSTEM_DECISION_OUTBOX_SENDER_SLUG);
   }
 
   recordDecisionDelivery(auditId: string, accepted: boolean, queuedAtT3?: string): void {
