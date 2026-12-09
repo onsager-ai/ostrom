@@ -58,7 +58,7 @@ const dashboard = { generatedAt: now, githubPrs: [], sourceFreshness: [], spend:
 function costResponses(range) {
   const today = range === "today";
   const rolling = range === "24h";
-  const noGoals = range === "14d";
+  const noGoals = range === "30d";
   const comparisonBasis = today ? "same_time_yesterday" : "semon_window";
   const from = "2026-12-06T06:00:00Z";
   const completedGoals = noGoals ? 0 : today ? 1 : 4;
@@ -235,7 +235,7 @@ test("Chromium renders selected-window Cost figures, breakdowns, and comparisons
       assert.match(await goal.locator(".pill").innerText(), /\+25%/);
       assert.match(await pr.locator(".pill").innerText(), /\+25%/);
       await assertLayout(page, panel);
-      await load("14d", "Cost per goal done unavailable — no goals completed in this period");
+      await load("30d", "Cost per goal done unavailable — no goals completed in this period");
       assert.equal(await goal.count(), 0);
       await load("24h", "Breakdowns are shown for calendar ranges.");
       assert.equal(await body.getByText("Breakdowns are shown for calendar ranges.", { exact: true }).count(), 3);
