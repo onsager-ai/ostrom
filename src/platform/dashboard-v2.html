@@ -838,9 +838,9 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
 .pulse-recent .recent-controls button, .pulse-recent .recent-more { min-height: 44px; font-size: 15px }
 .recent-list { list-style: none; padding: 0; margin: 0 }
 .recent-list li + li { border-top: 1px solid var(--line) }
-.recent-row { display: grid; gap: 3px; min-height: 44px; padding-block: 9px; overflow-wrap: anywhere }
+.recent-row { display: grid; grid-template-columns: minmax(0, 1fr); gap: 3px; min-height: 44px; padding-block: 9px; overflow-wrap: anywhere }
 .recent-row:focus-visible { background: var(--hover) }
-.recent-meta { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; color: var(--muted); font-size: 15px }
+.recent-meta { display: flex; align-items: baseline; justify-content: space-between; gap: 4px; color: var(--muted); font-size: 15px }
 .recent-context { display: flex; gap: 4px; min-width: 0 }
 .recent-context > * { overflow: hidden; text-overflow: ellipsis; white-space: nowrap }
 .recent-category { flex: none; max-width: 55% }
@@ -849,6 +849,8 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
 .recent-copy { display: flex; align-items: start; justify-content: space-between; gap: 8px }
 .recent-line { min-width: 0; color: var(--series-blue); font-size: 16px; line-height: 1.4; text-decoration: underline; text-underline-offset: 2px }
 @media (max-width: 720px) {
+  .pulse-recent { padding-inline: 12px }
+  .recent-row strong { font-weight: 500 }
   .recent-line { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden }
 }
 .recent-new { color: var(--ink); background: var(--raised); border-radius: var(--pill); padding-inline: 6px; font-size: 15px }
