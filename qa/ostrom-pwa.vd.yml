@@ -115,7 +115,7 @@ flows:
   lanes_filter_desktop:
     steps:
       - uses: ui/click
-        with: { locator: { css: '#analytics-topbar-controls button:text-is("All lanes")' } }
+        with: { locator: { css: '#analytics-topbar-controls .fleet-filter button:text-is("All lanes")' } }
   lanes:
     steps:
       - uses: ui/assert-element
