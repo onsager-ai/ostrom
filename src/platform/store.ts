@@ -11,9 +11,9 @@ import { PlatformConflictError, PlatformForbiddenError, PlatformNotFoundError, P
 export { PlatformConflictError, PlatformForbiddenError, PlatformNotFoundError, PlatformValidationError } from "./errors.ts";
 import { adoptionCaptureTime, isAdoptionCount, isAdoptionDay, isAdoptionPublicationUrl, offsetDay } from "./adoption.ts";
 import { validateCheckpointWriteInput } from "./checkpoint-validation.ts";
-import { getDecision as readDecision, listDecisions as readDecisions } from "./decisions-store.ts";
+import { getDecision as readDecision, listDecisions as readDecisions, verifyDecisionAudit as readDecisionAudit } from "./decisions-store.ts";
 import {
-  pendingDecisionDeliveries, recordDecisionDeliveryMismatchRow, recordDecisionDeliveryRow, recordDecisionInboxFailureRow,
+  enqueueDecisionDeliveryRow, pendingDecisionDeliveries, recordDecisionDeliveryMismatchRow, recordDecisionDeliveryRow, recordDecisionInboxFailureRow,
 } from "./decision-outbox-store.ts";
 import type { DecisionDelivery, DecisionDeliveryPath } from "./decision-outbox-store.ts";
 import { assertGroupMessageAllowed, evaluateStoreGroupMessagePolicy, isDelegatedWorkerThread } from "./group-policy.ts";
@@ -38,7 +38,7 @@ import {
   sanitizeClientRequestId, validateConfirmation, validatePairingTokenExpiry,
 } from "./m4-write-policy.ts";
 import type { OperatorAction, OperatorAuditAction, OperatorConfirmation, PolicyErrorCode, ServerWritePolicyConfig, VerifiedDecisionOwner, VerifiedOwnerActor } from "./m4-write-policy.ts";
-import { decisionDeliveryStatusRead, migrate, parseT3OwnerParts } from "./migrations.ts";
+import { migrate, parseT3OwnerParts } from "./migrations.ts";
 import { orchestratorKinds, sendDeliveryModes } from "./orchestrator-adapter.ts";
 import type { HostAccessCeiling, OrchestratorHost, OrchestratorKind, OrchestratorSession, PairingCredential, SendDeliveryMode } from "./orchestrator-adapter.ts";
 import { isOwnerPageAlert } from "./policy-alert-routing.ts";
@@ -156,7 +156,6 @@ export class DecisionReplayError extends Error {
 const decisionConfirmationTtlMs = 120_000;
 
 type DecisionChallenge = { id: string; event_id: number; expires_at: string };
-type DecisionAuditRow = Omit<DecisionAudit, "actor" | "active"> & { actor_sub: string; actor_email: string };
 export type { DecisionDelivery, DecisionDeliveryPath } from "./decision-outbox-store.ts";
 
 type OptionalFields<T, K extends keyof T> = Omit<T, K> & Partial<Pick<T, K>>;
@@ -2735,9 +2734,7 @@ export class PlatformStore {
         challenge_id, decision_sha256, confirmed_at, client_origin, retracts_audit_id)
         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`).run(auditId, id, actor.sub, actor.email, status, note,
         challenge.id, decisionDigest(decision), now, clientOrigin, retracts);
-      this.db.prepare(`INSERT INTO decision_outbox (audit_id, client_request_id, wb_msg_id, delivery_path, delivery_status)
-        VALUES (?, ?, ?, ?, ?)`).run(auditId, clientRequestId, randomUUID(), deliveryPath,
-        deliveryPath === "inbox" ? "inbox_pending" : "pending");
+      enqueueDecisionDeliveryRow(this.db, auditId, clientRequestId, deliveryPath);
       if (action === "approve" || action === "defer" || (action === "reject" && source === "hayek")) {
         this.recordOperatorAudit({
           actor: actorLabel, action: action === "reject" ? "decision_resolve" : `decision_${action}`,
@@ -2750,14 +2747,7 @@ export class PlatformStore {
   }
 
   verifyDecisionAudit(auditId: string): DecisionAudit | null {
-    const row = this.get<DecisionAuditRow>(`SELECT a.audit_id, a.decision_id, a.action, a.actor_sub, a.actor_email,
-      a.decision_sha256, a.confirmed_at, r.confirmed_at AS retracted_at, r.audit_id AS retracted_audit_id,
-      ${decisionDeliveryStatusRead} AS delivery_status, o.wb_msg_id
-      FROM decision_audit a JOIN decision_outbox o USING (audit_id)
-      LEFT JOIN decision_audit r ON r.retracts_audit_id = a.audit_id WHERE a.audit_id = ?`, auditId);
-    if (row === null) return null;
-    const { actor_sub: sub, actor_email: email, ...audit } = row;
-    return { ...audit, actor: { sub, email }, active: audit.action !== "retracted" && audit.retracted_at === null };
+    return readDecisionAudit({ get: this.get.bind(this) }, auditId);
   }
 
   pendingDecisionDeliveries(): DecisionDelivery[] {
