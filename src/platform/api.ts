@@ -63,7 +63,7 @@ import type {
 import { startTelegramLoopback, type TelegramLoopbackOptions } from "./telegram-loopback.ts";
 import { telegramDeliveryStatusPath } from "./telegram-protocol.ts";
 import { T3AdapterError, T3OrchestratorAdapter, T3PairingError } from "./t3-orchestrator-adapter.ts";
-import { controlModelRuleIds, dashboardSpendWindows, spendWindow } from "./types.ts";
+import { controlModelRuleIds, dashboardSpendWindows, rosterPeersMaxRows, spendWindow } from "./types.ts";
 import type {
   AdoptionCapture, AdoptionPublishedPostCapture, AnalyticsSummaryResponse, FactoryRangeOptions, FactoryResponse, FrictionKind, FrictionStatus, SpendRollup, SpendSummaryFilter,
   GitHubMergedPrInput, OwnerInteractionRollupInput, SyncDigestRemindersInput, UpdateFrictionInput,
@@ -943,7 +943,7 @@ async function dispatch(
     const result = store.readLaneNudgeCandidates(options);
     return ok({ ...result, candidates: result.candidates.slice(0, limit) });
   }
-  if (get && route === "/v1/roster/peers") return ok(store.renderPeersMarkdown(new Date(), readLimit(query)));
+  if (get && route === "/v1/roster/peers") return ok(store.renderPeersMarkdown(new Date(), readLimit(query, rosterPeersMaxRows)));
   if (get && route === "/v1/goals") {
     const slug = query.get("lane");
     if (slug === null) return ok(store.listGoals());

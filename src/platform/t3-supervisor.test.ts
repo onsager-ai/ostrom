@@ -485,18 +485,23 @@ test("full T3 reconciles propose lane owners and active-only lists cannot establ
   const lane = store.createLane({ slug: "blog", name: "Blog" });
   const id = (threadId: string) => t3AgentId("owner-sync", "env-owner-sync", threadId);
   const decisions = () => store.listDecisions({ status: "pending", laneId: lane.id });
-  await reconcileT3HostOnce(client, store, mock.host);
+  const peerSource = () => store.renderPeersMarkdown().peers[0]?.source;
+  await reconcileT3HostOnce(client, store, mock.host, { now: () => new Date(time) });
   assert.equal(store.getLaneBySlug("blog")?.ownerAgentId, null);
   assert.equal(decisions().length, 1);
   const email = "owner@example.test";
   store.moveLane("blog", { to: "t3:owner-sync/env-owner-sync/old" },
     verifyOwnerActor({ email }, createServerWritePolicyConfig({ ownerEmails: [email] }).ownerEmails));
   threads.splice(0, 1, next);
-  await reconcileT3HostOnce(client, store, mock.host, { activeOnly: true });
+  await reconcileT3HostOnce(client, store, mock.host, { activeOnly: true, now: () => new Date(later) });
   assert.equal(store.getLaneBySlug("blog")?.ownerAgentId, id("old"));
   assert.equal(decisions().length, 1);
-  await reconcileT3HostOnce(client, store, mock.host);
+  assert.equal(peerSource()?.lastCompleteOwnerListingAt, time);
+  assert.equal(peerSource()?.ownerListed, true);
+  await reconcileT3HostOnce(client, store, mock.host, { now: () => new Date(later) });
   assert.equal(store.getLaneBySlug("blog")?.ownerAgentId, id("old"));
+  assert.equal(peerSource()?.lastCompleteOwnerListingAt, later);
+  assert.equal(peerSource()?.ownerListed, false);
   const pending = decisions();
   assert.equal(pending.length, 2);
   assert.ok(pending.some(({ evidence }) => evidence && typeof evidence === "object" && !Array.isArray(evidence)

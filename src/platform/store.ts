@@ -61,7 +61,7 @@ import {
   decisionCategories, decisionQuickActions, decisionStatuses, decisionUrgencies, factoryGranularities, factoryRanges, frictionKinds, frictionStatuses,
   dashboardSpendWindows, isSemonKey, laneHarnesses, laneRoles, laneStatuses, runStatuses, spendSources, spendWindow,
   announcementPriorities, checkpointKinds, controlModelRuleIds, etaBasis, etaWaitReasons,
-  identityShadowStatuses,
+  identityShadowStatuses, rosterPeersMaxRows,
 } from "./types.ts";
 import type {
   AdoptionDailyTraffic, AdoptionDetail, AdoptionSnapshot, AdoptionSummary, Agent, AnalyticsSummary, Budget, Decision, DecisionEvent, DecisionStatus, DecisionVerification, FrictionEntry,
@@ -75,7 +75,7 @@ import type {
   CapabilityWriteAuditEntry, RecordCapabilityWriteAuditInput,
   AgentIdentityKey, IdentityShadowStatus,
   ControlModelAdvisoryLogStats, ControlModelAdvisoryRecord, RuleId,
-  HostAlertSummary, LaneCheckinEntry, LaneCheckinResponse, LaneNudgesResponse, PeersMarkdownResponse, ThreadContextMetric,
+  HostAlertSummary, LaneCheckinEntry, LaneCheckinResponse, LaneNudgesResponse, PeersMarkdownResponse, RosterPeer, ThreadContextMetric,
   EtaDoneInput, EtaEstimateInput, EtaReport, EtaStartInput, EtaTask, EtaTaskKey,
 } from "./types.ts";
 
@@ -1392,7 +1392,7 @@ export interface OwnerLogDecisionLink {
 export class PlatformStore {
   private rosterSnapshot: RosterSnapshot | undefined;
   private readonly t3LaneOwnerLists = new Map<string, {
-    environmentId: string; threads: readonly T3LaneOwnerThread[]; completeThreadList: boolean;
+    environmentId: string; threads: readonly T3LaneOwnerThread[]; completeThreadList: boolean; observedAt: string | null;
   }>();
   private readonly db: DatabaseSync;
   private readonly clock: () => Date | string;
@@ -3341,6 +3341,10 @@ export class PlatformStore {
   }
 
   renderPeersMarkdown(now = new Date(), limit?: number): PeersMarkdownResponse {
+    return this.transaction(() => this.readPeers(now, limit), "read");
+  }
+
+  private readPeers(now: Date, limit?: number): PeersMarkdownResponse {
     const lanes = this.listLanes().sort(chiefPmFirst);
     const activeCount = lanes.filter(({ status }) => status === "active").length;
     const cell = (value: string | null) => (value ?? "").replaceAll("\\", "\\\\").replaceAll("|", "\\|").replace(/\r\n?|\n/g, "<br>");
@@ -3353,13 +3357,37 @@ export class PlatformStore {
     });
     const markdown = ["| Name | Host | environmentId | threadId | State | Project | Repository |",
       "| --- | --- | --- | --- | --- | --- | --- |", ...rows, ""].join("\n");
-    return { generatedAt: now.toISOString(), laneCount: lanes.length, activeCount, parkedCount: lanes.length - activeCount, markdown };
+    const hosts = new Map(this.listT3HostStates().map((host) => [host.hostId, host]));
+    const peers = lanes.slice(0, Math.min(limit ?? rosterPeersMaxRows, rosterPeersMaxRows)).map((lane): RosterPeer => ({
+      slug: lane.slug, name: lane.name, host: lane.ownerHost, environmentId: lane.ownerEnvId, threadId: lane.ownerThreadId,
+      role: lane.role, status: lane.status, repositories: lane.repositories, projectPaths: lane.projectPaths,
+      source: this.readPeerSource(lane, hosts),
+    }));
+    return { generatedAt: now.toISOString(), laneCount: lanes.length, activeCount, parkedCount: lanes.length - activeCount,
+      markdown, peers, truncated: peers.length < lanes.length };
+  }
+
+  private readPeerSource({ ownerHost, ownerEnvId, ownerThreadId }: Lane,
+    hosts: ReadonlyMap<string, T3HostState>): RosterPeer["source"] {
+    const host = ownerHost === null ? undefined : hosts.get(ownerHost);
+    if (host === undefined || ownerEnvId === null || ownerThreadId === null || host.environmentId !== ownerEnvId) {
+      return { status: "unknown", connectionState: null, lastCompleteOwnerListingAt: null, ownerListed: null };
+    }
+    const list = this.t3LaneOwnerLists.get(host.hostId);
+    const completeList = list?.environmentId === ownerEnvId && list.completeThreadList ? list : undefined;
+    const lastCompleteOwnerListingAt = completeList?.observedAt ?? null;
+    const ownerListed = completeList?.observedAt != null ? completeList.threads.some(({ threadId }) => threadId === ownerThreadId) : null;
+    const { connectionState } = host;
+    const status = connectionState === "stale" ? "stale"
+      : connectionState === "auth_expired" || connectionState === "disconnected" ? "unavailable"
+      : connectionState === "connected" && !host.partialCoverage && ownerListed !== null ? "observed" : "unknown";
+    return { status, connectionState, lastCompleteOwnerListingAt, ownerListed };
   }
 
   syncLaneOwnersFromT3(hostId: string, environmentId: string, threads: readonly T3LaneOwnerThread[],
-    { completeThreadList = true } = {}):
+    { completeThreadList = true, observedAt = null }: { completeThreadList?: boolean; observedAt?: string | null } = {}):
     { decisionId: string; laneSlug: string; previousOwnerAgent: string | null; nextOwnerAgent: string; reason: string }[] {
-    this.t3LaneOwnerLists.set(hostId, { environmentId, threads, completeThreadList });
+    this.t3LaneOwnerLists.set(hostId, { environmentId, threads, completeThreadList, observedAt });
     return this.transaction(() => {
       const hosts = this.listT3HostStates();
       // Wait for the initial listings before deciding that a title is unique.

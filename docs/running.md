@@ -1,5 +1,15 @@
 # Running Ostrom
 
+## Read the peers roster
+
+Use `GET /v1/roster/peers?limit=200` on the existing authorized transport, or run `timeout 20s ostrom roster peers --json --limit 200` as the configured service user. An HTTP client should also impose a request deadline. Invalid limits return HTTP 400. On authenticated loopback HTTP a missing or invalid bearer token returns 401, and a token without read access returns 403. The CLI exits nonzero on command or transport failure.
+
+The response includes the existing Markdown and counts. The `peers` array contains up to the requested limit, with a ceiling of 200 even when the limit is omitted. Check `truncated === false` and `peers.length === laneCount` before using the array as the full roster or looking up a unique alias. Each row carries `slug`, `name`, `host`, `environmentId`, `threadId`, `role`, `status`, `repositories`, and `projectPaths` from the current lane record. For attribution, apply the consumer's role and lifecycle rules and match the logical host and full path exactly. A row with no registered owner keeps null coordinates.
+
+Each row's `source` describes the matching T3 host and environment. Its status is `observed` when the host is connected without reported partial coverage and the daemon has a complete owner listing for that binding. `ownerListed` is whether that listing contained the exact registered thread. `stale` means the connector reports a stale connection, `unavailable` means disconnected or authorization expired, and `unknown` covers missing or mismatched bindings, a pending connection, and incomplete or missing observations. The source includes the matching host's `connectionState` and the in-process `lastCompleteOwnerListingAt`, or null when evidence is missing. A complete listing records membership at observation time.
+
+For a lookup that requires current T3 evidence, require `source.status === "observed"`, `source.ownerListed === true`, and an observation within the consumer's freshness window. Treat a missing `peers` field, incomplete roster, or insufficient evidence as unavailable. `generatedAt` dates the response. Active-thread refreshes, events, and lane edits do not renew the complete-list timestamp. The T3 supervisor takes complete listings on initial connection and reconnect, so an old observation can coexist with a healthy connection. A freshness requirement shorter than the interval between complete listings may be unmet even when roster reads succeed.
+
 ## Current platform deployment
 
 The current production control plane runs as three user units: `ostrom-platform.service`,
