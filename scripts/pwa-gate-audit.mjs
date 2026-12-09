@@ -81,9 +81,9 @@ const flows = [
     await page.getByText("Waiting on CI", { exact: true }).waitFor();
     await pickResponsive(page, "Lane filter", "lane-filter-menu", "All lanes");
     const idle = page.getByRole("button", { name: /^Idle \(/ });
-    if (label === "candidate") await idle.click();
+    await idle.click();
     await page.locator('.fleet-lane-title:text-is("Maintenance")').waitFor();
-    if (label === "candidate") await idle.click();
+    await idle.click();
     await pickResponsive(page, "Lane filter", "lane-filter-menu", "Active");
     await page.locator('.fleet-lane-title:text-is("Maintenance")').waitFor({ state: "hidden" });
     if (label === "base") return;
@@ -101,7 +101,7 @@ const flows = [
     }
   }],
   ["lane-detail", releaseRoute, async (page, label) => {
-    await page.getByRole("heading", { name: label === "base" ? "Weekly Goal" : "This week", exact: true }).waitFor();
+    await page.getByRole("heading", { name: "This week", exact: true }).waitFor();
     await page.getByRole("link", { name: /Prepare mobile release/ }).waitFor();
     if (label === "candidate" && page.viewportSize().width <= 720) {
       await page.locator('#view .lane-detail-tabs button[aria-label="Lane detail"]').waitFor();
@@ -392,24 +392,19 @@ async function inspectAnalyticsTabs(page, state, label, visual) {
           .map((node) => node.textContent));
       if (clipped.length) throw new Error(`Health readout clips text: ${clipped.join(", ")}`);
     }
-    if (name === "Cost") {
-      if (label === "base") {
-        await page.locator("#analytics-cost .data-health summary").click();
-        await inspectTab("Cost · data health");
-      } else {
-        const cost = page.locator("#analytics-cost");
-        await cost.locator('[data-drill-target="spend"] .kpi-val').waitFor();
-        const copy = /\b(?:exact[\s\p{Pd}]*priced|source[\s\p{Pd}]*reported|coverage|metered|digest[\s\p{Pd}]*tokens)\b/iu;
-        if (copy.test(await cost.innerText())) throw new Error("Cost contains technical pricing copy");
-        if (await cost.locator(".data-health, .live-semon-spend").count()) {
-          throw new Error("Spend diagnostics belong in System Data Health");
-        }
-        if (mobile) {
-          const info = page.getByRole("button", { name: "About this tab", exact: true });
-          await info.click();
-          if (copy.test(await page.locator("#analytics-mobile-info").innerText())) throw new Error("Cost info contains technical pricing copy");
-          await info.click();
-        }
+    if (name === "Cost" && label === "candidate") {
+      const cost = page.locator("#analytics-cost");
+      await cost.locator('[data-drill-target="spend"] .kpi-val').waitFor();
+      const copy = /\b(?:exact[\s\p{Pd}]*priced|source[\s\p{Pd}]*reported|coverage|metered|digest[\s\p{Pd}]*tokens)\b/iu;
+      if (copy.test(await cost.innerText())) throw new Error("Cost contains technical pricing copy");
+      if (await cost.locator(".data-health, .live-semon-spend").count()) {
+        throw new Error("Spend diagnostics belong in System Data Health");
+      }
+      if (mobile) {
+        const info = page.getByRole("button", { name: "About this tab", exact: true });
+        await info.click();
+        if (copy.test(await page.locator("#analytics-mobile-info").innerText())) throw new Error("Cost info contains technical pricing copy");
+        await info.click();
       }
     }
     if (name === "Quality") {

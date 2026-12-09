@@ -358,11 +358,12 @@ test("poll skips retired pilot attempts, preserves their snapshot and logs parit
     endpoint: "pilot-attempts", schemaVersion: oldPilot.schema, asiSnapshot: oldPilot.asiSnapshot,
     generatedAt: oldPilot.generatedAt, fetchedAt: prior, payloadJson: JSON.stringify(oldPilot),
   });
+  const taskReport = semonTasksV2Fixture(false, 7);
   const reports = new Map<string, unknown>([
     ["/api/analytics/spend", semonSpendFixture()],
     ["/api/analytics/completeness", semonCompletenessFixture()],
     ["/api/analytics/owner-interactions?days=35", semonOwnerFixture()],
-    ["/api/analytics/tasks", semonTasksFixture()],
+    ["/api/analytics/tasks?days=7", taskReport],
     ["/api/analytics/communication", semonCommunicationFixture()],
     ["/api/analytics/checkpoints", semonCheckpointsFixture("2026-12-04T11:59:59Z")],
   ]);
@@ -393,7 +394,7 @@ test("poll skips retired pilot attempts, preserves their snapshot and logs parit
   assert.equal(checkpointSnapshot.asiSnapshot, "13");
   assert.deepEqual(JSON.parse(checkpointSnapshot.payloadJson), reports.get("/api/analytics/checkpoints"));
   assert.deepEqual(JSON.parse(store.getSemonAnalyticsSnapshot("spend")!.payloadJson), semonSpendFixture());
-  for (const [endpoint, payload] of [["tasks", semonTasksFixture()], ["communication", semonCommunicationFixture()]] as const) {
+  for (const [endpoint, payload] of [["tasks", taskReport], ["communication", semonCommunicationFixture()]] as const) {
     const snapshot = store.getSemonAnalyticsSnapshot(endpoint);
     assert(snapshot);
     assert.equal(snapshot.schemaVersion, payload.schema);
@@ -449,12 +450,13 @@ test("an upstream failure still saves healthy snapshots and both parity samples"
   ]);
   await assert.rejects(syncSemonAnalytics(store, { ...options, endpoints: "spend,tasks,owner-interactions,completeness,communication" }, {
     fetcher: async (url) => {
-      const path = new URL(String(url)).pathname;
-      return path === "/api/analytics/tasks" ? new Response(null, { status: 503 }) : Response.json(healthy.get(path));
+      const { pathname, search } = new URL(String(url));
+      return pathname + search === "/api/analytics/tasks?days=7"
+        ? new Response(null, { status: 503 }) : Response.json(healthy.get(pathname));
     },
     now: () => new Date(semonFixtureTime),
   }), (error) => error instanceof SemonApiUpstreamError && error.endpoint === "tasks" &&
-    error.message === "Semon /api/analytics/tasks: upstream HTTP 503");
+    error.message === "Semon /api/analytics/tasks?days=7: upstream HTTP 503");
   const snapshots = store.listSemonAnalyticsSnapshots();
   assert.deepEqual(snapshots.map(({ endpoint }) => endpoint), ["communication", "completeness", "owner-interactions", "spend"]);
   for (const { endpoint, payloadJson, fetchedAt } of snapshots) {
@@ -471,12 +473,12 @@ test("poll reports both upstream failures and saves the successful snapshot", as
   const complete = semonCompletenessFixture();
   await assert.rejects(syncSemonAnalytics(store, { ...options, endpoints: "tasks,completeness,communication" }, {
     fetcher: async (url) => {
-      const path = new URL(String(url)).pathname;
-      if (path.endsWith("/completeness")) return Response.json(complete);
-      return new Response(null, { status: path.endsWith("/tasks") ? 503 : 500 });
+      const { pathname, search } = new URL(String(url));
+      if (pathname.endsWith("/completeness")) return Response.json(complete);
+      return new Response(null, { status: pathname + search === "/api/analytics/tasks?days=7" ? 503 : 500 });
     },
   }), (error) => error instanceof SemonApiUpstreamError &&
-    error.message === "Semon /api/analytics/tasks: upstream HTTP 503; Semon /api/analytics/communication: upstream HTTP 500");
+    error.message === "Semon /api/analytics/tasks?days=7: upstream HTTP 503; Semon /api/analytics/communication: upstream HTTP 500");
   assert.deepEqual(store.listSemonAnalyticsSnapshots().map(({ endpoint, payloadJson }) => [endpoint, JSON.parse(payloadJson)]),
     [["completeness", complete]]);
 });

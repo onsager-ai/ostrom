@@ -22,7 +22,7 @@ import type { DatedQualityAudit } from "./quality-audits.ts";
 import { controlModelSpendFixture } from "./control-model-health.fixture.ts";
 import { readControlModelHealth, recordControlModelEvaluation } from "./control-model-health.ts";
 import { parseSemonSpendV2, readSemonAnalytics } from "./semon-api.ts";
-import { semonCompletenessFixture, semonSpendV2Fixture } from "./semon-api.fixture.ts";
+import { semonCompletenessFixture, semonSpendV2Fixture, semonTasksFixture, semonTasksV2Fixture } from "./semon-api.fixture.ts";
 import { projectFactorySpend } from "./semon-spend-view.ts";
 import { seedSpendObservation, spendObservationFixture } from "./spend-observation.fixture.ts";
 import { semonDigestCost } from "./spend-digest-cost.fixture.ts";
@@ -3601,6 +3601,26 @@ test("Lanes labels Semon task pricing, filters rows, and distinguishes failed re
   cold.element("refresh-view").events.get("click")?.();
   await browserTurn();
   assert.equal(coldBoard.hidden, true);
+});
+
+test("Tasks labels the synced report's schema version and window", async (t) => {
+  const fixture = operationsFixture();
+  const store = PlatformStore.open(":memory:");
+  t.after(() => store.close());
+  for (const [report, label] of [
+    [semonTasksV2Fixture(false, 7), /Semon tasks v2 · 7d · Observed/],
+    [semonTasksFixture(), /Semon tasks v1 · 30d · Observed/],
+  ] as const) {
+    store.upsertSemonAnalyticsSnapshot({
+      endpoint: "tasks", schemaVersion: report.schema, asiSnapshot: report.asiSnapshot,
+      generatedAt: report.generatedAt, fetchedAt: report.generatedAt, payloadJson: JSON.stringify(report),
+    });
+    const semon = readSemonAnalytics(store);
+    const browser = await previewFunctions(true, (path) => path === "/v1/semon/analytics"
+      ? semon : fixture.responseFor(path), { hash: "#lanes" });
+    await browserTurn();
+    assert.match(previewText(browser.element("view").querySelector(".task-board")!), label);
+  }
 });
 
 test("Tasks reports insufficient estimate data when no completed task has both values", async () => {

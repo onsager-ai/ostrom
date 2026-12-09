@@ -223,7 +223,7 @@ export function semonTasksFixture() {
   };
 }
 
-export function semonTasksV2Fixture(withCursors = false): SemonTasksV2 {
+export function semonTasksV2Fixture(withCursors = false, windowDays = 30): SemonTasksV2 {
   const asOfMs = Date.parse(semonFixtureTime);
   const threadRef = { host: "host-a", threadId: "root-demo", parentThreadId: null, threadRole: "root" } as const;
   const childRef = { ...threadRef, threadId: "child-demo", parentThreadId: threadRef.threadId, threadRole: "delegated_child" } as const;
@@ -259,8 +259,8 @@ export function semonTasksV2Fixture(withCursors = false): SemonTasksV2 {
   const closedAt = "2026-12-04T11:10:00.000Z";
   const threadFields = { rootThreadId: threadRef.threadId, lane, nativeSessionLinked: true };
   return {
-    schema: "semon-analytics-tasks/v2", generatedAt: semonFixtureTime, asiSnapshot: "42", windowDays: 30,
-    asOfMs, windowStartMs: asOfMs - 30 * 86_400_000, windowEndMs: asOfMs, taskRollupScope: "page",
+    schema: "semon-analytics-tasks/v2", generatedAt: semonFixtureTime, asiSnapshot: "42", windowDays,
+    asOfMs, windowStartMs: asOfMs - windowDays * 86_400_000, windowEndMs: asOfMs, taskRollupScope: "page",
     totals, byGoal: [{ goalId, planned: true, totals }],
     byLane: [{ lane, totals, calibratedTaskCount: 1, calibrationRatio: 1 }],
     tasks: [{
