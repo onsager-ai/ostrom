@@ -75,6 +75,41 @@ test("manager pause and resume use the daemon socket and report errors", async (
   assert.equal(existsSync(dbPath), false);
 });
 
+test("lane checkin and roster peers return the full roster unless limited", async (t) => {
+  const directory = mkdtempSync(join(tmpdir(), "ostrom-checkin-cli-"));
+  const socketPath = join(directory, "api.sock");
+  const store = PlatformStore.open(":memory:");
+  const server = await startPlatformApiServer({ store, socketPath });
+  t.after(async () => {
+    await server.close();
+    store.close();
+    rmSync(directory, { recursive: true, force: true });
+  });
+  for (let index = 0; index < 24; index++) {
+    store.createLane({ slug: `lane-${index}`, name: `Lane ${index} ${"x".repeat(1_024)}`, priorityRank: index });
+  }
+
+  const run = (...args: string[]) => cli(["--socket", socketPath, ...args]);
+  const all = await run("--json", "lane", "checkin");
+  assert.equal(all.code, 0, all.stderr);
+  assert.equal(all.stderr, "");
+  assert(Buffer.byteLength(all.stdout) > 20 * 1024);
+  assert.deepEqual(JSON.parse(all.stdout).lanes.map(({ lane }: { lane: Lane }) => lane.slug),
+    Array.from({ length: 24 }, (_, index) => `lane-${index}`));
+
+  const limited = await run("--json", "lane", "checkin", "--limit", "2");
+  assert.equal(limited.code, 0, limited.stderr);
+  assert.deepEqual(JSON.parse(limited.stdout).lanes.map(({ lane }: { lane: Lane }) => lane.slug), ["lane-0", "lane-1"]);
+
+  for (const args of [["roster", "peers"], ["--json", "roster", "peers"]]) {
+    const peers = await run(...args);
+    assert.equal(peers.code, 0, peers.stderr);
+    assert.equal(peers.stderr, "");
+    assert(Buffer.byteLength(peers.stdout) > 20 * 1024);
+    assert.match(peers.stdout, /Lane 23 /);
+  }
+});
+
 test("roster snapshot CLI buffers exact bytes and bounds responses and time", async (t) => {
   const directory = mkdtempSync(join(tmpdir(), "ostrom-roster-cli-"));
   const socket = join(directory, "api.sock");
@@ -1000,7 +1035,7 @@ test("daemon status MCP commands accept the unified and bare forms", async (t) =
   }
 });
 
-test("default database reads fit in 20 KiB in text and JSON on a populated platform", async (t) => {
+test("bounded database reads fit in 20 KiB in text and JSON on a populated platform", async (t) => {
   const directory = mkdtempSync(join(tmpdir(), "ostrom-cli-bounds-"));
   const socketPath = join(directory, "platform.sock");
   const env = { XDG_RUNTIME_DIR: directory, XDG_STATE_HOME: directory };
@@ -1103,7 +1138,9 @@ test("default database reads fit in 20 KiB in text and JSON on a populated platf
         const args = [...command.split(" "), ...(requiredArgs[command] ?? []), ...(json ? ["--json"] : [])];
         const result = await run(...args);
         assert.equal(result.code, 0, `${args.join(" ")}: ${result.stderr}`);
-        assert(Buffer.byteLength(result.stdout, "utf8") <= 20_480, `${args.join(" ")} exceeded 20 KiB`);
+        if (command !== "lane checkin" && command !== "roster peers") {
+          assert(Buffer.byteLength(result.stdout, "utf8") <= 20_480, `${args.join(" ")} exceeded 20 KiB`);
+        }
         if (json) JSON.parse(result.stdout);
       }
     }

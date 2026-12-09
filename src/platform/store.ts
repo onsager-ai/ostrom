@@ -689,10 +689,27 @@ const liveRunStatuses = "'running', 'waiting_input', 'waiting_approval', 'stalle
 function agentFromRow(row: AgentRow): Agent {
   return { ...row, delegation: row.delegation === null ? null : JSON.parse(row.delegation) as Agent["delegation"] };
 }
-const runColumns = `id, agent_id AS agentId, lane_id AS laneId, connector_kind AS connectorKind,
-  host_id AS hostId, external_run_ref AS externalRunRef, status, model, started_at AS startedAt,
-  completed_at AS completedAt, failure_count AS failureCount, waiting_detail_json AS waitingDetail,
-  semon_session_uid AS semonSessionUid, semon_identity_json AS semonIdentity, updated_at AS updatedAt`;
+const resolvedRunLane = `coalesce(
+  r.lane_id,
+  a.lane_id,
+  (SELECT l.id FROM lane l WHERE l.owner_agent_id = r.agent_id
+    ORDER BY (l.status = 'active') DESC, l.priority_rank, l.id LIMIT 1),
+  (SELECT l.id FROM lane l WHERE l.owner_host = r.host_id AND (
+      l.owner_thread_id = json_extract(a.delegation_json, '$.parentThreadId')
+      OR l.owner_env_id || '/' || l.owner_thread_id = json_extract(a.delegation_json, '$.parentRef')
+    )
+    ORDER BY (l.status = 'active') DESC, l.priority_rank, l.id LIMIT 1)
+)`;
+
+function runColumns(prefix = "", lane = `${prefix}lane_id`): string {
+  return `${prefix}id, ${prefix}agent_id AS agentId, ${lane} AS laneId, ${prefix}connector_kind AS connectorKind,
+    ${prefix}host_id AS hostId, ${prefix}external_run_ref AS externalRunRef, ${prefix}status, ${prefix}model,
+    ${prefix}started_at AS startedAt, ${prefix}completed_at AS completedAt, ${prefix}failure_count AS failureCount,
+    ${prefix}waiting_detail_json AS waitingDetail, ${prefix}semon_session_uid AS semonSessionUid,
+    ${prefix}semon_identity_json AS semonIdentity, ${prefix}updated_at AS updatedAt`;
+}
+
+const selectRuns = `SELECT ${runColumns("r.", resolvedRunLane)} FROM run r LEFT JOIN agent a ON a.id = r.agent_id`;
 
 type PolicyRunOrder = [time: string, completedAt: string, id: string];
 
@@ -5156,7 +5173,7 @@ export class PlatformStore {
             AND run.external_run_ref = excluded.external_run_ref
             AND (? = 0 OR run.semon_identity_json = excluded.semon_identity_json) THEN run.semon_session_uid
         END
-      RETURNING ${runColumns}`, input.id, input.agentId, input.laneId ?? null, input.connectorKind, input.hostId,
+      RETURNING ${runColumns()}`, input.id, input.agentId, input.laneId ?? null, input.connectorKind, input.hostId,
     input.externalRunRef, input.status, input.model ?? null, input.startedAt ?? null, input.completedAt ?? null,
     failures, encode(input.waitingDetail ?? null, "waitingDetail"), input.semonSessionUid ?? null,
     identityJson, this.now(), Number(identity !== undefined), Number(input.semonSessionUid !== undefined), Number(identity !== undefined));
@@ -5165,16 +5182,14 @@ export class PlatformStore {
 
   listRuns({ active, lane, limit }: { active?: boolean | undefined; lane?: Lane | undefined; limit?: number | undefined } = {}): Run[] {
     if (active === undefined && lane === undefined && limit === undefined) {
-      return this.all<RunRow>(`SELECT ${runColumns} FROM run ORDER BY id`).map(runFromRow);
+      return this.all<RunRow>(`${selectRuns} ORDER BY r.id`).map(runFromRow);
     }
     const activeFlag = active === undefined ? null : Number(active);
-    return this.all<RunRow>(`SELECT ${runColumns} FROM run
-      WHERE (? IS NULL OR (status IN (${liveRunStatuses}) AND completed_at IS NULL) = ?)
-        AND (? IS NULL OR lane_id = ? OR (lane_id IS NULL AND agent_id IN (
-          SELECT id FROM agent WHERE lane_id = ? OR id = ?)))
-      ORDER BY coalesce(started_at, completed_at, updated_at) DESC, id LIMIT ?`,
-    activeFlag, activeFlag, lane?.id ?? null, lane?.id ?? null, lane?.id ?? null,
-    lane?.ownerAgentId ?? null, limit ?? -1).map(runFromRow);
+    return this.all<RunRow>(`${selectRuns}
+      WHERE (? IS NULL OR (r.status IN (${liveRunStatuses}) AND r.completed_at IS NULL) = ?)
+        AND (? IS NULL OR ${resolvedRunLane} = ?)
+      ORDER BY coalesce(r.started_at, r.completed_at, r.updated_at) DESC, r.id LIMIT ?`,
+    activeFlag, activeFlag, lane?.id ?? null, lane?.id ?? null, limit ?? -1).map(runFromRow);
   }
 
   countHealthItems(): { activeRuns: number; pendingDecisions: number; openAlerts: number } {
@@ -5185,7 +5200,7 @@ export class PlatformStore {
   }
 
   listLiveRuns(): Run[] {
-    return this.all<RunRow>(`SELECT ${runColumns} FROM run WHERE status IN (${liveRunStatuses}) ORDER BY id`).map(runFromRow);
+    return this.all<RunRow>(`${selectRuns} WHERE r.status IN (${liveRunStatuses}) ORDER BY r.id`).map(runFromRow);
   }
 
   listFailureRuleSettledRuns(): Run[] {
@@ -5195,7 +5210,7 @@ export class PlatformStore {
       SELECT agent_id, last_policy_run(coalesce(started_at, completed_at, updated_at), coalesce(completed_at, ''), id) AS id
       FROM run WHERE status NOT IN (${liveRunStatuses}, 'failed') GROUP BY agent_id
     )
-    SELECT ${runColumns} FROM run WHERE id IN (
+    ${selectRuns} WHERE r.id IN (
       SELECT id FROM resets
       UNION ALL
       SELECT failed.id FROM run AS failed
@@ -5203,7 +5218,7 @@ export class PlatformStore {
       WHERE failed.status = 'failed' AND (prior.id IS NULL OR policy_run_is_after(
         coalesce(failed.started_at, failed.completed_at, failed.updated_at), coalesce(failed.completed_at, ''), failed.id,
         coalesce(prior.started_at, prior.completed_at, prior.updated_at), coalesce(prior.completed_at, ''), prior.id))
-    ) ORDER BY id`).map(runFromRow);
+    ) ORDER BY r.id`).map(runFromRow);
   }
 
   listLatestHealthRuns(agentIds: readonly string[]): Pick<Run, "id" | "agentId" | "status" | "model" | "startedAt" | "completedAt" | "updatedAt">[] {
@@ -5236,7 +5251,7 @@ export class PlatformStore {
     const expected = expectedIdentity === undefined ? null : JSON.stringify(expectedIdentity);
     const row = this.get<RunRow>(`UPDATE run SET semon_session_uid = ?, updated_at = ?
       WHERE id = ? AND (? IS NULL OR (semon_session_uid IS NULL AND semon_identity_json = ?))
-      RETURNING ${runColumns}`, sessionUid, this.now(), runId, expected, expected);
+      RETURNING ${runColumns()}`, sessionUid, this.now(), runId, expected, expected);
     if (row === null && expectedIdentity === undefined) throw new PlatformNotFoundError(`run ${runId} not found`);
     return row === null ? null : runFromRow(row);
   }

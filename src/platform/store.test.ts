@@ -3699,6 +3699,34 @@ test("budgets are scoped by period and updates preserve their identity", (t) => 
   assert.throws(() => store.upsertBudget({ ...input, warnPct: 101 }), PlatformValidationError);
 });
 
+test("run reads resolve lane attribution in precedence order", (t) => {
+  const store = memory(t);
+  const owner = store.createLane({ slug: "owner", name: "Owner",
+    ownerHost: "fixture-host", ownerEnvId: "fixture-env", ownerThreadId: "owner-thread" });
+  const assigned = store.createLane({ slug: "assigned", name: "Assigned" });
+  const explicit = store.createLane({ slug: "explicit", name: "Explicit" });
+  const storedParent = { parentRef: "fixture-env/owner-thread", awaitedThreadIds: [] };
+  const threadParent = { parentRef: null, parentThreadId: "owner-thread", awaitedThreadIds: [] };
+  const connector = { connectorKind: "t3", hostId: "fixture-host" } as const;
+  for (const [id, runLane, agentLane, delegation, expectedLane] of [
+    ["explicit", explicit.id, assigned.id, storedParent, explicit.id],
+    ["assigned", null, assigned.id, storedParent, assigned.id],
+    ["owner", null, null, null, owner.id],
+    ["stored-parent", null, null, storedParent, owner.id],
+    ["thread-parent", null, null, threadParent, owner.id],
+    ["unattributed", null, null, null, null],
+  ] as const) {
+    const agentId = id === "owner" ? owner.ownerAgentId! : id;
+    store.upsertAgent({ ...connector, id: agentId, laneId: agentLane, externalRef: id,
+      label: id, role: "worker", status: "active", delegation });
+    const run = store.upsertRun({ ...connector, id, agentId, laneId: runLane, externalRunRef: id, status: "running" });
+    assert.equal(run.laneId, runLane);
+    assert.equal(store.listLiveRuns().find((row) => row.id === id)?.laneId, expectedLane);
+    assert.equal(store.listRuns({ active: true }).find((row) => row.id === id)?.laneId, expectedLane);
+  }
+  assert.deepEqual(store.listRuns({ lane: owner }).map(({ id }) => id), ["owner", "stored-parent", "thread-parent"]);
+});
+
 test("unpriced spend stays null and Semon session UIDs stay separate from runtime references", async (t) => {
   const store = memory(t);
   assert.deepEqual(await unavailableSpendSource().getSnapshot("session-1"), { status: "unavailable", snapshot: null });
