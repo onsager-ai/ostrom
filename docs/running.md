@@ -271,6 +271,13 @@ have no zero-data-loss live rollback after post-cutover writes have occurred. Pr
 forward when those writes must be kept. The script prints the safety snapshot path and the
 former SHA.
 
+Schema 57 adds the product-card table. To roll back a release that first introduces schema 57,
+use the existing promotion backup from immediately before that release with
+`scripts/rollback-ostrom.mjs --sha <previous-sha> --backup <pre-release-backup>`. The restore
+returns the database to schema 56, so product-card writes made after promotion are discarded;
+the rollback script retains its own pre-rollback safety copy. Do not remove the schema marker
+or drop the table by hand. See the [approved product-card design](https://github.com/onsager-ai/brooks/blob/401a4e3208c1e9120fc0760cad6d592d3a116b51/reviews/2026-12-08-product-cards-design.md).
+
 The script verifies a clean `main` and the target commit’s membership in `origin/main` history.
 It stops the three Ostrom user units, resets the checkout, and applies the staged database if
 one was supplied. It refreshes production dependencies when their manifests changed. After

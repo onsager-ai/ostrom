@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync } from "node:fs";
+import { copyFileSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
@@ -34,7 +34,7 @@ test("migration 49 adds an append-only advisory log and preserves existing table
   assert.equal(version(), 48);
 
   const migrated = PlatformStore.open(path);
-  assert.equal(version(), 56);
+  assert.equal(version(), 57);
   assert.deepEqual(existingSchema(), schema);
   assert.deepEqual(migrated.getLaneBySlug(lane.slug), lane);
   assert.deepEqual(db.prepare("PRAGMA foreign_key_check").all(), []);
@@ -73,7 +73,7 @@ test("migration 49 adds an append-only advisory log and preserves existing table
   assert.deepEqual(existingSchema(), schema);
   const reapplied = PlatformStore.open(path);
   t.after(() => reapplied.close());
-  assert.equal(version(), 56);
+  assert.equal(version(), 57);
   assert.deepEqual(reapplied.listControlModelAdvisories(), rows);
   assert.deepEqual(reapplied.getLaneBySlug(lane.slug), lane);
 });
@@ -100,7 +100,7 @@ test("migration 50 adds pointer-only links and retains them across a v49 rollbac
   const createdAt = "2026-01-01T00:00:00.000Z";
   const link = { entryId, decisionId: decision.id, createdAt };
   const migrated = PlatformStore.open(path);
-  assert.equal(version(), 56);
+  assert.equal(version(), 57);
   assert.deepEqual(db.prepare("PRAGMA table_info(owner_log_decision_links)").all().map((row) => row["name"]),
     ["entry_id", "decision_id", "created_at"]);
   assert.throws(() => migrated.linkOwnerLogDecision("ol_0" + "z".repeat(23), decision.id, createdAt), /invalid owner-log entry ID/);
@@ -119,7 +119,7 @@ test("migration 50 adds pointer-only links and retains them across a v49 rollbac
   assert.equal(version(), 49);
   const reapplied = PlatformStore.open(path);
   t.after(() => reapplied.close());
-  assert.equal(version(), 56);
+  assert.equal(version(), 57);
   assert.deepEqual(reapplied.listOwnerLogLinksForEntries([entryId]), [link]);
   const [foreignKey] = db.prepare("PRAGMA foreign_key_list(owner_log_decision_links)").all();
   assert.equal(foreignKey?.["table"], "decision");
@@ -146,7 +146,7 @@ test("migration 51 enforces ETA constraints and preserves records across a v50 r
   const schema = existingSchema();
   assert.equal(version(), 50);
   PlatformStore.open(path).close();
-  assert.equal(version(), 56);
+  assert.equal(version(), 57);
   assert.deepEqual(existingSchema(), schema);
   assert(db.prepare("PRAGMA index_list(lane_task_etas)").all().some(({ name }) => name === "idx_lane_task_etas_lane_completed"));
 
@@ -188,7 +188,7 @@ test("migration 51 enforces ETA constraints and preserves records across a v50 r
   assert.equal(version(), 50);
   assert.deepEqual(rows(), before);
   PlatformStore.open(path).close();
-  assert.equal(version(), 56);
+  assert.equal(version(), 57);
   assert.deepEqual(rows(), before);
   assert.deepEqual(db.prepare("PRAGMA foreign_key_check").all(), []);
   db.prepare("DELETE FROM lane WHERE id = ?").run(lane.id);
@@ -221,7 +221,7 @@ test("migration 52 enforces key lifecycle and retains shadow history across a v5
     VALUES (?, 'CAP-97', 'eta_start', 'http', 'fixture', NULL, 'succeeded', NULL)`);
   oldWrite.run("2026-01-01T00:00:00.000Z");
   const migrated = PlatformStore.open(path);
-  assert.equal(version(), 56);
+  assert.equal(version(), 57);
   assert.equal(migrated.listCapabilityWriteAudit()[0]?.identityStatus, null);
 
   const keyId = "ed25519-" + "a".repeat(64);
@@ -269,7 +269,7 @@ test("migration 52 enforces key lifecycle and retains shadow history across a v5
 
   const reapplied = PlatformStore.open(path);
   t.after(() => reapplied.close());
-  assert.equal(version(), 56);
+  assert.equal(version(), 57);
   assert.deepEqual(reapplied.getIdentityKey(keyId), revoked);
   assert.deepEqual(reapplied.listCapabilityWriteAudit().find((row) => row.id === audit.id), audit);
   assert.equal(reapplied.listCapabilityWriteAudit().filter((row) => row.identityStatus === null).length, 2);
@@ -320,7 +320,7 @@ test("migration 53 rebuilds a v52 lane while preserving indexes, owner data and 
 
   const migrated = PlatformStore.open(path);
   t.after(() => migrated.close());
-  assert.equal(version(), 56);
+  assert.equal(version(), 57);
   assert.deepEqual(migrated.getLaneBySlug(lane.slug), lane);
   assert.deepEqual(migrated.getLatestGoal(lane.id), goal);
   assert.deepEqual(db.prepare("PRAGMA foreign_key_check").all(), []);
@@ -441,4 +441,37 @@ test("migration 56 defaults old outbox rows to legacy and preserves pinned paths
     /fixture mismatch limit/);
   assert.deepEqual(oldRows(), before);
   assert.deepEqual(db.prepare("PRAGMA foreign_key_check").all(), []);
+});
+
+test("migration 57 adds product cards and the v56 backup remains a usable rollback point", (t) => {
+  const directory = mkdtempSync(join(tmpdir(), "ostrom-product-migration-"));
+  const path = join(directory, "platform.sqlite");
+  const backup = join(directory, "platform.sqlite.pre-product");
+  const initial = PlatformStore.open(path);
+  const lane = initial.createLane({ slug: "fixture-owner", name: "Fixture owner" });
+  initial.close();
+  const oldDb = new DatabaseSync(path);
+  oldDb.exec("PRAGMA foreign_keys = ON");
+  oldDb.exec("DROP TABLE product; DELETE FROM platform_schema_version WHERE version = 57");
+  assert.equal(oldDb.prepare("SELECT max(version) AS version FROM platform_schema_version").get()?.["version"], 56);
+  oldDb.close();
+  copyFileSync(path, backup);
+
+  const migrated = PlatformStore.open(path);
+  t.after(() => { migrated.close(); rmSync(directory, { recursive: true, force: true }); });
+  const db = new DatabaseSync(path);
+  t.after(() => db.close());
+  assert.equal(db.prepare("SELECT max(version) AS version FROM platform_schema_version").get()?.["version"], 57);
+  assert.deepEqual(db.prepare("PRAGMA foreign_key_list(product)").all().map((row) => [row["table"], row["from"], row["on_delete"]]),
+    [["lane", "owner_lane_id", "RESTRICT"]]);
+  assert.deepEqual(db.prepare("PRAGMA foreign_key_check").all(), []);
+  assert.equal(migrated.getLaneBySlug(lane.slug)?.id, lane.id);
+  assert.throws(() => db.prepare("INSERT INTO product (id, summary, interfaces_json, owner_lane_id, users_json, links_json, updated_at, updated_by) VALUES ('bad', '', '[]', 'missing', '[]', '{}', 'now', 'test')").run(), /FOREIGN KEY constraint failed/);
+  assert.throws(() => db.prepare("DELETE FROM lane WHERE id = ?").run(lane.id), /FOREIGN KEY constraint failed/);
+
+  const restored = new DatabaseSync(backup);
+  assert.equal(restored.prepare("SELECT max(version) AS version FROM platform_schema_version").get()?.["version"], 56);
+  assert.equal(restored.prepare("SELECT 1 FROM sqlite_schema WHERE type = 'table' AND name = 'product'").get(), undefined);
+  assert.deepEqual(restored.prepare("SELECT id, slug FROM lane WHERE id = ?").get(lane.id), { id: lane.id, slug: lane.slug });
+  restored.close();
 });
