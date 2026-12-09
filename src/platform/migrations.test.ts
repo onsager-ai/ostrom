@@ -400,7 +400,7 @@ test("migration 56 defaults old outbox rows to legacy and preserves pinned paths
       WHEN NEW.thread_mismatches > 10
       BEGIN SELECT RAISE(ABORT, 'fixture mismatch limit'); END;
     ${decisionReadWithFollowUpGoal("o.delivery_status")}
-    DELETE FROM platform_schema_version WHERE version = 56;`);
+    DELETE FROM platform_schema_version WHERE version >= 56;`);
   // Migration 56 intentionally refreshes decision_read. Every other non-table object should survive unchanged.
   const nonTableSchema = () => db.prepare(`SELECT type, name, tbl_name, sql FROM sqlite_schema
     WHERE type <> 'table' AND name <> 'decision_read' ORDER BY type, name`).all();
@@ -431,7 +431,7 @@ test("migration 56 defaults old outbox rows to legacy and preserves pinned paths
 
   // A rollback of the activation keeps the column and pending inbox events.
   // Simulate reapplying the migration marker without starting the old sender.
-  db.exec("DELETE FROM platform_schema_version WHERE version = 56");
+  db.exec("DELETE FROM platform_schema_version WHERE version >= 56");
   const reopened = PlatformStore.open(path);
   t.after(() => reopened.close());
   assert.deepEqual(reopened.pendingDecisionDeliveries(), pending);
