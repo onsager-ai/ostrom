@@ -1135,10 +1135,11 @@ async function mobileControls(page, { phone }) {
   }
 
   await enter("#home");
-  const moreCount = page.locator(".pulse-problems-more");
-  fixture(await moreCount.count() > 0, "Home fixture should include a +N alert count");
-  const countHeight = await moreCount.first().evaluate((node) => node.getBoundingClientRect().height);
-  assert(countHeight <= 28, `Home alert count should stay on one line at ${page.viewportSize().width}px (height ${countHeight}px)`);
+  const alertCount = await page.locator("#pulse-problems-list > .pulse-row").count();
+  fixture(alertCount > 1, "Home fixture should include multiple alerts");
+  const summary = await textGeometry(page.locator(".pulse-problems-summary"));
+  assert(summary.text.startsWith(`${alertCount} alerts · `), "Home disclosure should count all alerts");
+  assert(!summary.clipped, `Home alert summary should fit at ${page.viewportSize().width}px`);
 
   await enter("#lanes");
   await pick(page, "Lane filter", "All lanes");
