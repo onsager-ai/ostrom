@@ -12,7 +12,9 @@ export { PlatformConflictError, PlatformForbiddenError, PlatformNotFoundError, P
 import { adoptionCaptureTime, isAdoptionCount, isAdoptionDay, isAdoptionPublicationUrl, offsetDay } from "./adoption.ts";
 import { validateCheckpointWriteInput } from "./checkpoint-validation.ts";
 import { getDecision as readDecision, listDecisions as readDecisions } from "./decisions-store.ts";
-import { pendingDecisionDeliveries } from "./decision-outbox-store.ts";
+import {
+  pendingDecisionDeliveries, recordDecisionDeliveryMismatchRow, recordDecisionDeliveryRow, recordDecisionInboxFailureRow,
+} from "./decision-outbox-store.ts";
 import type { DecisionDelivery, DecisionDeliveryPath } from "./decision-outbox-store.ts";
 import { assertGroupMessageAllowed, evaluateStoreGroupMessagePolicy, isDelegatedWorkerThread } from "./group-policy.ts";
 import { ackLaneInboxMessage as ackInboxRow, enqueueLaneInboxMessage as enqueueInboxRow, enqueueSystemDecisionNotice as enqueueSystemNoticeRow, leaseNextLaneInboxMessage as leaseInboxRow, listLaneInboxMessages as listInboxRows, pruneExpiredLaneInboxBodies as pruneInboxBodies, recordLaneInboxQueuedReceipt as recordInboxReceipt, releaseLaneInboxLease as releaseInboxLease } from "./lane-inbox.ts";
@@ -2747,22 +2749,12 @@ export class PlatformStore {
   }
 
   recordDecisionDelivery(auditId: string, accepted: boolean, queuedAtT3?: string): void {
-    this.db.prepare(`UPDATE decision_outbox
-      SET delivery_status = CASE
-        WHEN ? THEN 'delivered'
-        WHEN delivery_path = 'inbox' THEN 'inbox_retry'
-        ELSE 'pending_retry' END,
-        delivered_at = ?
-      WHERE audit_id = ? AND delivery_status IN ('pending', 'pending_retry', 'inbox_pending', 'inbox_retry')
-        AND (NOT ? OR delivery_path = 'legacy' OR ? IS NOT NULL)`)
-      .run(Number(accepted), accepted ? queuedAtT3 ?? this.now() : null, auditId, Number(accepted), queuedAtT3 ?? null);
+    recordDecisionDeliveryRow(this.db, auditId, accepted, accepted ? queuedAtT3 ?? this.now() : null, queuedAtT3);
   }
 
   recordDecisionInboxFailure({ decision_id, audit_id, inbox_attempts }: DecisionDelivery): string | undefined {
     return this.transaction(() => {
-      const result = this.db.prepare(`UPDATE decision_outbox SET delivery_status = 'failed'
-        WHERE audit_id = ? AND delivery_status IN ('inbox_pending', 'inbox_retry')`).run(audit_id);
-      if (result.changes === 0) return undefined;
+      if (recordDecisionInboxFailureRow(this.db, audit_id) === 0) return undefined;
       const summary = `Decision ${decision_id} audit ${audit_id} inbox delivery failed after ${inbox_attempts} attempts`;
       this.recordPolicyEvent({
         ruleCode: "decision_delivery_failed",
@@ -2794,11 +2786,7 @@ export class PlatformStore {
   recordDecisionDeliveryMismatch({ decision_id, audit_id }: Pick<DecisionDelivery, "decision_id" | "audit_id">,
     maxMismatchRetries: number): string | undefined {
     return this.transaction(() => {
-      const delivery = this.get<{ delivery_status: DecisionDeliveryStatus; thread_mismatches: number }>(`UPDATE decision_outbox
-        SET thread_mismatches = thread_mismatches + 1,
-          delivery_status = CASE WHEN thread_mismatches + 1 >= ? THEN 'failed' ELSE 'pending_retry' END
-        WHERE audit_id = ? AND delivery_status IN ('pending', 'pending_retry')
-        RETURNING delivery_status, thread_mismatches`, maxMismatchRetries, audit_id);
+      const delivery = recordDecisionDeliveryMismatchRow({ get: this.get.bind(this) }, maxMismatchRetries, audit_id);
       if (delivery?.delivery_status !== "failed") return undefined;
       const mismatches = delivery.thread_mismatches;
       const summary = `Decision ${decision_id} audit ${audit_id} delivery failed after ${mismatches} wrong-thread responses from T3`;
