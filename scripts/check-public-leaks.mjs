@@ -57,6 +57,16 @@ function git(args, cwd, errorMessage) {
   return result.stdout;
 }
 
+function prCheckoutBase(prHead) {
+  const [, base, head, extraParent] = git(["rev-list", "--parents", "-n", "1", "HEAD"], undefined,
+    "cannot read pull request checkout parents").toString().trim().split(" ");
+  if (!base || !head || extraParent) throw new Error("expected a two-parent pull request merge checkout");
+  if (head !== prHead) throw new Error("merge checkout second parent does not match the pull request head");
+  git(["rev-parse", "--verify", `${head}^{commit}`], undefined, "missing pull request head commit in checkout");
+  git(["rev-parse", "--verify", `${base}^{commit}`], undefined, "missing merge checkout first parent commit");
+  return base;
+}
+
 function scanRepository(base) {
   const root = git(["rev-parse", "--show-toplevel"], undefined, "cannot find repository root")
     .toString().trimEnd();
@@ -102,6 +112,8 @@ if (import.meta.main) {
   const args = process.argv.slice(2);
   const base = args.length === 0 ? process.env.PUBLIC_LEAK_BASE_SHA : args[1];
   const mode = process.env.PUBLIC_LEAK_MODE ?? "enforce";
+  const isPr = process.env.GITHUB_EVENT_NAME === "pull_request";
+  const useMergeCheckout = args.length === 0 && isPr && process.env.PUBLIC_LEAK_PR_MERGE_CHECKOUT === "true";
   if (mode !== "report-only" && mode !== "enforce") {
     console.error("Public leak check: mode must be report-only or enforce");
     process.exitCode = 2;
@@ -109,12 +121,12 @@ if (import.meta.main) {
       (base && !/^[0-9a-f]{7,64}$/i.test(base))) {
     console.error("Usage: node scripts/check-public-leaks.mjs [--base <sha>]");
     process.exitCode = 2;
-  } else if (!base && process.env.GITHUB_EVENT_NAME === "pull_request") {
+  } else if (!base && isPr && !useMergeCheckout) {
     console.error("Public leak check: missing base commit for pull request");
     process.exitCode = 2;
   } else {
     try {
-      const findings = scanRepository(base);
+      const findings = scanRepository(useMergeCheckout ? prCheckoutBase(process.env.PUBLIC_LEAK_PR_HEAD_SHA) : base);
       process.exitCode = mode === "report-only" ? 0 : findings;
     } catch (error) {
       const message = error.code ? "cannot read a tracked file" : error.message;
