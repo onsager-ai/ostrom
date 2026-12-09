@@ -73,3 +73,18 @@ export function pendingDecisionDeliveries(reader: DecisionOutboxReader, senderLa
         AND (original.audit_id IS NULL OR original.delivery_status IN ('delivered', 'failed'))
       ORDER BY o.rowid`, senderLaneSlug);
 }
+
+interface DecisionDeliverySloWriter {
+  write<T>(sql: string, ...args: SQLInputValue[]): T;
+}
+
+export function decisionDeliverySloCounts(writer: DecisionDeliverySloWriter, since: string, until: string): {
+  delivered: number; failed: number; pending: number;
+} {
+  return writer.write<{ delivered: number; failed: number; pending: number }>(`SELECT
+    count(*) FILTER (WHERE o.delivery_status = 'delivered') AS delivered,
+    count(*) FILTER (WHERE o.delivery_status = 'failed') AS failed,
+    count(*) FILTER (WHERE o.delivery_status IN ('pending', 'pending_retry', 'inbox_pending', 'inbox_retry')) AS pending
+    FROM decision_outbox o JOIN decision_audit a ON a.audit_id = o.audit_id
+    WHERE a.confirmed_at >= ? AND a.confirmed_at <= ?`, since, until);
+}
