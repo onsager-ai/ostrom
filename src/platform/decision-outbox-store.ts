@@ -28,20 +28,24 @@ export function recordDecisionDeliveryRow(db: DatabaseSync, auditId: string, acc
     .run(Number(accepted), deliveredAt, auditId, Number(accepted), queuedAtT3 ?? null);
 }
 
-export function recordDecisionInboxFailureRow(db: DatabaseSync, auditId: string): number {
+export function recordDecisionInboxFailureRow(db: DatabaseSync, auditId: string): number | bigint {
   return db.prepare(`UPDATE decision_outbox SET delivery_status = 'failed'
         WHERE audit_id = ? AND delivery_status IN ('inbox_pending', 'inbox_retry')`).run(auditId).changes;
 }
 
-export function recordDecisionDeliveryMismatchRow(db: DatabaseSync, maxMismatchRetries: number, auditId: string): {
+interface DecisionOutboxGetter {
+  get<T>(sql: string, ...args: SQLInputValue[]): T | null;
+}
+
+export function recordDecisionDeliveryMismatchRow(reader: DecisionOutboxGetter, maxMismatchRetries: number, auditId: string): {
   delivery_status: DecisionDeliveryStatus; thread_mismatches: number;
 } | undefined {
-  return db.prepare(`UPDATE decision_outbox
+  return reader.get<{ delivery_status: DecisionDeliveryStatus; thread_mismatches: number }>(`UPDATE decision_outbox
         SET thread_mismatches = thread_mismatches + 1,
           delivery_status = CASE WHEN thread_mismatches + 1 >= ? THEN 'failed' ELSE 'pending_retry' END
         WHERE audit_id = ? AND delivery_status IN ('pending', 'pending_retry')
         RETURNING delivery_status, thread_mismatches`)
-    .get<{ delivery_status: DecisionDeliveryStatus; thread_mismatches: number }>(maxMismatchRetries, auditId);
+    maxMismatchRetries, auditId) ?? undefined;
 }
 
 interface DecisionOutboxReader {

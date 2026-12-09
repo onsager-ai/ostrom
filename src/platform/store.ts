@@ -2786,7 +2786,7 @@ export class PlatformStore {
   recordDecisionDeliveryMismatch({ decision_id, audit_id }: Pick<DecisionDelivery, "decision_id" | "audit_id">,
     maxMismatchRetries: number): string | undefined {
     return this.transaction(() => {
-      const delivery = recordDecisionDeliveryMismatchRow(this.db, maxMismatchRetries, audit_id);
+      const delivery = recordDecisionDeliveryMismatchRow({ get: this.get.bind(this) }, maxMismatchRetries, audit_id);
       if (delivery?.delivery_status !== "failed") return undefined;
       const mismatches = delivery.thread_mismatches;
       const summary = `Decision ${decision_id} audit ${audit_id} delivery failed after ${mismatches} wrong-thread responses from T3`;
