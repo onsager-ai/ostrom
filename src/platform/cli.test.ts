@@ -447,8 +447,10 @@ for (const transport of ["db", "socket", "ssh"]) {
     const missingLine = await invoke("thread-multi", ...shipment);
     assert.notEqual(missingLine.code, 0);
     assert.match(missingLine.stdout + missingLine.stderr, /--owner-line.*15 words/);
-    const shipped = await run<LaneCheckpoint>("thread-multi", ...shipment, "--owner-line", "Release Kit exports reports faster.");
-    assert.equal(shipped.ownerLine, "Release Kit exports reports faster.");
+    const ownerLine = "Tolmap: smoother zoom on phones, speed not yet verified.";
+    const shipped = await run<LaneCheckpoint>("thread-multi", ...shipment, "--owner-line", ownerLine);
+    assert.equal(shipped.ownerLine, ownerLine);
+    assert.equal(store.getCheckpoint(shipped.id)?.ownerLine, ownerLine);
     assert.deepEqual(await run("thread-reader", "checkpoint", "list", "--lane", "author", "--kind", "status",
       "--since", checkpoint.createdAt, "--limit", "1"), [checkpoint]);
     const announcement = await run<Announcement>("thread-author", "announcement", "create", "--title", "Plan", "--body",
