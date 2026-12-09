@@ -6,7 +6,7 @@ import { DatabaseSync } from "node:sqlite";
 import { test } from "node:test";
 
 import { recordControlModelEvaluation } from "./control-model-health.ts";
-import { decisionReadWithFollowUpGoal } from "./migrations.ts";
+import { decisionReadWithFollowUpGoal, latestPlatformSchemaVersion } from "./migrations.ts";
 import { PlatformStore } from "./store.ts";
 import { controlModelRuleIds } from "./types.ts";
 import { createServerWritePolicyConfig, verifyDecisionOwner, verifyOwnerActor } from "./m4-write-policy.ts";
@@ -34,7 +34,7 @@ test("migration 49 adds an append-only advisory log and preserves existing table
   assert.equal(version(), 48);
 
   const migrated = PlatformStore.open(path);
-  assert.equal(version(), 57);
+  assert.equal(version(), latestPlatformSchemaVersion);
   assert.deepEqual(existingSchema(), schema);
   assert.deepEqual(migrated.getLaneBySlug(lane.slug), lane);
   assert.deepEqual(db.prepare("PRAGMA foreign_key_check").all(), []);
@@ -73,7 +73,7 @@ test("migration 49 adds an append-only advisory log and preserves existing table
   assert.deepEqual(existingSchema(), schema);
   const reapplied = PlatformStore.open(path);
   t.after(() => reapplied.close());
-  assert.equal(version(), 57);
+  assert.equal(version(), latestPlatformSchemaVersion);
   assert.deepEqual(reapplied.listControlModelAdvisories(), rows);
   assert.deepEqual(reapplied.getLaneBySlug(lane.slug), lane);
 });
@@ -100,7 +100,7 @@ test("migration 50 adds pointer-only links and retains them across a v49 rollbac
   const createdAt = "2026-01-01T00:00:00.000Z";
   const link = { entryId, decisionId: decision.id, createdAt };
   const migrated = PlatformStore.open(path);
-  assert.equal(version(), 57);
+  assert.equal(version(), latestPlatformSchemaVersion);
   assert.deepEqual(db.prepare("PRAGMA table_info(owner_log_decision_links)").all().map((row) => row["name"]),
     ["entry_id", "decision_id", "created_at"]);
   assert.throws(() => migrated.linkOwnerLogDecision("ol_0" + "z".repeat(23), decision.id, createdAt), /invalid owner-log entry ID/);
@@ -119,7 +119,7 @@ test("migration 50 adds pointer-only links and retains them across a v49 rollbac
   assert.equal(version(), 49);
   const reapplied = PlatformStore.open(path);
   t.after(() => reapplied.close());
-  assert.equal(version(), 57);
+  assert.equal(version(), latestPlatformSchemaVersion);
   assert.deepEqual(reapplied.listOwnerLogLinksForEntries([entryId]), [link]);
   const [foreignKey] = db.prepare("PRAGMA foreign_key_list(owner_log_decision_links)").all();
   assert.equal(foreignKey?.["table"], "decision");
@@ -146,7 +146,7 @@ test("migration 51 enforces ETA constraints and preserves records across a v50 r
   const schema = existingSchema();
   assert.equal(version(), 50);
   PlatformStore.open(path).close();
-  assert.equal(version(), 57);
+  assert.equal(version(), latestPlatformSchemaVersion);
   assert.deepEqual(existingSchema(), schema);
   assert(db.prepare("PRAGMA index_list(lane_task_etas)").all().some(({ name }) => name === "idx_lane_task_etas_lane_completed"));
 
@@ -188,7 +188,7 @@ test("migration 51 enforces ETA constraints and preserves records across a v50 r
   assert.equal(version(), 50);
   assert.deepEqual(rows(), before);
   PlatformStore.open(path).close();
-  assert.equal(version(), 57);
+  assert.equal(version(), latestPlatformSchemaVersion);
   assert.deepEqual(rows(), before);
   assert.deepEqual(db.prepare("PRAGMA foreign_key_check").all(), []);
   db.prepare("DELETE FROM lane WHERE id = ?").run(lane.id);
@@ -221,7 +221,7 @@ test("migration 52 enforces key lifecycle and retains shadow history across a v5
     VALUES (?, 'CAP-97', 'eta_start', 'http', 'fixture', NULL, 'succeeded', NULL)`);
   oldWrite.run("2026-01-01T00:00:00.000Z");
   const migrated = PlatformStore.open(path);
-  assert.equal(version(), 57);
+  assert.equal(version(), latestPlatformSchemaVersion);
   assert.equal(migrated.listCapabilityWriteAudit()[0]?.identityStatus, null);
 
   const keyId = "ed25519-" + "a".repeat(64);
@@ -269,7 +269,7 @@ test("migration 52 enforces key lifecycle and retains shadow history across a v5
 
   const reapplied = PlatformStore.open(path);
   t.after(() => reapplied.close());
-  assert.equal(version(), 57);
+  assert.equal(version(), latestPlatformSchemaVersion);
   assert.deepEqual(reapplied.getIdentityKey(keyId), revoked);
   assert.deepEqual(reapplied.listCapabilityWriteAudit().find((row) => row.id === audit.id), audit);
   assert.equal(reapplied.listCapabilityWriteAudit().filter((row) => row.identityStatus === null).length, 2);
@@ -320,7 +320,7 @@ test("migration 53 rebuilds a v52 lane while preserving indexes, owner data and 
 
   const migrated = PlatformStore.open(path);
   t.after(() => migrated.close());
-  assert.equal(version(), 57);
+  assert.equal(version(), latestPlatformSchemaVersion);
   assert.deepEqual(migrated.getLaneBySlug(lane.slug), lane);
   assert.deepEqual(migrated.getLatestGoal(lane.id), goal);
   assert.deepEqual(db.prepare("PRAGMA foreign_key_check").all(), []);
