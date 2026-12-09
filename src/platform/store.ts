@@ -29,6 +29,8 @@ import { SYSTEM_DECISION_OUTBOX_SENDER_SLUG } from "./lane-inbox.ts";
 import type { EnqueueLaneInboxInput, EnqueueLaneInboxResult, EnqueueSystemDecisionNoticeInput, LaneInboxLeaseKey, LaneInboxMessage, LeaseLaneInboxInput, ListLaneInboxFilter } from "./lane-inbox.ts";
 import { isAdoptionPackage, isAdoptionRepository, isAdoptionRequestPath, isAdoptionSlug, isBlueskyActor, isBlueskyHandle, isBlueskyPostUri, isTrackedRepository, loadPlatformDisplayConfig, type PlatformDisplayConfig } from "./config.ts";
 import { CONNECTOR_DAY_MS, CONNECTOR_MAX_TTL_DAYS, CONNECTOR_MIN_TTL_DAYS, sha256Hex } from "./connector-protocol.ts";
+import { readM4ControlSettings, updateM4CredentialTtlSettings } from "./m4-settings-store.ts";
+import type { M4ControlSettings } from "./m4-settings-store.ts";
 import { controlModelRules } from "./control-model-rules.ts";
 import { canonicalJson, externalDecisionDigest, isExternalDecisionEvidence } from "./external-inbox-protocol.ts";
 import type { ExternalChoice } from "./external-inbox-protocol.ts";
@@ -231,13 +233,6 @@ const orchestratorHostColumns = `id, connector_kind AS connectorKind, host_label
   full_access_approved_at AS fullAccessApprovedAt, token_expires_at AS tokenExpiresAt,
   created_by AS createdBy, created_at AS createdAt, updated_at AS updatedAt`;
 type OrchestratorHostRow = Omit<OrchestratorHost, "fullAccessOptIn" | "expiryWarning" | "daysRemaining"> & { fullAccessOptIn: number };
-
-const m4SettingsColumns = "credential_ttl_days AS credentialTtlDays, updated_by AS updatedBy, updated_at AS updatedAt";
-interface M4ControlSettings {
-  credentialTtlDays: number;
-  updatedBy: string | null;
-  updatedAt: string;
-}
 
 const connectorPairingColumns = `id, user_code AS userCode, host_label AS hostLabel,
   connector_kind AS connectorKind, detected_tools_json AS detectedToolsJson, public_key_spki AS publicKeySpki,
@@ -1955,9 +1950,7 @@ export class PlatformStore {
   }
 
   getM4ControlSettings(): M4ControlSettings {
-    const settings = this.get<M4ControlSettings>(`SELECT ${m4SettingsColumns} FROM m4_control_settings WHERE id = 1`);
-    if (settings === null) throw new Error("M4 control settings are missing");
-    return settings;
+    return readM4ControlSettings(<T>(sql: string, ...args: SQLInputValue[]) => this.get<T>(sql, ...args));
   }
 
   updateM4CredentialTtlDays({ credentialTtlDays, updatedBy, now = this.now(), clientRequestId }: {
@@ -1966,9 +1959,8 @@ export class PlatformStore {
     assertVerifiedOwnerActor(updatedBy);
     number(credentialTtlDays, "credentialTtlDays", { integer: true, min: CONNECTOR_MIN_TTL_DAYS, max: CONNECTOR_MAX_TTL_DAYS });
     return this.transaction(() => {
-      const settings = this.write<M4ControlSettings>(`UPDATE m4_control_settings
-        SET credential_ttl_days = ?, updated_by = ?, updated_at = ? WHERE id = 1 RETURNING ${m4SettingsColumns}`,
-      credentialTtlDays, updatedBy.email, now);
+      const settings = updateM4CredentialTtlSettings(<T>(sql: string, ...args: SQLInputValue[]) => this.write<T>(sql, ...args),
+        credentialTtlDays, updatedBy.email, now);
       const limit = "strftime('%Y-%m-%dT%H:%M:%fZ', connector_token_issued_at, ?)";
       const modifier = `+${credentialTtlDays} days`;
       this.db.prepare(`UPDATE orchestrator_host_pairing SET token_expires_at = ${limit}, updated_at = ?
