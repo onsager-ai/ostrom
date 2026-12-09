@@ -2743,7 +2743,7 @@ export class PlatformStore {
   }
 
   pendingDecisionDeliveries(): DecisionDelivery[] {
-    return pendingDecisionDeliveries(this, SYSTEM_DECISION_OUTBOX_SENDER_SLUG);
+    return pendingDecisionDeliveries({ all: this.all.bind(this) }, SYSTEM_DECISION_OUTBOX_SENDER_SLUG);
   }
 
   recordDecisionDelivery(auditId: string, accepted: boolean, queuedAtT3?: string): void {
