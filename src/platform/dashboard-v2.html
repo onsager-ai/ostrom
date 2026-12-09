@@ -5521,10 +5521,10 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
   }
 
   let showAllCostLanes = false;
-  function costLaneRows({ byLane, unmapped }, comparing) {
+  function costLaneRows({ byLane, unmapped, pricedUsd }, comparing) {
     const laneRows = byLane.map((entry) => laneCostRow(costLabel(entry.name), entry, comparing));
     const remaining = group("div", "", ...laneRows.slice(10));
-    const total = costRow("Total", money(byLane.reduce((sum, entry) => sum + entry.totalUsd, unmapped.totalUsd)));
+    const total = costRow("Total", spendMoney(pricedUsd));
     total.classList.add("cost-lane-total");
     total.dataset.costLaneTotal = "";
     const toggle = button("", () => {
@@ -5576,7 +5576,7 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
     const today = range === "today";
     const todaySpend = todayMetered(factory);
     const rangeSpend = spend.pricedUsd;
-    const total = today ? todaySpend ?? rangeSpend : rangeSpend;
+    const total = windowBreakdown ? windowBreakdown.pricedUsd : today ? todaySpend ?? rangeSpend : rangeSpend;
     const spendRows = factory.spendSeries ?? rows;
     const delta = cost.completeDelta === undefined && prior.length ? delivery.completeDelta : cost.completeDelta;
     const costDelta = comparing && (delta?.comparisonBasis || delta?.completeDays > 0) ? delta : null;
@@ -5600,9 +5600,9 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
       unpricedTokens > 0 || cacheUnknownRange).map(({ harness }) => costLabel(harness));
     const partialRange = activeUnpriced?.cacheRangeOnlyTokens > 0 && activeUnpriced.cacheUnknownRange
       ? ` · ${costRange(activeUnpriced.cacheUnknownRange)} range` : "";
-    const spendFoot = !Number.isFinite(total) ? spendReason : unpricedCount > 0
-      ? `Partial total · ${compactCostTokens.format(unpricedCount)} tokens unpriced${harnesses?.length ? ` (${harnesses.join(", ")})` : ""}${partialRange}`
-      : "";
+    const spendFoot = unpricedCount > 0
+      ? `${Number.isFinite(total) ? "Partial total" : "No priced spend"} · ${compactCostTokens.format(unpricedCount)} tokens unpriced${harnesses?.length ? ` (${harnesses.join(", ")})` : ""}${partialRange}`
+      : Number.isFinite(total) ? "" : spendReason;
     const spendBadge = periodBadge(total, "pricedUsd", "priorPricedUsd") ?? (today ? todayBadge : null);
     const spendCard = kpi(today ? "Today's spend" : "Spend", spendMoney(total), spendFoot, { target: "spend", badge: spendBadge });
     if (estimatedUsd > 0) {

@@ -14,7 +14,7 @@ const html = (await readFile(new URL("../../src/platform/dashboard-v2.html", imp
 
 const timeZone = "America/Chicago";
 const now = "2026-12-08T18:00:00Z";
-const todayPricedUsd = 20;
+const todayPricedUsd = 21;
 const estimateSources = [{
   harness: "Studio", model: "Example Model", route: null, fallbackLevel: "model",
   windowDays: 7, windowStart: "2026-12-01", windowEnd: "2026-12-07", sampleSize: 12,
@@ -51,12 +51,13 @@ const byRoute = [
   { label: "unmatched:example", access: "other", calls: 1, usdEst: null, usdRange: [1, 3] },
   { label: "Local", access: "", calls: 3, usdEst: null, usdRange: null },
 ];
+// The weekly lane rows add up to $19 while Semon's window total is $20.
 const weeklyBreakdown = {
   byLane: [
     lane("Weekly Release", windowSpend(9, { priorTotalUsd: 7 })), lane("Weekly Operations", windowSpend(8, { priorTotalUsd: 6 })),
     lane("Weekly Research", windowSpend(0)), lane("Weekly Support", windowSpend(0)), ...emptyLanes,
   ],
-  unmapped: lane("Other / unmapped", windowSpend(3, { priorTotalUsd: 3 })),
+  unmapped: lane("Other / unmapped", windowSpend(2, { priorTotalUsd: 3 })),
   byModel: [model("Weekly Model", windowSpend(20, { priorTotalUsd: 16 }))],
   byRoute: [{ label: "Weekly API", access: "", calls: 7, usdEst: 20 }],
 };
@@ -65,6 +66,12 @@ const monthlyBreakdown = {
   unmapped: lane("Other / unmapped", windowSpend(0)),
   byModel: [model("Monthly Model", windowSpend(12))],
   byRoute: [{ label: "Monthly API", access: "", calls: 1, usdEst: 12 }],
+};
+const rangeOnlyBreakdown = {
+  byLane: [lane("Range-only Research", rangeOnly)],
+  unmapped: lane("Other / unmapped", windowSpend(0)),
+  byModel: [model("Alpha Model", rangeOnly)],
+  byRoute: [],
 };
 const series = [
   { bucket: "2026-12-06", partial: false, pricedUsd: 9, completedGoals: 0, costPerGoalDone: null },
@@ -98,24 +105,26 @@ function costResponses(range) {
   const today = range === "today";
   const rolling = range === "24h";
   const noGoals = range === "30d";
+  const rangeOnly = range === "custom";
   const comparisonBasis = today ? "same_time_yesterday" : "semon_window";
   const from = range === "7d" ? "2026-12-02T06:00:00Z" : "2026-12-06T06:00:00Z";
   const completedGoals = noGoals ? 0 : today ? 1 : 12;
   const priorCompletedGoals = today || noGoals ? 4 : 12;
   const mergedPrs = 4;
-  const pricedUsd = today ? todayPricedUsd : noGoals ? 12 : 20;
+  // Factory's numeric rollup emits zero when the custom window has range-only usage.
+  const pricedUsd = today ? todayPricedUsd : noGoals ? 12 : rangeOnly ? 0 : 20;
   const spend = {
     observedAt: now, todayObservedAt: now, pricedUsd, costPerGoalDone: completedGoals ? pricedUsd / completedGoals : null,
     costPerMergedPr: pricedUsd / mergedPrs, ...(today ? { completedGoals } : {}), mergedPrs,
   };
   const unpriced = {
-    unpricedTokens: 900, cacheUnknownTokens: 3000, cacheRangeOnlyTokens: today ? 0 : 3000,
+    unpricedTokens: rangeOnly ? 0 : 900, cacheUnknownTokens: 3000, cacheRangeOnlyTokens: today ? 0 : 3000,
     estimatedUsd: today ? 2 : 0, estimatedTokens: today ? 3000 : 0, cacheUnknownRange: [1, 3],
     estimateSources: today ? estimateSources : [],
-    byHarness: [{ harness: "Studio", unpricedTokens: 900, cacheUnknownRange: null }],
+    byHarness: [{ harness: "Studio", unpricedTokens: rangeOnly ? 0 : 900, cacheUnknownRange: rangeOnly ? [1, 3] : null }],
   };
   const completeDelta = {
-    comparisonBasis, completeDays: 2, ...spend, priorPricedUsd: 16,
+    comparisonBasis, completeDays: 2, ...spend, pricedUsd: rangeOnly ? null : pricedUsd, priorPricedUsd: 16,
     completedGoals, priorCompletedGoals, mergedPrs, priorMergedPrs: today ? 2 : 4,
     priorCostPerGoalDone: 16 / priorCompletedGoals, priorCostPerMergedPr: today ? 8 : 4,
   };
@@ -134,8 +143,9 @@ function costResponses(range) {
         todayCompare: { mode: "same_time_yesterday", currentUsd: todayPricedUsd, priorUsd: 16, estimatedUsd: 2 },
         digest: { byLane: [{ lane: "Old digest lane", todayUsd: 99 }] },
         windowBreakdown: rolling ? null : {
-          comparisonBasis, timeZone,
-          ...(today ? { byLane, unmapped, byModel, byRoute } : noGoals ? monthlyBreakdown : weeklyBreakdown),
+          comparisonBasis, timeZone, pricedUsd: completeDelta.pricedUsd,
+          ...(today ? { byLane, unmapped, byModel, byRoute }
+            : noGoals ? monthlyBreakdown : rangeOnly ? rangeOnlyBreakdown : weeklyBreakdown),
         },
       },
       quality: {}, adoption: {},
@@ -166,7 +176,7 @@ test("Chromium renders selected-window Cost figures, breakdowns, and comparisons
     const { pathname, searchParams } = new URL(incoming.url, "http://127.0.0.1");
     if (pathname === "/") return outgoing.writeHead(200, { "content-type": "text/html; charset=utf-8" }).end(html);
     if (!pathname.startsWith("/v1/")) return outgoing.writeHead(204).end();
-    const range = searchParams.get("range") ?? "7d";
+    const range = searchParams.get("range") ?? (searchParams.has("from") ? "custom" : "7d");
     requests.push({ pathname, range, zone: searchParams.get("tz") });
     const response = costResponses(range)[pathname] ?? {
       "/v1/dashboard": dashboard, "/v1/semon/analytics": {}, "/v1/hosts": [], "/v1/lanes": [], "/v1/decisions": [],
@@ -204,12 +214,13 @@ test("Chromium renders selected-window Cost figures, breakdowns, and comparisons
       const breakdownValue = (section, name) => section.locator(".cost-row")
         .filter({ has: page.getByText(name, { exact: true }) }).locator(".cost-row-values > :first-child");
       const load = async (range, expected, section = panel) => {
-        await page.goto(`${origin}/#analytics/cost?range=${range}&compare=on`, { waitUntil: "domcontentloaded" });
+        const dates = range === "custom" ? "&from=2026-12-06&to=2026-12-07" : "";
+        await page.goto(`${origin}/#analytics/cost?range=${range}${dates}&compare=on`, { waitUntil: "domcontentloaded" });
         await section.getByText(expected, { exact: true }).first().waitFor();
       };
       await load("today", "Compared with same time yesterday", lanes);
       await assertBreakdownComparison("Compared with same time yesterday");
-      assert.equal(await spend.locator(".kpi-val").innerText(), "$20.00");
+      assert.equal(await spend.locator(".kpi-val").innerText(), "$21.00");
       assert.equal(await spend.locator(".kpi-val").count(), 1);
       assert.match(await spend.innerText(), /Partial total · 900 tokens unpriced \(Studio\)/);
       assert.doesNotMatch(await spend.innerText(), /range/);
@@ -235,7 +246,7 @@ test("Chromium renders selected-window Cost figures, breakdowns, and comparisons
       assert.doesNotMatch(await visible.filter({ hasText: "Ops" }).innerText(), /%/);
       assert.match(await visible.filter({ hasText: "Group 10" }).innerText(), /\$0\.00/);
       assert.equal(await breakdownValue(lanes, "Release Engineering").innerText(), "$8.00");
-      assert.equal(await breakdownValue(lanes, "Total").innerText(), "$20.00");
+      assert.equal(await breakdownValue(lanes, "Total").innerText(), "$21.00");
       assert.doesNotMatch(await lanes.innerText(), /team-|Old digest lane/);
       await lanes.getByRole("button", { name: "Show top 10" }).click();
       assert.equal(await visible.count(), 12);
@@ -309,8 +320,10 @@ test("Chromium renders selected-window Cost figures, breakdowns, and comparisons
       assert.equal(await visible.count(), 16);
       assert.equal(await breakdownValue(lanes, "Weekly Release").innerText(), "$9.00");
       assert.equal(await breakdownValue(lanes, "Weekly Operations").innerText(), "$8.00");
-      assert.equal(await breakdownValue(lanes, "Other / unmapped").innerText(), "$3.00");
+      assert.equal(await breakdownValue(lanes, "Other / unmapped").innerText(), "$2.00");
       assert.equal(await breakdownValue(lanes, "Total").innerText(), "$20.00");
+      assert.equal(await spend.locator(".kpi-val").innerText(), "$20.00");
+      assert.match(await spend.locator(".comparison-badge").innerText(), /\+25% vs prior window/);
       assert.equal(await breakdownValue(models, "Weekly Model · Studio").innerText(), "$20.00");
       assert.equal(await breakdownValue(routes, "Weekly API").innerText(), "$20.00");
       assert.equal(await lanes.getByText("Release Engineering", { exact: true }).count(), 0);
@@ -350,8 +363,13 @@ test("Chromium renders selected-window Cost figures, breakdowns, and comparisons
       assert.equal(await goal.count(), 0);
       assert.equal(await breakdownValue(lanes, "Monthly Research").innerText(), "$12.00");
       assert.equal(await breakdownValue(lanes, "Total").innerText(), "$12.00");
+      assert.equal(await spend.locator(".kpi-val").innerText(), "$12.00");
       assert.equal(await breakdownValue(models, "Monthly Model · Studio").innerText(), "$12.00");
       assert.equal(await breakdownValue(routes, "Monthly API").innerText(), "$12.00");
+      await load("custom", "Range-only Research", lanes);
+      assert.equal(await breakdownValue(lanes, "Total").innerText(), "Unavailable");
+      assert.equal(await spend.locator(".kpi-val").innerText(), "Unavailable");
+      assert.match(await spend.innerText(), /No priced spend · 3K tokens unpriced \(Studio\) · \$1\.00–\$3\.00 range/);
       await load("24h", "Breakdowns are shown for calendar ranges.");
       assert.equal(await body.getByText("Breakdowns are shown for calendar ranges.", { exact: true }).count(), 3);
       assert.doesNotMatch(await body.innerText(), /Old digest lane/);
