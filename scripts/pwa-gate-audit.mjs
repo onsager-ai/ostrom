@@ -2,6 +2,7 @@ import { mkdir, readFile, stat, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 
+import { ownerContentFindings } from "./pwa-gate/owner-experience.mjs";
 import { captureJourneys } from "./pwa-gate/journeys.mjs";
 import { validateSanitizedFixture } from "./pwa-gate/sanitize-fixture.mjs";
 
@@ -397,17 +398,24 @@ async function inspectAnalyticsTabs(page, state, label, visual) {
     if (name === "Cost" && label === "candidate") {
       const cost = page.locator("#analytics-cost");
       await cost.locator('[data-drill-target="spend"] .kpi-val').waitFor();
-      const copy = /\b(?:exact[\s\p{Pd}]*priced|source[\s\p{Pd}]*reported|coverage|metered|digest[\s\p{Pd}]*tokens)\b/iu;
-      if (copy.test(await cost.innerText())) throw new Error("Cost contains technical pricing copy");
+      const body = await cost.innerText();
+      if (/previous daily averages/i.test(body)) throw new Error("Cost mixes comparison windows");
+      const readout = cost.locator('[data-metric="costPerGoalDone"] .analytics-readout');
+      const copy = [{ area: "Cost", text: body }];
+      if (await readout.count() && /Unavailable/i.test(await readout.innerText())) {
+        throw new Error("Cost per goal chart has an unavailable readout");
+      }
       if (await cost.locator(".data-health, .live-semon-spend").count()) {
         throw new Error("Spend diagnostics belong in System Data Health");
       }
       if (mobile) {
         const info = page.getByRole("button", { name: "About this tab", exact: true });
         await info.click();
-        if (copy.test(await page.locator("#analytics-mobile-info").innerText())) throw new Error("Cost info contains technical pricing copy");
+        copy.push({ area: "Cost info", text: await page.locator("#analytics-mobile-info").innerText() });
         await info.click();
       }
+      const findings = ownerContentFindings(copy);
+      if (findings.length) throw new Error(findings.join(", "));
     }
     if (name === "Quality") {
       const breakdown = page.locator("#analytics-quality .dated-quality-audit summary");

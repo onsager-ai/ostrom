@@ -427,6 +427,7 @@ export function liveAnalyticsCost(
   const unpriced = activeWindow ? windowUnpriced(activeWindow.current, models) : null;
   const comparableUsd = (bucket: SpendWindow["current"] | undefined) =>
     bucket && hasMeteredSpend(bucket, bucket.priced_steps, bucket.unpriced_steps) ? meteredUsd(bucket) : null;
+  const selectedPricedUsd = comparableUsd(activeWindow?.current);
   const todayCurrent = todayWindow?.current ?? today?.totals.today;
   const todayPrior = todayWindow?.prior_comparable ?? today?.totals.same_time_yesterday;
   const cost = {
@@ -435,7 +436,8 @@ export function liveAnalyticsCost(
     todayUnpriced: todayWindow === activeWindow ? unpriced
       : todayWindow ? windowUnpriced(todayWindow.current, windowModelRows(todayWindow)) : null,
     windowBreakdown: activeWindow && mapper ? {
-      comparisonBasis, timeZone: activeWindow.tz, ...aggregateWindowLaneSpend(activeWindow.by_scope, lanes, mapper),
+      comparisonBasis, timeZone: activeWindow.tz, pricedUsd: selectedPricedUsd,
+      ...aggregateWindowLaneSpend(activeWindow.by_scope, lanes, mapper),
       byModel: windowModels(models),
       byRoute: activeWindow.by_route === undefined ? windowHarnessRoutes(models) : windowRoutes(activeWindow.by_route),
     } : null,
@@ -460,7 +462,7 @@ export function liveAnalyticsCost(
       comparisonBasis, completedGoals, priorCompletedGoals, mergedPrs, priorMergedPrs,
       completeDays: (Date.parse(to_date) - Date.parse(from_date)) / dayMs + 1,
       ...(granularity === "hour" && { completeHours: buckets.filter(({ partial }) => !partial).length }),
-      pricedUsd: comparableUsd(current), priorPricedUsd: priorUsd,
+      pricedUsd: selectedPricedUsd, priorPricedUsd: priorUsd,
       ...(current.cache_estimated_usd !== undefined && { estimatedUsd: current.cache_estimated_usd }),
       ...(prior.cache_estimated_usd !== undefined && { priorEstimatedUsd: prior.cache_estimated_usd }),
       costPerGoalDone: metrics.spend.costPerGoalDone, costPerMergedPr: metrics.spend.costPerMergedPr,
