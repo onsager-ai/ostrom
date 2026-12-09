@@ -16,7 +16,7 @@ import {
   listDecisionEvents as readDecisionEvents, listDecisions as readDecisions, verifyDecisionAudit as readDecisionAudit,
   insertOwnerDecisionChallenge, latestDecisionEventId, getOwnerDecisionChallenge, getConsumedOwnerDecisionChallenge,
   getOriginalDecisionAuditId, updatePendingOwnerDecision, insertOwnerDecisionAudit, insertDecision, linkDecisionFollowUpGoal,
-  updateDecisionAnswer, supersedeDecisionRow, expireDecisionRow, resolveLaneDecisionRow,
+  updateDecisionAnswer, supersedeDecisionRow, expireDecisionRow,
 } from "./decisions-store.ts";
 import {
   enqueueDecisionDeliveryRow, pendingDecisionDeliveries, recordDecisionDeliveryMismatchRow, recordDecisionDeliveryRow, recordDecisionInboxFailureRow,
@@ -2561,8 +2561,8 @@ export class PlatformStore {
       }
       insertDecision(this.db, {
         id, laneId: input.laneId ?? null, authority: input.authority, category: input.category, urgency: input.urgency, title: input.title,
-        evidenceJson: encode(input.evidence ?? null, "evidence"), recommendation: input.recommendation,
-        optionsJson: encode(input.options === undefined ? [] : input.options, "options"), requestedBy: input.requestedBy, createdAt: time, expiresAt,
+        evidenceJson: () => encode(input.evidence ?? null, "evidence"), recommendation: input.recommendation,
+        optionsJson: () => encode(input.options === undefined ? [] : input.options, "options"), requestedBy: input.requestedBy, createdAt: time, expiresAt,
       });
       if (followUpGoalId !== null) linkDecisionFollowUpGoal(this.db, id, followUpGoalId, time);
       this.appendDecisionEvent(id, "created", input.requestedBy, null, time);
@@ -2802,11 +2802,11 @@ export class PlatformStore {
   }
 
   private recordDecisionAnswer(id: string, input: Omit<AnswerDecisionInput, "status"> & {
-    status: AnswerDecisionInput["status"] | "resolved" | "deferred";
+    status: AnswerDecisionInput["status"] | "resolved" | "deferred" | "retracted";
   }, detail: JsonValue): Decision {
     const time = this.now();
     updateDecisionAnswer(this.db, {
-      status: input.status, decidedBy: input.decidedBy, answerJson: encode(input.answer, "answer"),
+      status: input.status, decidedBy: input.decidedBy, answerJson: () => encode(input.answer, "answer"),
       rationale: input.rationale ?? null, decidedAt: time, id,
     });
     this.appendDecisionEvent(id, "answered", input.decidedBy, detail, time);
@@ -3706,12 +3706,9 @@ export class PlatformStore {
       this.assertGenericDecisionWrite(decision);
       if (decision.status !== "pending") throw new DecisionStateError(id, decision.status, "resolve");
       const time = this.now();
-      resolveLaneDecisionRow(this.db, {
-        status, decidedBy: callerThread, answerJson: encode(note ?? null, "answer"), rationale: note ?? null, decidedAt: time, id,
-      });
-      this.appendDecisionEvent(id, "answered", callerThread,
-        { source: "lane_self", note: note ?? null }, time);
-      return this.getDecision(id)!;
+      return this.recordDecisionAnswer(id, {
+        status, decidedBy: callerThread, answer: note ?? null, rationale: note ?? null,
+      }, { source: "lane_self", note: note ?? null });
     });
   }
 

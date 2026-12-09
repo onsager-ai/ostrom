@@ -37,19 +37,20 @@ export function insertDecision(db: Pick<DatabaseSync, "prepare">, values: {
   category: Decision["category"];
   urgency: Decision["urgency"];
   title: string;
-  evidenceJson: string;
+  evidenceJson: () => string;
   recommendation: string;
-  optionsJson: string;
+  optionsJson: () => string;
   requestedBy: string;
   createdAt: string;
   expiresAt: string | null;
 }): void {
-  db.prepare(`INSERT INTO decision (
+  const statement = db.prepare(`INSERT INTO decision (
     id, lane_id, authority, category, urgency, title, evidence_json, recommendation,
     options_json, status, requested_by, answer_json, created_at, expires_at
-  ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?, 'null', ?, ?)`).run(
+  ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?, 'null', ?, ?)`);
+  statement.run(
   values.id, values.laneId, values.authority, values.category, values.urgency, values.title,
-  values.evidenceJson, values.recommendation, values.optionsJson, values.requestedBy, values.createdAt, values.expiresAt);
+  values.evidenceJson(), values.recommendation, values.optionsJson(), values.requestedBy, values.createdAt, values.expiresAt);
 }
 
 export function linkDecisionFollowUpGoal(db: Pick<DatabaseSync, "prepare">,
@@ -59,16 +60,17 @@ export function linkDecisionFollowUpGoal(db: Pick<DatabaseSync, "prepare">,
 }
 
 export function updateDecisionAnswer(db: Pick<DatabaseSync, "prepare">, values: {
-  status: Decision["status"];
+  status: Extract<DecisionStatus, "approved" | "rejected" | "resolved" | "deferred" | "retracted">;
   decidedBy: string;
-  answerJson: string;
+  answerJson: () => string;
   rationale: string | null;
   decidedAt: string;
   id: string;
 }): void {
-  db.prepare(`UPDATE decision
+  const statement = db.prepare(`UPDATE decision
     SET status = ?, decided_by = ?, answer_json = ?, rationale = ?, decided_at = ?
-    WHERE id = ?`).run(values.status, values.decidedBy, values.answerJson, values.rationale, values.decidedAt, values.id);
+    WHERE id = ?`);
+  statement.run(values.status, values.decidedBy, values.answerJson(), values.rationale, values.decidedAt, values.id);
 }
 
 export function supersedeDecisionRow(db: Pick<DatabaseSync, "prepare">, supersededById: string, id: string): void {
@@ -77,19 +79,6 @@ export function supersedeDecisionRow(db: Pick<DatabaseSync, "prepare">, supersed
 
 export function expireDecisionRow(db: Pick<DatabaseSync, "prepare">, id: string): void {
   db.prepare("UPDATE decision SET status = 'expired' WHERE id = ?").run(id);
-}
-
-export function resolveLaneDecisionRow(db: Pick<DatabaseSync, "prepare">, values: {
-  status: "resolved" | "retracted";
-  decidedBy: string;
-  answerJson: string;
-  rationale: string | null;
-  decidedAt: string;
-  id: string;
-}): void {
-  db.prepare(`UPDATE decision SET status = ?, decided_by = ?,
-    answer_json = ?, rationale = ?, decided_at = ? WHERE id = ?`).run(
-  values.status, values.decidedBy, values.answerJson, values.rationale, values.decidedAt, values.id);
 }
 
 export function insertOwnerDecisionChallenge(db: Pick<DatabaseSync, "prepare">,
