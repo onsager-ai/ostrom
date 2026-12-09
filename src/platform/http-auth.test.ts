@@ -106,6 +106,8 @@ test("host-bound HTTP tokens accept headerless reads and restrict writes to enro
   assert.deepEqual(await client.request("GET", "/v1/health"), { ok: true });
   const peers = await client.request<PeersMarkdownResponse>("GET", "/v1/roster/peers");
   assert.match(peers.markdown, /Example \| host-a \| env-a \| thread-a/);
+  assert.equal(peers.truncated, false);
+  assert.equal(peers.peers.find(({ slug }) => slug === lane.slug)?.threadId, "thread-a");
   const checkin = await client.request<{ lanes: unknown[] }>("GET", "/v1/lanes/checkin");
   assert(checkin.lanes.length > 0);
 

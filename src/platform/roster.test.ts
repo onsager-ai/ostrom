@@ -336,11 +336,11 @@ test("peers render as a deterministic seven-column table on all three interfaces
   const { store, client, cli, cliJson, mcp, now } = await fixture(t);
   store.setLaneRoster("fixture-z", { name: "Fixture | tools\r\nLane", priorityRank: 1, ...coordinates("fixture-thread-1"),
     projectPaths: ["/fixture/project-a", "/fixture/project-b"], repositories: ["fixture/one", "fixture/two"] });
-  store.setLaneRoster("fixture-a", { name: "Fixture paused", status: "paused", priorityRank: 1, parkedReason: "Wait | later",
+  store.setLaneRoster("fixture-a", { name: "Fixture paused", role: "observer", status: "paused", priorityRank: 1, parkedReason: "Wait | later",
     projectPaths: ["/fixture/hidden"], repositories: ["fixture/parked"] });
   store.setLaneRoster("fixture-b", { name: "Fixture archived", status: "archived", priorityRank: 2, parkedReason: "Archived" });
   store.createLane({ slug: "fixture-chief", name: "Fixture Chief PM", role: "chief_pm", priorityRank: 100 });
-  const expected: PeersMarkdownResponse = {
+  const expected: Omit<PeersMarkdownResponse, "peers" | "truncated"> = {
     generatedAt: now.toISOString(), laneCount: 4, activeCount: 2, parkedCount: 2,
     markdown: [
       "| Name | Host | environmentId | threadId | State | Project | Repository |",
@@ -352,13 +352,73 @@ test("peers render as a deterministic seven-column table on all three interfaces
       "",
     ].join("\n"),
   };
-  assert.deepEqual(store.renderPeersMarkdown(now), expected);
-  for (const result of [await client.request<PeersMarkdownResponse>("GET", "/v1/roster/peers"),
+  for (const result of [store.renderPeersMarkdown(now), await client.request<PeersMarkdownResponse>("GET", "/v1/roster/peers"),
     await mcp<PeersMarkdownResponse>("roster_render_peers"), await cliJson<PeersMarkdownResponse>("roster", "peers")]) {
-    assert(Number.isFinite(Date.parse(result.generatedAt)));
-    assert.deepEqual(result, { ...expected, generatedAt: result.generatedAt });
+    const { peers, truncated, ...legacy } = result;
+    assert(Number.isFinite(Date.parse(legacy.generatedAt)));
+    assert.deepEqual(legacy, { ...expected, generatedAt: legacy.generatedAt });
+    assert.equal(truncated, false);
+    assert.deepEqual(peers.map(({ slug, host, environmentId, threadId, role, status, projectPaths, repositories }) =>
+      [slug, host, environmentId, threadId, role, status, projectPaths, repositories]), [
+      ["fixture-chief", null, null, null, "chief_pm", "active", [], []],
+      ["fixture-a", null, null, null, "observer", "paused", ["/fixture/hidden"], ["fixture/parked"]],
+      ["fixture-z", "fixture-host", "fixture-env", "fixture-thread-1", "lane", "active",
+        ["/fixture/project-a", "/fixture/project-b"], ["fixture/one", "fixture/two"]],
+      ["fixture-b", null, null, null, "lane", "archived", [], []],
+    ]);
   }
   assert.equal(await cli("roster", "peers"), expected.markdown);
+  const limited = await cliJson<PeersMarkdownResponse>("roster", "peers", "--limit", "2");
+  assert.equal(limited.truncated, true);
+  assert.equal(limited.laneCount, 4);
+  assert.deepEqual(limited.peers.map(({ slug }) => slug), ["fixture-chief", "fixture-a"]);
+  assert.equal(limited.markdown, expected.markdown.split("\n").slice(0, 4).join("\n") + "\n");
+});
+
+test("structured peers are capped even when Markdown is unrestricted", async (t) => {
+  const { store, client } = await fixture(t);
+  for (let index = 0; index <= 200; index++) {
+    store.setLaneRoster(`fixture-${index}`, { name: `Fixture ${index}`, priorityRank: index + 1 });
+  }
+  const path = "/v1/roster/peers";
+  const response = await client.request<PeersMarkdownResponse>("GET", path);
+  assert.equal(response.laneCount, 201);
+  assert.equal(response.peers.length, 200);
+  assert.equal(response.truncated, true);
+  assert.match(response.markdown, /\| Fixture 200 \|/);
+  await assert.rejects(client.request("GET", path + "?limit=201"), { status: 400 });
+});
+
+test("peer source requires an exact environment and a complete T3 owner listing", async (t) => {
+  const { store, now, at } = await fixture(t);
+  const threadId = "fixture-exact-owner";
+  store.setLaneRoster("fixture-owner", { name: "Fixture Owner", ...coordinates(threadId) });
+  const source = () => store.renderPeersMarkdown(now).peers[0]!.source;
+  const unknown = { status: "unknown", connectionState: null, lastCompleteOwnerListingAt: null, ownerListed: null };
+  assert.deepEqual(source(), unknown);
+  const host = { hostId: "fixture-host", label: "Fixture", mcpUrl: "http://fixture.invalid/mcp", originNamespace: null,
+    environmentId: "fixture-env", connectionState: "connected" as const, lastReconciledAt: now.toISOString() };
+  store.upsertT3HostState(host);
+  const connectedUnknown = { ...unknown, connectionState: "connected" };
+  assert.deepEqual(source(), connectedUnknown);
+  const observedAt = at(4).toISOString();
+  const thread = { threadId, title: "Fixture Owner", parentThreadId: null, relationshipToParent: null, settled: false };
+  store.syncLaneOwnersFromT3(host.hostId, host.environmentId, [thread], { observedAt, completeThreadList: false });
+  assert.deepEqual(source(), connectedUnknown);
+  store.syncLaneOwnersFromT3(host.hostId, host.environmentId, [], { observedAt });
+  assert.deepEqual(source(), { status: "observed", connectionState: "connected", lastCompleteOwnerListingAt: observedAt,
+    ownerListed: false });
+  store.syncLaneOwnersFromT3(host.hostId, host.environmentId, [thread], { observedAt });
+  const observed = { status: "observed", connectionState: "connected", lastCompleteOwnerListingAt: observedAt, ownerListed: true };
+  assert.deepEqual(source(), observed);
+  store.upsertT3HostState({ ...host, partialCoverage: true });
+  assert.deepEqual(source(), { ...observed, status: "unknown" });
+  store.upsertT3HostState({ ...host, connectionState: "stale" });
+  assert.deepEqual(source(), { ...observed, status: "stale", connectionState: "stale" });
+  store.upsertT3HostState({ ...host, connectionState: "auth_expired" });
+  assert.deepEqual(source(), { ...observed, status: "unavailable", connectionState: "auth_expired" });
+  store.upsertT3HostState({ ...host, environmentId: "fixture-new-env" });
+  assert.deepEqual(source(), unknown);
 });
 
 test("the nudge feed selects silent active lanes with routable owners and no live runs", async (t) => {

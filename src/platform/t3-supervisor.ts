@@ -312,7 +312,7 @@ export async function reconcileT3HostOnce(client: T3McpClient, store: PlatformSt
       ...thread,
       archived: thread.archived === true
         || (statuses.get(thread.threadId) ?? knownAgents.get(idFor(thread.threadId))?.status) === "offline",
-    })), { completeThreadList: fullCursor === null });
+    })), { completeThreadList: fullCursor === null, observedAt });
   }
   return state;
 }

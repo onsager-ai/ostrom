@@ -1812,7 +1812,6 @@ test("Duhem #9 preview pins opaque mobile chrome and reserves the iOS safe areas
   assert.doesNotMatch(css, /(?:^|\n)\s*(?:html|body|#app)\s*\{[^}]*backdrop-filter/);
   assert.match(css, /\.app > div \{[^}]*--topbar-height: calc\(env\(safe-area-inset-top, 0px\) \+ var\(--topbar-content-height\) \+ 12px\);\s*padding-top: var\(--topbar-height\)/);
   assert.match(css, /#page-title \{ font-size: 18px; line-height: 1\.15; font-weight: 700 \}/);
-  assert.match(css, /\.pulse-problems-more \{ flex: none; white-space: nowrap \}/);
   assert.match(css, /\.topbar:has\(#back-btn:not\(\[hidden\]\)\) #page-title \{[^}]*overflow: visible; white-space: normal/);
   assert.match(css, /\.page-title \{[^}]*text-overflow: ellipsis; white-space: nowrap/);
   assert.match(css, /\.brand-mark \{ width: 22px; height: 22px/);
@@ -5234,8 +5233,8 @@ test("Home summarizes lane issues quietly and opens owner alert details in place
   assert.equal(disclosure.getAttribute("aria-controls"), "pulse-problems-list");
   assert.equal(disclosure.getAttribute("aria-expanded"), "false");
   assert.equal(list.hidden, true);
-  assert.equal(previewText(disclosure), "worker-a disk 88% full Deming +4 ›");
-  assert.equal(disclosure.getAttribute("aria-label"), "5 alerts: worker-a disk 88% full · Deming");
+  assert.equal(previewText(disclosure), "5 alerts · Low disk space on worker-a ›");
+  assert.equal(disclosure.getAttribute("aria-label"), "5 alerts · Low disk space on worker-a");
   disclosure.events.get("click")?.();
   assert.equal(disclosure.getAttribute("aria-expanded"), "true");
   assert.equal(list.hidden, false);
@@ -5289,8 +5288,8 @@ test("Home summarizes lane issues quietly and opens owner alert details in place
   assert.equal(browser.focused, disclosure);
   assert.equal(disclosure.getAttribute("aria-expanded"), "true");
   assert.equal(list.hidden, false);
-  assert.equal(previewText(disclosure), "worker-a disk 89% full Deming +4 ›");
-  assert.equal(disclosure.getAttribute("aria-label"), "5 alerts: worker-a disk 89% full · Deming");
+  assert.equal(previewText(disclosure), "5 alerts · Low disk space on worker-a ›");
+  assert.match(previewText(list), /worker-a disk 89% full/);
   assert.equal(view.querySelector(".pulse-decision-action"), undefined);
 
   view.querySelector(".pulse-row")?.events.get("click")?.();
@@ -5333,6 +5332,7 @@ test("Home puts critical host and budget alerts ahead of watch rows", async () =
   assert.equal(hero.dataset.tone, "watch");
   assert.equal(hero.querySelector("h2")?.textContent, "1 thing needs you");
   const rows = view.querySelectorAll(".pulse-row");
+  assert.equal(previewText(view.querySelector(".pulse-problems-btn")!), `${rows.length} alerts · East sign-in expired ›`);
   assert.deepEqual(rows.slice(0, 4).map(previewText), [
     "East sign-in expired Host operations ›",
     "2 failed services on critical-host Host operations ›",
@@ -5353,13 +5353,22 @@ test("Home uptime alert shows the cause and reports last failure and target clea
       const lastFailureAt = valid ? "2026-12-04T08:56:00Z" : "2026-13-04T08:56:00Z";
       const clearsAt = valid ? "2026-12-05T08:52:00Z" : "unavailable";
       const browser = await previewFunctions(true, (path) => path === "/v1/dashboard" ? {
-        ...Object(responseFor(path)),
+        ...Object(responseFor(path)), hosts: [], sourceFreshness: [],
+        policyAlerts: [
+          { ruleCode: "two_failure_stop", createdAt: latest },
+          { ruleCode: "budget_warning", createdAt: latest },
+        ],
         availability: { window24h: { uptimePct: 99.3 }, latest: { ts: latest }, detail: { cause, lastFailureAt, clearsAt } },
       } : responseFor(path), { hash: "#home", mobile: true });
       await browserTurn();
       const view = browser.element("view");
-      view.querySelector(".pulse-problems-btn")?.events.get("click")?.();
-      const row = view.querySelectorAll(".pulse-row").find((entry) => previewText(entry).startsWith("Ostrom uptime"));
+      const disclosure = view.querySelector(".pulse-problems-btn");
+      assert(disclosure);
+      assert.equal(previewText(disclosure), "3 alerts · Ostrom uptime below target ›");
+      disclosure.events.get("click")?.();
+      const rows = view.querySelectorAll(".pulse-row");
+      assert.equal(rows.length, 3);
+      const [row] = rows;
       assert(row);
       assert.match(previewText(row), /Dashboard returned HTTP 502/);
       row.events.get("click")?.();
@@ -5629,12 +5638,13 @@ test("Home repeated failure details name the lane and link directly to its pull 
 
   const view = browser.element("view");
   assert.equal(previewText(view.querySelector(".pulse-hero")!), "Nothing needs you All decisions ›");
-  const disclosure = view.querySelector(".pulse-problems-btn");
-  assert(disclosure);
-  assert.equal(previewText(disclosure), "Repeated failures Release Engineering ›");
-  assert.equal(disclosure.getAttribute("aria-label"), "1 alert: Repeated failures · Release Engineering");
-  disclosure.events.get("click")?.();
-  view.querySelector(".pulse-row")?.events.get("click")?.();
+  assert.equal(view.querySelector(".pulse-problems-wrap"), undefined);
+  const [row, ...extraRows] = view.querySelectorAll(".pulse-row");
+  assert(row);
+  assert.deepEqual(extraRows, []);
+  assert.equal(previewText(row), "Repeated failures Release Engineering ›");
+  assert.equal(row.getAttribute("aria-label"), "Repeated failures · Release Engineering · Warning");
+  row.events.get("click")?.();
   assert.equal(browser.hash, "#home");
   assert.equal(browser.element("pulse-alert-sheet").open, true);
   assert.equal(browser.element("pulse-alert-heading").textContent, "Repeated failures");
@@ -5671,7 +5681,7 @@ test("Home repeated failure details name the lane and link directly to its pull 
   policyAlerts = [policyAlerts[3]!];
   browser.element("refresh-view").events.get("click")?.();
   await browserTurn();
-  assert.equal(disclosure.getAttribute("aria-label"), "1 alert: Decision delivery failed");
+  assert.equal(view.querySelector(".pulse-problems-wrap"), undefined);
   const genericRow = view.querySelector(".pulse-row")!;
   assert.equal(previewText(genericRow), "Decision delivery failed ›");
   assert.equal(genericRow.getAttribute("aria-label"), "Decision delivery failed · Critical");
@@ -6859,13 +6869,12 @@ test("Home links lane issues to Fleet, which keeps blockers, stale goals, and po
   }, { hash: "#home", mobile: true, globals: { Date: FixtureDate } });
   await browserTurn();
   const view = browser.element("view");
-  const problems = view.querySelector(".pulse-problems");
-  assert(problems);
-  const spend = problems.children.find((row) => row.querySelector("strong")?.textContent === "Spend near budget cap");
+  const problems = view.querySelectorAll(".pulse-row");
+  const spend = problems.find((row) => row.querySelector("strong")?.textContent === "Spend near budget cap");
   assert(spend);
   assert.equal(previewText(spend), "Spend near budget cap Score lane ›");
   assert.equal(spend.dataset.severity, "Warning");
-  assert.doesNotMatch(previewText(problems), /Waiting for input|Lane quiet|CI checks failing|Repeated failures/);
+  assert.doesNotMatch(problems.map(previewText).join("\n"), /Waiting for input|Lane quiet|CI checks failing|Repeated failures/);
   assert.equal(view.querySelector(".pulse-decision-action"), undefined);
   assert.doesNotMatch(previewText(view), /Collect the data|Which review should proceed|Weekly spend reached|Parked thread/);
 

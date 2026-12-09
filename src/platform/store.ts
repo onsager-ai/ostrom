@@ -14,6 +14,10 @@ import { validateCheckpointWriteInput } from "./checkpoint-validation.ts";
 import {
   appendDecisionEvent as insertDecisionEvent, getDecision as readDecision,
   listDecisionEvents as readDecisionEvents, listDecisions as readDecisions, verifyDecisionAudit as readDecisionAudit,
+  insertOwnerDecisionChallenge, latestDecisionEventId, getOwnerDecisionChallenge, getConsumedOwnerDecisionChallenge,
+  getOriginalDecisionAuditId, updatePendingOwnerDecision, insertOwnerDecisionAudit,
+  updateDecisionAnswer,
+  supersedeDecisionRow, expireDecisionRow, insertDecisionFollowUpGoal, insertDecisionRow, deleteDecisionFollowUpGoal, upsertDecisionFollowUpGoal,
 } from "./decisions-store.ts";
 import {
   enqueueDecisionDeliveryRow, pendingDecisionDeliveries, recordDecisionDeliveryMismatchRow, recordDecisionDeliveryRow, recordDecisionInboxFailureRow,
@@ -58,7 +62,7 @@ import {
   decisionCategories, decisionQuickActions, decisionStatuses, decisionUrgencies, factoryGranularities, factoryRanges, frictionKinds, frictionStatuses,
   dashboardSpendWindows, isSemonKey, laneHarnesses, laneRoles, laneStatuses, runStatuses, spendSources, spendWindow,
   announcementPriorities, checkpointKinds, controlModelRuleIds, etaBasis, etaWaitReasons,
-  identityShadowStatuses,
+  identityShadowStatuses, rosterPeersMaxRows,
 } from "./types.ts";
 import type {
   AdoptionDailyTraffic, AdoptionDetail, AdoptionSnapshot, AdoptionSummary, Agent, AnalyticsSummary, Budget, Decision, DecisionEvent, DecisionStatus, DecisionVerification, FrictionEntry,
@@ -72,7 +76,7 @@ import type {
   CapabilityWriteAuditEntry, RecordCapabilityWriteAuditInput,
   AgentIdentityKey, IdentityShadowStatus,
   ControlModelAdvisoryLogStats, ControlModelAdvisoryRecord, RuleId,
-  HostAlertSummary, LaneCheckinEntry, LaneCheckinResponse, LaneNudgesResponse, PeersMarkdownResponse, ThreadContextMetric,
+  HostAlertSummary, LaneCheckinEntry, LaneCheckinResponse, LaneNudgesResponse, PeersMarkdownResponse, RosterPeer, ThreadContextMetric,
   EtaDoneInput, EtaEstimateInput, EtaReport, EtaStartInput, EtaTask, EtaTaskKey,
 } from "./types.ts";
 
@@ -158,7 +162,6 @@ export class DecisionReplayError extends Error {
 
 const decisionConfirmationTtlMs = 120_000;
 
-type DecisionChallenge = { id: string; event_id: number; expires_at: string };
 export type { DecisionDelivery, DecisionDeliveryPath } from "./decision-outbox-store.ts";
 
 type OptionalFields<T, K extends keyof T> = Omit<T, K> & Partial<Pick<T, K>>;
@@ -1390,7 +1393,7 @@ export interface OwnerLogDecisionLink {
 export class PlatformStore {
   private rosterSnapshot: RosterSnapshot | undefined;
   private readonly t3LaneOwnerLists = new Map<string, {
-    environmentId: string; threads: readonly T3LaneOwnerThread[]; completeThreadList: boolean;
+    environmentId: string; threads: readonly T3LaneOwnerThread[]; completeThreadList: boolean; observedAt: string | null;
   }>();
   private readonly db: DatabaseSync;
   private readonly clock: () => Date | string;
@@ -2557,15 +2560,12 @@ export class PlatformStore {
           throw new PlatformValidationError(`unknown follow-up goal ${followUpGoalId}`);
         }
       }
-      this.db.prepare(`INSERT INTO decision (
-        id, lane_id, authority, category, urgency, title, evidence_json, recommendation,
-        options_json, status, requested_by, answer_json, created_at, expires_at
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?, 'null', ?, ?)`).run(
-      id, input.laneId ?? null, input.authority, input.category, input.urgency, input.title,
-      encode(input.evidence ?? null, "evidence"), input.recommendation,
-      encode(input.options === undefined ? [] : input.options, "options"), input.requestedBy, time, expiresAt);
-      if (followUpGoalId !== null) this.db.prepare(`INSERT INTO decision_follow_up_goal (decision_id, goal_id, linked_at)
-        VALUES (?, ?, ?)`).run(id, followUpGoalId, time);
+      insertDecisionRow(this.db, () => [
+        id, input.laneId ?? null, input.authority, input.category, input.urgency, input.title,
+        encode(input.evidence ?? null, "evidence"), input.recommendation,
+        encode(input.options === undefined ? [] : input.options, "options"), input.requestedBy, time, expiresAt,
+      ]);
+      if (followUpGoalId !== null) insertDecisionFollowUpGoal(this.db, id, followUpGoalId, time);
       this.appendDecisionEvent(id, "created", input.requestedBy, null, time);
       return this.getDecision(id)!;
     });
@@ -2672,15 +2672,14 @@ export class PlatformStore {
       const now = this.now();
       this.requireOwnerDecision(id, action, now);
       const confirmationToken = randomBytes(32).toString("base64url");
-      this.db.prepare(`INSERT INTO decision_challenge (id, token_digest, decision_id, action, actor_sub, event_id, expires_at)
-        VALUES (?, ?, ?, ?, ?, ?, ?)`).run(randomUUID(), sha256Hex(confirmationToken), id, action, actor.sub,
-        this.latestDecisionEvent(id), new Date(Date.parse(now) + decisionConfirmationTtlMs).toISOString());
+      insertOwnerDecisionChallenge(this.db, () => [randomUUID(), sha256Hex(confirmationToken), id, action, actor.sub,
+        this.latestDecisionEvent(id), new Date(Date.parse(now) + decisionConfirmationTtlMs).toISOString()]);
       return { confirmationToken };
     });
   }
 
   private latestDecisionEvent(id: string): number {
-    return this.write<{ id: number }>("SELECT id FROM decision_event WHERE decision_id = ? ORDER BY id DESC LIMIT 1", id).id;
+    return latestDecisionEventId({ write: this.write.bind(this) }, id);
   }
 
   private requireOwnerDecision(id: string, action: OwnerDecisionAction, now: string): Decision {
@@ -2705,11 +2704,11 @@ export class PlatformStore {
     assertVerifiedOwnerActor(actor);
     return this.transaction(() => {
       const now = this.now();
-      const challenge = this.get<DecisionChallenge>(`SELECT id, event_id, expires_at FROM decision_challenge
-        WHERE token_digest = ? AND decision_id = ? AND action = ? AND actor_sub = ?`, sha256Hex(token), id, action, actor.sub);
+      const tokenDigest = sha256Hex(token);
+      const challenge = getOwnerDecisionChallenge({ get: this.get.bind(this) }, tokenDigest, id, action, actor.sub);
       if (challenge === null) throw new M4WritePolicyError("confirmation_required", "a valid confirmation token is required");
       // The unique audit link consumes the challenge in the same transaction as its outcome and delivery.
-      const consumed = this.get<{ audit_id: string }>("SELECT audit_id FROM decision_audit WHERE challenge_id = ?", challenge.id);
+      const consumed = getConsumedOwnerDecisionChallenge({ get: this.get.bind(this) }, challenge.id);
       if (consumed !== null) throw new DecisionReplayError(this.verifyDecisionAudit(consumed.audit_id)!);
       if (challenge.expires_at <= now) throw new DecisionExpiredError("Confirmation expired");
       const decision = this.requireOwnerDecision(id, action, now);
@@ -2724,17 +2723,14 @@ export class PlatformStore {
       const answer = action === "approve" ? explicitAnswer ?? decision.recommendation
         : action === "reject" ? explicitAnswer ?? "Rejected" : null;
       if (action === "retract") {
-        retracts = this.write<{ audit_id: string }>("SELECT audit_id FROM decision_audit WHERE decision_id = ? AND action <> 'retracted'", id).audit_id;
+        retracts = getOriginalDecisionAuditId({ write: this.write.bind(this) }, id).audit_id;
       } else {
-        const result = this.db.prepare(`UPDATE decision SET status = ?, decided_by = ?, decided_at = ?, answer_json = ?, rationale = ?
-          WHERE id = ? AND status = 'pending'`).run(status, actorLabel, now, encode(answer, "answer"), note, id);
-        if (result.changes !== 1) throw new DecisionStateError(id, decision.status, action);
+        const changes = updatePendingOwnerDecision(this.db, status, actorLabel, now, () => encode(answer, "answer"), note, id);
+        if (changes !== 1) throw new DecisionStateError(id, decision.status, action);
       }
       this.appendDecisionEvent(id, "answered", actorLabel, { action, status, source, resolution: answer, note }, now);
-      this.db.prepare(`INSERT INTO decision_audit (audit_id, decision_id, actor_sub, actor_email, action, note,
-        challenge_id, decision_sha256, confirmed_at, client_origin, retracts_audit_id)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`).run(auditId, id, actor.sub, actor.email, status, note,
-        challenge.id, decisionDigest(decision), now, clientOrigin, retracts);
+      insertOwnerDecisionAudit(this.db, auditId, id, actor.sub, actor.email, status, note, challenge.id,
+        () => decisionDigest(decision), now, clientOrigin, retracts);
       enqueueDecisionDeliveryRow(this.db, auditId, clientRequestId, deliveryPath);
       if (action === "approve" || action === "defer" || (action === "reject" && source === "hayek")) {
         this.recordOperatorAudit({
@@ -2810,9 +2806,7 @@ export class PlatformStore {
     status: AnswerDecisionInput["status"] | "resolved" | "deferred";
   }, detail: JsonValue): Decision {
     const time = this.now();
-    this.db.prepare(`UPDATE decision
-      SET status = ?, decided_by = ?, answer_json = ?, rationale = ?, decided_at = ?
-      WHERE id = ?`).run(input.status, input.decidedBy, encode(input.answer, "answer"), input.rationale ?? null, time, id);
+    updateDecisionAnswer(this.db, () => [input.status, input.decidedBy, encode(input.answer, "answer"), input.rationale ?? null, time, id]);
     this.appendDecisionEvent(id, "answered", input.decidedBy, detail, time);
     return this.getDecision(id)!;
   }
@@ -2827,7 +2821,7 @@ export class PlatformStore {
       if (this.getDecision(input.supersededById) === null) {
         throw new PlatformValidationError(`unknown replacement decision ${input.supersededById}`);
       }
-      this.db.prepare("UPDATE decision SET status = 'superseded', superseded_by_id = ? WHERE id = ?").run(input.supersededById, id);
+      supersedeDecisionRow(this.db, () => [input.supersededById, id]);
       this.appendDecisionEvent(id, "superseded", input.actor,
         { supersededById: input.supersededById, rationale: input.rationale ?? null }, this.now());
       return this.getDecision(id)!;
@@ -2840,7 +2834,7 @@ export class PlatformStore {
     return this.transaction(() => {
       const decision = this.requireDecisionState(id, ["pending", "deferred"], "expire");
       if (decision.ownerDeliveryStatus !== undefined) throw new DecisionStateError(id, decision.status, "expire");
-      this.db.prepare("UPDATE decision SET status = 'expired' WHERE id = ?").run(id);
+      expireDecisionRow(this.db, id);
       this.appendDecisionEvent(id, "expired", input.actor, { rationale: input.rationale ?? null }, this.now());
       return this.getDecision(id)!;
     });
@@ -2901,11 +2895,9 @@ export class PlatformStore {
         }
       }
       if (goalId === null) {
-        this.db.prepare("DELETE FROM decision_follow_up_goal WHERE decision_id = ?").run(decisionId);
+        deleteDecisionFollowUpGoal(this.db, decisionId);
       } else {
-        this.db.prepare(`INSERT INTO decision_follow_up_goal (decision_id, goal_id, linked_at) VALUES (?, ?, ?)
-          ON CONFLICT(decision_id) DO UPDATE SET goal_id = excluded.goal_id, linked_at = excluded.linked_at`)
-          .run(decisionId, goalId, this.now());
+        upsertDecisionFollowUpGoal(this.db, () => [decisionId, goalId, this.now()]);
       }
       return this.getDecision(decisionId)!;
     });
@@ -3346,6 +3338,10 @@ export class PlatformStore {
   }
 
   renderPeersMarkdown(now = new Date(), limit?: number): PeersMarkdownResponse {
+    return this.transaction(() => this.readPeers(now, limit), "read");
+  }
+
+  private readPeers(now: Date, limit?: number): PeersMarkdownResponse {
     const lanes = this.listLanes().sort(chiefPmFirst);
     const activeCount = lanes.filter(({ status }) => status === "active").length;
     const cell = (value: string | null) => (value ?? "").replaceAll("\\", "\\\\").replaceAll("|", "\\|").replace(/\r\n?|\n/g, "<br>");
@@ -3358,13 +3354,37 @@ export class PlatformStore {
     });
     const markdown = ["| Name | Host | environmentId | threadId | State | Project | Repository |",
       "| --- | --- | --- | --- | --- | --- | --- |", ...rows, ""].join("\n");
-    return { generatedAt: now.toISOString(), laneCount: lanes.length, activeCount, parkedCount: lanes.length - activeCount, markdown };
+    const hosts = new Map(this.listT3HostStates().map((host) => [host.hostId, host]));
+    const peers = lanes.slice(0, Math.min(limit ?? rosterPeersMaxRows, rosterPeersMaxRows)).map((lane): RosterPeer => ({
+      slug: lane.slug, name: lane.name, host: lane.ownerHost, environmentId: lane.ownerEnvId, threadId: lane.ownerThreadId,
+      role: lane.role, status: lane.status, repositories: lane.repositories, projectPaths: lane.projectPaths,
+      source: this.readPeerSource(lane, hosts),
+    }));
+    return { generatedAt: now.toISOString(), laneCount: lanes.length, activeCount, parkedCount: lanes.length - activeCount,
+      markdown, peers, truncated: peers.length < lanes.length };
+  }
+
+  private readPeerSource({ ownerHost, ownerEnvId, ownerThreadId }: Lane,
+    hosts: ReadonlyMap<string, T3HostState>): RosterPeer["source"] {
+    const host = ownerHost === null ? undefined : hosts.get(ownerHost);
+    if (host === undefined || ownerEnvId === null || ownerThreadId === null || host.environmentId !== ownerEnvId) {
+      return { status: "unknown", connectionState: null, lastCompleteOwnerListingAt: null, ownerListed: null };
+    }
+    const list = this.t3LaneOwnerLists.get(host.hostId);
+    const completeList = list?.environmentId === ownerEnvId && list.completeThreadList ? list : undefined;
+    const lastCompleteOwnerListingAt = completeList?.observedAt ?? null;
+    const ownerListed = completeList?.observedAt != null ? completeList.threads.some(({ threadId }) => threadId === ownerThreadId) : null;
+    const { connectionState } = host;
+    const status = connectionState === "stale" ? "stale"
+      : connectionState === "auth_expired" || connectionState === "disconnected" ? "unavailable"
+      : connectionState === "connected" && !host.partialCoverage && ownerListed !== null ? "observed" : "unknown";
+    return { status, connectionState, lastCompleteOwnerListingAt, ownerListed };
   }
 
   syncLaneOwnersFromT3(hostId: string, environmentId: string, threads: readonly T3LaneOwnerThread[],
-    { completeThreadList = true } = {}):
+    { completeThreadList = true, observedAt = null }: { completeThreadList?: boolean; observedAt?: string | null } = {}):
     { decisionId: string; laneSlug: string; previousOwnerAgent: string | null; nextOwnerAgent: string; reason: string }[] {
-    this.t3LaneOwnerLists.set(hostId, { environmentId, threads, completeThreadList });
+    this.t3LaneOwnerLists.set(hostId, { environmentId, threads, completeThreadList, observedAt });
     return this.transaction(() => {
       const hosts = this.listT3HostStates();
       // Wait for the initial listings before deciding that a title is unique.
@@ -3493,9 +3513,7 @@ export class PlatformStore {
       input.metricSource ?? null, input.metricCurrent ?? null, input.metricTarget, week, weeklyPlan, approvedDecisionId, time,
       Number(input.metricSource !== undefined));
       if (approvedDecisionId !== null) {
-        this.db.prepare(`INSERT INTO decision_follow_up_goal (decision_id, goal_id, linked_at) VALUES (?, ?, ?)
-          ON CONFLICT(decision_id) DO UPDATE SET goal_id = excluded.goal_id, linked_at = excluded.linked_at`)
-          .run(approvedDecisionId, row.id, time);
+        upsertDecisionFollowUpGoal(this.db, () => [approvedDecisionId, row.id, time]);
       }
       return goalFromRow(row);
     });
@@ -3710,9 +3728,7 @@ export class PlatformStore {
       this.assertGenericDecisionWrite(decision);
       if (decision.status !== "pending") throw new DecisionStateError(id, decision.status, "resolve");
       const time = this.now();
-      this.db.prepare(`UPDATE decision SET status = ?, decided_by = ?,
-        answer_json = ?, rationale = ?, decided_at = ? WHERE id = ?`).run(
-      status, callerThread, encode(note ?? null, "answer"), note ?? null, time, id);
+      updateDecisionAnswer(this.db, () => [status, callerThread, encode(note ?? null, "answer"), note ?? null, time, id]);
       this.appendDecisionEvent(id, "answered", callerThread,
         { source: "lane_self", note: note ?? null }, time);
       return this.getDecision(id)!;

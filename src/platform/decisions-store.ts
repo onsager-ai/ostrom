@@ -1,6 +1,6 @@
 import type { DatabaseSync, SQLInputValue } from "node:sqlite";
 
-import type { Decision, DecisionAudit, DecisionEvent, DecisionStatus, JsonValue } from "./types.ts";
+import type { Decision, DecisionAudit, DecisionAuditAction, DecisionEvent, DecisionStatus, JsonValue, OwnerDecisionAction } from "./types.ts";
 import { decisionDeliveryStatusRead } from "./migrations.ts";
 
 export type DecisionFilter = Partial<Pick<Decision, "authority" | "urgency" | "laneId">> & {
@@ -26,12 +26,95 @@ interface DecisionReader {
 
 type DecisionAuditRow = Omit<DecisionAudit, "actor" | "active"> & { actor_sub: string; actor_email: string };
 type DecisionEventRow = Omit<DecisionEvent, "detail"> & { detail: string };
+type DecisionChallenge = { id: string; event_id: number; expires_at: string };
+
+type DecisionSqlWriter = { write<T>(sql: string, ...args: SQLInputValue[]): T };
+
+export function insertOwnerDecisionChallenge(db: Pick<DatabaseSync, "prepare">,
+  values: () => [string, string, string, OwnerDecisionAction, string, number, string]): void {
+  const statement = db.prepare(`INSERT INTO decision_challenge (id, token_digest, decision_id, action, actor_sub, event_id, expires_at)
+    VALUES (?, ?, ?, ?, ?, ?, ?)`);
+  statement.run(...values());
+}
+
+export function latestDecisionEventId(writer: DecisionSqlWriter, decisionId: string): number {
+  return writer.write<{ id: number }>("SELECT id FROM decision_event WHERE decision_id = ? ORDER BY id DESC LIMIT 1", decisionId).id;
+}
+
+export function getOwnerDecisionChallenge(reader: Pick<DecisionReader, "get">, tokenDigest: string, decisionId: string,
+  action: OwnerDecisionAction, actorSub: string): DecisionChallenge | null {
+  return reader.get(`SELECT id, event_id, expires_at FROM decision_challenge
+    WHERE token_digest = ? AND decision_id = ? AND action = ? AND actor_sub = ?`, tokenDigest, decisionId, action, actorSub);
+}
+
+export function getConsumedOwnerDecisionChallenge(reader: Pick<DecisionReader, "get">, challengeId: string): { audit_id: string } | null {
+  return reader.get("SELECT audit_id FROM decision_audit WHERE challenge_id = ?", challengeId);
+}
+
+export function getOriginalDecisionAuditId(writer: DecisionSqlWriter, decisionId: string): { audit_id: string } {
+  return writer.write("SELECT audit_id FROM decision_audit WHERE decision_id = ? AND action <> 'retracted'", decisionId);
+}
+
+export function updatePendingOwnerDecision(db: Pick<DatabaseSync, "prepare">, status: DecisionAuditAction, actorLabel: string,
+  now: string, answerJson: () => string, note: string | null, decisionId: string): number | bigint {
+  const statement = db.prepare(`UPDATE decision SET status = ?, decided_by = ?, decided_at = ?, answer_json = ?, rationale = ?
+    WHERE id = ? AND status = 'pending'`);
+  return statement.run(status, actorLabel, now, answerJson(), note, decisionId).changes;
+}
+
+export function updateDecisionAnswer(db: Pick<DatabaseSync, "prepare">,
+  bind: () => readonly [string, string, string, string | null, string, string]): void {
+  const statement = db.prepare(`UPDATE decision SET status = ?, decided_by = ?,
+    answer_json = ?, rationale = ?, decided_at = ? WHERE id = ?`);
+  statement.run(...bind());
+}
+
+export function insertOwnerDecisionAudit(db: Pick<DatabaseSync, "prepare">, auditId: string, decisionId: string, actorSub: string,
+  actorEmail: string, status: DecisionAuditAction, note: string | null, challengeId: string, digest: () => string, now: string,
+  clientOrigin: string, retracts: string | null): void {
+  db.prepare(`INSERT INTO decision_audit (audit_id, decision_id, actor_sub, actor_email, action, note,
+    challenge_id, decision_sha256, confirmed_at, client_origin, retracts_audit_id)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`).run(auditId, decisionId, actorSub, actorEmail, status, note,
+    challengeId, digest(), now, clientOrigin, retracts);
+}
 
 export function appendDecisionEvent(db: Pick<DatabaseSync, "prepare">, decisionId: string, kind: DecisionEvent["kind"], actor: string,
   detail: JsonValue, time: string, encodeDetail: (detail: JsonValue) => string): void {
   const statement = db.prepare(`INSERT INTO decision_event (decision_id, kind, actor, detail_json, created_at)
       VALUES (?, ?, ?, ?, ?)`);
   statement.run(decisionId, kind, actor, encodeDetail(detail), time);
+}
+
+export function supersedeDecisionRow(db: Pick<DatabaseSync, "prepare">, bind: () => readonly [string, string]): void {
+  db.prepare("UPDATE decision SET status = 'superseded', superseded_by_id = ? WHERE id = ?").run(...bind());
+}
+
+export function expireDecisionRow(db: Pick<DatabaseSync, "prepare">, id: string): void {
+  db.prepare("UPDATE decision SET status = 'expired' WHERE id = ?").run(id);
+}
+
+export function insertDecisionFollowUpGoal(db: Pick<DatabaseSync, "prepare">, decisionId: string, goalId: string, linkedAt: string): void {
+  db.prepare(`INSERT INTO decision_follow_up_goal (decision_id, goal_id, linked_at)
+    VALUES (?, ?, ?)`).run(decisionId, goalId, linkedAt);
+}
+
+export function insertDecisionRow(db: Pick<DatabaseSync, "prepare">, bind: () => readonly [string, string | null, string, string,
+  string, string, string, string, string, string, string, string | null]): void {
+  const statement = db.prepare(`INSERT INTO decision (
+    id, lane_id, authority, category, urgency, title, evidence_json, recommendation,
+    options_json, status, requested_by, answer_json, created_at, expires_at
+  ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?, 'null', ?, ?)`);
+  statement.run(...bind());
+}
+
+export function deleteDecisionFollowUpGoal(db: Pick<DatabaseSync, "prepare">, decisionId: string): void {
+  db.prepare("DELETE FROM decision_follow_up_goal WHERE decision_id = ?").run(decisionId);
+}
+
+export function upsertDecisionFollowUpGoal(db: Pick<DatabaseSync, "prepare">, bind: () => readonly [string, string, string]): void {
+  db.prepare(`INSERT INTO decision_follow_up_goal (decision_id, goal_id, linked_at) VALUES (?, ?, ?)
+    ON CONFLICT(decision_id) DO UPDATE SET goal_id = excluded.goal_id, linked_at = excluded.linked_at`)
+    .run(...bind());
 }
 
 export function listDecisionEvents(reader: Pick<DecisionReader, "all">, decisionId: string): DecisionEvent[] {
