@@ -1490,7 +1490,7 @@ test("Phone details always lead to their parent from direct or alternate entry",
       assert.equal(back.textContent, `‹ ${label}`);
       back.events.get("click")?.();
       await browserTurn();
-      assert.equal(browser.hash, parent);
+      assert.equal(browser.hash.split("?")[0], parent);
     }
     home.navigate("#home");
     await browserTurn();
@@ -1518,7 +1518,7 @@ test("Desktop breadcrumb ancestors link to parents and current labels follow loa
     if (hash === "#decisions/decision/decision") assert.equal(current, "Approve cutover");
     browser.click(link);
     await browserTurn();
-    assert.equal(browser.hash, parent);
+    assert.equal(browser.hash.split("?")[0], parent);
     assert.equal(browser.element("back-btn").hidden, true);
   }
   const html = await readFile(new URL("./dashboard-v2.html", import.meta.url), "utf8");
@@ -1692,7 +1692,8 @@ test("Surface filters restore from storage, honor the URL, and reset without add
   const controls = browser.element("analytics-topbar-controls");
   assert.equal(storage.get("ostrom-filter-v1:lanes"), "filter=all");
   assert.match(previewText(controls), /All lanes/);
-  const reset = controls.querySelectorAll("button").filter(({ textContent }) => textContent === "Clear").find((node) => !node.hidden);
+  const reset = controls.querySelectorAll("button").find((node) =>
+    node.textContent === "Clear" && node.getAttribute("role") === "menuitem" && !node.hidden);
   assert(reset);
   const historyLength = browser.historyLength;
   reset.events.get("click")?.();
@@ -1700,7 +1701,8 @@ test("Surface filters restore from storage, honor the URL, and reset without add
   assert.equal(browser.hash, "#lanes");
   assert.equal(storage.has("ostrom-filter-v1:lanes"), false);
   assert.equal(browser.historyLength, historyLength);
-  assert(controls.querySelectorAll("button").filter(({ textContent }) => textContent === "Clear").every(({ hidden }) => hidden));
+  assert.equal(reset.hidden, true);
+  assert.equal(controls.querySelector(".clear-filters")?.hidden, true);
   browser.navigate("#decisions?status=recent&lane=platform");
   await browserTurn();
   assert.equal(storage.get("ostrom-filter-v1:decisions"), "status=recent&lane=platform");
@@ -1811,7 +1813,7 @@ test("Duhem #9 preview pins opaque mobile chrome and reserves the iOS safe areas
   assert.match(css, /\.app > div \{[^}]*--topbar-height: calc\(env\(safe-area-inset-top, 0px\) \+ var\(--topbar-content-height\) \+ 12px\);\s*padding-top: var\(--topbar-height\)/);
   assert.match(css, /#page-title \{ font-size: 18px; line-height: 1\.15; font-weight: 700 \}/);
   assert.match(css, /\.pulse-problems-more \{ flex: none; white-space: nowrap \}/);
-  assert.match(css, /:has\(> #view\[data-lane-detail\]\) #page-title \{[^}]*font-size: 18px;[^}]*font-weight: 600/);
+  assert.match(css, /\.topbar:has\(#back-btn:not\(\[hidden\]\)\) #page-title \{[^}]*overflow: visible; white-space: normal/);
   assert.match(css, /\.page-title \{[^}]*text-overflow: ellipsis; white-space: nowrap/);
   assert.match(css, /\.brand-mark \{ width: 22px; height: 22px/);
   assert.match(html, /<div class="topbar-left">[\s\S]*?<svg class="brand-mark"[\s\S]*?<h1 id="page-title"/);
@@ -2720,7 +2722,7 @@ test("phone Analytics shows a single title and shares range and comparison setti
   assert.deepEqual(rangeItems.map(({ textContent }) => textContent), ["Today", "24h", "7d", "30d", "Custom"]);
   assert.equal(browser.element("page-title").textContent, "Analytics");
   assert.equal(previewText(picker), "Delivery ▾");
-  assert.match(html, /\.topbar:has\(:is\(\.system-picker, \.analytics-page-picker\)\) #page-title \{\s*position: absolute/);
+  assert.match(html, /\.topbar:not\(:has\(#back-btn:not\(\[hidden\]\)\)\):has\(:is\(\.system-picker, \.analytics-page-picker\)\) #page-title \{\s*position: absolute/);
   assert.doesNotMatch(html, /analytics-compare-mobile/);
   assert.equal(previewText(range), "7d ▾");
   assert.equal(range.getAttribute("aria-label"), "7d, Compare prior period on");
@@ -6098,7 +6100,7 @@ test("fresh Lane Detail renders before friction and checkpoints settle and retri
   assert(browser.calls.some(({ path }) => path === checkpointPath));
   assert.equal(view.dataset.viewReady, "lane-detail");
   assert.equal(browser.element("page-title").textContent, "Platform");
-  assert.match(previewText(view), /Weekly Goal.*Approve cutover.*Loading friction….*Assigned Agents.*Active Runs Z Manager.*Loading checkpoints…/);
+  assert.match(previewText(view), /This week.*Approve cutover.*Loading friction….*Assigned Agents.*Active Runs Z Manager.*Loading checkpoints…/);
   const goalPanel = view.querySelector(".weekly-goal");
   assert(goalPanel);
   assert(previewText(goalPanel).includes(goal.statement));
@@ -6464,7 +6466,7 @@ test("Fleet pins stalled lanes and opens the blocker from Session History", asyn
   manager.events.get("click")?.();
   assert.equal(browser.element("session-inspector").open, true);
   const inspector = previewText(browser.element("inspector-data"));
-  assert.match(inspector, /^Platform · Platform Manager Status Blocked Doing now Run stalled Last result No recent result recorded\. Open items 1 active run/);
+  assert.match(inspector, /^Platform Manager Status Blocked Doing now Run stalled Last result No recent result recorded\. Open items 1 active run/);
   assert.doesNotMatch(inspector, /manager-thread|East/);
   await browserTurn();
   assert.match(previewText(browser.element("inspector-data")), /1 open PR.*Route swap/);

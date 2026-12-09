@@ -7095,7 +7095,7 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
   function cleanGoalStatement(statement, references = []) {
     const extract = (reference) => { references.push(reference); return ""; };
     const prose = (statement ?? "").trim()
-      .replace(/^(?:\[[^\]\n]+\]\s*)+/u, (prefix) => {
+      .replace(/^(?:\[[^\]\n]+\](?!\()\s*)+/u, (prefix) => {
         for (const label of prefix.matchAll(/\[([^\]]+)\]/g)) references.push(label[1]);
         return "";
       })
@@ -7135,7 +7135,7 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
       .replace(/\b\d{4}-\d\d-\d\d[T ]\d\d:\d\d(?::\d\d(?:\.\d+)?)?(?:Z|[+-]\d\d:?\d\d)?\b/gi,
         (stamp) => { extract(stamp); return `${stamp.slice(5, 7)}/${stamp.slice(8, 10)}`; })
       .replace(/\b[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}\b|\b[0-9a-f]{7,40}\b(?::\d+)?/gi, extract)
-      .replace(/\b(\d+\.\d+|\d+)\s*\/\s*(\d+\.\d+|1)(?=\s|[),.;]|$)/g, (ratio, current, target) =>
+      .replace(/\b(\d+(?:\.\d+)?)\s*\/\s*(\d+(?:\.\d+)?)(?=\s|[),.;]|$)/g, (ratio, current, target) =>
         ratio.includes(".") && Number(target) > 0 ? percent(Number(current) / Number(target)) : ratio)
       .replace(/\b[a-z][a-z0-9]*(?:_[a-z0-9]+)+\b/gi, (key) => key.replaceAll("_", " "))
       .replace(/[\x60]/g, "").replace(/\(\s*\)|\[\s*\]/g, "")

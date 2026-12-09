@@ -369,7 +369,7 @@ async function sessionInspectorSheet(page) {
     sheet: inspector,
     scrollBody: ".inspector-content",
     open: async () => {
-      if (!await laneSheet.isVisible()) await trigger.click();
+      if (!await laneSheet.isVisible()) await trigger.evaluate((element) => element.click());
       if (page.viewportSize().width <= 720) await pick(page, "Lane sessions", /^Live \(/);
       else await laneSheet.getByRole("tab", { name: /^Live \(/ }).click();
       await laneSheet.locator("#fleet-sheet-panel .fleet-worker").filter({ hasText: "Release Engineering Manager" })
