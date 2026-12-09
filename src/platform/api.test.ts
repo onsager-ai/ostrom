@@ -16,6 +16,7 @@ import { availabilityReader } from "./availability.ts";
 import { loadPlatformDisplayConfig, type PlatformDisplayConfig } from "./config.ts";
 import { unknownBuild } from "./build.ts";
 import { expectedHeldEstimates } from "./control-model-health.fixture.ts";
+import { controlModelWindowMs } from "./control-model-rules.ts";
 import { startPlatformDashboard } from "./dashboard.ts";
 import type { generateOwnerDigest } from "./digest.ts";
 import type { SourceFreshness } from "./freshness.ts";
@@ -691,7 +692,7 @@ test("manual shadow evaluations append only the advisory batch and the CLI can f
   assert.deepEqual(store.listOperatorAudit(), []);
 });
 
-test("the optional shadow timer records complete batches and stops with the server", async (t) => {
+test("idle spend fetches only the UTC windows used by the shadow evaluation", { timeout: 5_000 }, async (t) => {
   const directory = mkdtempSync(join(tmpdir(), "ostrom-api-shadow-"));
   const store = PlatformStore.open(":memory:");
   t.after(() => {
@@ -699,29 +700,58 @@ test("the optional shadow timer records complete batches and stops with the serv
     rmSync(directory, { recursive: true, force: true });
   });
   const socketPath = join(directory, "api.sock");
+  const { tokenFile } = semonFixtureToken(directory);
   const now = Date.parse("2026-12-05T12:01:00.000Z");
-  const server = await startPlatformApiServer({ store, socketPath, env: {}, now: () => now, controlModelIntervalMs: 5 });
+  t.mock.timers.enable({ apis: ["Date", "setTimeout", "setInterval"], now });
+  let evaluated = Promise.withResolvers<void>();
+  const recordAdvisories = store.recordControlModelAdvisories.bind(store);
+  const evaluations = t.mock.method(store, "recordControlModelAdvisories", (...args: Parameters<typeof recordAdvisories>) => {
+    recordAdvisories(...args);
+    evaluated.resolve();
+  });
+  const requests: string[] = [];
+  const testContext = process.env["NODE_TEST_CONTEXT"];
+  // Exercise the server's production startup and default timer under the test clock.
+  delete process.env["NODE_TEST_CONTEXT"];
+  const server = await startPlatformApiServer({ store, socketPath, env: {
+    OSTROM_DISPLAY_TIMEZONE: "Asia/Shanghai", OSTROM_SEMON_BASE_URL: semonFixtureUrl, OSTROM_SEMON_TOKEN_FILE: tokenFile,
+  }, semonFetch: async (url) => {
+    const params = new URL(String(url)).searchParams;
+    const range = params.get("range")!;
+    const tz = params.get("tz")!;
+    const granularity = params.get("granularity") === "hour" ? "hour" : "day";
+    requests.push(`${tz}:${range}`);
+    return Response.json(semonSpendV2Fixture(new Date().toISOString(), { range, tz, granularity }));
+  } }).finally(() => {
+    if (testContext !== undefined) process.env["NODE_TEST_CONTEXT"] = testContext;
+  });
   try {
-    await new Promise<void>((resolve, reject) => {
-      const deadline = Date.now() + 1000;
-      const timer = setInterval(() => {
-        if (store.getControlModelAdvisoryStats().totalCount >= 6) {
-          clearInterval(timer);
-          resolve();
-        } else if (Date.now() >= deadline) {
-          clearInterval(timer);
-          reject(new Error("the shadow timer did not record an evaluation"));
-        }
-      }, 5);
-    });
+    t.mock.timers.tick(controlModelWindowMs - 1);
+    assert.equal(evaluations.mock.callCount(), 0);
+    t.mock.timers.tick(1);
+    await evaluated.promise;
+    assert.deepEqual(requests, ["UTC:today", "UTC:7d"]);
+    const at = new Date(now + controlModelWindowMs).toISOString();
+    const rows = store.listControlModelAdvisories();
+    assert.equal(rows.length, controlModelRuleIds.length);
+    assert(rows.every((row) => row.evaluatedAt === at));
+
+    const client = new PlatformApiClient(socketPath);
+    const { spend } = await client.request<{ spend: { windows: DashboardSpendWindow[] } }>(
+      "GET", "/v1/dashboard?tz=Asia%2FShanghai");
+    assert(spend.windows.find(({ key }) => key === "30d")?.usdEst != null);
+    assert.deepEqual(requests.slice(2), ["Asia/Shanghai:today", "Asia/Shanghai:7d", "Asia/Shanghai:30d"]);
+
+    evaluated = Promise.withResolvers<void>();
+    t.mock.timers.tick(controlModelWindowMs - 1);
+    t.mock.timers.tick(1);
+    await evaluated.promise;
+    assert.deepEqual(requests.slice(5), ["UTC:today", "UTC:7d"]);
   } finally {
     await server.close();
   }
-  const rows = store.listControlModelAdvisories();
-  assert(rows.length >= 6);
-  assert(rows.slice(0, 6).every((row) => row.evaluatedAt === new Date(now).toISOString()));
-  await new Promise((resolve) => setTimeout(resolve, 15));
-  assert.deepEqual(store.listControlModelAdvisories(), rows);
+  t.mock.timers.tick(controlModelWindowMs);
+  assert.equal(evaluations.mock.callCount(), 2);
 });
 
 test("the health endpoint returns recently cached spend as stale when the upstream refresh fails", async (t) => {
@@ -750,7 +780,7 @@ test("the health endpoint returns recently cached spend as stale when the upstre
   t.mock.timers.tick(61_000);
   fail = true;
   const stale = await read();
-  assert.equal(refreshFailures, 3);
+  assert.equal(refreshFailures, 2);
   assert.equal(stale.status, "stale");
   assert.equal(stale.observedAt, observedAt);
   for (const key of ["exactRealCompute", "flatSubscriptionShadow"] as const) {
@@ -791,7 +821,7 @@ test("the health API, daily digest, and CLI disclose a failed refresh of today a
   assert.equal(fresh.flatSubscriptionShadow.todayStatus, "partial");
   t.mock.timers.tick(60_001);
   const cost = await read();
-  assert.deepEqual(refreshRanges.sort(), ["30d", "7d", "today"]);
+  assert.deepEqual(refreshRanges.sort(), ["7d", "today"]);
   const { exactRealCompute: exact, flatSubscriptionShadow: flat } = cost;
   assert.deepEqual([exact.usd7d, exact.usdToday, exact.weekStatus, exact.perMergedPr7d], [48, 3, "live", 48]);
   assert.deepEqual([flat.listUsd7d, flat.listUsdToday, flat.weekStatus, flat.perMergedPr7d], [8, 2, "partial", 8]);
