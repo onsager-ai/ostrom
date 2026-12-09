@@ -13,7 +13,8 @@ import { adoptionCaptureTime, isAdoptionCount, isAdoptionDay, isAdoptionPublicat
 import { validateCheckpointWriteInput } from "./checkpoint-validation.ts";
 import {
   appendDecisionEvent as insertDecisionEvent, getDecision as readDecision,
-  listDecisionEvents as readDecisionEvents, listDecisions as readDecisions, verifyDecisionAudit as readDecisionAudit,
+  listDashboardDecisionActions as readDashboardDecisionActions, listDecisionEvents as readDecisionEvents,
+  listDecisions as readDecisions, verifyDecisionAudit as readDecisionAudit,
   insertOwnerDecisionChallenge, latestDecisionEventId, latestDecisionEventTextId, getOwnerDecisionChallenge, getConsumedOwnerDecisionChallenge,
   getOriginalDecisionAuditId, updatePendingOwnerDecision, insertOwnerDecisionAudit,
   updateDecisionAnswer,
@@ -2905,15 +2906,7 @@ export class PlatformStore {
   }
 
   listDashboardDecisionActions(since: string, until: string) {
-    return this.all<{
-      decisionId: string; title: string; actor: string; createdAt: string;
-      action: ResolveDecisionInput["action"] | "retract"; resolution: string | null; note: string | null;
-    }>(`SELECT decision.id AS decisionId, decision.title, event.actor, event.created_at AS createdAt,
-      json_extract(event.detail_json, '$.action') AS action, json_extract(event.detail_json, '$.resolution') AS resolution,
-      json_extract(event.detail_json, '$.note') AS note
-      FROM decision_event AS event JOIN decision ON decision.id = event.decision_id
-      WHERE event.kind = 'answered' AND json_extract(event.detail_json, '$.source') = 'dashboard_v2'
-        AND event.created_at >= ? AND event.created_at <= ? ORDER BY event.created_at DESC, event.id DESC`, since, until);
+    return readDashboardDecisionActions({ all: this.all.bind(this) }, since, until);
   }
 
   verifyDecision(id: string): DecisionVerification {
