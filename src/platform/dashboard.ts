@@ -11,7 +11,7 @@ import { dirname, join, resolve } from "node:path";
 
 import { cloudflareAccessVerifier } from "./cloudflare-access.ts";
 import type { CloudflareAccessOptions } from "./cloudflare-access.ts";
-import { composeDashboardV2 } from "./dashboard-v2-source.ts";
+import { loadDashboardV2 } from "./dashboard-v2-source.ts";
 import {
   hayekAssertionHeader, hayekDecisionActionAllowed, hayekDeepRequestPath, hayekDeepRequestsPath, hayekPrefix,
   hayekRequestIdHeader, hayekRouteMethod, hayekServiceAssertionHeader, hayekServiceIdentity, hayekWriteBodyLimit,
@@ -104,14 +104,9 @@ export async function startPlatformDashboard({
     return supplied !== undefined && expectedToken !== undefined && timingSafeEqual(Buffer.from(supplied), expectedToken);
   };
   async function readPage(file: string): Promise<Buffer> {
-    let page = await readFile(new URL(file, import.meta.url));
-    if (file === "./dashboard-v2.html") {
-      const [decisions, control] = await Promise.all([
-        readFile(new URL("./dashboard-panels/decisions.js", import.meta.url), "utf8"),
-        readFile(new URL("./dashboard-panels/control.js", import.meta.url), "utf8"),
-      ]);
-      page = Buffer.from(composeDashboardV2(page.toString("utf8"), { decisions, control }));
-    }
+    const page = file === "./dashboard-v2.html"
+      ? Buffer.from(await loadDashboardV2())
+      : await readFile(new URL(file, import.meta.url));
     if (publicOrigin === undefined && !readOnly) return page;
     const html = page.toString("utf8");
     const root = '<html lang="en">';
