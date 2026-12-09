@@ -17,7 +17,7 @@ Ostrom publishes stable roster lane IDs and owns ratios, goals, decisions, GitHu
 
 ## Approved cases and completion
 
-Ostrom and Duhem share the proposed plan reference and case table below. Duhem defines the verification definition (VD) and receipt contract. The shapes are illustrative and align with the [Duhem verification draft](https://github.com/onsager-ai/duhem/blob/0f7f6ccdfc2e3d27e3e58382bd997c65627cbbeb/docs/approved-plan-verification-proposal.md).
+Ostrom and Duhem share the proposed plan reference and case table below. Duhem defines the verification definition (VD) and receipt contract. The shapes are illustrative and align with the [Duhem verification draft](https://github.com/onsager-ai/duhem/blob/0e428105d293f410db6f07a4ee9bd33d3c611916/docs/approved-plan-verification-proposal.md).
 
 The weekly goal has a typed `planRef` separate from the existing `weeklyPlan` and approval reference. Its proposed fields are `version: "plan-ref/v1"`, `repo`, `path` under `docs/plans/`, full Git commit `sha`, and selected stable `caseIds`. On write, validate the version and fields and check the explicit repository against the lane’s approved repository scope. Resolve the exact commit and verify that approval applies to the repository, path, SHA and selected cases. `caseIds` selects a subset of cases already approved at that exact pin. Approval of the whole pin already covers any subset. Adding a case requires a revised approved plan pin. Legacy goals still read as authored. Show **Plan unavailable** until a typed reference resolves to a readable approved plan and explain the missing or invalid reference, Git object, format or approval. An unknown selected case ID in a readable plan is evidence for the membership rule.
 
