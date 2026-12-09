@@ -41,6 +41,12 @@ export function latestDecisionEventId(writer: DecisionSqlWriter, decisionId: str
   return writer.write<{ id: number }>("SELECT id FROM decision_event WHERE decision_id = ? ORDER BY id DESC LIMIT 1", decisionId).id;
 }
 
+export function latestDecisionEventTextId(reader: Pick<DecisionReader, "get">, decisionId: string): string | null {
+  return reader.get<{ id: string }>(
+    "SELECT CAST(id AS TEXT) AS id FROM decision_event WHERE decision_id = ? ORDER BY decision_event.id DESC LIMIT 1",
+    decisionId)?.id ?? null;
+}
+
 export function getOwnerDecisionChallenge(reader: Pick<DecisionReader, "get">, tokenDigest: string, decisionId: string,
   action: OwnerDecisionAction, actorSub: string): DecisionChallenge | null {
   return reader.get(`SELECT id, event_id, expires_at FROM decision_challenge
