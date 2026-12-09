@@ -134,7 +134,9 @@ test("live lane spend sums scopes, preserves unassigned spend, and records zero 
     row(facts({ repo: "org/beta" }), 1, 1, 0, 0, null),
     row(facts({ repo: "local-example" }), 5, 4, 0, null, null),
   ];
-  report.window.by_scope = report.by_scope.map((scope) => ({ ...scope, exact_usd: scope.exact_usd * 2, prior_exact_usd: 0 }));
+  report.window.by_scope = report.by_scope.map((scope) => ({
+    ...scope, exact_usd: scope.exact_usd * 2, prior_exact_usd: 0, prior_cache_estimated_usd: undefined,
+  }));
   report.window.current.exact_usd = 24;
   for (const [rows, total] of [[report.by_scope, report.totals.today], [report.window.by_scope, report.window.current]] as const) {
     const byLane = aggregateLaneSpend(rows, attribution.mapScopeToLane);
