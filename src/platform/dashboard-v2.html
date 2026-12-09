@@ -5092,6 +5092,8 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
     return analyticsCard(title, ...(rows.length ? rows : [note(empty)]), ...extra);
   }
   const relativeChange = (current, prior) => Number.isFinite(current) && Number.isFinite(prior) && prior > 0 ? current / prior - 1 : null;
+  const minUnitComparisonCount = 3;
+  const hasUnitComparisonCount = (count) => Number.isFinite(count) && count >= minUnitComparisonCount;
   function analyticsDelta(current, prior, { lowerIsBetter = false, suffix = "", neutral = false } = {}) {
     const change = relativeChange(current, prior);
     if (change === null) return null;
@@ -5239,18 +5241,22 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
       const position = x(index) / width;
       middle.textContent = rows.length > 2 && position >= 1 / 3 && position <= 2 / 3 ? tick(row) : "";
       middle.style.setProperty("--selected-x", `${position * 100}%`);
-      const partial = row.partial || prior[index]?.partial;
-      const badge = partial ? pill("partial") : analyticsDelta(values[index], previous[index], { neutral: true });
+      const priorRow = prior[index];
+      const partial = row.partial || priorRow?.partial;
+      const comparable = key !== "costPerGoalDone"
+        || (hasUnitComparisonCount(row.completedGoals) && hasUnitComparisonCount(priorRow?.completedGoals));
+      const badge = partial ? pill("partial")
+        : comparable ? analyticsDelta(values[index], previous[index], { neutral: true }) : null;
       const date = bucketDisplay(row, timeZone).slice(0, 10);
       const status = row.partial && key === "pricedUsd" ? "In progress · excluded from comparison" : row.partial
         ? row.bucket.length === 13 ? "Partial hour · excluded from delta"
           : date === zoneDay(Date.now(), timeZone) ? "Today (partial · excluded from delta)" : "Partial bucket · excluded from delta"
-        : prior[index]?.partial ? "Prior bucket partial · excluded from delta" : "";
+        : priorRow?.partial ? "Prior bucket partial · excluded from delta" : "";
       const value = key === "costPerGoalDone" && !Number.isFinite(values[index])
         ? (row.completedGoals ?? 0) === 0 ? "No goal finished" : "Spend data hasn’t arrived"
         : format(values[index]);
       readout.replaceChildren(el("strong", `${chartBucketLabel(row, timeZone)} · ${value}`),
-        ...(prior[index] && (format !== spendMoney || !partial && Number.isFinite(previous[index]))
+        ...(comparable && priorRow && (format !== spendMoney || !partial && Number.isFinite(previous[index]))
           ? [el("span", `vs ${format(previous[index])}`, "muted")] : []),
         ...(badge ? [badge] : []), ...(status ? [note(status)] : []));
     }
@@ -5612,10 +5618,11 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
       }
       const foot = Number.isFinite(count) ? [
         `${number(count)} ${noun}${count === 1 ? "" : "s"}`,
-        count < 3 ? "change hidden below 3" : priorCount != null && priorCount < 3 ? "prior period below 3" : "",
+        count < minUnitComparisonCount ? `change hidden below ${minUnitComparisonCount}`
+          : priorCount != null && priorCount < minUnitComparisonCount ? `prior period below ${minUnitComparisonCount}` : "",
       ].filter(Boolean).join(" · ") : "";
       unitCosts.push(kpi(label, spendMoney(value), foot, {
-        target, badge: count >= 3 && priorCount >= 3 ? periodBadge(value, key, priorKey) : null,
+        target, badge: hasUnitComparisonCount(count) && hasUnitComparisonCount(priorCount) ? periodBadge(value, key, priorKey) : null,
       }));
     }
     const unitNote = missingUnits.length ? el("p",
@@ -5624,7 +5631,7 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
     const costCharts = costSeries.filter(({ key }) => key === "pricedUsd" || spendRows.some((row) => Number.isFinite(row[key])))
       .map((metric) => ({ ...metric, format: spendMoney,
         label: metric.key === "pricedUsd" ? granularity === "hour" ? "Hourly spend" : "Daily spend" : metric.label }));
-    const breakdown = (title, makeRows) => {
+    const breakdown = (title, makeRows, showComparison = false) => {
       if (!windowBreakdown) {
         const needsCalendarRange = range === "24h" || range === "custom" && windowBreakdown === null;
         return analyticsCard(title, note(needsCalendarRange ? "Breakdowns are shown for calendar ranges." : "Spend breakdown hasn’t arrived."));
@@ -5632,7 +5639,7 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
       const scope = windowBreakdown.comparisonBasis === "same_time_yesterday"
         ? "Compared with same time yesterday" : "Compared with prior window";
       const rows = makeRows(windowBreakdown);
-      return analyticsCard(title, ...(comparing ? [note(scope)] : []),
+      return analyticsCard(title, ...(showComparison ? [note(scope)] : []),
         ...(rows.length ? rows : [note("No recorded spending in this breakdown.")]));
     };
     const quota = digest?.antigravityQuota;
@@ -5643,8 +5650,8 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
       ...(spendRows.some(({ pricedUsd }) => Number.isFinite(pricedUsd))
         ? [analyticsMultiples(costCharts, spendRows, prior, selection, { ...factory, timeZone: spendTimeZone, showZone: false })] : []),
       analyticsGrid(
-        breakdown("Spend by Lane", (window) => costLaneRows(window, comparing)),
-        breakdown("Top Models", ({ byModel }) => costModelRows(byModel, comparing)),
+        breakdown("Spend by Lane", (window) => costLaneRows(window, comparing), comparing),
+        breakdown("Top Models", ({ byModel }) => costModelRows(byModel, comparing), comparing),
         breakdown("By Route & Access", ({ byRoute }) => byRoute.map(costRouteRow)),
         analyticsCard(plan?.planName ? `${spendLabel(plan.planName)} · plan allocation` : "Plan allocation",
           note(plan ? `${money(plan.monthlyUsd).replace(/\.00$/, "")}/mo · ${money(plan.dailyUsd)}/day · ${spendMoney(plan.todayUsd)} used`

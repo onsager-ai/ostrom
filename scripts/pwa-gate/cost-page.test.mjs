@@ -53,11 +53,11 @@ const byRoute = [
 ];
 const weeklyBreakdown = {
   byLane: [
-    lane("Weekly Release", windowSpend(9)), lane("Weekly Operations", windowSpend(8)),
+    lane("Weekly Release", windowSpend(9, { priorTotalUsd: 7 })), lane("Weekly Operations", windowSpend(8, { priorTotalUsd: 6 })),
     lane("Weekly Research", windowSpend(0)), lane("Weekly Support", windowSpend(0)), ...emptyLanes,
   ],
-  unmapped: lane("Other / unmapped", windowSpend(3)),
-  byModel: [model("Weekly Model", windowSpend(20))],
+  unmapped: lane("Other / unmapped", windowSpend(3, { priorTotalUsd: 3 })),
+  byModel: [model("Weekly Model", windowSpend(20, { priorTotalUsd: 16 }))],
   byRoute: [{ label: "Weekly API", access: "", calls: 7, usdEst: 20 }],
 };
 const monthlyBreakdown = {
@@ -70,6 +70,24 @@ const series = [
   { bucket: "2026-12-06", partial: false, pricedUsd: 9, completedGoals: 0, costPerGoalDone: null },
   { bucket: "2026-12-07", partial: false, pricedUsd: 11, completedGoals: 1, costPerGoalDone: 11 },
 ];
+const todayPriorSeries = [
+  { bucket: "2026-12-04", partial: false, pricedUsd: 4, completedGoals: 1, costPerGoalDone: 4 },
+  { bucket: "2026-12-05", partial: false, pricedUsd: 12, completedGoals: 3, costPerGoalDone: 4 },
+];
+const weeklySeries = [
+  { bucket: "2026-12-04", partial: false, pricedUsd: 3, completedGoals: 3, costPerGoalDone: 1 },
+  { bucket: "2026-12-05", partial: false, pricedUsd: 3, completedGoals: 3, costPerGoalDone: 1 },
+  { bucket: "2026-12-06", partial: false, pricedUsd: 3, costPerGoalDone: 1 },
+  { bucket: "2026-12-07", partial: false, pricedUsd: 8, completedGoals: 3, costPerGoalDone: 8 / 3 },
+  { bucket: "2026-12-08", partial: true, pricedUsd: 3, completedGoals: 3, costPerGoalDone: 1 },
+];
+const weeklyPriorSeries = [
+  { bucket: "2026-11-27", partial: false, pricedUsd: 2, completedGoals: 1, costPerGoalDone: 2 },
+  { bucket: "2026-11-28", partial: false, pricedUsd: 2, costPerGoalDone: 2 },
+  { bucket: "2026-11-29", partial: false, pricedUsd: 3, completedGoals: 3, costPerGoalDone: 1 },
+  { bucket: "2026-11-30", partial: false, pricedUsd: 6, completedGoals: 3, costPerGoalDone: 2 },
+  { bucket: "2026-12-01", partial: false, pricedUsd: 3, completedGoals: 3, costPerGoalDone: 1 },
+];
 const dashboard = { generatedAt: now, githubPrs: [], sourceFreshness: [], spend: { observedAt: now } };
 
 function costResponses(range) {
@@ -77,8 +95,9 @@ function costResponses(range) {
   const rolling = range === "24h";
   const noGoals = range === "30d";
   const comparisonBasis = today ? "same_time_yesterday" : "semon_window";
-  const from = "2026-12-06T06:00:00Z";
-  const completedGoals = noGoals ? 0 : today ? 1 : 4;
+  const from = range === "7d" ? "2026-12-02T06:00:00Z" : "2026-12-06T06:00:00Z";
+  const completedGoals = noGoals ? 0 : today ? 1 : 12;
+  const priorCompletedGoals = today || noGoals ? 4 : 12;
   const mergedPrs = 4;
   const pricedUsd = today ? todayPricedUsd : noGoals ? 12 : 20;
   const spend = {
@@ -93,17 +112,17 @@ function costResponses(range) {
   };
   const completeDelta = {
     comparisonBasis, completeDays: 2, ...spend, priorPricedUsd: 16,
-    completedGoals, priorCompletedGoals: 4, mergedPrs, priorMergedPrs: today ? 2 : 4,
-    priorCostPerGoalDone: 4, priorCostPerMergedPr: today ? 8 : 4,
+    completedGoals, priorCompletedGoals, mergedPrs, priorMergedPrs: today ? 2 : 4,
+    priorCostPerGoalDone: 16 / priorCompletedGoals, priorCostPerMergedPr: today ? 8 : 4,
   };
   return {
     "/v1/factory": {
       range, from, to: now, granularity: "day", timeZone, spendTimeZone: timeZone, todayTimeZone: timeZone,
-      todayPricedUsd, series: noGoals ? series.slice(0, 1) : series, spend,
+      todayPricedUsd, series: noGoals ? series.slice(0, 1) : range === "7d" ? weeklySeries : series, spend,
     },
     "/v1/analytics/summary": {
       from, to: now, spend,
-      delivery: { priorRange: { to: from, series: series.map((row, index) => ({ ...row, bucket: `2026-12-0${index + 4}` })) } },
+      delivery: { priorRange: { to: from, series: range === "7d" ? weeklyPriorSeries : todayPriorSeries } },
       cost: {
         completeDelta,
         unpriced: today ? null : unpriced,
@@ -170,14 +189,22 @@ test("Chromium renders selected-window Cost figures, breakdowns, and comparisons
       const lanes = card("Spend by Lane");
       const models = card("Top Models");
       const routes = card("By Route & Access");
+      const assertBreakdownComparison = async (caption) => {
+        for (const breakdown of [lanes, models]) {
+          const label = breakdown.getByText(caption, { exact: true });
+          await label.waitFor();
+          assert.equal(await label.count(), 1);
+        }
+        assert.doesNotMatch(await routes.innerText(), /Compared with|\bvs\b|previous|prior/i);
+      };
       const breakdownValue = (section, name) => section.locator(".cost-row")
         .filter({ has: page.getByText(name, { exact: true }) }).locator(".cost-row-values > :first-child");
-      const load = async (range, expected) => {
+      const load = async (range, expected, section = panel) => {
         await page.goto(`${origin}/#analytics/cost?range=${range}&compare=on`, { waitUntil: "domcontentloaded" });
-        await panel.getByText(expected, { exact: true }).first().waitFor();
+        await section.getByText(expected, { exact: true }).first().waitFor();
       };
-      await load("today", "Compared with same time yesterday");
-      assert.equal(await panel.getByText("Compared with same time yesterday", { exact: true }).count(), 3);
+      await load("today", "Compared with same time yesterday", lanes);
+      await assertBreakdownComparison("Compared with same time yesterday");
       assert.equal(await spend.locator(".kpi-val").innerText(), "$20.00");
       assert.equal(await spend.locator(".kpi-val").count(), 1);
       assert.match(await spend.innerText(), /Partial total · 900 tokens unpriced \(Studio\)/);
@@ -246,10 +273,18 @@ test("Chromium renders selected-window Cost figures, breakdowns, and comparisons
       assert.deepEqual(ownerContentFindings(copy), []);
       await assertLayout(page, panel);
       const chart = panel.locator('[data-metric="costPerGoalDone"]');
-      await chart.locator(".analytics-hit").first().dispatchEvent("click");
-      const readout = await chart.locator(".analytics-readout").innerText();
-      assert.match(readout, /No goal finished/);
-      assert.doesNotMatch(readout, /Unavailable/);
+      const inspectGoalCost = async (index) => {
+        await chart.locator(".analytics-hit").nth(index).dispatchEvent("click");
+        return chart.locator(".analytics-readout").innerText();
+      };
+      const zero = await inspectGoalCost(0);
+      assert.match(zero, /No goal finished/);
+      assert.doesNotMatch(zero, /Unavailable|\bvs\b|%/);
+      const one = await inspectGoalCost(1);
+      assert.match(one, /\$11\.00/);
+      assert.doesNotMatch(one, /\bvs\b|%/);
+      const spendReadout = panel.locator('[data-metric="pricedUsd"] .analytics-readout');
+      assert.match(await spendReadout.innerText(), /\$11\.00.*vs \$12\.00/s);
 
       await lanes.getByRole("button", { name: "Show all 14 lanes" }).click();
       if (width === 390) {
@@ -265,7 +300,7 @@ test("Chromium renders selected-window Cost figures, breakdowns, and comparisons
         assert.equal(await activePreset.innerText(), "7d");
         assert.equal(await compare.getAttribute("aria-pressed"), "true");
       }
-      await panel.getByText("Compared with prior window", { exact: true }).first().waitFor();
+      await assertBreakdownComparison("Compared with prior window");
       await lanes.getByRole("button", { name: "Show top 10" }).waitFor();
       assert.equal(await visible.count(), 16);
       assert.equal(await breakdownValue(lanes, "Weekly Release").innerText(), "$9.00");
@@ -280,9 +315,18 @@ test("Chromium renders selected-window Cost figures, breakdowns, and comparisons
       await lanes.getByRole("button", { name: "Show top 10" }).click();
       assert.match(await spend.innerText(), /Partial total · 3\.9K tokens unpriced \(Studio\) · \$1\.00–\$3\.00 range/);
       assert.equal(await spend.getByRole("button", { name: /estimated/ }).count(), 0);
-      assert.match(await goal.innerText(), /4 goals/);
+      assert.match(await goal.innerText(), /12 goals/);
       assert.match(await goal.locator(".pill").innerText(), /\+25%/);
       assert.match(await pr.locator(".pill").innerText(), /\+25%/);
+      for (const [index, sample] of ["one prior goal", "missing prior count", "missing current count"].entries()) {
+        const lowSample = await inspectGoalCost(index);
+        assert.match(lowSample, /\$1\.00/, sample);
+        assert.doesNotMatch(lowSample, /\bvs\b|%/, sample);
+      }
+      assert.match(await inspectGoalCost(3), /\$2\.67.*vs \$2\.00.*\+33\.3%/s);
+      const partial = await inspectGoalCost(4);
+      assert.match(partial, /\$1\.00.*partial/s);
+      assert.doesNotMatch(partial, /\bvs\b|%/);
       await assertLayout(page, panel);
       await load("30d", "Cost per goal done unavailable — no goals completed in this period");
       assert.equal(await goal.count(), 0);
