@@ -785,7 +785,7 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
 .pulse [data-tone="info"] { --pulse-tone: var(--pulse-blue) }
 .pulse :is([data-tone="watch"], [data-tone="warn"]) { --pulse-tone: var(--pulse-amber) }
 .pulse [data-tone="critical"] { --pulse-tone: var(--pulse-red) }
-.pulse-hero, .pulse-problems-wrap, .pulse-tile {
+.pulse-hero, .pulse-problems-wrap, .pulse-single-alert, .pulse-tile {
   background: var(--surface); border: 1px solid var(--card-border); border-radius: var(--card-radius); min-width: 0;
 }
 .pulse-hero { padding: 14px; border-color: color-mix(in srgb, var(--pulse-tone) 26%, transparent) }
@@ -825,8 +825,6 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
 .pulse-row { overflow-wrap: anywhere }
 .announcement-strip { grid-template-columns: minmax(0, 1fr) auto; border-radius: var(--card-radius) }
 .announcement-strip p { margin: 0 }
-.pulse-problems-preview { display: flex; align-items: center; gap: 6px; min-width: 0 }
-.pulse-problems-summary { flex: 1 1 auto }
 .pulse-alert-copy { display: grid; gap: 2px; min-width: 0; white-space: normal; overflow-wrap: anywhere }
 .pulse-alert-copy .muted, .pulse-brief .muted, .pulse-spend-copy .muted { font-size: 15px }
 .pulse-brief h2 { font-size: 17px }
@@ -835,7 +833,6 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
 .pulse-brief li { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 8px; padding-block: 4px; overflow-wrap: anywhere }
 .pulse-brief a { color: var(--series-blue); text-decoration: underline; text-underline-offset: 2px }
 .pulse-brief time { font-variant-numeric: tabular-nums }
-.pulse-problems-more { flex: none; white-space: nowrap }
 .pulse-chevron { color: var(--muted); font-size: 20px; line-height: 1 }
 .pulse-problems-btn[aria-expanded="true"] .pulse-chevron { transform: rotate(90deg) }
 .pulse-problems { display: grid; gap: 4px; margin-top: 4px }
@@ -884,7 +881,7 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
 .pulse-desktop-grid, .pulse-col-left, .pulse-col-right { display: grid; gap: 12px; min-width: 0 }
 @media (width < 1024px) {
   .pulse-desktop-grid, .pulse-col-left, .pulse-col-right { display: contents }
-  .pulse-problems-wrap { order: 1 }
+  .pulse-problems-wrap, .pulse-single-alert { order: 1 }
   .pulse-brief { order: 2 }
   .pulse-tiles { order: 3 }
   .pulse-stats, .pulse-lane-panel, .pulse-lane-issues { order: 4 }
@@ -3797,13 +3794,13 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
     if (pressedAlertBackdrop && event.target === pulseAlertSheet) dismissPulseAlert();
   });
 
-  function openPulseAlert(problem, row, disclosure) {
+  function openPulseAlert(problem, row, alertTrigger) {
     rememberPage(row, !keyboardInput());
-    const showSheet = () => showPulseAlert(problem, row, disclosure);
+    const showSheet = () => showPulseAlert(problem, row, alertTrigger);
     writeRoute("pushState", { page: currentPage(), showSheet });
     showSheet();
   }
-  function showPulseAlert(problem, row, disclosure) {
+  function showPulseAlert(problem, row, alertTrigger) {
     const { tone, label, href, summary, owner, eta, etaAt, at, timeLabel, lastFailureAt, clearsAt, context, pr, severity } = problem;
     byId("pulse-alert-heading").textContent = label;
     byId("pulse-alert-status").replaceChildren(pill(severity ?? pulseStatus[tone], alertPillTone[tone === "watch" ? "warn" : tone]));
@@ -3837,19 +3834,19 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
       : href.startsWith("#analytics/quality") ? "View failing check ›" : `Open ${routes.system} ›`;
     actions.push(actionLink(actionLabel, href));
     byId("pulse-alert-actions").replaceChildren(...actions);
-    if (keyboardInput()) (row.isConnected ? row : disclosure).focus({ preventScroll: true });
+    if (keyboardInput()) (view.contains(row) ? row : alertTrigger())?.focus({ preventScroll: true });
     openDialog(pulseAlertSheet, dismissPulseAlert);
     pulseAlertSheet.addEventListener("close", () => {
-      if (keyboardInput() && !view.contains(row) && view.contains(disclosure)
+      if (keyboardInput() && !view.contains(row)
         && (document.activeElement === document.body || document.activeElement === row)) {
-        disclosure.focus({ preventScroll: true });
+        alertTrigger()?.focus({ preventScroll: true });
       }
     }, { once: true });
   }
-  function pulseRow(problem, disclosure) {
+  function pulseRow(problem, alertTrigger) {
     const { tone, label, owner, eta, readout } = problem;
     const detail = problem.severity ? owner : readout ?? [owner, eta].filter(Boolean).join(" · ");
-    const row = button("", () => openPulseAlert(problem, row, disclosure), "pulse-row");
+    const row = button("", () => openPulseAlert(problem, row, alertTrigger), "pulse-row");
     row.setAttribute("aria-haspopup", "dialog");
     row.setAttribute("aria-controls", "pulse-alert-sheet");
     const alertTone = tone === "watch" ? "warn" : tone;
@@ -3978,6 +3975,7 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
       const { host, diskPct, failedUnits } = metric;
       if (diskPct >= 85) addDisk(host, diskPct >= 92 ? "critical" : "watch");
       if (failedUnits > 0) add("critical", `${number(failedUnits)} failed ${failedUnits === 1 ? "service" : "services"} on ${host}`, {
+        shortTitle: `Service failures on ${host}`,
         href: hostTarget(host), owner: hostAlertOwner, summary: `${host} has ${number(failedUnits)} failed systemd ${failedUnits === 1 ? "unit" : "units"}.`,
         at: metrics.observedAt, timeLabel: "Last measured", context: pulseHostContext(metric),
       });
@@ -4001,6 +3999,7 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
       const metric = byHost.get(host);
       const disk = Number.isFinite(metric?.diskPct) ? `${Math.round(metric.diskPct)}%` : "";
       add(tone, disk ? `${host} disk ${disk} full` : `Low disk space on ${host}`, {
+        shortTitle: `Low disk space on ${host}`,
         href: hostTarget(host), owner: hostAlertOwner, detail: alert?.detail,
         summary: alert?.summary || (disk ? `${host} is using ${disk} of its root disk.` : `Host monitoring reported low disk space on ${host}.`),
         at: alert?.startsAt ?? metrics.observedAt, timeLabel: alert?.startsAt ? "Alert active" : "Last measured",
@@ -4043,6 +4042,7 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
       const label = timestamp === null ? `${name} data update failed` : `${name} data ${duration(Math.max(0, now - timestamp))} behind`;
       const owner = ["semon", "spend"].includes(entry.group) ? "Semon" : "Ostrom";
       add("watch", label, {
+        shortTitle: timestamp === null ? label : `${name} data delayed`,
         href: drillHref("#system", `source:${entry.key}`, { tab: "hosts" }), owner, detail: entry.detail, at: timestamp, timeLabel: "Last successful update",
         summary: firstText(entry.cause, entry.error) ?? (status === "error" ? `${name} reported an update error.` : `${name} is overdue for an update.`),
         context: timestamp === null ? "No successful update recorded" : `Last successful update ${relative}`,
@@ -4055,6 +4055,7 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
       const cause = firstText(availability.detail?.cause, availability.detail?.description, availability.detail?.summary)
         ?? (failedChecks.length ? `Latest failed checks: ${failedChecks.map(([check]) => words(check)).join(", ")}` : "");
       add("watch", `Ostrom uptime ${uptimeLabel(uptime)} (target ${uptimeLabel(target)})`, {
+        shortTitle: "Ostrom uptime below target",
         href: drillHref("#system", "uptime", { tab: "hosts" }), owner: "Ostrom", detail: availability.detail,
         at: availability.latest?.ts, timeLabel: "Latest uptime check", readout: cause,
         lastFailureAt: availability.detail?.lastFailureAt, clearsAt: availability.detail?.clearsAt,
@@ -4214,7 +4215,13 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
       entry.alertControls = { problemList, problemsButton,
         problemsWrap: group("section", "pulse-problems-wrap", problemsButton, problemList) };
     }
-    const { problemList, problemsButton, problemsWrap } = entry.alertControls;
+    const { alertControls } = entry;
+    const { problemList, problemsButton, problemsWrap } = alertControls;
+    const alertTrigger = () => {
+      const { trigger } = alertControls;
+      return trigger && view.contains(trigger) ? trigger : undefined;
+    };
+    let alertBlock;
     const left = el("div", "", "pulse-col-left");
     const right = el("div", "", "pulse-col-right");
     const grid = group("div", "pulse-desktop-grid", left, right);
@@ -4300,20 +4307,30 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
       }
       hero.append(link("All decisions ›", "#decisions?status=all", "pulse-decisions-link"));
       hero.dataset.tone = tone;
-      if (problems.length) {
+      const focusedAlert = alertBlock?.contains(document.activeElement);
+      let nextAlertBlock;
+      if (problems.length > 1) {
         const first = problems[0];
-        const preview = first.readout || first.owner;
-        const more = problems.length > 1 ? `+${number(problems.length - 1)}` : "";
-        const count = `${number(problems.length)} ${problems.length === 1 ? "alert" : "alerts"}`;
-        problemsButton.setAttribute("aria-label", `${count}: ${[first.label, preview].filter(Boolean).join(" · ")}`);
-        problemsButton.replaceChildren(pulseIcon(first.tone), group("span", "pulse-problems-preview",
-          group("span", "pulse-problems-summary pulse-alert-copy", el("strong", first.label),
-            ...(preview ? [el("span", preview, "muted")] : [])), ...(more ? [el("span", more, "pulse-problems-more")] : [])), pulseChevron());
-        const focusedRow = problemList.contains(document.activeElement);
-        problemList.replaceChildren(...problems.map((problem) => pulseRow(problem, problemsButton)));
-        if (!left.contains(problemsWrap)) left.prepend(problemsWrap);
-        if (focusedRow) problemsButton.focus({ preventScroll: true });
-      } else problemsWrap.remove();
+        const summary = `${number(problems.length)} alerts · ${first.shortTitle ?? first.label}`;
+        problemsButton.setAttribute("aria-label", summary);
+        problemsButton.replaceChildren(pulseIcon(first.tone),
+          el("strong", summary, "pulse-problems-summary pulse-alert-copy"), pulseChevron());
+        problemList.replaceChildren(...problems.map((problem) => pulseRow(problem, alertTrigger)));
+        nextAlertBlock = problemsWrap;
+        alertControls.trigger = problemsButton;
+      } else if (problems.length === 1) {
+        nextAlertBlock = pulseRow(problems[0], alertTrigger);
+        nextAlertBlock.classList.add("pulse-single-alert");
+        alertControls.trigger = nextAlertBlock;
+      } else {
+        alertControls.trigger = undefined;
+      }
+      if (nextAlertBlock !== alertBlock) {
+        alertBlock?.remove();
+        if (nextAlertBlock) left.prepend(nextAlertBlock);
+        alertBlock = nextAlertBlock;
+      }
+      if (focusedAlert) alertTrigger()?.focus({ preventScroll: true });
       const goalsSource = cardSource(sources, "goals");
       const prsSource = cardSource(sources, "github");
       if (deliveryData) {
