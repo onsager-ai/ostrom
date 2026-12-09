@@ -844,6 +844,9 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
 .recent-row time { margin-inline-start: auto }
 .recent-row strong { color: var(--ink) }
 .recent-line { color: var(--series-blue); font-size: 16px; line-height: 1.4; text-decoration: underline; text-underline-offset: 2px }
+@media (max-width: 720px) {
+  .recent-line { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden }
+}
 .recent-new { color: var(--ink); background: var(--raised); border-radius: var(--pill); padding-inline: 6px }
 .pulse-chevron { color: var(--muted); font-size: 20px; line-height: 1 }
 .pulse-problems-btn[aria-expanded="true"] .pulse-chevron { transform: rotate(90deg) }
