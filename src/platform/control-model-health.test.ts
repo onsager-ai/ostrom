@@ -116,6 +116,7 @@ test("the shadow readout covers all five measures from their original feeds", (t
   assert.equal(throughput.tasksStatus, "partial");
   assert.equal(throughput.completedTasks30d, 1);
   assert.equal(throughput.tasksObservedAt, tasks.generatedAt);
+  assert.match(throughput.gap ?? "", /Task counts come from a synced 30-day report\./);
   assert.equal(flow.ownerDecisionWaitMedianMin, 120);
   assert.equal(flow.ownerDecisionWaitP90Min, 120);
   assert.equal(flow.openOwnerWaits, 1);
@@ -184,18 +185,23 @@ test("absent spend, communication, tasks, and alerts are distinguished from obse
 test("control model reads a stored v2 task snapshot and uses the spend feed for cost", (t) => {
   const store = PlatformStore.open(":memory:", { now: () => now });
   t.after(() => store.close());
-  const report = { ...semonTasksV2Fixture(true), generatedAt: sourceTime };
-  store.upsertSemonAnalyticsSnapshot({
-    endpoint: "tasks", schemaVersion: report.schema, asiSnapshot: report.asiSnapshot,
-    generatedAt: report.generatedAt, fetchedAt: now, payloadJson: JSON.stringify(report),
-  });
-  const { throughput, costPerDeliverable } = readControlModelHealth(store, { now });
-  assert.equal(throughput.tasksObservedAt, sourceTime);
-  assert.equal(throughput.tasksStatus, "partial");
-  assert.equal(throughput.completedTasks30d, report.totals.byStatus.done);
-  assert.match(throughput.gap ?? "", /first page/);
-  assert.equal(costPerDeliverable.exactRealCompute.usd7d, null);
-  assert.equal(costPerDeliverable.flatSubscriptionShadow.listUsd7d, null);
+  for (const [withCursors, expectedGap] of [
+    [false, /Task counts come from a synced 7-day report\./],
+    [true, /Task counts cover the first page of the synced report\./],
+  ] as const) {
+    const report = { ...semonTasksV2Fixture(withCursors, 7), generatedAt: sourceTime };
+    store.upsertSemonAnalyticsSnapshot({
+      endpoint: "tasks", schemaVersion: report.schema, asiSnapshot: report.asiSnapshot,
+      generatedAt: report.generatedAt, fetchedAt: now, payloadJson: JSON.stringify(report),
+    });
+    const { throughput, costPerDeliverable } = readControlModelHealth(store, { now });
+    assert.equal(throughput.tasksObservedAt, sourceTime);
+    assert.equal(throughput.tasksStatus, "partial");
+    assert.equal(throughput.completedTasks30d, report.totals.byStatus.done);
+    assert.match(throughput.gap ?? "", expectedGap);
+    assert.equal(costPerDeliverable.exactRealCompute.usd7d, null);
+    assert.equal(costPerDeliverable.flatSubscriptionShadow.listUsd7d, null);
+  }
 });
 
 test("a single available spend window keeps its observation and plan metadata", (t) => {

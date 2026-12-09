@@ -14,7 +14,7 @@ const endpointPaths = {
   completeness: "/api/analytics/completeness",
   "pilot-attempts": "/api/analytics/pilot-attempts?days=30",
   "owner-interactions": "/api/analytics/owner-interactions?days=35",
-  tasks: "/api/analytics/tasks", // Semon defaults to 30 days.
+  tasks: "/api/analytics/tasks?days=7", // Keep the task report within the sync timeout.
   communication: "/api/analytics/communication", // Semon defaults to 7 days.
   checkpoints: "/api/analytics/checkpoints",
 } as const;

@@ -119,7 +119,7 @@ function readHealthSignals(store: PlatformStore, { now, liveSpend, hostMetrics }
   const tasksGap = tasksStale ? staleGap("The synced Semon task snapshot", tasksObservedAt) : "";
   const taskCountScope = tasks?.schema === "semon-analytics-tasks/v2" && tasks.pagination.tasks.nextCursor !== null
     ? "Task counts cover the first page of the synced report."
-    : "Task counts come from a synced 30-day report.";
+    : `Task counts come from a synced ${tasks?.windowDays ?? 7}-day report.`;
   const hostAlertsGap = hostAlertsStale ? staleGap("The host alert feed", hostAlertsObservedAt) : "";
 
   return {
