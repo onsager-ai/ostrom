@@ -1,6 +1,15 @@
 const forbiddenCopy = /\b(?:exact[\s\p{Pd}]*priced|source[\s\p{Pd}]*reported|coverage|metered|digest[\s\p{Pd}]*tokens)\b/iu;
 const rawIdentifier = /(?:\b[a-z][a-z0-9]*(?:_[a-z0-9]+)+\b|\b(?:PR|pull request)\s*#?\d+\b|\b(?=[0-9a-f]*\d)(?=[0-9a-f]*[a-f])[0-9a-f]{7,40}\b|\b[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}\b|\b\d{4}-\d\d-\d\dT\d\d:\d\d(?::\d\d(?:\.\d+)?)?(?:Z|[+-]\d\d:\d\d)\b|\b(?:\d+\.\d+\s*\/\s*\d+(?:\.\d+)?|\d+\s*\/\s*\d+\.\d+)\b)/iu;
 const freshnessLabel = /(?:^|[·,]\s*)(?:updated\b|as\s*of\b|synced\b)|(?:^|\s)·\s*stale\s*$/iu;
+const iconLigatures = new Set(["cost", "home", "search", "settings", "menu", "close", "refresh"]);
+
+export function visibleIconNameFindings(elements) {
+  return elements.flatMap(({ className = "", text = "" }) => {
+    const token = text.trim().toLowerCase();
+    return /(?:material-icons|material-symbols|icon-font)/iu.test(className) && iconLigatures.has(token)
+      ? [`visible icon name: ${token}`] : [];
+  });
+}
 
 export function ownerContentFindings(texts) {
   return texts.flatMap(({ area, text }) => {

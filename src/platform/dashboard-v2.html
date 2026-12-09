@@ -1072,6 +1072,10 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
 .analytics-plot { display: block; width: 100%; height: 124px }
 .analytics-plot .analytics-hit { fill: transparent; cursor: pointer }
 .analytics-readout { min-height: 24px }
+.analytics-compare-legend { display: flex; flex-wrap: wrap; gap: 12px; color: var(--muted); font-size: 15px }
+.analytics-compare-item { display: inline-flex; align-items: center; gap: 6px }
+.analytics-compare-swatch { width: 12px; height: 12px; border-radius: 2px; background: var(--trend-spend) }
+.analytics-compare-swatch.yesterday { background: transparent; border: 1.5px solid var(--trend-spend) }
 .trend-controls, .trend-picker, .trend-legend, .trend-inspect-nav { display: flex; flex-wrap: wrap; align-items: center; gap: 7px }
 .trend-controls button, .trend-picker button, .trend-inspect-nav button { min-width: 44px; min-height: 44px; padding: 6px 12px; border: 1px solid var(--border) }
 .trend-controls button[aria-pressed="true"], .trend-picker button[aria-pressed="true"] { background: var(--raised); color: var(--ink); font-weight: 650 }
@@ -1595,7 +1599,8 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
   };
   function analyticsIcon(name) {
     const node = svg("svg", { width: "18", height: "18", viewBox: "0 0 24 24", fill: "none", stroke: "currentColor",
-      "stroke-width": "1.75", "stroke-linecap": "round", "stroke-linejoin": "round", "aria-hidden": "true" });
+      "stroke-width": "1.75", "stroke-linecap": "round", "stroke-linejoin": "round", "aria-hidden": "true", focusable: "false",
+      role: "presentation" });
     if (analyticsIcons[name][1]) node.append(svg("circle", { cx: "12", cy: "12", r: "9" }));
     node.append(svg("path", { d: analyticsIcons[name][0] }));
     return node;
@@ -5161,9 +5166,10 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
     if (area) plot.append(svg("path", { d: area, fill: color, opacity: 0.13 }));
     if (solid) plot.append(svg("path", { d: solid, fill: "none", ...stroke }));
     if (dashed) plot.append(svg("path", { d: dashed, fill: "none", ...stroke, ...dash }));
+    const usable = values.filter(Number.isFinite).length;
     values.forEach((value, index) => {
       if (!Number.isFinite(value)) return;
-      if (rows[index].partial || (!Number.isFinite(values[index - 1]) && !Number.isFinite(values[index + 1]))) {
+      if (usable >= 2 && (rows[index].partial || (!Number.isFinite(values[index - 1]) && !Number.isFinite(values[index + 1])))) {
         plot.append(svg("circle", { cx: x(index), cy: y(value), r: 3.5,
           fill: rows[index].partial || prior ? "var(--surface)" : color, ...stroke }));
       }
@@ -5210,12 +5216,20 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
     plot.append(marker);
     const primary = `var(${color})`;
     if (bars) {
-      if (prior.length) drawAnalyticsBars(plot, previous, prior, geometry, "var(--series-baseline)", true, true);
+      if (prior.length) drawAnalyticsBars(plot, previous, prior, geometry,
+        key === "pricedUsd" ? primary : "var(--series-baseline)", true, true);
       drawAnalyticsBars(plot, values, rows, geometry, primary, prior.length > 0, false,
         key === "pricedUsd" ? "url(#spend-partial-hatch)" : "transparent");
     } else {
       if (prior.length) drawAnalyticsLine(plot, previous, prior, geometry, "var(--series-baseline)", true);
       drawAnalyticsLine(plot, values, rows, geometry, primary);
+    }
+    if (key === "pricedUsd" && bars && rows[0]?.bucket.length === 13 && prior.length) {
+      const legend = group("div", "analytics-compare-legend",
+        group("span", "analytics-compare-item", group("span", "analytics-compare-swatch today"), el("span", "Today")),
+        group("span", "analytics-compare-item", group("span", "analytics-compare-swatch yesterday"), el("span", "Yesterday")));
+      legend.setAttribute("aria-label", "Hourly spend comparison");
+      card.append(legend);
     }
     if (Number.isFinite(baseline)) plot.append(horizontal(y(baseline), "var(--series-baseline)", { "stroke-dasharray": "1 3", "stroke-width": 2 }));
     rows.forEach((_, index) => {

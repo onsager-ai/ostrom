@@ -3,6 +3,7 @@ import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 
 import { captureJourneys } from "./pwa-gate/journeys.mjs";
+import { visibleIconNameFindings } from "./pwa-gate/owner-experience.mjs";
 import { validateSanitizedFixture } from "./pwa-gate/sanitize-fixture.mjs";
 
 const [, , candidateUrl, output, candidateSha, baseSha, baseUrl] = process.argv;
@@ -161,6 +162,9 @@ function inspectPage() {
   }
 
   const scope = document.querySelector("dialog:modal") ?? document.body;
+  const iconNames = [...scope.querySelectorAll(".material-icons, .material-symbols-outlined, [class*='icon-font']")]
+    .filter((node) => node.checkVisibility()).map((node) => ({ className: node.className, text: node.textContent }));
+  for (const finding of visibleIconNameFindings(iconNames)) issues.push({ rule: "visible-icon-name", finding });
   const style = (node) => getComputedStyle(node);
   const participates = (node) => {
     if (!node.checkVisibility({ checkOpacity: true, checkVisibilityCSS: true })) return false;

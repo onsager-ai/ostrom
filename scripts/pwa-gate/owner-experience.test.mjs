@@ -4,7 +4,16 @@ import {
   alertFindings, amberPaint, decisionEmptyFindings, duplicateMetricFindings, freshnessFindings,
   ownerContentFindings, refreshFindings, spacingFindings, spendContextFindings,
   freshnessTextFindings,
+  visibleIconNameFindings,
 } from "./owner-experience.mjs";
+
+test("visible icon-name audit catches ligature text but ignores ordinary labels", () => {
+  assert.deepEqual(visibleIconNameFindings([
+    { className: "material-symbols-outlined", text: "cost" },
+    { className: "tab-label", text: "Cost" },
+    { className: "material-symbols-outlined", text: "Cost" },
+  ]), ["visible icon name: cost"]);
+});
 
 test("owner copy accepts human wording and rejects implementation details", () => {
   assert.deepEqual(ownerContentFindings([{ area: "goal", text: "Release readiness is on track" }]), []);
