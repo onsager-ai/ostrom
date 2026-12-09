@@ -1739,6 +1739,8 @@ test("Filter edits keep path tabs out of the query and restore their titles", as
   await browserTurn();
   controlTestButton(browser.element("view"), "30d").events.get("click")?.();
   assert.equal(browser.hash, "#analytics/cost?range=30d");
+  assert.equal(browser.element("page-title").textContent, "Cost");
+  assert.equal(browser.functions.titleFor("#analytics?tab=cost"), "Cost");
   assert.equal(browser.functions.titleFor("#adoption?tab=post"), "Published Posts");
 });
 
@@ -2589,7 +2591,7 @@ test("Analytics switches between five accessible panels with shared range contro
   assert.equal(switcher?.attrs.get("role"), "tablist");
   const tabs = analyticsTabsOf(view);
   const panels = analyticsPanelsOf(view);
-  assert.deepEqual(tabs.map((tab) => tab.attrs.get("aria-label")), ["Delivery", "Cost", "Quality", "Adoption", "Health"]);
+  assert.deepEqual(tabs.map(previewText), ["Delivery", "Cost", "Quality", "Adoption", "Health"]);
   const activate = (index: number) => {
     assert.deepEqual(tabs.map(({ attrs }) => attrs.get("aria-selected")), tabs.map((_, i) => String(i === index)));
     assert.deepEqual(panels.map(({ hidden }) => hidden), panels.map((_, i) => i !== index));
@@ -2601,7 +2603,7 @@ test("Analytics switches between five accessible panels with shared range contro
     assert.equal(panels[index]?.attrs.get("aria-labelledby"), tab.id);
     assert.equal(tab.children[0]?.tag, "svg");
     assert.equal(tab.children[0]?.attrs.get("aria-hidden"), "true");
-    assert.equal(tab.children[1]?.textContent, tab.attrs.get("aria-label"));
+    assert.equal(tab.children[1]?.id, tab.attrs.get("aria-labelledby"));
   }
   activate(0);
   const [delivery, cost, quality, adoption] = panels;
@@ -3277,20 +3279,6 @@ test("chart plots follow a fine pointer and offer keyboard selection with a rese
   const flexible: PreviewTestElement = functions.flexibleFactoryChart({ series: rows, granularity: "day" });
   const simple: PreviewTestElement = functions.chart(rows, [{ ...metric, field: metric.key, shape: "bar" }], "PRs merged");
   const spark: PreviewTestElement = functions.pulseTile("PRs merged", "29", [7, 13, 29], "#analytics");
-  const noSpark: PreviewTestElement[] = [[], [0], [null as unknown as number]].map((values) =>
-    functions.pulseTile("Today's spend", "$0.00", values, "#analytics"));
-  assert(noSpark.every((tile) => tile.querySelector(".pulse-spark path") === undefined));
-  const twoPointSpark: PreviewTestElement = functions.pulseTile("Today's spend", "$1.00", [0, 1], "#analytics");
-  assert.match(twoPointSpark.querySelector(".pulse-spark path")?.attrs.get("d") ?? "", /^M.*L/);
-  const spendMetric = { key: "pricedUsd", label: "Hourly spend", color: "--trend-spend", bars: true, format: (value: number) => `$${value}` };
-  const today = [0, 1].map((pricedUsd, index) => ({
-    bucket: `2026-12-10T0${index + 8}`, pricedUsd, partial: false,
-  }));
-  const yesterday = today.map((row) => ({ ...row, bucket: row.bucket.replace("2026-12-10", "2026-12-09") }));
-  const spendComparison: PreviewTestElement = functions.analyticsMultiples([spendMetric], today, yesterday, {});
-  assert.deepEqual(spendComparison.querySelectorAll(".analytics-compare-item").map((item) => previewText(item)), ["Today", "Yesterday"]);
-  assert.equal(spendComparison.querySelectorAll(".analytics-compare-swatch.today").length, 1);
-  assert.equal(spendComparison.querySelectorAll(".analytics-compare-swatch.yesterday").length, 1);
   const fire = (node: PreviewTestElement, event: string, data: object = {}) => {
     const handler = node.events.get(event);
     assert(handler, event);
@@ -8429,7 +8417,7 @@ test("Analytics Quality shows dated audits only when populated", async () => {
     }, { hash: "#analytics", mobile: true });
     await browserTurn();
     const view = browser.element("view");
-    analyticsTabsOf(view).find(({ attrs }) => attrs.get("aria-label") === "Quality")?.events.get("click")?.();
+    analyticsTabsOf(view).find((tab) => previewText(tab) === "Quality")?.events.get("click")?.();
     const quality = analyticsPanelsOf(view)[2];
     assert(quality && !quality.hidden);
     return quality;
@@ -8494,6 +8482,45 @@ test("Cost groups model variants and omits technical spend labels", async (t) =>
   ]);
 });
 
+test("Analytics Cost draws Today's spend from recorded hours and keeps the freshness control separate", async (t) => {
+  const now = "2026-12-03T15:30:00.000Z";
+  const observedAt = "2026-12-03T14:10:00.000Z";
+  for (const { name, observations, total, commands } of [
+    { name: "no observations", observations: [], total: "Unavailable", commands: undefined },
+    { name: "one zero observation", observations: [[11, 0]], total: "$0.00", commands: undefined },
+    { name: "two consecutive observations including zero", observations: [[11, 0], [12, 2]], total: "$2.00", commands: ["M", "L"] },
+    { name: "a missing hour breaks the line", observations: [[11, 0], [13, 2], [14, 1]], total: "$3.00", commands: ["M", "h", "M", "L"] },
+  ] as const) await t.test(name, async (t) => {
+    const { store, globals, responseFor } = analyticsFixture(t, now);
+    if (observations.length) {
+      const pricedUsd = observations.reduce<number>((sum, [, usd]) => sum + usd, 0);
+      store.upsertSpendRollup({ scopeKind: "team", scopeId: null, period: "daily", source: "semon",
+        since: "2026-12-03T00:00:00.000Z", until: observedAt, observedAt,
+        sessionCount: observations.length, unpricedCount: 0, incompleteCount: 0, usdEst: pricedUsd, sourceReportedUsd: null,
+        billedUsd: null, preferredUsd: pricedUsd, coverage: "partial", snapshotId: null, asOf: null,
+        buckets: observations.map(([hour, pricedUsd]) => ({ granularity: "hour", bucket: `2026-12-03T${hour}`,
+          source: "semon", pricedSteps: 1, unpricedSteps: 0, pricedUsd, observedAt })),
+      });
+    }
+    const browser = await previewFunctions(true, responseFor, { hash: "#analytics/cost?range=today", globals, timeZone: "UTC" });
+    await browserTurn();
+    const panel = analyticsPanelsOf(browser.element("view"))[1]!;
+    const card = panel.querySelectorAll(".kpi-cell").find(({ dataset }) => dataset.drillTarget === "spend");
+    assert(card);
+    assert.equal(card.querySelector(".kpi-lbl")?.textContent, "Today's spend");
+    assert.equal(card.querySelector(".kpi-val")?.textContent, total);
+    const spark = card.querySelector(".pulse-spark");
+    const path = spark?.querySelector("path")?.attrs.get("d");
+    assert.deepEqual(path?.match(/[MLh]/g), commands);
+    if (commands) assert.equal(spark?.attrs.get("aria-hidden"), "true");
+    else assert.equal(spark, undefined);
+    if (observations.length) {
+      assert.equal(panel.dataset.freshnessState, "stale");
+      assert.match(card.querySelector(".stale-dot-btn")?.attrs.get("aria-label") ?? "", /^Spend data is .* old$/);
+    }
+  });
+});
+
 test("Analytics Cost shows yesterday’s matching hour and one readable factory error", async (t) => {
   const now = "2026-12-03T15:30:00Z";
   const fixture = analyticsFixture(t, now);
@@ -8525,8 +8552,14 @@ test("Analytics Cost shows yesterday’s matching hour and one readable factory 
   const hit = chart.querySelectorAll("rect").filter(({ attrs }) => attrs.get("class") === "analytics-hit").at(-2);
   hit?.events.get("click")?.();
   assert.match(previewText(chart.querySelector(".analytics-readout")!), /\$4\.00.*vs \$3\.00.*\+33\.3%/);
-  assert(chart.querySelectorAll("rect").some(({ attrs }) => attrs.get("stroke") === "var(--series-baseline)"));
+  assert.deepEqual(chart.querySelectorAll(".analytics-compare-item").map(previewText), ["Today", "Yesterday"]);
+  assert(chart.querySelectorAll("rect").some(({ attrs }) => attrs.get("fill") === "var(--trend-spend)"));
+  assert(chart.querySelectorAll("rect").some(({ attrs }) =>
+    attrs.get("fill") === "transparent" && attrs.get("stroke") === "var(--trend-spend)"));
   assertNoCostJargon(panel);
+  panel.querySelector(".analytics-toggle")?.events.get("click")?.();
+  const unpaired = panel.querySelectorAll(".analytics-multiple").find(({ dataset }) => dataset.metric === "pricedUsd")!;
+  assert.equal(unpaired.querySelector(".analytics-compare-legend"), undefined);
 });
 
 test("Analytics Cost uses local Today buckets and preserves historical custom ranges", async () => {

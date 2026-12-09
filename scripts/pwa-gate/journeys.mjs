@@ -891,16 +891,8 @@ async function v32Surfaces(page, { phone }) {
   await layout("#analytics-quality");
 
   await analyticsTab("Cost");
-  const costTab = page.getByRole("tab", { name: "Cost", exact: true });
-  assert.equal((await costTab.innerText()).trim(), "Cost", "The Cost tab keeps its accessible title without visible icon-name text");
   await assertCostCopy(page);
   await layout("#analytics-cost");
-  const compareLegend = page.locator("#analytics-cost .analytics-compare-legend");
-  if (await compareLegend.count()) {
-    assert.deepEqual((await compareLegend.locator(".analytics-compare-item").allInnerTexts()).map((text) => text.trim()), ["Today", "Yesterday"]);
-    assert.equal(await compareLegend.locator(".today").count(), 1);
-    assert.equal(await compareLegend.locator(".yesterday").count(), 1);
-  }
 
   if (phone) {
     await moreButton(page).click();
