@@ -952,7 +952,7 @@ async function textGeometry(locator) {
   });
 }
 
-async function navigationRule(page, { phone }) {
+async function navigationRule(page, { phone, goto }) {
   const roots = [
     ["#home", "Home"], ["#lanes", "Lanes"], ["#analytics", "Analytics", "Delivery"],
     ["#system", "System & Health"], ["#decisions", "Decisions"], ["#orchestration", "Orchestration"],
@@ -1068,8 +1068,8 @@ async function navigationRule(page, { phone }) {
     for (const direct of phone ? [true, false] : [true]) {
       if (direct) {
         const directUrl = new URL(hash, url);
-        await page.goto("about:blank");
-        await page.goto(directUrl.href);
+        await goto("about:blank");
+        await goto(directUrl.href);
         await at(page, hash, key);
       } else {
         await enter("#home");
@@ -1759,7 +1759,7 @@ async function assertCostCopy(page) {
   assert.doesNotMatch((await metadata.allInnerTexts()).join(" "), /\b(?:UTC|GMT|Asia\/\w+|Today|7d|Last 7 days|As of|Updated|Synced)\b/);
 }
 
-async function costEmptyAndUnavailable(page, { phone }) {
+async function costEmptyAndUnavailable(page, { phone, goto }) {
   const factory = (url) => url.pathname === "/v1/factory";
   const emptyUnits = async (route) => {
     const response = await route.fetch();
@@ -1784,8 +1784,8 @@ async function costEmptyAndUnavailable(page, { phone }) {
   }
   await page.unroute(factory, emptyUnits);
   await page.route(factory, (route) => route.fulfill({ status: 503, json: { error: "Spend source unavailable" } }));
-  await page.goto("about:blank");
-  await page.goto("/#analytics/cost?range=today");
+  await goto("about:blank");
+  await goto("/#analytics/cost?range=today");
   const error = page.locator("#analytics-cost .panel-body .load-error");
   await error.waitFor();
   assert.equal(await error.count(), 1);
@@ -1873,16 +1873,16 @@ async function decisionsHistory(page, { now, phone }, state) {
   assert.deepEqual(decisionEmptyFindings(empty), []);
 }
 
-async function alertsAndClearance(page, { now, phone }) {
+async function alertsAndClearance(page, { now, phone, goto }) {
   const samples = [];
   async function clearance(locator) {
     await locator.waitFor();
     return locator.evaluate((node) => node.getBoundingClientRect().top - document.querySelector("#view").getBoundingClientRect().top);
   }
   samples.push(await clearance(page.locator(".pulse-hero")));
-  await page.goto("/#analytics/cost?range=today");
+  await goto("/#analytics/cost?range=today");
   samples.push(await clearance(page.locator('#analytics-cost [data-drill-target="spend"]')));
-  await page.goto("/#decisions");
+  await goto("/#decisions");
   samples.push(await clearance(page.locator(".inbox-head")));
   const dueDates = [-1, 7, 8].map((days) => new Date(now.getTime() + days * 86_400_000).toISOString());
   const dueAlerts = dueDates.map((dueAt, index) => ({
@@ -1896,7 +1896,7 @@ async function alertsAndClearance(page, { now, phone }) {
     (json.sections ?? json).policyAlerts = dueAlerts;
     await route.fulfill({ response, json });
   });
-  await page.goto("/#system?tab=alerts");
+  await goto("/#system?tab=alerts");
   const alerts = page.locator("#system-alerts");
   const rows = alerts.locator(".alert-row[data-due-at]");
   await rows.first().waitFor();
@@ -2050,87 +2050,95 @@ export async function captureJourney(browser, app, output, { name, hash, check, 
   const ownerRefresh = check === ownerRefreshPresentation;
   const controlledRefresh = ownerRefresh || check === ownerRefreshProgress || check === ownerStatusIcon;
 
-  async function attempt(screenshotSuffix) {
-    const state = { name, browser: browserName, ...viewport, day, timeZone, status: "setup-error" };
-    if (options?.reducedMotion) state.reducedMotion = options.reducedMotion;
-    let context;
-    let page;
-    let finishPayloads;
-    try {
-      context = await browser.newContext({
-        viewport,
-        hasTouch: name === "system-source-freshness" && phone,
-        timezoneId: timeZone,
-        locale: "en-US",
-        baseURL: app.origin,
-        ...(name === "owner-decision-expiry" || check === sourceFreshness || controlledRefresh ? { serviceWorkers: "block" } : {}),
-        ...contextOptions,
+  const state = { name, browser: browserName, ...viewport, day, timeZone, status: "setup-error" };
+  if (options?.reducedMotion) state.reducedMotion = options.reducedMotion;
+  let context;
+  let page;
+  let finishPayloads;
+  const goto = async (url, options) => {
+    for (;;) {
+      try {
+        return await page.goto(url, options);
+      } catch (error) {
+        if (browserName !== "webkit" || !(error instanceof Error)
+          || error.message.split("\n", 1)[0] !== "page.goto: WebKit encountered an internal error") {
+          throw error;
+        }
+        if (state.navigationRetry) {
+          state.status = "infrastructure-failure";
+          throw error;
+        }
+        state.navigationRetry = { status: "infrastructure-failure", error: error.message };
+        console.log("webkit journey", name, viewport.width, "retrying a navigation after WebKit internal error");
+      }
+    }
+  };
+  try {
+    context = await browser.newContext({
+      viewport,
+      hasTouch: name === "system-source-freshness" && phone,
+      timezoneId: timeZone,
+      locale: "en-US",
+      baseURL: app.origin,
+      ...(name === "owner-decision-expiry" || check === sourceFreshness || controlledRefresh ? { serviceWorkers: "block" } : {}),
+      ...contextOptions,
+    });
+    page = await context.newPage();
+    if (ownerRefresh) await emulateOwnerSafeArea(context, page);
+    page.setDefaultTimeout(4_000);
+    finishPayloads = monitorPollingPayloads(page, app.origin);
+    const errors = [];
+    if ([wave3Feeds, v32Surfaces, ownerDecisionExpiry, filterPersistence, homeDrillins].includes(check)) {
+      page.on("pageerror", (error) => errors.push(error.message));
+    }
+    if (check === wave3Feeds || check === v32Surfaces) {
+      page.on("console", (message) => { if (message.type() === "error") errors.push(message.text()); });
+      page.on("requestfailed", (request) => {
+        const reason = request.failure()?.errorText;
+        if (reason === "net::ERR_ABORTED" || reason === "cancelled") return;
+        errors.push(`${request.method()} ${request.url()} failed${reason ? ` (${reason})` : ""}`);
       });
-      page = await context.newPage();
-      if (ownerRefresh) await emulateOwnerSafeArea(context, page);
-      page.setDefaultTimeout(4_000);
-      finishPayloads = monitorPollingPayloads(page, app.origin);
-      const errors = [];
-      if ([wave3Feeds, v32Surfaces, ownerDecisionExpiry, filterPersistence, homeDrillins].includes(check)) {
-        page.on("pageerror", (error) => errors.push(error.message));
-      }
-      if (check === wave3Feeds || check === v32Surfaces) {
-        page.on("console", (message) => { if (message.type() === "error") errors.push(message.text()); });
-        page.on("requestfailed", (request) => {
-          const reason = request.failure()?.errorText;
-          if (reason === "net::ERR_ABORTED" || reason === "cancelled") return;
-          errors.push(`${request.method()} ${request.url()} failed${reason ? ` (${reason})` : ""}`);
-        });
-        page.on("response", (response) => {
-          if (response.status() >= 400) errors.push(`${response.status()} ${response.url()}`);
-        });
-      }
-      if (check === ownerStatusIcon) await page.clock.install({ time: now });
-      else await page.clock.setFixedTime(now);
-      const response = await page.goto(new URL(hash, app).href, { timeout: 8_000 });
-      if (!response?.ok()) throw new Error(`Preview navigation returned HTTP ${response?.status()}`);
-      state.status = "product-failure";
-      const viewKey = hash.startsWith("#lane/") ? "lane-detail" : hash.slice(1).split(/[/?]/)[0];
-      await at(page, hash, viewKey);
-      await check(page, { day, now, timeZone, phone, completionOrder }, state);
-      assert.deepEqual(errors, []);
-      state.status = "passed";
-    } catch (error) {
-      if (error instanceof FixtureMissing) state.status = "setup-error";
-      else if (browserName === "webkit" && error.name === "Error" &&
-        error.message.split("\n", 1)[0] === "page.goto: WebKit encountered an internal error") {
-        state.status = "infrastructure-failure";
-      }
-      state.error = error.message;
+      page.on("response", (response) => {
+        if (response.status() >= 400) errors.push(`${response.status()} ${response.url()}`);
+      });
     }
-    try {
-      if (finishPayloads) {
-        const { largest, violations } = await finishPayloads();
-        state.largestPollingPayload = largest;
-        if (violations.length) {
-          state.status = "product-failure";
-          state.error = [...violations, state.error].filter(Boolean).join("\n");
-        }
-      }
-      if (state.error && page && !page.isClosed()) {
-        state.hash = new URL(page.url()).hash;
-        const screenshot = `journeys/${browserName}/${name}-${viewport.width}${screenshotSuffix}.png`;
-        try {
-          await page.screenshot({ path: join(output, screenshot), animations: "disabled", timeout: 4_000 });
-          state.screenshot = screenshot;
-        } catch (captureError) {
-          state.captureError = captureError.message;
-        }
-      }
-    } finally {
-      await context?.close();
-    }
-    console.log(`${browserName} journey ${name} ${viewport.width}${screenshotSuffix ? " (retry)" : ""}: ${state.status}`);
-    if (state.error) console.log(state.error.split("\n")[0]);
-    return state;
+    if (check === ownerStatusIcon) await page.clock.install({ time: now });
+    else await page.clock.setFixedTime(now);
+    const response = await goto(new URL(hash, app).href, { timeout: 8_000 });
+    if (!response?.ok()) throw new Error(`Preview navigation returned HTTP ${response?.status()}`);
+    state.status = "product-failure";
+    const viewKey = hash.startsWith("#lane/") ? "lane-detail" : hash.slice(1).split(/[/?]/)[0];
+    await at(page, hash, viewKey);
+    await check(page, { day, now, timeZone, phone, completionOrder, goto }, state);
+    assert.deepEqual(errors, []);
+    state.status = "passed";
+  } catch (error) {
+    if (error instanceof FixtureMissing) state.status = "setup-error";
+    state.error = error.message;
   }
-
-  const firstAttempt = await attempt("");
-  if (firstAttempt.status !== "infrastructure-failure") return firstAttempt;
-  return { ...await attempt("-retry"), firstAttempt };
+  try {
+    if (finishPayloads) {
+      const { largest, violations } = await finishPayloads();
+      state.largestPollingPayload = largest;
+      if (violations.length) {
+        state.status = "product-failure";
+        state.error = [...violations, state.error].filter(Boolean).join("\n");
+      }
+    }
+    if (state.error && page && !page.isClosed()) {
+      state.hash = new URL(page.url()).hash;
+      const screenshot = `journeys/${browserName}/${name}-${viewport.width}.png`;
+      try {
+        await page.screenshot({ path: join(output, screenshot), animations: "disabled", timeout: 4_000 });
+        state.screenshot = screenshot;
+      } catch (captureError) {
+        state.captureError = captureError.message;
+      }
+    }
+  } finally {
+    await context?.close();
+  }
+  console.log(`${browserName} journey ${name} ${viewport.width}: ${state.status}`);
+  if (state.error) console.log(state.error.split("\n")[0]);
+  return state;
 }
