@@ -1,4 +1,5 @@
 import type { DatabaseSync, SQLInputValue } from "node:sqlite";
+import { randomUUID } from "node:crypto";
 
 import type { LaneInboxMessage } from "./lane-inbox.ts";
 import type { DecisionAuditAction, DecisionDeliveryStatus } from "./types.ts";
@@ -14,6 +15,13 @@ export type DecisionDelivery = {
   inbox_queued_at_t3: string | null;
   inbox_attempts: number | null;
 };
+
+export function enqueueDecisionDeliveryRow(db: DatabaseSync, auditId: string, clientRequestId: string,
+  deliveryPath: DecisionDeliveryPath): void {
+  db.prepare(`INSERT INTO decision_outbox (audit_id, client_request_id, wb_msg_id, delivery_path, delivery_status)
+    VALUES (?, ?, ?, ?, ?)`).run(auditId, clientRequestId, randomUUID(), deliveryPath,
+    deliveryPath === "inbox" ? "inbox_pending" : "pending");
+}
 
 export function recordDecisionDeliveryRow(db: DatabaseSync, auditId: string, accepted: boolean,
   deliveredAt: string | null, queuedAtT3: string | undefined): void {
