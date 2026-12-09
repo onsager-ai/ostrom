@@ -78,6 +78,29 @@ export function appendDecisionEvent(db: Pick<DatabaseSync, "prepare">, decisionI
   statement.run(decisionId, kind, actor, encodeDetail(detail), time);
 }
 
+export function supersedeDecisionRow(db: Pick<DatabaseSync, "prepare">, supersededById: string, id: string): void {
+  db.prepare("UPDATE decision SET status = 'superseded', superseded_by_id = ? WHERE id = ?").run(supersededById, id);
+}
+
+export function expireDecisionRow(db: Pick<DatabaseSync, "prepare">, id: string): void {
+  db.prepare("UPDATE decision SET status = 'expired' WHERE id = ?").run(id);
+}
+
+export function insertDecisionFollowUpGoal(db: Pick<DatabaseSync, "prepare">, decisionId: string, goalId: string, linkedAt: string): void {
+  db.prepare(`INSERT INTO decision_follow_up_goal (decision_id, goal_id, linked_at)
+    VALUES (?, ?, ?)`).run(decisionId, goalId, linkedAt);
+}
+
+export function deleteDecisionFollowUpGoal(db: Pick<DatabaseSync, "prepare">, decisionId: string): void {
+  db.prepare("DELETE FROM decision_follow_up_goal WHERE decision_id = ?").run(decisionId);
+}
+
+export function upsertDecisionFollowUpGoal(db: Pick<DatabaseSync, "prepare">, decisionId: string, goalId: string, linkedAt: string): void {
+  db.prepare(`INSERT INTO decision_follow_up_goal (decision_id, goal_id, linked_at) VALUES (?, ?, ?)
+    ON CONFLICT(decision_id) DO UPDATE SET goal_id = excluded.goal_id, linked_at = excluded.linked_at`)
+    .run(decisionId, goalId, linkedAt);
+}
+
 export function listDecisionEvents(reader: Pick<DecisionReader, "all">, decisionId: string): DecisionEvent[] {
   return reader.all<DecisionEventRow>(`SELECT id, decision_id AS decisionId, kind, actor,
       detail_json AS detail, created_at AS createdAt FROM decision_event WHERE decision_id = ? ORDER BY id`,
