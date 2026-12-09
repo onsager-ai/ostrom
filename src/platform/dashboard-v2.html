@@ -7408,7 +7408,7 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
     updateInspectorNavigation();
     pressedBackdrop = false;
     renderInspector(lane, session, health);
-    openDialog(inspector);
+    openDialog(inspector, closeFleetDialogs);
   }
   function renderInspector(lane, session, health, display = orchestrationDisplay(health, []).display) {
     const selection = inspected;
@@ -7699,7 +7699,7 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
       controlHost = undefined;
       renderInspector(lane, entry, health, display);
       const { form, confirm } = inspectorControlForm();
-      openDialog(inspector);
+      openDialog(inspector, closeFleetDialogs);
       const readOnly = (message) => form.replaceChildren(el("p", message, "fleet-meta"));
       const available = hosts.filter(pairedT3);
       if (controlAuthRequired) return readOnly(controlAuthRequired);
@@ -7744,14 +7744,14 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
         form.append(pairingAvailable && !hosts.some(pairedT3) ? pairedT3Guidance()
           : group("p", "fleet-meta", link(!pairingAvailable ? "Check pairing status in Control" : controlAuthRequired
             || "Review Start access in Control", "#control", "fleet-text-link")));
-        openDialog(inspector);
+        openDialog(inspector, closeFleetDialogs);
         return;
       }
       const catalog = el("div", "", "stack");
       const entries = available.map((host) => [host, hostAliases.get(host.id)]);
       const picker = controlSelect(entries.map(([, name], index) => [String(index), name]));
       form.replaceChildren(...(entries.length > 1 ? [controlField("T3 Code host", picker)] : []), catalog);
-      openDialog(inspector);
+      openDialog(inspector, closeFleetDialogs);
       let generation = 0;
       async function loadCatalog(index) {
         const [host, hostLabel] = entries[index];
