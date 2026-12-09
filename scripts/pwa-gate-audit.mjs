@@ -68,9 +68,9 @@ const flows = [
       throw new Error("Home must show owner work in the hero and use compact metrics below");
     }
     const alerts = page.locator(".pulse-problems-btn");
-    if (!/^\d+ alerts?: /.test(await alerts.getAttribute("aria-label") ?? "")
-      || /^\d+ alerts?\b/.test((await alerts.innerText()).trim())) {
-      throw new Error("The Home alerts row must announce its count without repeating it visibly");
+    const summary = (await alerts.locator(".pulse-problems-summary").innerText()).trim();
+    if (!/^\d+ alerts · .+$/.test(summary) || await alerts.getAttribute("aria-label") !== summary) {
+      throw new Error("The Home alerts group must show and announce the same count and short title");
     }
   }],
   ["lanes", "#lanes", async (page, label) => {
@@ -514,8 +514,17 @@ async function inspectHomeAlerts(page, state, label, visual) {
     }
   };
   if (!initiallyExpanded) await disclosure.click();
-  await save("alerts");
   const alerts = page.locator("#pulse-problems-list .pulse-row");
+  if (label === "candidate") {
+    const summary = (await disclosure.locator(".pulse-problems-summary").innerText()).trim();
+    const [, count, title] = /^(\d+) alerts · (.+)$/.exec(summary) ?? [];
+    const members = (await alerts.allInnerTexts()).map((text) => text.replace(/\s+/g, " ").trim());
+    if (Number(count) !== members.length || new Set(members).size !== members.length
+      || members.includes(title)) {
+      throw new Error("The Home alerts summary must count each expanded member without repeating its full text");
+    }
+  }
+  await save("alerts");
   const alert = fixture && label === "candidate"
     ? alerts.filter({ has: page.locator("strong", { hasText: /^Codex data 4h behind$/ }) })
       .filter({ has: page.locator(".muted", { hasText: /^Semon · by 23:00$/ }) })
