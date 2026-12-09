@@ -22,7 +22,7 @@ import { defaultLocalT3Url, readPrivateConnectorFile } from "./connector-state.t
 import { readControlModelHealth, recordControlModelEvaluation } from "./control-model-health.ts";
 import { controlModelWindowMs } from "./control-model-rules.ts";
 import { startDecisionOutbox } from "./decision-outbox.ts";
-import { decisionAuditMismatch, decisionReadRoute } from "./decisions-routes.ts";
+import { decisionAuditMismatch, decisionReadRoute, decisionWriteRoute } from "./decisions-routes.ts";
 import { startLaneInboxRouter } from "./lane-inbox-router.ts";
 import type { LaneInboxStatus } from "./lane-inbox.ts";
 import { generateOwnerDigest, isDigestWindow } from "./digest.ts";
@@ -970,50 +970,9 @@ async function dispatch(
     const response = decisionReadRoute(store, route, query, readLimit);
     if (response !== undefined) return response;
   }
-  if (route === "/v1/decisions") {
-    if (post) {
-      const input = await body<CreateDecisionInput>();
-      identity.targetLaneId = () => input.laneId;
-      return created(store.createDecision(input));
-    }
-  }
-  if (post && route === "/v1/decisions/self/create") {
-    const input = await body<{ callerThread: string; laneSlug?: string } & CreateDecisionInput>();
-    if (identity.boundLaneSlug !== undefined && input.laneSlug !== undefined && input.laneSlug !== identity.boundLaneSlug) throw new PlatformApiError(403, "This token cannot create decisions for another lane");
-    const thread = callerThread(input, identity);
-    const result = store.createDecisionAsOwner(thread, input);
-    identity.targetLaneId = () => result.laneId;
-    identity.actor = thread;
-    return ok(result);
-  }
-  const selfResolve = post ? /^\/v1\/decisions\/([^/]+)\/self-resolve$/.exec(route) : null;
-  if (selfResolve?.[1] !== undefined) {
-    const input = await body<{ callerThread: string; status: "resolved" | "retracted"; note?: string }>();
-    const thread = callerThread(input, identity);
-    const id = decodeURIComponent(selfResolve[1]);
-    identity.targetLaneId = () => store.getDecision(id)?.laneId;
-    const result = store.resolveDecisionAsOwner(id, thread, input.status, input.note);
-    identity.actor = thread;
-    return ok(result);
-  }
-  const decision = /^\/v1\/decisions\/([^/]+)(?:\/(verify|answer|decide|supersede|follow-up-goal))?$/.exec(route);
-  if (decision?.[1] !== undefined) {
-    const id = decodeURIComponent(decision[1]);
-    const action = decision[2];
-    if (post) identity.targetLaneId = () => store.getDecision(id)?.laneId;
-    if (post && (action === "answer" || action === "decide")) {
-      const input = await body<AnswerDecisionInput>();
-      return ok(store.answerDecision(id, identity.interface === "mcp" ? { ...input, decidedBy: callerActor(identity) } : input));
-    }
-    if (post && action === "supersede") {
-      const input = await body<SupersedeDecisionInput>();
-      return ok(store.supersedeDecision(id, identity.interface === "mcp" ? { ...input, actor: callerActor(identity) } : input));
-    }
-    if (post && action === "follow-up-goal") {
-      const { goalId } = await body<{ goalId: string | null }>();
-      return ok(store.linkDecisionFollowUpGoal(id, goalId));
-    }
-  }
+  const decisionWrite = await decisionWriteRoute(store, method, route, identity, body, callerThread, callerActor,
+    (status, message) => new PlatformApiError(status, message));
+  if (decisionWrite !== undefined) return decisionWrite;
   if (route === "/v1/lanes") {
     if (get) return ok(store.listLanes(readLimit(query)));
     if (post) {
