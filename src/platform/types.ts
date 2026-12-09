@@ -238,12 +238,34 @@ export interface LaneNudgesResponse {
   candidates: LaneNudgeCandidate[];
 }
 
+export const rosterPeersMaxRows = 200;
+
 export interface PeersMarkdownResponse {
   generatedAt: string;
   laneCount: number;
   activeCount: number;
   parkedCount: number;
   markdown: string;
+  peers: RosterPeer[];
+  truncated: boolean;
+}
+
+export interface RosterPeer {
+  slug: string;
+  name: string;
+  host: string | null;
+  environmentId: string | null;
+  threadId: string | null;
+  role: LaneRole;
+  status: LaneStatus;
+  repositories: string[];
+  projectPaths: string[];
+  source: {
+    status: "observed" | "unknown" | "unavailable" | "stale";
+    connectionState: T3HostState["connectionState"] | null;
+    lastCompleteOwnerListingAt: string | null;
+    ownerListed: boolean | null;
+  };
 }
 
 export interface CreateAnnouncementInput {
