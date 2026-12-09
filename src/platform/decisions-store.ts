@@ -2,7 +2,6 @@ import type { DatabaseSync, SQLInputValue } from "node:sqlite";
 
 import type { Decision, DecisionAudit, DecisionEvent, DecisionStatus, JsonValue } from "./types.ts";
 import { decisionDeliveryStatusRead } from "./migrations.ts";
-import { PlatformValidationError } from "./errors.ts";
 
 export type DecisionFilter = Partial<Pick<Decision, "authority" | "urgency" | "laneId">> & {
   status?: DecisionStatus | "all";
@@ -28,30 +27,11 @@ interface DecisionReader {
 type DecisionAuditRow = Omit<DecisionAudit, "actor" | "active"> & { actor_sub: string; actor_email: string };
 type DecisionEventRow = Omit<DecisionEvent, "detail"> & { detail: string };
 
-function encodeDecisionEventDetail(value: JsonValue): string {
-  try {
-    const encoded = JSON.stringify(value, (_key, item: unknown) => {
-      if (item === undefined || (typeof item === "number" && !Number.isFinite(item))) {
-        throw new Error("invalid JSON value");
-      }
-      return item;
-    });
-    if (encoded !== undefined) return encoded;
-  } catch {
-    // Both invalid JSON values and serialization failures are input errors.
-  }
-  throw new PlatformValidationError("detail must be JSON");
-}
-
-export function appendDecisionEvent(db: Pick<DatabaseSync, "prepare">, decisionId: string, kind: DecisionEvent["kind"], actor: string, detail: JsonValue, time: string): void {
-  db.prepare(`INSERT INTO decision_event (decision_id, kind, actor, detail_json, created_at)
-      VALUES (?, ?, ?, ?, ?)`).run(decisionId, kind, actor, encodeDecisionEventDetail(detail), time);
-}
-
-export function latestDecisionEvent(reader: Pick<DecisionReader, "get">, id: string): number {
-  const row = reader.get<{ id: number }>("SELECT id FROM decision_event WHERE decision_id = ? ORDER BY id DESC LIMIT 1", id);
-  if (row === null) throw new Error("platform write returned no row");
-  return row.id;
+export function appendDecisionEvent(db: Pick<DatabaseSync, "prepare">, decisionId: string, kind: DecisionEvent["kind"], actor: string,
+  detail: JsonValue, time: string, encodeDetail: (detail: JsonValue) => string): void {
+  const statement = db.prepare(`INSERT INTO decision_event (decision_id, kind, actor, detail_json, created_at)
+      VALUES (?, ?, ?, ?, ?)`);
+  statement.run(decisionId, kind, actor, encodeDetail(detail), time);
 }
 
 export function listDecisionEvents(reader: Pick<DecisionReader, "all">, decisionId: string): DecisionEvent[] {

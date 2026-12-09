@@ -12,7 +12,7 @@ export { PlatformConflictError, PlatformForbiddenError, PlatformNotFoundError, P
 import { adoptionCaptureTime, isAdoptionCount, isAdoptionDay, isAdoptionPublicationUrl, offsetDay } from "./adoption.ts";
 import { validateCheckpointWriteInput } from "./checkpoint-validation.ts";
 import {
-  appendDecisionEvent as insertDecisionEvent, getDecision as readDecision, latestDecisionEvent as readLatestDecisionEvent,
+  appendDecisionEvent as insertDecisionEvent, getDecision as readDecision,
   listDecisionEvents as readDecisionEvents, listDecisions as readDecisions, verifyDecisionAudit as readDecisionAudit,
 } from "./decisions-store.ts";
 import {
@@ -2518,7 +2518,7 @@ export class PlatformStore {
   }
 
   private appendDecisionEvent(decisionId: string, kind: DecisionEvent["kind"], actor: string, detail: JsonValue, time: string): void {
-    insertDecisionEvent(this.db, decisionId, kind, actor, detail, time);
+    insertDecisionEvent(this.db, decisionId, kind, actor, detail, time, (value) => encode(value, "detail"));
   }
 
   createDecision(input: CreateDecisionInput): Decision {
@@ -2664,7 +2664,7 @@ export class PlatformStore {
   }
 
   private latestDecisionEvent(id: string): number {
-    return readLatestDecisionEvent({ get: this.get.bind(this) }, id);
+    return this.write<{ id: number }>("SELECT id FROM decision_event WHERE decision_id = ? ORDER BY id DESC LIMIT 1", id).id;
   }
 
   private requireOwnerDecision(id: string, action: OwnerDecisionAction, now: string): Decision {
