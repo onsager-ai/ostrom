@@ -44,8 +44,7 @@ export function recordDecisionDeliveryMismatchRow(reader: DecisionOutboxGetter, 
         SET thread_mismatches = thread_mismatches + 1,
           delivery_status = CASE WHEN thread_mismatches + 1 >= ? THEN 'failed' ELSE 'pending_retry' END
         WHERE audit_id = ? AND delivery_status IN ('pending', 'pending_retry')
-        RETURNING delivery_status, thread_mismatches`)
-    maxMismatchRetries, auditId) ?? undefined;
+        RETURNING delivery_status, thread_mismatches`, maxMismatchRetries, auditId) ?? undefined;
 }
 
 interface DecisionOutboxReader {
