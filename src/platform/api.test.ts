@@ -408,6 +408,8 @@ test("Factory and Analytics include cache estimates in metered spend and unit co
       currentUsd: 10, priorUsd: 5, estimatedUsd: 6, priorEstimatedUsd: 2, mode: "same_time_yesterday",
     });
     assert.equal(completeDelta.pricedUsd, 10);
+    assert.equal(completeDelta.costPerGoalDone, 10);
+    assert.equal(completeDelta.costPerMergedPr, 10);
     assert.equal(completeDelta.priorPricedUsd, 5);
     assert.equal(completeDelta.estimatedUsd, 6);
     assert.equal(completeDelta.priorEstimatedUsd, 2);

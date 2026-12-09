@@ -456,6 +456,7 @@ export function liveAnalyticsCost(
   const priorCompletedGoals = priorCount("completedGoals");
   const priorMergedPrs = priorCount("mergedPrs");
   const priorUsd = comparableUsd(prior);
+  const hasSelectedPrice = selectedPricedUsd !== null && Number.isFinite(selectedPricedUsd);
   return {
     ...cost,
     completeDelta: {
@@ -465,7 +466,8 @@ export function liveAnalyticsCost(
       pricedUsd: selectedPricedUsd, priorPricedUsd: priorUsd,
       ...(current.cache_estimated_usd !== undefined && { estimatedUsd: current.cache_estimated_usd }),
       ...(prior.cache_estimated_usd !== undefined && { priorEstimatedUsd: prior.cache_estimated_usd }),
-      costPerGoalDone: metrics.spend.costPerGoalDone, costPerMergedPr: metrics.spend.costPerMergedPr,
+      costPerGoalDone: hasSelectedPrice && completedGoals > 0 ? selectedPricedUsd / completedGoals : null,
+      costPerMergedPr: hasSelectedPrice && mergedPrs > 0 ? selectedPricedUsd / mergedPrs : null,
       priorCostPerGoalDone: priorUsd === null || priorCompletedGoals === null ? null : ratio(priorUsd, priorCompletedGoals),
       priorCostPerMergedPr: priorUsd === null || priorMergedPrs === null ? null : ratio(priorUsd, priorMergedPrs),
       pricedShare: ratio(current.priced_steps, current.priced_steps + current.unpriced_steps),

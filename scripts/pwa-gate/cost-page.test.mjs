@@ -101,31 +101,35 @@ const weeklyPriorSeries = [
 ];
 const dashboard = { generatedAt: now, githubPrs: [], sourceFreshness: [], spend: { observedAt: now } };
 
-function costResponses(range) {
+function costResponses(range, fromDate) {
   const today = range === "today";
   const rolling = range === "24h";
   const noGoals = range === "30d";
-  const rangeOnly = range === "custom";
+  const empty = range === "custom" && fromDate === "2026-12-05";
+  const rangeOnly = range === "custom" && !empty;
   const comparisonBasis = today ? "same_time_yesterday" : "semon_window";
   const from = range === "7d" ? "2026-12-02T06:00:00Z" : "2026-12-06T06:00:00Z";
   const completedGoals = noGoals ? 0 : today ? 1 : 12;
   const priorCompletedGoals = today || noGoals ? 4 : 12;
   const mergedPrs = 4;
-  // Factory's numeric rollup emits zero when the custom window has range-only usage.
-  const pricedUsd = today ? todayPricedUsd : noGoals ? 12 : rangeOnly ? 0 : 20;
+  // Factory differs from the selected Semon total, including a numeric zero for range-only usage.
+  const pricedUsd = today ? todayPricedUsd : noGoals ? 12 : rangeOnly ? 0 : 28;
+  const selectedPricedUsd = rangeOnly ? null : empty ? 0 : range === "7d" ? 20 : pricedUsd;
   const spend = {
     observedAt: now, todayObservedAt: now, pricedUsd, costPerGoalDone: completedGoals ? pricedUsd / completedGoals : null,
-    costPerMergedPr: pricedUsd / mergedPrs, ...(today ? { completedGoals } : {}), mergedPrs,
+    costPerMergedPr: pricedUsd / mergedPrs, ...(today || rangeOnly ? { completedGoals } : {}), mergedPrs,
   };
-  const unpriced = {
+  const unpriced = empty ? null : {
     unpricedTokens: rangeOnly ? 0 : 900, cacheUnknownTokens: 3000, cacheRangeOnlyTokens: today ? 0 : 3000,
     estimatedUsd: today ? 2 : 0, estimatedTokens: today ? 3000 : 0, cacheUnknownRange: [1, 3],
     estimateSources: today ? estimateSources : [],
     byHarness: [{ harness: "Studio", unpricedTokens: rangeOnly ? 0 : 900, cacheUnknownRange: rangeOnly ? [1, 3] : null }],
   };
   const completeDelta = {
-    comparisonBasis, completeDays: 2, ...spend, pricedUsd: rangeOnly ? null : pricedUsd, priorPricedUsd: 16,
+    comparisonBasis, completeDays: 2, pricedUsd: selectedPricedUsd, priorPricedUsd: 16,
     completedGoals, priorCompletedGoals, mergedPrs, priorMergedPrs: today ? 2 : 4,
+    costPerGoalDone: selectedPricedUsd === null || !completedGoals ? null : selectedPricedUsd / completedGoals,
+    costPerMergedPr: selectedPricedUsd === null ? null : selectedPricedUsd / mergedPrs,
     priorCostPerGoalDone: 16 / priorCompletedGoals, priorCostPerMergedPr: today ? 8 : 4,
   };
   return {
@@ -145,7 +149,8 @@ function costResponses(range) {
         windowBreakdown: rolling ? null : {
           comparisonBasis, timeZone, pricedUsd: completeDelta.pricedUsd,
           ...(today ? { byLane, unmapped, byModel, byRoute }
-            : noGoals ? monthlyBreakdown : rangeOnly ? rangeOnlyBreakdown : weeklyBreakdown),
+            : noGoals ? monthlyBreakdown : rangeOnly ? rangeOnlyBreakdown
+            : empty ? { byLane: [], unmapped: windowSpend(0), byModel: [], byRoute: [] } : weeklyBreakdown),
         },
       },
       quality: {}, adoption: {},
@@ -178,7 +183,7 @@ test("Chromium renders selected-window Cost figures, breakdowns, and comparisons
     if (!pathname.startsWith("/v1/")) return outgoing.writeHead(204).end();
     const range = searchParams.get("range") ?? (searchParams.has("from") ? "custom" : "7d");
     requests.push({ pathname, range, zone: searchParams.get("tz") });
-    const response = costResponses(range)[pathname] ?? {
+    const response = costResponses(range, searchParams.get("from"))[pathname] ?? {
       "/v1/dashboard": dashboard, "/v1/semon/analytics": {}, "/v1/hosts": [], "/v1/lanes": [], "/v1/decisions": [],
       "/v1/adoption": { products: [], pageViews: [], publications: [] },
     }[pathname] ?? {};
@@ -213,8 +218,8 @@ test("Chromium renders selected-window Cost figures, breakdowns, and comparisons
       };
       const breakdownValue = (section, name) => section.locator(".cost-row")
         .filter({ has: page.getByText(name, { exact: true }) }).locator(".cost-row-values > :first-child");
-      const load = async (range, expected, section = panel) => {
-        const dates = range === "custom" ? "&from=2026-12-06&to=2026-12-07" : "";
+      const load = async (range, expected, section = panel, fromDate = "2026-12-06") => {
+        const dates = range === "custom" ? `&from=${fromDate}&to=2026-12-07` : "";
         await page.goto(`${origin}/#analytics/cost?range=${range}${dates}&compare=on`, { waitUntil: "domcontentloaded" });
         await section.getByText(expected, { exact: true }).first().waitFor();
       };
@@ -323,6 +328,8 @@ test("Chromium renders selected-window Cost figures, breakdowns, and comparisons
       assert.equal(await breakdownValue(lanes, "Other / unmapped").innerText(), "$2.00");
       assert.equal(await breakdownValue(lanes, "Total").innerText(), "$20.00");
       assert.equal(await spend.locator(".kpi-val").innerText(), "$20.00");
+      assert.equal(await goal.locator(".kpi-val").innerText(), "$1.67");
+      assert.equal(await pr.locator(".kpi-val").innerText(), "$5.00");
       assert.match(await spend.locator(".comparison-badge").innerText(), /\+25% vs prior window/);
       assert.equal(await breakdownValue(models, "Weekly Model · Studio").innerText(), "$20.00");
       assert.equal(await breakdownValue(routes, "Weekly API").innerText(), "$20.00");
@@ -370,6 +377,14 @@ test("Chromium renders selected-window Cost figures, breakdowns, and comparisons
       assert.equal(await breakdownValue(lanes, "Total").innerText(), "Unavailable");
       assert.equal(await spend.locator(".kpi-val").innerText(), "Unavailable");
       assert.match(await spend.innerText(), /No priced spend · 3K tokens unpriced \(Studio\) · \$1\.00–\$3\.00 range/);
+      assert.equal(await goal.count(), 0);
+      assert.equal(await pr.count(), 0);
+      assert.equal(await panel.locator(".cost-unit-note").innerText(),
+        "Cost per goal done and Cost per merged PR unavailable — no priced spend");
+      await load("custom", "$0.00", spend, "2026-12-05");
+      assert.equal(await breakdownValue(lanes, "Total").innerText(), "$0.00");
+      assert.equal(await goal.locator(".kpi-val").innerText(), "$0.00");
+      assert.equal(await pr.locator(".kpi-val").innerText(), "$0.00");
       await load("24h", "Breakdowns are shown for calendar ranges.");
       assert.equal(await body.getByText("Breakdowns are shown for calendar ranges.", { exact: true }).count(), 3);
       assert.doesNotMatch(await body.innerText(), /Old digest lane/);
