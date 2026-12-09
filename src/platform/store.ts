@@ -16,6 +16,7 @@ import {
   listDecisionEvents as readDecisionEvents, listDecisions as readDecisions, verifyDecisionAudit as readDecisionAudit,
   insertOwnerDecisionChallenge, latestDecisionEventId, getOwnerDecisionChallenge, getConsumedOwnerDecisionChallenge,
   getOriginalDecisionAuditId, updatePendingOwnerDecision, insertOwnerDecisionAudit,
+  updateDecisionAnswer,
   supersedeDecisionRow, expireDecisionRow, insertDecisionFollowUpGoal, insertDecisionRow, deleteDecisionFollowUpGoal, upsertDecisionFollowUpGoal,
 } from "./decisions-store.ts";
 import {
@@ -2805,9 +2806,7 @@ export class PlatformStore {
     status: AnswerDecisionInput["status"] | "resolved" | "deferred";
   }, detail: JsonValue): Decision {
     const time = this.now();
-    this.db.prepare(`UPDATE decision
-      SET status = ?, decided_by = ?, answer_json = ?, rationale = ?, decided_at = ?
-      WHERE id = ?`).run(input.status, input.decidedBy, encode(input.answer, "answer"), input.rationale ?? null, time, id);
+    updateDecisionAnswer(this.db, () => [input.status, input.decidedBy, encode(input.answer, "answer"), input.rationale ?? null, time, id]);
     this.appendDecisionEvent(id, "answered", input.decidedBy, detail, time);
     return this.getDecision(id)!;
   }
@@ -3729,9 +3728,7 @@ export class PlatformStore {
       this.assertGenericDecisionWrite(decision);
       if (decision.status !== "pending") throw new DecisionStateError(id, decision.status, "resolve");
       const time = this.now();
-      this.db.prepare(`UPDATE decision SET status = ?, decided_by = ?,
-        answer_json = ?, rationale = ?, decided_at = ? WHERE id = ?`).run(
-      status, callerThread, encode(note ?? null, "answer"), note ?? null, time, id);
+      updateDecisionAnswer(this.db, () => [status, callerThread, encode(note ?? null, "answer"), note ?? null, time, id]);
       this.appendDecisionEvent(id, "answered", callerThread,
         { source: "lane_self", note: note ?? null }, time);
       return this.getDecision(id)!;
