@@ -49,8 +49,13 @@ function validateInterface(value: ProductInterface): ProductInterface {
   if (!value || !productInterfaceKinds.includes(value.kind) || !productLogins.includes(value.login)
       || !productVisibilities.includes(value.visibility)) throw new Error("invalid product interface");
   nonEmpty(value.where, "interface location");
-  if (value.url !== null) httpsUrl(value.url, "interface URL");
-  return { ...value, url: value.url === null ? null : httpsUrl(value.url, "interface URL") };
+  return {
+    kind: value.kind,
+    where: value.where,
+    url: value.url === null ? null : httpsUrl(value.url, "interface URL"),
+    login: value.login,
+    visibility: value.visibility,
+  };
 }
 
 function cardFromRow(row: ProductCardRow): ProductCard {
@@ -64,10 +69,16 @@ function cardFromRow(row: ProductCardRow): ProductCard {
 
 /** Internal persistence for product cards. This module is not wired to a public write surface. */
 export class ProductCardStore {
-  constructor(private readonly db: DatabaseSync, private readonly now: () => Date | string = () => new Date()) {}
+  private readonly db: DatabaseSync;
+  private readonly now: () => Date | string;
+
+  constructor(db: DatabaseSync, now: () => Date | string = () => new Date()) {
+    this.db = db;
+    this.now = now;
+  }
 
   set(input: SetProductCardInput): ProductCard {
-    if (!slugPattern.test(input.id)) throw new Error("invalid product slug");
+    if (typeof input.id !== "string" || !slugPattern.test(input.id)) throw new Error("invalid product slug");
     if (typeof input.summary !== "string" || input.summary.trim() === "" || [...input.summary].length > 200) throw new Error("invalid product summary");
     if (!Array.isArray(input.interfaces) || input.interfaces.length > 8) throw new Error("invalid product interfaces");
     if (!Array.isArray(input.users) || input.users.length > 8) throw new Error("invalid product users");
