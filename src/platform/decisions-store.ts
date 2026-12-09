@@ -1,6 +1,6 @@
-import type { SQLInputValue } from "node:sqlite";
+import type { DatabaseSync, SQLInputValue } from "node:sqlite";
 
-import type { Decision, DecisionAudit, DecisionStatus } from "./types.ts";
+import type { Decision, DecisionAudit, DecisionEvent, DecisionStatus, JsonValue } from "./types.ts";
 import { decisionDeliveryStatusRead } from "./migrations.ts";
 
 export type DecisionFilter = Partial<Pick<Decision, "authority" | "urgency" | "laneId">> & {
@@ -25,6 +25,20 @@ interface DecisionReader {
 }
 
 type DecisionAuditRow = Omit<DecisionAudit, "actor" | "active"> & { actor_sub: string; actor_email: string };
+type DecisionEventRow = Omit<DecisionEvent, "detail"> & { detail: string };
+
+export function appendDecisionEvent(db: Pick<DatabaseSync, "prepare">, decisionId: string, kind: DecisionEvent["kind"], actor: string,
+  detail: JsonValue, time: string, encodeDetail: (detail: JsonValue) => string): void {
+  const statement = db.prepare(`INSERT INTO decision_event (decision_id, kind, actor, detail_json, created_at)
+      VALUES (?, ?, ?, ?, ?)`);
+  statement.run(decisionId, kind, actor, encodeDetail(detail), time);
+}
+
+export function listDecisionEvents(reader: Pick<DecisionReader, "all">, decisionId: string): DecisionEvent[] {
+  return reader.all<DecisionEventRow>(`SELECT id, decision_id AS decisionId, kind, actor,
+      detail_json AS detail, created_at AS createdAt FROM decision_event WHERE decision_id = ? ORDER BY id`,
+  decisionId).map((row) => ({ ...row, detail: JSON.parse(row.detail) as JsonValue }));
+}
 
 export function verifyDecisionAudit(reader: Pick<DecisionReader, "get">, auditId: string): DecisionAudit | null {
   const row = reader.get<DecisionAuditRow>(`SELECT a.audit_id, a.decision_id, a.action, a.actor_sub, a.actor_email,
