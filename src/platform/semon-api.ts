@@ -67,7 +67,7 @@ const timestamp = checked((value): value is string => typeof value === "string" 
 const record = checked((value): value is Record<string, unknown> => value !== null &&
   typeof value === "object" && Object.getPrototypeOf(value) === Object.prototype);
 
-function oneOf<const T extends string | number>(...values: T[]): Validate<T> {
+function oneOf<const T extends string | number | boolean>(...values: T[]): Validate<T> {
   return checked((value): value is T => values.some((candidate) => value === candidate));
 }
 
@@ -86,9 +86,16 @@ function rows<T>(validate: Validate<T>): Validate<T[]> {
   };
 }
 
-function fields<T extends Record<string, Validate<unknown>>>(validators: T): Validate<{ [K in keyof T]: ReturnType<T[K]> }> {
+function fields<T extends Record<string, Validate<unknown>>>(
+  validators: T, { exact = false } = {},
+): Validate<{ [K in keyof T]: ReturnType<T[K]> }> {
   return (value, at, invalid) => {
     const row = record(value, at, invalid);
+    if (exact) {
+      for (const key of Object.keys(row)) {
+        if (!Object.hasOwn(validators, key)) invalid(at ? `${at}.${key}` : key);
+      }
+    }
     return Object.fromEntries(Object.entries(validators).map(([key, validate]) =>
       [key, validate(Object.hasOwn(row, key) ? row[key] : undefined, at ? `${at}.${key}` : key, invalid)],
     )) as { [K in keyof T]: ReturnType<T[K]> };
@@ -290,37 +297,107 @@ const byTaskStatus: Validate<Partial<Record<ReturnType<typeof taskStatus>, numbe
     return [taskStatus(status, path, invalid), count(total, path, invalid)];
   }));
 const taskUsage = { workerActiveMinutes: amount, tokens: count, exactUsd: amount, exactPlusProxyUsd: amount };
-const taskTotals = fields({
+const taskCounts = {
   taskCount: count, byStatus: byTaskStatus,
   plannedCount: count, unplannedCount: count, plannedShare: nullable(fraction), unplannedShare: nullable(fraction),
-  ...taskUsage, estimateMinutes: amount, actualWallClockMinutes: amount, concurrentTaskOverlapCount: count,
-});
-const tasks = fields({
+};
+const taskTimingTotals = { estimateMinutes: amount, actualWallClockMinutes: amount, concurrentTaskOverlapCount: count };
+const taskTotals = fields({ ...taskCounts, ...taskUsage, ...taskTimingTotals });
+const taskLifecycle = {
+  taskId: wbToken, goalId: nullable(wbToken), planned: bool, host: nonempty, lane: string, threadId: wbToken,
+  openedAt: timestamp, closedAt: nullable(timestamp), status: taskStatus,
+  initialEtaAt: nullable(timestamp), etaAt: nullable(timestamp), etaSource: nullable(oneOf("footer", "text_backfill")),
+  etaRevisionCount: count, estimateMinutes: nullable(amount), actualWallClockMinutes: nullable(amount),
+  deltaMinutes: nullable(signedAmount), isPastEta: bool,
+  etaCompliance: fields({
+    status: oneOf("footer_text_mismatch", "no_eta", "missing_footer_eta", "compliant"),
+    statusRepliesTotal: count, withFooterEta: count, withTextEtaOnly: count,
+    mismatchCount: count, maxMismatchMinutes: nullable(count),
+  }),
+};
+const taskEvidence = {
+  costAttributionCoverage: fields({
+    attributedUsageRows: count, pricedTokens: count, pricedTokenFraction: nullable(fraction),
+  }),
+  replies: rows(fields({
+    messageId: wbToken, kind: wbKind, host: nonempty, threadId: wbToken,
+    observedAt: timestamp, goalId: nullable(wbToken),
+  })),
+};
+const tasksV1 = fields({
   schema: oneOf("semon-analytics-tasks/v1"), generatedAt: timestamp, asiSnapshot: generation, windowDays: oneOf(30),
   totals: taskTotals,
   byGoal: rows(fields({ goalId: nullable(wbToken), planned: bool, totals: taskTotals })),
   byLane: rows(fields({ lane: string, totals: taskTotals, calibratedTaskCount: count, calibrationRatio: nullable(amount) })),
-  tasks: rows(fields({
-    taskId: wbToken, goalId: nullable(wbToken), planned: bool, host: nonempty, lane: string, threadId: wbToken,
-    openedAt: timestamp, closedAt: nullable(timestamp), status: taskStatus,
-    initialEtaAt: nullable(timestamp), etaAt: nullable(timestamp), etaSource: nullable(oneOf("footer", "text_backfill")),
-    etaRevisionCount: count, estimateMinutes: nullable(amount), actualWallClockMinutes: nullable(amount),
-    deltaMinutes: nullable(signedAmount), isPastEta: bool,
-    etaCompliance: fields({
-      status: oneOf("footer_text_mismatch", "no_eta", "missing_footer_eta", "compliant"),
-      statusRepliesTotal: count, withFooterEta: count, withTextEtaOnly: count,
-      mismatchCount: count, maxMismatchMinutes: nullable(count),
-    }),
-    ...taskUsage, concurrentTaskOverlap: bool,
-    costAttributionCoverage: fields({
-      attributedUsageRows: count, pricedTokens: count, pricedTokenFraction: nullable(fraction),
-    }),
-    replies: rows(fields({
-      messageId: wbToken, kind: wbKind, host: nonempty, threadId: wbToken,
-      observedAt: timestamp, goalId: nullable(wbToken),
-    })),
-  })),
+  tasks: rows(fields({ ...taskLifecycle, ...taskUsage, concurrentTaskOverlap: bool, ...taskEvidence })),
 });
+
+const separatedSpend = fields({
+  tokens: count, pricedTokens: count, cacheUnknownTokens: count, unpricedTokens: count,
+  meteredExactUsd: amount, meteredProxyUsd: amount, subscriptionListUsd: amount,
+  meteredUsageRows: count, subscriptionUsageRows: count, pricingCatalogVersion: nullable(nonempty),
+}, { exact: true });
+const taskTotalsV2 = fields({
+  ...taskCounts, workerActiveMinutes: amount, diagnosticWindowSpend: separatedSpend, diagnosticOnly: oneOf(true),
+  ...taskTimingTotals,
+});
+const taskThreadRef = {
+  host: nonempty, threadId: wbToken, parentThreadId: nullable(wbToken), threadRole: oneOf("root", "delegated_child"),
+};
+const taskSpendShare = fields({
+  tokens: nullable(fraction), meteredExactUsd: nullable(fraction),
+  meteredProxyUsd: nullable(fraction), subscriptionListUsd: nullable(fraction),
+});
+const laneOverheadTotals = {
+  delegatedChildSpend: separatedSpend, rootOverheadSpend: separatedSpend, threadCount: count,
+  delegatedChildThreadCount: count, rootThreadCount: count, unlinkedThreadCount: count, unpricedThreadCount: count,
+  coverageShares: fields({ attributed: taskSpendShare, overhead: taskSpendShare, unlinked: taskSpendShare, unpriced: taskSpendShare }),
+};
+const taskWindowDays = checked((value): value is number =>
+  typeof value === "number" && Number.isInteger(value) && value >= 1 && value <= 90);
+
+// onsager-ai/semon@c16dc143d250baa7e686194c620789a2fff34aad, docs/reference/analytics-tasks.md.
+const tasksV2 = fields({
+  schema: oneOf("semon-analytics-tasks/v2"), generatedAt: timestamp, asiSnapshot: generation, windowDays: taskWindowDays,
+  asOfMs: count, windowStartMs: count, windowEndMs: count, taskRollupScope: oneOf("page"),
+  totals: taskTotalsV2,
+  byGoal: rows(fields({ goalId: nullable(wbToken), planned: bool, totals: taskTotalsV2 })),
+  byLane: rows(fields({ lane: string, totals: taskTotalsV2, calibratedTaskCount: count, calibrationRatio: nullable(amount) })),
+  tasks: rows(fields({
+    ...taskLifecycle, ...taskEvidence, workerActiveMinutes: amount,
+    rootThreadId: wbToken, threadRefCount: count, threadRefsTruncated: bool, threadRefs: rows(fields(taskThreadRef)),
+    spend: separatedSpend,
+    attribution: fields({
+      method: oneOf("thread_family_window"), diagnosticOnly: oneOf(true), overlap: bool, nativeSessionLinked: bool,
+    }),
+  })),
+  threads: rows(fields({
+    ...taskThreadRef, rootThreadId: wbToken, lane: nullable(string), spend: separatedSpend, nativeSessionLinked: bool,
+    costAttributionCoverage: oneOf("none", "unpriced", "partial", "complete"),
+  })),
+  laneOverhead: fields({
+    totals: fields(laneOverheadTotals),
+    byLane: rows(fields({ lane: nullable(string), ...laneOverheadTotals })),
+  }),
+  pagination: fields({
+    threads: fields({
+      limit: count, totalCount: count, nextCursor: nullable(fields({ asOfMs: count, afterHost: nonempty, afterThreadId: wbToken })),
+    }),
+    tasks: fields({
+      limit: count, totalCount: count, nextCursor: nullable(fields({ asOfMs: count, afterTaskId: wbToken })),
+    }),
+  }),
+});
+
+export type SemonTasksV1 = ReturnType<typeof tasksV1>;
+export type SemonTasksV2 = ReturnType<typeof tasksV2>;
+export type SemonTasks = SemonTasksV1 | SemonTasksV2;
+
+const tasks: Validate<SemonTasks> = (value, at, invalid) => {
+  const row = record(value, at, invalid);
+  const schema = oneOf("semon-analytics-tasks/v1", "semon-analytics-tasks/v2")(row.schema, "schema", invalid);
+  return (schema === "semon-analytics-tasks/v2" ? tasksV2 : tasksV1)(value, at, invalid);
+};
 
 const communicationCounts = fields({
   messages: count, directToChief: count, routineStatusDirect: count, routineStatusDirectShare: nullable(fraction),
@@ -381,7 +458,6 @@ const checkpoints = fields({
 const validators = { spend, completeness, "pilot-attempts": pilotAttempts, "owner-interactions": ownerInteractions, tasks, communication, checkpoints };
 type Reports = { [K in SemonEndpoint]: ReturnType<typeof validators[K]> };
 export type SemonCompleteness = Reports["completeness"];
-export type SemonTasks = Reports["tasks"];
 export type SemonCommunication = Reports["communication"];
 export type SemonCheckpoints = Reports["checkpoints"];
 
@@ -499,7 +575,7 @@ function metadata({ payloadJson: _payload, ...metadata }: SemonAnalyticsSnapshot
 
 const taskStatusPriority = { late: 0, waiting_on_owner: 1, open: 2, done: 3 } as const;
 
-function taskPricingStatus({ tokens, costAttributionCoverage }: Pick<SemonTasks["tasks"][number], "tokens" | "costAttributionCoverage">):
+function taskPricingStatus(tokens: number, costAttributionCoverage: SemonTasks["tasks"][number]["costAttributionCoverage"]):
   "exact" | "partly_priced" | "not_priced" {
   const { pricedTokens, pricedTokenFraction } = costAttributionCoverage;
   if (tokens === 0 || pricedTokens === 0 || pricedTokenFraction === null || pricedTokenFraction <= 0) return "not_priced";
@@ -529,23 +605,32 @@ function summarizeTasks(store: PlatformStore, report: SemonTasks) {
     if (agent.externalRef !== threadId) indexLane(byExternalRef, agent.externalRef, lane);
     indexLane(byOwner, agent.id, lane);
   }
-  const { schema, generatedAt, asiSnapshot, windowDays, totals, byLane, tasks } = report;
+  const { generatedAt, asiSnapshot, windowDays, totals, byLane, tasks } = report;
   const entries = tasks.sort((a, b) => Number(b.isPastEta) - Number(a.isPastEta)
     || taskStatusPriority[a.status] - taskStatusPriority[b.status]
     || Date.parse(b.openedAt) - Date.parse(a.openedAt));
-  return {
-    schema, generatedAt, asiSnapshot, windowDays, totals, byLane: byLane.slice(0, 100),
+  const summary = {
+    generatedAt, asiSnapshot, windowDays, totals, byLane: byLane.slice(0, 100),
     tasks: entries.slice(0, 100).map(({ replies, ...task }) => {
       const match = task.lane === "unattributed" || task.lane.trim() === ""
         ? byHostThread.get(hostThreadKey(task.host, task.threadId)) ?? byThread.get(task.threadId)
           ?? byExternalRef.get(task.threadId) ?? byOwner.get(task.threadId)
         : undefined;
+      const display = "spend" in task ? {
+        ...task, tokens: task.spend.tokens, exactUsd: task.spend.meteredExactUsd,
+        exactPlusProxyUsd: task.spend.meteredExactUsd + task.spend.meteredProxyUsd,
+        concurrentTaskOverlap: task.attribution.overlap,
+      } : task;
       return {
-        ...task, lane: match?.slug ?? task.lane, laneName: match?.name ?? bySlug.get(task.lane) ?? null,
-        pricingStatus: taskPricingStatus(task), replyCount: replies.length,
+        ...display, lane: match?.slug ?? task.lane, laneName: match?.name ?? bySlug.get(task.lane) ?? null,
+        pricingStatus: taskPricingStatus(display.tokens, task.costAttributionCoverage), replyCount: replies.length,
       };
     }),
   };
+  if (report.schema === "semon-analytics-tasks/v1") return { ...summary, schema: report.schema };
+  const { schema, laneOverhead, threads, pagination, asOfMs, windowStartMs, windowEndMs, taskRollupScope } = report;
+  return { ...summary, schema, laneOverhead, threads: threads.slice(0, 500), pagination, asOfMs, windowStartMs, windowEndMs,
+    taskRollupScope };
 }
 
 export function readSemonAnalytics(store: PlatformStore, liveSpend?: SemonSpendV2 | null, stale = false) {

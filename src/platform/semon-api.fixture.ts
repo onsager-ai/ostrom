@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { offsetDay } from "./adoption.ts";
+import type { SemonTasksV2 } from "./semon-api.ts";
 
 export const semonFixtureUrl = "https://semon.example.test";
 export const semonFixtureTime = "2026-12-04T12:00:00.000Z";
@@ -219,6 +220,78 @@ export function semonTasksFixture() {
           observedAt: closedAt, goalId: "goal-example" },
       ],
     }],
+  };
+}
+
+export function semonTasksV2Fixture(withCursors = false): SemonTasksV2 {
+  const asOfMs = Date.parse(semonFixtureTime);
+  const threadRef = { host: "host-a", threadId: "root-demo", parentThreadId: null, threadRole: "root" } as const;
+  const childRef = { ...threadRef, threadId: "child-demo", parentThreadId: threadRef.threadId, threadRole: "delegated_child" } as const;
+  const lane = "sample-lane";
+  const rootSpend = {
+    tokens: 50, pricedTokens: 50, cacheUnknownTokens: 0, unpricedTokens: 0,
+    meteredExactUsd: 1, meteredProxyUsd: 0, subscriptionListUsd: 0,
+    meteredUsageRows: 1, subscriptionUsageRows: 0, pricingCatalogVersion: "catalog-demo",
+  };
+  const childSpend = {
+    ...rootSpend, tokens: 100, pricedTokens: 80, unpricedTokens: 20,
+    meteredExactUsd: 2, meteredProxyUsd: 0.5, subscriptionListUsd: 4, subscriptionUsageRows: 1,
+  };
+  const spend = { ...childSpend, tokens: 150, pricedTokens: 130, meteredExactUsd: 3, meteredUsageRows: 2 };
+  const totals = {
+    taskCount: 1, byStatus: { done: 1 }, plannedCount: 1, unplannedCount: 0, plannedShare: 1, unplannedShare: 0,
+    workerActiveMinutes: 6, diagnosticWindowSpend: spend, diagnosticOnly: true as const,
+    estimateMinutes: 10, actualWallClockMinutes: 10, concurrentTaskOverlapCount: 0,
+  };
+  const overheadTotals = {
+    delegatedChildSpend: childSpend, rootOverheadSpend: rootSpend,
+    threadCount: 2, delegatedChildThreadCount: 1, rootThreadCount: 1, unlinkedThreadCount: 0, unpricedThreadCount: 1,
+    coverageShares: {
+      attributed: { tokens: 2 / 3, meteredExactUsd: 2 / 3, meteredProxyUsd: 1, subscriptionListUsd: 1 },
+      overhead: { tokens: 1 / 3, meteredExactUsd: 1 / 3, meteredProxyUsd: 0, subscriptionListUsd: 0 },
+      unlinked: { tokens: 0, meteredExactUsd: 0, meteredProxyUsd: 0, subscriptionListUsd: 0 },
+      unpriced: { tokens: 20 / 150, meteredExactUsd: null, meteredProxyUsd: null, subscriptionListUsd: null },
+    },
+  };
+  const taskId = "task-demo";
+  const goalId = "goal-demo";
+  const openedAt = "2026-12-04T11:00:00.000Z";
+  const closedAt = "2026-12-04T11:10:00.000Z";
+  const threadFields = { rootThreadId: threadRef.threadId, lane, nativeSessionLinked: true };
+  return {
+    schema: "semon-analytics-tasks/v2", generatedAt: semonFixtureTime, asiSnapshot: "42", windowDays: 30,
+    asOfMs, windowStartMs: asOfMs - 30 * 86_400_000, windowEndMs: asOfMs, taskRollupScope: "page",
+    totals, byGoal: [{ goalId, planned: true, totals }],
+    byLane: [{ lane, totals, calibratedTaskCount: 1, calibrationRatio: 1 }],
+    tasks: [{
+      taskId, goalId, planned: true, host: threadRef.host, lane, threadId: threadRef.threadId,
+      rootThreadId: threadRef.threadId, threadRefCount: 2, threadRefsTruncated: false, threadRefs: [threadRef, childRef],
+      openedAt, closedAt, status: "done", initialEtaAt: closedAt, etaAt: closedAt, etaSource: "footer",
+      etaRevisionCount: 0, estimateMinutes: 10, actualWallClockMinutes: 10, deltaMinutes: 0, isPastEta: false,
+      etaCompliance: {
+        status: "compliant", statusRepliesTotal: 1, withFooterEta: 1, withTextEtaOnly: 0, mismatchCount: 0,
+        maxMismatchMinutes: null,
+      },
+      workerActiveMinutes: 6, spend,
+      attribution: { method: "thread_family_window", diagnosticOnly: true, overlap: false, nativeSessionLinked: true },
+      costAttributionCoverage: { attributedUsageRows: 3, pricedTokens: 130, pricedTokenFraction: 130 / 150 },
+      replies: [
+        { messageId: "status-demo", kind: "status", host: threadRef.host, threadId: threadRef.threadId, observedAt: openedAt, goalId },
+        { messageId: "result-demo", kind: "result", host: threadRef.host, threadId: threadRef.threadId, observedAt: closedAt, goalId },
+      ],
+    }],
+    threads: [
+      { ...childRef, ...threadFields, spend: childSpend, costAttributionCoverage: "partial" },
+      { ...threadRef, ...threadFields, spend: rootSpend, costAttributionCoverage: "complete" },
+    ],
+    laneOverhead: { totals: overheadTotals, byLane: [{ lane, ...overheadTotals }] },
+    pagination: {
+      threads: {
+        limit: 2, totalCount: withCursors ? 3 : 2,
+        nextCursor: withCursors ? { asOfMs, afterHost: threadRef.host, afterThreadId: threadRef.threadId } : null,
+      },
+      tasks: { limit: 1, totalCount: withCursors ? 2 : 1, nextCursor: withCursors ? { asOfMs, afterTaskId: taskId } : null },
+    },
   };
 }
 

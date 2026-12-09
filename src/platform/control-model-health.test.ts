@@ -7,7 +7,8 @@ import { test } from "node:test";
 import { controlModelSpendFixture, expectedHeldEstimates } from "./control-model-health.fixture.ts";
 import { formatObservationAge, readControlModelHealth, recordControlModelEvaluation, summarizeControlModelHealth } from "./control-model-health.ts";
 import type { HostMetricsReadout } from "./host-metrics.ts";
-import { semonCommunicationFixture, semonFixtureToken, semonFixtureUrl, semonSpendV2Fixture, semonTasksFixture } from "./semon-api.fixture.ts";
+import { semonCommunicationFixture, semonFixtureToken, semonFixtureUrl, semonSpendV2Fixture, semonTasksFixture,
+  semonTasksV2Fixture } from "./semon-api.fixture.ts";
 import { createSemonSpendClient } from "./semon-spend-client.ts";
 import { PlatformStore } from "./store.ts";
 
@@ -178,6 +179,23 @@ test("absent spend, communication, tasks, and alerts are distinguished from obse
   assert.equal(flow.taskTurnaroundMedianMin, null);
   assert.equal(coordination.queueBacklogCount, null);
   assert.equal(coordination.messagesToChief7d, null);
+});
+
+test("control model reads a stored v2 task snapshot and uses the spend feed for cost", (t) => {
+  const store = PlatformStore.open(":memory:", { now: () => now });
+  t.after(() => store.close());
+  const report = { ...semonTasksV2Fixture(true), generatedAt: sourceTime };
+  store.upsertSemonAnalyticsSnapshot({
+    endpoint: "tasks", schemaVersion: report.schema, asiSnapshot: report.asiSnapshot,
+    generatedAt: report.generatedAt, fetchedAt: now, payloadJson: JSON.stringify(report),
+  });
+  const { throughput, costPerDeliverable } = readControlModelHealth(store, { now });
+  assert.equal(throughput.tasksObservedAt, sourceTime);
+  assert.equal(throughput.tasksStatus, "partial");
+  assert.equal(throughput.completedTasks30d, report.totals.byStatus.done);
+  assert.match(throughput.gap, /first page/);
+  assert.equal(costPerDeliverable.exactRealCompute.usd7d, null);
+  assert.equal(costPerDeliverable.flatSubscriptionShadow.listUsd7d, null);
 });
 
 test("a single available spend window keeps its observation and plan metadata", (t) => {

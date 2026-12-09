@@ -8,7 +8,8 @@ import { readSemonFreshness } from "./freshness.ts";
 import { dryRunSemonAnalytics, parseSemonAnalytics, parseSemonSpendV2, readSemonAnalytics, SemonApiUpstreamError, SemonApiValidationError, SemonSyncConfigError,
   syncSemonAnalytics } from "./semon-api.ts";
 import { interactionCount, semonCheckpointsFixture, semonCommunicationFixture, semonCompletenessFixture, semonFixtureTime, semonFixtureToken,
-  semonFixtureUrl, semonOwnerFixture, semonPilotFixture, semonSpendFixture, semonSpendV2Fixture, semonTasksFixture } from "./semon-api.fixture.ts";
+  semonFixtureUrl, semonOwnerFixture, semonPilotFixture, semonSpendFixture, semonSpendV2Fixture, semonTasksFixture,
+  semonTasksV2Fixture } from "./semon-api.fixture.ts";
 import { semonDigestCost } from "./spend-digest-cost.fixture.ts";
 import { PlatformStore, t3AgentId } from "./store.ts";
 
@@ -89,6 +90,7 @@ test("validates live spend v2 while preserving historical v1 snapshots", async (
 test("analytics returns compact task rows with lanes, timestamps and pricing coverage", (t) => {
   const { store } = fixture(t);
   const report = parseSemonAnalytics("tasks", semonTasksFixture());
+  assert(report.schema === "semon-analytics-tasks/v1");
   const task = { ...report.tasks[0]!, host: "host-a" };
   const build = store.upsertAgent({
     id: t3AgentId("host-a", "env-1", task.threadId), externalRef: `env-1/${task.threadId}`,
@@ -147,6 +149,93 @@ test("analytics returns compact task rows with lanes, timestamps and pricing cov
   assert(tasks.tasks.every((row) => !("replies" in row)));
 });
 
+test("tasks v2 matches the pinned contract with and without continuation cursors", () => {
+  for (const withCursors of [false, true]) {
+    const report = semonTasksV2Fixture(withCursors);
+    assert.deepEqual(parseSemonAnalytics("tasks", report), report);
+  }
+  for (const windowDays of [1, 90]) {
+    assert.equal(parseSemonAnalytics("tasks", { ...semonTasksV2Fixture(), windowDays }).windowDays, windowDays);
+  }
+});
+
+test("sync and read preserve task schemas, lane attribution and separate v2 spend", async (t) => {
+  const { store, options } = fixture(t);
+  const v1 = semonTasksFixture();
+  const v2 = semonTasksV2Fixture(true);
+  v2.pagination.tasks = { limit: 2, totalCount: 3, nextCursor: { asOfMs: v2.asOfMs, afterTaskId: "task-blank" } };
+  const host = "host-a";
+  for (const report of [v1, v2]) {
+    const seed = report.tasks[0]!;
+    const agent = store.upsertAgent({
+      id: t3AgentId(host, "env-demo", seed.threadId), externalRef: `env-demo/${seed.threadId}`,
+      hostId: host, role: "manager", connectorKind: "t3", label: "Sample agent", status: "active",
+    });
+    const slug = report === v1 ? "sample-v1" : "sample-v2";
+    store.createLane({ slug, name: "Sample lane", ownerAgentId: agent.id });
+    const rows = [
+      { ...seed, host, taskId: "task-unattributed", lane: "unattributed" },
+      { ...seed, host, taskId: "task-blank", lane: "" },
+    ];
+    const raw = { ...report, tasks: rows };
+    await syncSemonAnalytics(store, { ...options, endpoints: "tasks" }, { fetcher: async () => Response.json(raw) });
+    const saved = store.getSemonAnalyticsSnapshot("tasks");
+    assert(saved);
+    assert.equal(saved.schemaVersion, report.schema);
+    assert.deepEqual(JSON.parse(saved.payloadJson), raw);
+    const { tasks } = readSemonAnalytics(store);
+    assert(tasks);
+    assert.equal(tasks.schema, report.schema);
+    assert.deepEqual(tasks.totals, report.totals);
+    assert.deepEqual(tasks.byLane, report.byLane);
+    assert.deepEqual(tasks.tasks.map(({ taskId, lane, laneName, pricingStatus, replyCount }) =>
+      [taskId, lane, laneName, pricingStatus, replyCount]), [
+      ["task-unattributed", slug, "Sample lane", "partly_priced", 2],
+      ["task-blank", slug, "Sample lane", "partly_priced", 2],
+    ]);
+    if (tasks.schema === "semon-analytics-tasks/v2") {
+      assert.deepEqual(tasks.laneOverhead, v2.laneOverhead);
+      assert.deepEqual(tasks.threads, v2.threads);
+      assert.deepEqual(tasks.pagination, v2.pagination);
+      assert.equal(tasks.asOfMs, v2.asOfMs);
+      assert.equal(tasks.windowStartMs, v2.windowStartMs);
+      assert.equal(tasks.windowEndMs, v2.windowEndMs);
+      assert.equal(tasks.taskRollupScope, "page");
+      const task = tasks.tasks[0];
+      const { replies, ...expected } = v2.tasks[0]!;
+      assert(task && "spend" in task);
+      assert.deepEqual(task, {
+        ...expected, taskId: "task-unattributed", lane: slug, laneName: "Sample lane",
+        tokens: expected.spend.tokens, exactUsd: expected.spend.meteredExactUsd, exactPlusProxyUsd: 3.5,
+        concurrentTaskOverlap: expected.attribution.overlap, pricingStatus: "partly_priced", replyCount: replies.length,
+      });
+    }
+  }
+});
+
+test("rejects malformed v2 diagnostics, thread data, spend and pagination", () => {
+  const report = semonTasksV2Fixture(true);
+  const task = report.tasks[0]!;
+  const { laneOverhead: _laneOverhead, ...withoutLaneOverhead } = report;
+  for (const [raw, field] of [
+    [{ ...report, totals: { ...report.totals, diagnosticOnly: false } }, "totals.diagnosticOnly"],
+    [{ ...report, tasks: [{ ...task, attribution: { ...task.attribution, diagnosticOnly: false } }] }, "tasks[0].attribution.diagnosticOnly"],
+    [withoutLaneOverhead, "laneOverhead"],
+    [{ ...report, threads: [{ ...report.threads[0], threadRole: "fork" }] }, "threads[0].threadRole"],
+    [{ ...report, tasks: [{ ...task, spend: { ...task.spend, meteredExactUsd: -1 } }] }, "tasks[0].spend.meteredExactUsd"],
+    [{ ...report, tasks: [{ ...task, spend: { ...task.spend, combinedUsd: 7.5 } }] }, "tasks[0].spend.combinedUsd"],
+    [{ ...report, pagination: {
+      ...report.pagination, threads: { ...report.pagination.threads, nextCursor: { asOfMs: report.asOfMs, afterHost: "host-a" } },
+    } }, "pagination.threads.nextCursor.afterThreadId"],
+    [{ ...report, windowDays: 0 }, "windowDays"],
+    [{ ...report, windowDays: 91 }, "windowDays"],
+    [{ ...report, windowDays: 1.5 }, "windowDays"],
+  ] as const) {
+    assert.throws(() => parseSemonAnalytics("tasks", raw), (error) =>
+      error instanceof SemonApiValidationError && error.endpoint === "tasks" && error.message.endsWith(field));
+  }
+});
+
 test("analytics exposes the stored spend totals and pricing coverage", (t) => {
   const { store } = fixture(t);
   assert.equal(readSemonAnalytics(store).spend, null);
@@ -185,7 +274,7 @@ test("rejects the wrong endpoint shape, malformed dates, and invalid numerics in
     ["pilot-attempts", { ...pilot, windowDays: 35 }, "windowDays"],
     ["owner-interactions", { ...owner, sources: [{ ...owner.sources[0], latestRunAt: "yesterday" }] }, "sources[0].latestRunAt"],
     ["owner-interactions", { ...owner, hosts: [{ ...owner.hosts[0], days: [{ ...owner.hosts[0]!.days[0], cardPrompts: 1.5 }] }] }, "days[0].cardPrompts"],
-    ["tasks", { ...tasks, schema: "semon-analytics-tasks/v2" }, "schema"],
+    ["tasks", { ...tasks, schema: "semon-analytics-tasks/v3" }, "schema"],
     ["tasks", { ...tasks, tasks: [{ ...task, status: "pending" }] }, "tasks[0].status"],
     ["tasks", { ...tasks, tasks: [{ ...task, etaCompliance: { ...task.etaCompliance, status: "unknown" } }] }, "tasks[0].etaCompliance.status"],
     ["tasks", { ...tasks, totals: { ...tasks.totals, byStatus: { pending: 1 } } }, "totals.byStatus.pending"],

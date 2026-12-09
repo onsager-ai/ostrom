@@ -7968,7 +7968,8 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
         if (result.unavailable && result.data) board.append(savedFeedNote(result, "Semon data"));
         return;
       }
-      const { totals, generatedAt, tasks, windowDays } = snapshot;
+      const { schema, totals, generatedAt, tasks, windowDays } = snapshot;
+      const version = schema === "semon-analytics-tasks/v2" ? "v2" : "v1";
       const pastEta = tasks.filter(({ isPastEta }) => isPastEta).length;
       const eligible = tasks.filter((task) => (task.status === "done" || task.closedAt != null)
         && Number.isFinite(task.actualWallClockMinutes) && task.actualWallClockMinutes >= 0
@@ -7977,7 +7978,7 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
       const estimateSum = eligible.reduce((sum, task) => sum + task.estimateMinutes, 0);
       const observed = age(generatedAt);
       observed.dataset.at = generatedAt;
-      board.replaceChildren(group("div", "inline-header", heading, filters.picker.control), group("p", "muted description", el("span", `Semon tasks v1 · ${windowDays}d · Observed `), observed),
+      board.replaceChildren(group("div", "inline-header", heading, filters.picker.control), group("p", "muted description", el("span", `Semon tasks ${version} · ${windowDays}d · Observed `), observed),
         ...(result.unavailable ? [savedFeedNote(result, "task data")] : []),
         analyticsKpis(
           kpi("Planned work", percent(totals.plannedShare), totals.taskCount
