@@ -639,11 +639,29 @@ async function inspectOwnerUpdates(page, label, state) {
   const rows = recent.locator(".recent-row");
   const markAll = recent.getByRole("button", { name: "Mark all seen", exact: true });
   await markAll.waitFor();
-  const newMarkers = await rows.locator(".recent-new:visible").count();
+  const badges = await rows.locator(".recent-new:visible").evaluateAll((markers) => markers.map((badge) => {
+    const range = document.createRange();
+    range.selectNodeContents(badge);
+    const bounds = badge.getBoundingClientRect();
+    const copyBounds = badge.parentElement.getBoundingClientRect();
+    return {
+      title: badge.parentElement.querySelector(".recent-line").textContent,
+      textLines: range.getClientRects().length,
+      fontSize: parseFloat(getComputedStyle(badge).fontSize),
+      fits: badge.scrollWidth <= badge.clientWidth && badge.scrollHeight <= badge.clientHeight
+        && bounds.left >= copyBounds.left && bounds.right <= copyBounds.right,
+    };
+  }));
+  const newMarkers = badges.length;
   if (newMarkers !== 3 || await rows.count() !== 4 || !(await markAll.isEnabled())) {
     throw new Error("The Recent capture needs one seen row, three New markers and an enabled Mark all seen button");
   }
-  state.recent = { newMarkers, seenRows: 1, markAllSeenEnabled: true, metadata: {} };
+  state.recent = { newMarkers, seenRows: 1, markAllSeenEnabled: true, badges, metadata: {} };
+  for (const badge of badges) {
+    if (badge.textLines !== 1 || badge.fontSize < 15 || !badge.fits) {
+      throw new Error(`Recent New badge must fit on one readable line: ${JSON.stringify(badge)}`);
+    }
+  }
   for (const [category, line] of [["Shipped", recentShipment], ["Incidents", "Opened: Repeated failures detected"]]) {
     const row = rows.filter({ has: page.getByText(line, { exact: true }) });
     const metadata = await measureRecentMeta(row);
