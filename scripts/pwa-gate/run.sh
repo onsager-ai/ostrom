@@ -48,6 +48,15 @@ curl -fsSL --retry 2 \
 printf '%s  %s\n' \
   d7d3d0ff773aed1fb4a63e1b48acba25f55ecf145d1709f82fd772528437d45c \
   "$OSTROM_BOTTOM_SHEET_CHECK" | sha256sum --check
+# Landing commit for onsager-ai/onsager#35.
+information_sha=60f4ba75c4787ed4a606447c145d103dc8d5527b
+export PWA_GATE_BLOCK_INFORMATION="$work/block-information.mjs"
+curl --fail --silent --show-error --location \
+  "https://raw.githubusercontent.com/onsager-ai/onsager/$information_sha/checks/ui/block-information.mjs" \
+  --output "$PWA_GATE_BLOCK_INFORMATION"
+printf '%s  %s\n' \
+  0c23172fb0b4ef56d79ab551a421d2e3ee3a568f58eeb06c898836db16921136 \
+  "$PWA_GATE_BLOCK_INFORMATION" | sha256sum --check
 export PWA_GATE_NOW
 PWA_GATE_NOW=$(jq -er '.capturedAt' "$PWA_GATE_FIXTURE")
 visual_files=$(git diff --name-only "$base_sha" "$candidate_sha" -- src/platform/dashboard.ts src/platform/pwa/ \
@@ -107,4 +116,5 @@ fi
 PWA_GATE_DUHEM_STATUS="$status" node scripts/pwa-gate-audit.mjs \
   "$candidate_origin" "$output" "$candidate_sha" "$base_sha" "$base_origin" || status=1
 node --test scripts/pwa-gate/update-safety.test.mjs || status=1
+node --test scripts/pwa-gate/owner-experience.test.mjs scripts/pwa-gate/slow-semon.test.mjs || status=1
 exit "$status"

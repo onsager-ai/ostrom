@@ -1,6 +1,12 @@
 import assert from "node:assert/strict";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
+import { emulateOwnerSafeArea, ownerRefreshPresentation } from "./owner-refresh.mjs";
+import { ownerPricingCopy, ownerSpendContext, ownerTodaySpend, visibleCopy } from "./owner-view.mjs";
+import {
+  alertFindings, amberPaint, decisionEmptyFindings, duplicateMetricFindings,
+  freshnessFindings, freshnessTextFindings, ownerContentFindings, spacingFindings,
+} from "./owner-experience.mjs";
 
 const MAX_POLLING_PAYLOAD_BYTES = 500_000;
 const internalTitle = "Approve the mobile release";
@@ -377,6 +383,25 @@ async function sessionInspectorSheet(page) {
     },
     close: () => button(inspector, "Close Session Inspector").click(),
   });
+}
+
+async function ownerAlertsFreshness(page, settings, state) {
+  await openHomeAlerts(page);
+  const rows = page.locator("#pulse-problems-list button.pulse-row:visible");
+  await rows.first().waitFor();
+  const alerts = await rows.evaluateAll((nodes) => nodes.map((node) => ({
+    severity: node.dataset.severity,
+    dueAt: node.dataset.dueAt,
+  })));
+  assert(alerts.length > 0, "The expanded fixture must show at least one alert");
+  for (const [index, alert] of alerts.entries()) {
+    const title = await textGeometry(rows.nth(index).locator(".pulse-alert-copy > strong"));
+    Object.assign(alert, { title: title.text, clipped: title.clipped });
+  }
+  state.alerts = alerts;
+  const alertIssues = alertFindings(alerts, settings.now.getTime());
+  assert.equal(alertIssues.length, 0, alertIssues.join("\n"));
+  await ownerTopbarFreshness(page, settings, state);
 }
 
 async function requireTodayRange(page, phone) {
@@ -912,6 +937,21 @@ async function assertDrillHeader(page, parent, title) {
   }
 }
 
+async function textGeometry(locator) {
+  return locator.evaluate((node) => {
+    const rect = node.getBoundingClientRect();
+    const range = document.createRange();
+    range.selectNodeContents(node);
+    const text = node.innerText.trim();
+    return {
+      text,
+      clipped: [...range.getClientRects()].some((line) =>
+        line.left < rect.left - 1 || line.right > rect.right + 1 ||
+        line.top < rect.top - 1 || line.bottom > rect.bottom + 1),
+    };
+  });
+}
+
 async function navigationRule(page, { phone }) {
   const roots = [
     ["#home", "Home"], ["#lanes", "Lanes"], ["#analytics", "Analytics", "Delivery"],
@@ -1021,8 +1061,8 @@ async function navigationRule(page, { phone }) {
       return node.getBoundingClientRect().top - main.getBoundingClientRect().top;
     }, firstCard)]);
   }
-  const offsets = gaps.map(([, gap]) => gap);
-  assert(Math.max(...offsets) - Math.min(...offsets) <= 8, `Uneven space above cards: ${JSON.stringify(gaps)}`);
+  const spacingIssues = spacingFindings(gaps.map(([page, top]) => ({ page, top })));
+  assert.equal(spacingIssues.length, 0, spacingIssues.join("\n"));
   const url = new URL(page.url());
   for (const [hash, key, parent, title] of drills) {
     for (const direct of phone ? [true, false] : [true]) {
@@ -1514,6 +1554,47 @@ async function ownerTopbarFreshness(page, { phone }, state) {
     assert(!await chip.isVisible());
   }
   assert.equal(await bar.getByText(/^Updated (?!· reload)/).count(), 0);
+  const hash = new URL(page.url()).hash;
+  const visibleText = await visibleCopy(page, ".topbar");
+  const labels = freshnessTextFindings(visibleText
+    .filter(({ text }) => text !== "Updated · reload")
+    .map(({ element, text }) => ({ area: element, text })));
+  assert.deepEqual(labels, []);
+
+  if (hash === "#home") {
+    const cards = await page.locator('#view :is(.pulse-tile, .pulse-stat-tile, .pulse-spend-row)[href*="target="]:visible')
+      .evaluateAll((nodes) => nodes.map((node) => ({
+        metric: node.getAttribute("href"),
+        name: node.querySelector(".pulse-stat-label, .pulse-tile-label, .pulse-spend-copy strong")?.textContent.trim(),
+      })));
+    assert.deepEqual(duplicateMetricFindings(cards), []);
+  }
+
+  const bindings = page.locator("#view [data-freshness-source][data-freshness-state]:visible");
+  const cards = [];
+  for (const binding of await bindings.all()) {
+    const { source, state: freshnessState } = await binding.evaluate(({ dataset }) => ({
+      source: dataset.freshnessSource, state: dataset.freshnessState,
+    }));
+    const marker = binding.locator(".stale-dot-btn:visible");
+    if (!await marker.count()) {
+      cards.push({ source, state: freshnessState });
+      continue;
+    }
+    const control = await marker.evaluate((node) => ({
+      tag: node.tagName, type: node.getAttribute("type"), ariaLabel: node.getAttribute("aria-label"),
+      paint: getComputedStyle(node, "::before").backgroundColor, marker: true,
+    }));
+    await marker.focus();
+    const detail = binding.locator(".stale-dot-detail p");
+    await detail.waitFor();
+    cards.push({ source, state: freshnessState, ...control, detail: await detail.innerText(), amber: amberPaint([control.paint]) });
+    await marker.press("Escape");
+  }
+  state.freshness.cards = cards;
+  assert.deepEqual(freshnessFindings({ cards }), []);
+  assert.deepEqual(ownerContentFindings(cards.filter(({ detail }) => detail)
+    .map(({ source, detail }) => ({ area: source, text: detail }))), []);
 }
 
 async function ownerRefreshProgress(page, { completionOrder }, state) {
@@ -1624,6 +1705,19 @@ async function ownerContent(page) {
   });
 }
 
+async function ownerLaneContent(page) {
+  if (new URL(page.url()).hash === "#lanes") {
+    const ordinaryCards = page.locator(".fleet-card:not(.fleet-attention):visible");
+    await ordinaryCards.first().waitFor();
+    assert.equal(await ordinaryCards.locator(".fleet-card-head .pill.warn").count(), 0);
+  } else {
+    await page.locator(".weekly-goal .lane-goal-title").waitFor();
+  }
+  const copy = await visibleCopy(page, ".fleet-card-goal, .fleet-card-progress, .fleet-card-next, .weekly-goal :is(.lane-goal-title, .goal-result-title, .goal-plan li)");
+  const findings = ownerContentFindings(copy.map(({ element, text }) => ({ area: element, text })));
+  assert.equal(findings.length, 0, findings.join("\n"));
+}
+
 async function ownerStatusIcon(page) {
   const { assertStatusIcon } = await sharedOwnerChecks();
   const pending = await fixtureDecisions(page);
@@ -1700,7 +1794,7 @@ async function costEmptyAndUnavailable(page, { phone }) {
   await assertCostCopy(page);
 }
 
-async function decisionsHistory(page, { now, phone }) {
+async function decisionsHistory(page, { now, phone }, state) {
   const pending = await fixtureDecisions(page);
   const original = pending.find(({ title }) => title === internalTitle);
   fixture(original, "Preview needs one owner decision");
@@ -1726,16 +1820,16 @@ async function decisionsHistory(page, { now, phone }) {
         Math.abs(top - bounds[0].top) <= 1 && width >= 44 && height >= 44 && height <= 64),
     };
   });
-  assert.deepEqual(layout, { labels: ["Pending", "Recent", "All"], compact: true });
   const scope = page.locator("#view");
   const bar = scope.getByText("Nothing waiting for you", { exact: true });
   await bar.waitFor();
-  assert.equal(await bar.evaluate((node) => {
+  const waitingLines = await bar.evaluate((node) => {
     const range = document.createRange();
     range.selectNodeContents(node);
     return [...range.getClientRects()].filter(({ width }) => width > 0).length;
-  }), 1);
-  await heading(scope, "Recently decided").waitFor();
+  });
+  const recentHeading = heading(scope, "Recently decided");
+  await recentHeading.waitFor();
   const rows = scope.locator(".inbox-list a.inbox-item");
   for (const [index, record] of records.entries()) {
     const row = rows.nth(index);
@@ -1744,10 +1838,23 @@ async function decisionsHistory(page, { now, phone }) {
     assert.equal((await row.locator(".pill").innerText()).toLowerCase(), record.status);
     await row.locator("time[datetime]").waitFor();
   }
+  let blankBelowViewportRatio = 0;
   if (phone) {
     const [nav, end] = await Promise.all([page.locator("#mobile-nav").boundingBox(), rows.last().boundingBox()]);
-    assert(end.y + end.height >= nav.y / 2, "Recent decisions should fill at least half the viewport above the navigation");
+    blankBelowViewportRatio = Math.max(0, nav.y - end.y - end.height) / nav.y;
   }
+  const oversizedTitle = await page.locator(".topbar #page-title, #view :is(h2, h3)").evaluateAll((nodes) =>
+    nodes.some((node) => node.checkVisibility() && node.innerText.trim() === "Pending" && parseFloat(getComputedStyle(node).fontSize) > 20));
+  const sample = {
+    pendingCount: 0, recentCount: records.length, waitingBar: true, waitingLines,
+    recentHeading: true, recentItems: await rows.count(),
+    ownerItems: await rows.getByText("Owner", { exact: true }).count(),
+    coaseItems: await rows.getByText("Chief of Staff", { exact: true }).count(),
+    statusPills: true, compactControl: layout.compact && layout.labels.join(" · ") === "Pending · Recent · All",
+    oversizedTitle, blankBelowViewportRatio,
+  };
+  state.decisionEmpty = [sample];
+  assert.deepEqual(decisionEmptyFindings(sample), []);
   await button(tabs, "Recent").click();
   assert.equal(await rows.count(), 2);
   assert.equal(await heading(scope, "Recently decided").count(), 0);
@@ -1761,8 +1868,9 @@ async function decisionsHistory(page, { now, phone }) {
   await button(tabs, "Pending").click();
   await page.reload();
   await bar.waitFor();
-  assert.equal(await heading(scope, "Recently decided").count(), 0);
-  assert.equal(await rows.count(), 0);
+  const empty = { ...sample, recentCount: 0, recentHeading: await recentHeading.isVisible(), recentItems: await rows.count() };
+  state.decisionEmpty.push(empty);
+  assert.deepEqual(decisionEmptyFindings(empty), []);
 }
 
 async function alertsAndClearance(page, { now, phone }) {
@@ -1822,6 +1930,9 @@ async function alertsAndClearance(page, { now, phone }) {
 const sharedOwnerJourneys = [
   ["ui-25-freshness-home", "#home", ownerTopbarFreshness],
   ["ui-25-freshness-lanes", "#lanes", ownerTopbarFreshness],
+  ["ui-25-freshness-analytics", "#analytics", ownerTopbarFreshness],
+  ["ui-25-freshness-decisions", "#decisions", ownerTopbarFreshness],
+  ["ui-25-freshness-alerts", "#home", ownerAlertsFreshness],
   ["ui-25-freshness-system", "#system?tab=hosts", ownerTopbarFreshness],
   ...["older-first", "newer-first"].flatMap((completionOrder) => [
     [`ui-14-refresh-progress-${completionOrder}`, "#home", ownerRefreshProgress,
@@ -1831,8 +1942,16 @@ const sharedOwnerJourneys = [
   ]),
   ["ui-19-owner-content-home", "#home", ownerContent],
   ["ui-19-owner-content-lanes", "#lanes", ownerContent],
+  ["ostrom-lane-list-owner-copy", "#lanes", ownerLaneContent],
+  ["ui-19-owner-content-lane-detail", "#lane/release-engineering", ownerLaneContent],
   ["ui-19-owner-content-digest", "#system?tab=digest", ownerContent],
   ["ui-05-status-icon", "#home", ownerStatusIcon],
+];
+
+const ostromOwnerJourneys = [
+  ["ostrom-owner-pricing-copy", "#home", ownerPricingCopy],
+  ["ostrom-owner-today-spend", "#analytics/cost?range=today", ownerTodaySpend],
+  ["ostrom-owner-spend-context", "#home", ownerSpendContext],
 ];
 
 const journeys = [
@@ -1903,14 +2022,24 @@ export async function captureJourneys(browser, candidateUrl, output, { viewport,
     timeZone, calendar: "iso8601", year: "numeric", month: "2-digit", day: "2-digit",
   }).format(now);
 
-  const scheduled = viewport.width === 390 ? journeys.concat(sharedOwnerJourneys) : journeys;
+  const scheduled = [...journeys];
+  if ([390, 1280].includes(viewport.width)) scheduled.push(...ostromOwnerJourneys);
+  if (viewport.width === 390) {
+    scheduled.push(...sharedOwnerJourneys);
+    if (browserName === "chromium") {
+      scheduled.push(["ostrom-owner-refresh", "#home", ownerRefreshPresentation, {
+        isMobile: true, hasTouch: true, reducedMotion: "no-preference",
+      }]);
+    }
+  }
   for (const [name, hash, check, options] of scheduled) {
     if (name.startsWith("ui-28-") && ![360, 390].includes(viewport.width)) continue;
     if (check === keyboardDrillBack ? ![390, 1440].includes(viewport.width) : viewport.width === 1440) continue;
     if (!phone && ["phone-chrome", "mobile-controls"].includes(name)) continue;
     const state = { name, browser: browserName, ...viewport, day, timeZone, status: "setup-error" };
     const { completionOrder, ...contextOptions } = options ?? {};
-    const controlledRefresh = check === ownerRefreshProgress || check === ownerStatusIcon;
+    const ownerRefresh = check === ownerRefreshPresentation;
+    const controlledRefresh = ownerRefresh || check === ownerRefreshProgress || check === ownerStatusIcon;
     if (options?.reducedMotion) state.reducedMotion = options.reducedMotion;
     results.push(state);
     let context;
@@ -1927,6 +2056,7 @@ export async function captureJourneys(browser, candidateUrl, output, { viewport,
         ...contextOptions,
       });
       page = await context.newPage();
+      if (ownerRefresh) await emulateOwnerSafeArea(context, page);
       page.setDefaultTimeout(4_000);
       finishPayloads = monitorPollingPayloads(page, app.origin);
       const errors = [];
@@ -1949,7 +2079,7 @@ export async function captureJourneys(browser, candidateUrl, output, { viewport,
       const response = await page.goto(new URL(hash, app).href, { timeout: 8_000 });
       if (!response?.ok()) throw new Error(`Preview navigation returned HTTP ${response?.status()}`);
       state.status = "product-failure";
-      const viewKey = hash.startsWith("#lane/") ? "lane-detail" : hash.slice(1).split("?")[0];
+      const viewKey = hash.startsWith("#lane/") ? "lane-detail" : hash.slice(1).split(/[/?]/)[0];
       await at(page, hash, viewKey);
       await check(page, { day, now, timeZone, phone, completionOrder }, state);
       assert.deepEqual(errors, []);

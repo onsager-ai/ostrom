@@ -353,7 +353,7 @@ flows:
   session_inspector:
     steps:
       - uses: ui/click
-        with: { locator: { css: '#fleet-lane-sheet[open] .fleet-worker:has-text("Release Engineering Manager")' } }
+        with: { locator: { css: '#fleet-lane-sheet[open] button.fleet-worker[aria-haspopup="dialog"]:has-text("Release Engineering Manager")' } }
       - uses: ui/assert-element
         with: { locator: { css: '#session-inspector[open] h2:text-is("Session Inspector")' }, expected: visible }
       - uses: ui/assert-element

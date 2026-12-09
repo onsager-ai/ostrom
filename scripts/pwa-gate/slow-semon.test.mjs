@@ -16,6 +16,20 @@ import { PlatformStore } from "../../src/platform/store.ts";
 // DUHEM_SIDECAR_DIR=... node --test scripts/pwa-gate/slow-semon.test.mjs
 const { chromium } = await import(pathToFileURL(join(process.env.DUHEM_SIDECAR_DIR, "node_modules/playwright/index.mjs")).href);
 const stamp = (iso) => iso.slice(0, 16).replace("T", " ") + " UTC";
+const staleSpendDot = '[data-freshness-source="semon:spend"][data-freshness-state="stale"] button.stale-dot-btn[type="button"]';
+
+async function assertStaleDetailButton(page) {
+  const marker = page.locator(staleSpendDot);
+  await marker.waitFor({ state: "visible" });
+  assert.match(await marker.getAttribute("aria-label"), /Spend data is .* old/);
+  await marker.focus();
+  const detail = page.locator(`${staleSpendDot} + .stale-dot-detail p`);
+  await detail.waitFor();
+  const explanation = await detail.innerText();
+  assert.match(explanation, /Spend data is .* old/);
+  assert.doesNotMatch(explanation, /\d{4}-\d\d-\d\dT/u);
+  await marker.press("Escape");
+}
 
 async function listen(server) {
   server.listen(0, "127.0.0.1");
@@ -43,7 +57,7 @@ test("Chromium keeps Home and Analytics Cost responsive through cold and expired
   const nextTime = new Date(wallClock).toISOString();
   const windowDay = nextTime.slice(0, 10);
   let cacheOffset = 0;
-  let upstreamDelay = 3500;
+  let upstream = Promise.withResolvers();
   const started = new Map();
   const finished = new Map();
   const semon = createServer(async (incoming, outgoing) => {
@@ -55,7 +69,7 @@ test("Chromium keeps Home and Analytics Cost responsive through cold and expired
     const range = searchParams.get("range");
     started.set(range, (started.get(range) ?? 0) + 1);
     const replacement = cacheOffset > 0;
-    await delay(upstreamDelay);
+    await upstream.promise;
     const report = semonSpendV2Fixture(replacement ? nextTime : observedTimes[range], {
       range, windowDay, tz: searchParams.get("tz"), granularity: searchParams.get("granularity"),
     });
@@ -112,7 +126,7 @@ test("Chromium keeps Home and Analytics Cost responsive through cold and expired
             window.document.querySelector(selector)?.textContent?.includes(expectedValue), { selector, expectedValue });
           const elapsed = performance.now() - start;
           const label = await page.locator(selector).first().innerText();
-          assert.doesNotMatch(label, /as of|exact.priced|metered/i);
+          assert.doesNotMatch(label, /\b(?:updated|as of|synced|exact.priced|metered)\b|·\s*stale/i, label);
           assert.doesNotMatch(await page.locator("#view").innerText(), /rollup paused/);
           assert.equal(document.status(), 200);
           assert(statuses.length > 0 && statuses.every((status) => status === 200), JSON.stringify(statuses));
@@ -126,15 +140,26 @@ test("Chromium keeps Home and Analytics Cost responsive through cold and expired
     const loadBoth = (phase, today, range) => Promise.all([
       home.load(phase, today), cost.load(phase, range),
     ]);
-    const staleSpendDot = '[data-freshness-source="semon:spend"][data-freshness-state="stale"] .stale-dot-btn';
-    await loadBoth("cold", "spend unavailable", "Unavailable");
     const ranges = ["today", "7d", "30d"];
-    for (const range of ranges) assert.equal(started.get(range), 1);
-    while (finished.size < ranges.length) await delay(50);
+    async function finishRefresh(count) {
+      const previous = count === 1 ? new Map() : new Map(ranges.map((range) => [range, count - 1]));
+      // Both views must render while Today is blocked and the other refreshes are queued.
+      assert.deepEqual(finished, previous);
+      assert.deepEqual(started, new Map(previous).set("today", count));
+      upstream.resolve();
+      while (ranges.some((range) => (finished.get(range) ?? 0) < count)) {
+        await delay(50, undefined, { signal: t.signal });
+      }
+      const expected = new Map(ranges.map((range) => [range, count]));
+      assert.deepEqual(started, expected);
+      assert.deepEqual(finished, expected);
+    }
+    await loadBoth("cold", "spend unavailable", "Unavailable");
+    await finishRefresh(1);
     await loadBoth("warm", "$0.00", "$4.00");
     assert.equal(await cost.page.locator("#analytics-cost .data-health").count(), 0);
     for (const page of [home.page, cost.page]) {
-      await page.locator(staleSpendDot).waitFor({ state: "visible" });
+      await assertStaleDetailButton(page);
       assert.equal(await page.locator(".load-error").count(), 0);
     }
     const plan = await cost.page.locator("#analytics-cost .band").filter({ hasText: "Google AI Ultra · plan allocation" }).last().innerText();
@@ -167,17 +192,17 @@ test("Chromium keeps Home and Analytics Cost responsive through cold and expired
     }
     await healthPage.close();
     cacheOffset = 60_001;
-    upstreamDelay = 4000;
+    upstream = Promise.withResolvers();
     await loadBoth("expired", "$0.00", "$4.00");
     for (const page of [home.page, cost.page]) {
-      await page.locator(staleSpendDot).waitFor({ state: "visible" });
+      await assertStaleDetailButton(page);
       assert.equal(await page.locator(".load-error").count(), 0);
     }
-    for (const range of ranges) assert.equal(started.get(range), 2);
-    while (ranges.some((range) => finished.get(range) !== 2)) await delay(50);
+    await finishRefresh(2);
     await loadBoth("refreshed", "$42.00", "$4.00");
     assert.deepEqual(errors, []);
   } finally {
+    upstream.resolve();
     await browser?.close();
     if (proxy) await close(proxy);
     await dashboard?.close();
