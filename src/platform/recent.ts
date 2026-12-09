@@ -44,10 +44,10 @@ function recentItems(store: PlatformStore, now: number, range: RecentRange, limi
   const laneNames = new Map(lanes.map(({ id, name }) => [id, name]));
   const laneSlugs = new Map(lanes.map(({ slug, name }) => [slug, name]));
   const shipments: RecentItem[] = store.listHomeShipments(since, until, limit)
-    .map(({ id, laneSlug, laneName, ownerLine, createdAt, mergeSha, checkpointIds }) => {
+    .map(({ id, laneSlug, laneName, ownerLine, createdAt, mergeIdentity, checkpointIds }) => {
       const aliases = checkpointIds.map((checkpointId) => eventKey("checkpoint", checkpointId));
       return {
-        key: mergeSha === null ? eventKey("checkpoint", id) : eventKey("merge", mergeSha), aliases,
+        key: mergeIdentity === null ? eventKey("checkpoint", id) : eventKey(...mergeIdentity), aliases,
         category: "Shipped", product: productName(laneName), line: ownerLine, at: createdAt,
         href: drillHref(`#lane/${encodeURIComponent(laneSlug)}`, { target: `checkpoint:${id}` }),
       };

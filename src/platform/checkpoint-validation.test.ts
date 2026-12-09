@@ -7,7 +7,7 @@ import { test, type TestContext } from "node:test";
 
 import { apiError, dispatchPlatformRequest } from "./api.ts";
 import {
-  extractCheckpointSummaryEta, hasWbMsgFooterLine, validateCheckpointEvidence, validateCheckpointRefId,
+  extractCheckpointSummaryEta, hasWbMsgFooterLine, readableCheckpointPrTitle, validateCheckpointEvidence, validateCheckpointRefId,
   validateCheckpointSenderIdentity, validateCheckpointWriteInput,
 } from "./checkpoint-validation.ts";
 import { PlatformForbiddenError, PlatformValidationError } from "./errors.ts";
@@ -82,6 +82,7 @@ test("new shipped checkpoints require one readable owner line", () => {
     "Release Kit saves reports. exports open faster.",
     "Release Kit landed abcdef123.", "Release Kit finished work with run:12.",
     "Release Kit fixed ITEM-45.", "Release Kit shipped https://example.test.",
+    "Release Kit shipped BA1 M4.", "Release Kit implemented Coase 3406 option A.",
     "Release Kit now makes its reports available to every person who has an account and asks for access."]) {
     assert.throws(() => validateCheckpointWriteInput("thread-1", { ...input, ownerLine }), /plain sentence/, ownerLine);
   }
@@ -89,6 +90,13 @@ test("new shipped checkpoints require one readable owner line", () => {
     ...input, ownerLine: " Release Kit: reports open faster; large exports still take longer. ",
   }).ownerLine, "Release Kit: reports open faster; large exports still take longer.");
   assert.equal(validateCheckpointWriteInput("thread-1", ready).ownerLine, null);
+});
+
+test("legacy pull request titles suppress internal references and keep plain wording", () => {
+  for (const title of ["Finish BA1 M4 (#5)", "Implement Coase 3406 option A (#6)"]) {
+    assert.equal(readableCheckpointPrTitle(title), null, title);
+  }
+  assert.equal(readableCheckpointPrTitle("Support M4 Macs and improve exports (#7)"), "Support M4 Macs and improve exports");
 });
 
 function fixture(t: TestContext, owners: readonly (readonly [string, string])[]) {

@@ -188,7 +188,7 @@ export interface LaneCheckpoint {
 
 export type HomeShipment = Pick<LaneCheckpoint, "id" | "laneSlug" | "laneName" | "createdAt"> & {
   ownerLine: string;
-  mergeSha: string | null;
+  mergeIdentity: [source: "merge", observedSha: string] | [source: "lane-merge", laneSlug: string, claimedSha: string] | null;
   checkpointIds: string[];
 };
 
