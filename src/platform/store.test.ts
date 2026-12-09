@@ -345,11 +345,13 @@ test("migration 38 preserves challenges, audits and outbox links while allowing 
 
 test("create decision reads requestedBy after evidence serialization", (t) => {
   const store = memory(t);
-  const input = { ...decisionInput("late-requested-by"), requestedBy: "validated-requester", evidence: null } as CreateDecisionInput;
-  input.evidence = { toJSON: () => {
-    input.requestedBy = "persisted-requester";
-    return { serialized: true };
-  } } as unknown as CreateDecisionInput["evidence"];
+  const input: CreateDecisionInput = { ...decisionInput("late-requested-by"), requestedBy: "validated-requester", evidence: null };
+  input.evidence = {
+    get serialized() {
+      input.requestedBy = "persisted-requester";
+      return true;
+    },
+  };
 
   const decision = store.createDecision(input);
 
