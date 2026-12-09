@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync } from "node:fs";
+import { copyFileSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
@@ -441,4 +441,44 @@ test("migration 56 defaults old outbox rows to legacy and preserves pinned paths
     /fixture mismatch limit/);
   assert.deepEqual(oldRows(), before);
   assert.deepEqual(db.prepare("PRAGMA foreign_key_check").all(), []);
+});
+
+test(`migration ${latestPlatformSchemaVersion} adds product cards and preserves the previous-version backup`, (t) => {
+  const directory = mkdtempSync(join(tmpdir(), "ostrom-product-migration-"));
+  const path = join(directory, "platform.sqlite");
+  const backup = join(directory, "platform.sqlite.pre-product");
+  const initial = PlatformStore.open(path);
+  const lane = initial.createLane({ slug: "fixture-owner", name: "Fixture owner" });
+  initial.close();
+  const oldDb = new DatabaseSync(path);
+  oldDb.exec("PRAGMA foreign_keys = ON");
+  oldDb.exec(`DROP TABLE product; DELETE FROM platform_schema_version WHERE version = ${latestPlatformSchemaVersion}`);
+  const previousVersion = latestPlatformSchemaVersion - 1;
+  assert.equal(oldDb.prepare("SELECT max(version) AS version FROM platform_schema_version").get()?.["version"], previousVersion);
+  oldDb.close();
+  copyFileSync(path, backup);
+
+  const migrated = PlatformStore.open(path);
+  t.after(() => { migrated.close(); rmSync(directory, { recursive: true, force: true }); });
+  const db = new DatabaseSync(path);
+  t.after(() => db.close());
+  assert.equal(db.prepare("SELECT max(version) AS version FROM platform_schema_version").get()?.["version"], latestPlatformSchemaVersion);
+  assert.deepEqual(db.prepare("PRAGMA foreign_key_list(product)").all().map((row) => [row["table"], row["from"], row["on_delete"]]),
+    [["lane", "owner_lane_id", "RESTRICT"]]);
+  assert.deepEqual(db.prepare("PRAGMA foreign_key_check").all(), []);
+  assert.equal(migrated.getLaneBySlug(lane.slug)?.id, lane.id);
+  const insertProduct = db.prepare(`INSERT INTO product
+    (id, summary, interfaces_json, owner_lane_id, users_json, links_json, updated_at, updated_by)
+    VALUES (?, 'Synthetic product card', '[]', ?, '[]', '{"repo":"example/fixture","docs":[]}', '2026-12-09T00:00:00.000Z', 'fixture-writer')`);
+  assert.throws(() => insertProduct.run("missing-owner", "missing"), /FOREIGN KEY constraint failed/);
+  insertProduct.run("fixture-product", lane.id);
+  assert.throws(() => db.prepare("DELETE FROM lane WHERE id = ?").run(lane.id), /FOREIGN KEY constraint failed/);
+
+  const restored = new DatabaseSync(backup);
+  assert.equal(restored.prepare("SELECT max(version) AS version FROM platform_schema_version").get()?.["version"], previousVersion);
+  assert.equal(restored.prepare("SELECT 1 FROM sqlite_schema WHERE type = 'table' AND name = 'product'").get(), undefined);
+  const restoredLane = restored.prepare("SELECT id, slug FROM lane WHERE id = ?").get(lane.id);
+  assert.equal(restoredLane?.["id"], lane.id);
+  assert.equal(restoredLane?.["slug"], lane.slug);
+  restored.close();
 });
