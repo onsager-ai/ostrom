@@ -5489,9 +5489,9 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
       group("div", "cost-row-values", typeof value === "string" ? el("span", value) : value, ...details.filter(Boolean)));
   }
 
-  function pricedCostRow(label, entry, comparing, partial = false) {
+  function pricedCostRow(label, entry, comparing, partial = false, displayUsd = entry.totalUsd) {
     const value = entry.usdEstimated
-      ? costEstimateDisclosure(`${money(entry.totalUsd)} est.`, entry.estimateSources) : money(entry.totalUsd);
+      ? costEstimateDisclosure(`${money(displayUsd)} est.`, entry.estimateSources) : money(displayUsd);
     return costRow(label, value, ...(partial ? [pill("Partial", "warn")]
       : comparing && entry.priorTotalUsd > 0 ? [
         el("span", `(${money(entry.priorTotalUsd)})`, "muted"),
@@ -5499,9 +5499,10 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
       ] : []));
   }
 
-  function laneCostRow(label, entry, comparing) {
+  function laneCostRow(label, entry, comparing, displayUsd) {
     if (entry.totalUsd > 0) {
-      return pricedCostRow(label, entry, comparing, entry.totalUnpricedTokens > entry.totalTokens / 2 && entry.totalTokens > 0);
+      return pricedCostRow(label, entry, comparing,
+        entry.totalUnpricedTokens > entry.totalTokens / 2 && entry.totalTokens > 0, displayUsd);
     }
     const range = !entry.usdEstimated && entry.cacheUnknownRange ? ` · ${costRange(entry.cacheUnknownRange)} est.` : "";
     return costRow(label, entry.totalUnpricedTokens > 0
@@ -5510,9 +5511,26 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
 
   let showAllCostLanes = false;
   function costLaneRows({ byLane, unmapped }, comparing) {
-    const laneRows = byLane.map((entry) => laneCostRow(costLabel(entry.name), entry, comparing));
+    const totalUsd = byLane.reduce((sum, entry) => sum + entry.totalUsd, unmapped.totalUsd);
+    // Use the same rounding as the footer, including decimal half-cents such as 1.005.
+    const totalCents = Number(usd.formatToParts(totalUsd)
+      .filter(({ type }) => type === "integer" || type === "fraction")
+      .map(({ value }) => value).join(""));
+    const entries = [...byLane, unmapped].map((entry) => {
+      const rawCents = entry.totalUsd * 100;
+      const cents = Math.floor(rawCents);
+      return { entry, cents, remainder: rawCents - cents };
+    });
+    // Allocate the cents left after rounding down to the largest fractional remainders.
+    // Stable sorting breaks ties in display order, including the unmapped row.
+    const centsLeft = totalCents - entries.reduce((sum, { cents }) => sum + cents, 0);
+    const byRemainder = entries.filter(({ entry }) => entry.totalUsd > 0)
+      .sort((a, b) => b.remainder - a.remainder);
+    for (const row of byRemainder.slice(0, centsLeft)) row.cents += 1;
+    const unmappedRow = entries.pop();
+    const laneRows = entries.map(({ entry, cents }) => laneCostRow(costLabel(entry.name), entry, comparing, cents / 100));
     const remaining = group("div", "", ...laneRows.slice(10));
-    const total = costRow("Total", money(byLane.reduce((sum, entry) => sum + entry.totalUsd, unmapped.totalUsd)));
+    const total = costRow("Total", money(totalUsd));
     total.classList.add("cost-lane-total");
     total.dataset.costLaneTotal = "";
     const toggle = button("", () => {
@@ -5526,7 +5544,7 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
     }
     update();
     return [...laneRows.slice(0, 10), ...(byLane.length > 10 ? [remaining, toggle] : []),
-      laneCostRow("Other / unmapped", unmapped, comparing), total];
+      laneCostRow("Other / unmapped", unmapped, comparing, unmappedRow.cents / 100), total];
   }
 
   function costModelRows(entries, comparing) {
@@ -5537,11 +5555,13 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
       const model = entry.model.trim();
       const key = JSON.stringify([entry.harness, model]);
       const unpriced = entry.unpricedTokens + entry.cacheRangeOnlyTokens;
-      if (!model || /^<.*>$/.test(model) || seen.has(key) || !(entry.totalUsd > 0 || unpriced > 0)) continue;
+      const hasListPrice = entry.antigravityListUsd > 0;
+      if (!model || /^<.*>$/.test(model) || seen.has(key) || !(entry.totalUsd > 0 || unpriced > 0 || hasListPrice)) continue;
       seen.add(key);
       const label = costLabel([model, entry.harness].filter(Boolean).join(" · "));
       if (entry.totalUsd > 0) priced.push(pricedCostRow(label, entry, comparing));
-      else excluded.push(costRow(label, `${compactCostTokens.format(unpriced)} tokens`,
+      else excluded.push(costRow(label,
+        unpriced > 0 ? `${compactCostTokens.format(unpriced)} tokens` : `${money(entry.antigravityListUsd)} list price`,
         !entry.usdEstimated && entry.cacheUnknownRange ? el("span", `${costRange(entry.cacheUnknownRange)} range`, "muted") : null));
     }
     return [...priced, ...(excluded.length ? [el("h3", "Excluded from priced total"), ...excluded] : [])];
