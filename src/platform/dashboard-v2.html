@@ -5173,8 +5173,15 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
       return { card, inspect: () => {} };
     }
     const chartValue = key === "interactionsPerMergedPr" ? interactionsPerMerge : (row) => row[key];
+    const costPerGoal = key === "costPerGoalDone";
     const values = rows.map(chartValue);
-    const previous = prior.map(chartValue);
+    const previous = costPerGoal ? prior.map((priorRow, index) => {
+      const row = rows[index];
+      const value = chartValue(priorRow);
+      return row?.partial === false && priorRow.partial === false
+        && hasUnitComparisonCount(row.completedGoals) && hasUnitComparisonCount(priorRow.completedGoals)
+        && Number.isFinite(values[index]) && Number.isFinite(value) ? value : null;
+    }) : prior.map(chartValue);
     const measuredValues = [...values, ...previous].filter(Number.isFinite);
     const rawMax = Math.max(0, baseline ?? 0, ...measuredValues);
     const maximum = rawMax > 0 ? niceAxisMax(rawMax) : 1;
@@ -5242,22 +5249,21 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
       middle.textContent = rows.length > 2 && position >= 1 / 3 && position <= 2 / 3 ? tick(row) : "";
       middle.style.setProperty("--selected-x", `${position * 100}%`);
       const priorRow = prior[index];
+      const priorValue = previous[index];
       const partial = row.partial || priorRow?.partial;
-      const comparable = key !== "costPerGoalDone"
-        || (hasUnitComparisonCount(row.completedGoals) && hasUnitComparisonCount(priorRow?.completedGoals));
-      const badge = partial ? pill("partial")
-        : comparable ? analyticsDelta(values[index], previous[index], { neutral: true }) : null;
+      const badge = partial ? pill("partial") : analyticsDelta(values[index], priorValue, { neutral: true });
       const date = bucketDisplay(row, timeZone).slice(0, 10);
       const status = row.partial && key === "pricedUsd" ? "In progress · excluded from comparison" : row.partial
         ? row.bucket.length === 13 ? "Partial hour · excluded from delta"
           : date === zoneDay(Date.now(), timeZone) ? "Today (partial · excluded from delta)" : "Partial bucket · excluded from delta"
         : priorRow?.partial ? "Prior bucket partial · excluded from delta" : "";
-      const value = key === "costPerGoalDone" && !Number.isFinite(values[index])
+      const value = costPerGoal && !Number.isFinite(values[index])
         ? (row.completedGoals ?? 0) === 0 ? "No goal finished" : "Spend data hasn’t arrived"
         : format(values[index]);
+      const showPrior = costPerGoal ? Number.isFinite(priorValue)
+        : priorRow && (format !== spendMoney || !partial && Number.isFinite(priorValue));
       readout.replaceChildren(el("strong", `${chartBucketLabel(row, timeZone)} · ${value}`),
-        ...(comparable && priorRow && (format !== spendMoney || !partial && Number.isFinite(previous[index]))
-          ? [el("span", `vs ${format(previous[index])}`, "muted")] : []),
+        ...(showPrior ? [el("span", `vs ${format(priorValue)}`, "muted")] : []),
         ...(badge ? [badge] : []), ...(status ? [note(status)] : []));
     }
     return { card, inspect };

@@ -75,18 +75,22 @@ const todayPriorSeries = [
   { bucket: "2026-12-05", partial: false, pricedUsd: 12, completedGoals: 3, costPerGoalDone: 4 },
 ];
 const weeklySeries = [
+  { bucket: "2026-12-02", partial: false, pricedUsd: 6, completedGoals: 3, costPerGoalDone: 2 },
+  { bucket: "2026-12-03", partial: false, pricedUsd: 3, completedGoals: 3, costPerGoalDone: 1 },
   { bucket: "2026-12-04", partial: false, pricedUsd: 3, completedGoals: 3, costPerGoalDone: 1 },
-  { bucket: "2026-12-05", partial: false, pricedUsd: 3, completedGoals: 3, costPerGoalDone: 1 },
-  { bucket: "2026-12-06", partial: false, pricedUsd: 3, costPerGoalDone: 1 },
-  { bucket: "2026-12-07", partial: false, pricedUsd: 8, completedGoals: 3, costPerGoalDone: 8 / 3 },
+  { bucket: "2026-12-05", partial: false, pricedUsd: 3, costPerGoalDone: 1 },
+  { bucket: "2026-12-06", partial: false, pricedUsd: 8, completedGoals: 3, costPerGoalDone: 8 / 3 },
+  { bucket: "2026-12-07", partial: false, pricedUsd: 3, completedGoals: 3, costPerGoalDone: 1 },
   { bucket: "2026-12-08", partial: true, pricedUsd: 3, completedGoals: 3, costPerGoalDone: 1 },
 ];
 const weeklyPriorSeries = [
-  { bucket: "2026-11-27", partial: false, pricedUsd: 2, completedGoals: 1, costPerGoalDone: 2 },
-  { bucket: "2026-11-28", partial: false, pricedUsd: 2, costPerGoalDone: 2 },
-  { bucket: "2026-11-29", partial: false, pricedUsd: 3, completedGoals: 3, costPerGoalDone: 1 },
-  { bucket: "2026-11-30", partial: false, pricedUsd: 6, completedGoals: 3, costPerGoalDone: 2 },
-  { bucket: "2026-12-01", partial: false, pricedUsd: 3, completedGoals: 3, costPerGoalDone: 1 },
+  { bucket: "2026-11-25", partial: false, pricedUsd: 3, completedGoals: 3, costPerGoalDone: 1 },
+  { bucket: "2026-11-26", partial: false, pricedUsd: 10, completedGoals: 1, costPerGoalDone: 10 },
+  { bucket: "2026-11-27", partial: false, pricedUsd: 30, costPerGoalDone: 10 },
+  { bucket: "2026-11-28", partial: false, pricedUsd: 30, completedGoals: 3, costPerGoalDone: 10 },
+  { bucket: "2026-11-29", partial: false, pricedUsd: 6, completedGoals: 3, costPerGoalDone: 2 },
+  { bucket: "2026-11-30", partial: false, pricedUsd: 4.5, completedGoals: 3, costPerGoalDone: 1.5 },
+  { bucket: "2026-12-01", partial: false, pricedUsd: 30, completedGoals: 3, costPerGoalDone: 10 },
 ];
 const dashboard = { generatedAt: now, githubPrs: [], sourceFreshness: [], spend: { observedAt: now } };
 
@@ -318,15 +322,29 @@ test("Chromium renders selected-window Cost figures, breakdowns, and comparisons
       assert.match(await goal.innerText(), /12 goals/);
       assert.match(await goal.locator(".pill").innerText(), /\+25%/);
       assert.match(await pr.locator(".pill").innerText(), /\+25%/);
-      for (const [index, sample] of ["one prior goal", "missing prior count", "missing current count"].entries()) {
-        const lowSample = await inspectGoalCost(index);
+      assert.match(await inspectGoalCost(0), /\$2\.00.*vs \$1\.00.*\+100%/s);
+      for (const [offset, sample] of ["one prior goal", "missing prior count", "missing current count"].entries()) {
+        const lowSample = await inspectGoalCost(offset + 1);
         assert.match(lowSample, /\$1\.00/, sample);
         assert.doesNotMatch(lowSample, /\bvs\b|%/, sample);
       }
-      assert.match(await inspectGoalCost(3), /\$2\.67.*vs \$2\.00.*\+33\.3%/s);
-      const partial = await inspectGoalCost(4);
+      assert.match(await inspectGoalCost(4), /\$2\.67.*vs \$2\.00.*\+33\.3%/s);
+      assert.match(await inspectGoalCost(5), /\$1\.00.*vs \$1\.50.*-33\.3%/s);
+      const partial = await inspectGoalCost(6);
       assert.match(partial, /\$1\.00.*partial/s);
       assert.doesNotMatch(partial, /\bvs\b|%/);
+
+      const priorStroke = '[stroke="var(--series-baseline)"]';
+      const priorTrace = chart.locator(`path${priorStroke}:visible`);
+      const priorPoints = chart.locator(`circle${priorStroke}:visible`);
+      const x = (index) => (index + 0.5) * (360 / weeklySeries.length);
+      assert.deepEqual(await chart.locator(".analytics-y span").allTextContents(), ["$4.00", "$2.00", "$0.00"]);
+      assert.equal(await priorTrace.count(), 1);
+      assert.equal(await priorTrace.getAttribute("stroke-dasharray"), "3 2");
+      assert.equal(await priorTrace.getAttribute("d"), `M${x(4)} 62L${x(5)} 75.5`);
+      assert.equal(await priorPoints.count(), 1);
+      assert.equal(await priorPoints.getAttribute("cx"), String(x(0)));
+      assert.equal(await priorPoints.getAttribute("cy"), "89");
       await assertLayout(page, panel);
       await load("30d", "Cost per goal done unavailable — no goals completed in this period");
       assert.equal(await goal.count(), 0);
