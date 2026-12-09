@@ -1052,6 +1052,17 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
 .analytics-row:has(> :nth-child(3)) { grid-template-columns: minmax(0, 1fr) auto auto }
 .analytics-row-name { min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis }
 .analytics-row > :not(:first-child) { white-space: nowrap; flex-shrink: 0 }
+.cost-row {
+  display: grid; gap: 4px; padding-block: 8px; border-top: 1px solid var(--line);
+  min-width: 0; overflow-wrap: anywhere;
+}
+.cost-row-values { display: flex; align-items: center; flex-wrap: wrap; gap: 4px 8px; min-width: 0 }
+.cost-estimate { max-width: 100%; min-width: 0; overflow-wrap: anywhere }
+.cost-estimate button, .cost-lane-toggle {
+  min-width: 44px; min-height: 44px; max-width: 100%; white-space: normal; overflow-wrap: anywhere;
+}
+.cost-estimate button { text-align: start }
+.cost-lane-total { font-weight: 650 }
 .system-health .analytics-row { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) }
 .system-health .analytics-row > span { min-width: 0; white-space: normal; overflow-wrap: anywhere }
 .system-health .analytics-row > span + span { text-align: end }
@@ -5235,7 +5246,10 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
         ? row.bucket.length === 13 ? "Partial hour · excluded from delta"
           : date === zoneDay(Date.now(), timeZone) ? "Today (partial · excluded from delta)" : "Partial bucket · excluded from delta"
         : prior[index]?.partial ? "Prior bucket partial · excluded from delta" : "";
-      readout.replaceChildren(el("strong", `${chartBucketLabel(row, timeZone)} · ${format(values[index])}`),
+      const value = key === "costPerGoalDone" && !Number.isFinite(values[index])
+        ? (row.completedGoals ?? 0) === 0 ? "No goal finished" : "Spend data hasn’t arrived"
+        : format(values[index]);
+      readout.replaceChildren(el("strong", `${chartBucketLabel(row, timeZone)} · ${value}`),
         ...(prior[index] && (format !== spendMoney || !partial && Number.isFinite(previous[index]))
           ? [el("span", `vs ${format(previous[index])}`, "muted")] : []),
         ...(badge ? [badge] : []), ...(status ? [note(status)] : []));
@@ -5431,35 +5445,178 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
     .replace(/\bcoverage\b/giu, "data")
     .replace(/\bmetered\b/giu, "usage-based")
     .replace(/\bdigest[\s\p{Pd}]*tokens\b/giu, "usage");
+  const compactCostTokens = new Intl.NumberFormat("en-US", { notation: "compact", maximumFractionDigits: 1 });
+  const costDate = new Intl.DateTimeFormat("en-US", { timeZone: "UTC", month: "short", day: "numeric" });
+  const costRange = ([min, max]) => `${money(min)}–${money(max)}`;
+  const costLabel = (value) => spendLabel(words(value));
+
+  function formatEstimateTooltip(sources = []) {
+    const windowDays = sources.find(({ windowDays }) => Number.isFinite(windowDays))?.windowDays ?? 7;
+    const backtests = new Map();
+    for (const source of sources) {
+      if (!Number.isFinite(source.backtestErrorPct) || backtests.has(source.model)) continue;
+      const error = Math.round(source.backtestErrorPct);
+      const start = new Date(source.backtestWindowStart ?? NaN);
+      const end = new Date(source.backtestWindowEnd ?? NaN);
+      let dates = "";
+      if (Number.isFinite(+start) && Number.isFinite(+end)) {
+        const first = costDate.format(start);
+        const last = start.getUTCFullYear() === end.getUTCFullYear() && start.getUTCMonth() === end.getUTCMonth()
+          ? end.getUTCDate() : costDate.format(end);
+        dates = +start === +end ? ` (${first})` : ` (${first}–${last})`;
+      }
+      backtests.set(source.model, `${error >= 0 ? "+" : ""}${error}%${dates}`);
+    }
+    const errors = [...backtests].map(([model, error]) => backtests.size > 1 && model
+      ? `${costLabel(model)} ${error}` : error);
+    return `Estimated from the last ${windowDays} days' cache mix${errors.length ? ` · backtest error ${errors.join("; ")}` : ""}`;
+  }
+
+  function costEstimateDisclosure(label, sources) {
+    const detail = note(formatEstimateTooltip(sources));
+    detail.hidden = true;
+    const toggle = button(label, () => {
+      detail.hidden = !detail.hidden;
+      toggle.setAttribute("aria-expanded", String(!detail.hidden));
+    });
+    toggle.title = detail.textContent;
+    toggle.setAttribute("aria-expanded", "false");
+    return group("div", "cost-estimate", toggle, detail);
+  }
+
+  function costRow(label, value, ...details) {
+    return group("div", "cost-row", el("span", label),
+      group("div", "cost-row-values", typeof value === "string" ? el("span", value) : value, ...details.filter(Boolean)));
+  }
+
+  function pricedCostRow(label, entry, comparing, partial = false) {
+    const value = entry.usdEstimated
+      ? costEstimateDisclosure(`${money(entry.totalUsd)} est.`, entry.estimateSources) : money(entry.totalUsd);
+    return costRow(label, value, ...(partial ? [pill("Partial", "warn")]
+      : comparing && entry.priorTotalUsd > 0 ? [
+        el("span", `(${money(entry.priorTotalUsd)})`, "muted"),
+        analyticsDelta(entry.totalUsd, entry.priorTotalUsd, { lowerIsBetter: true }),
+      ] : []));
+  }
+
+  function laneCostRow(label, entry, comparing) {
+    if (entry.totalUsd > 0) {
+      return pricedCostRow(label, entry, comparing, entry.totalUnpricedTokens > entry.totalTokens / 2 && entry.totalTokens > 0);
+    }
+    const range = !entry.usdEstimated && entry.cacheUnknownRange ? ` · ${costRange(entry.cacheUnknownRange)} est.` : "";
+    return costRow(label, entry.totalUnpricedTokens > 0
+      ? `Unpriced · ${compactCostTokens.format(entry.totalUnpricedTokens)} tokens${range}` : money(0));
+  }
+
+  let showAllCostLanes = false;
+  function costLaneRows({ byLane, unmapped }, comparing) {
+    const laneRows = byLane.map((entry) => laneCostRow(costLabel(entry.name), entry, comparing));
+    const remaining = group("div", "", ...laneRows.slice(10));
+    const total = costRow("Total", money(byLane.reduce((sum, entry) => sum + entry.totalUsd, unmapped.totalUsd)));
+    total.classList.add("cost-lane-total");
+    total.dataset.costLaneTotal = "";
+    const toggle = button("", () => {
+      showAllCostLanes = !showAllCostLanes;
+      update();
+    }, "cost-lane-toggle");
+    function update() {
+      remaining.hidden = !showAllCostLanes;
+      toggle.textContent = showAllCostLanes ? "Show top 10" : `Show all ${byLane.length} lanes`;
+      toggle.setAttribute("aria-expanded", String(showAllCostLanes));
+    }
+    update();
+    return [...laneRows.slice(0, 10), ...(byLane.length > 10 ? [remaining, toggle] : []),
+      laneCostRow("Other / unmapped", unmapped, comparing), total];
+  }
+
+  function costModelRows(entries, comparing) {
+    const seen = new Set();
+    const priced = [];
+    const excluded = [];
+    for (const entry of entries) {
+      const model = entry.model.trim();
+      const key = JSON.stringify([entry.harness, model]);
+      const unpriced = entry.unpricedTokens + entry.cacheRangeOnlyTokens;
+      const hasListPrice = entry.antigravityListUsd > 0;
+      if (!model || /^<.*>$/.test(model) || seen.has(key) || !(entry.totalUsd > 0 || unpriced > 0 || hasListPrice)) continue;
+      seen.add(key);
+      const label = costLabel([model, entry.harness].filter(Boolean).join(" · "));
+      if (entry.totalUsd > 0) priced.push(pricedCostRow(label, entry, comparing));
+      else excluded.push(costRow(label,
+        unpriced > 0 ? `${compactCostTokens.format(unpriced)} tokens` : `${money(entry.antigravityListUsd)} list price`,
+        !entry.usdEstimated && entry.cacheUnknownRange ? el("span", `${costRange(entry.cacheUnknownRange)} range`, "muted") : null));
+    }
+    return [...priced, ...(excluded.length ? [el("h3", "Excluded from priced total"), ...excluded] : [])];
+  }
+
+  function costRouteRow(entry) {
+    const label = /^unmatched:/i.test(entry.label) ? "Other" : costLabel(entry.label);
+    const access = entry.access ? costLabel(entry.access) : "";
+    return costRow(access && access.toLowerCase() !== label.toLowerCase() ? `${label} · ${access}` : label,
+      entry.usdEst != null ? `${money(entry.usdEst)}${entry.usdEstimated ? " est." : ""}`
+        : entry.usdRange ? `${costRange(entry.usdRange)} range` : "Unpriced",
+      pill(`${number(entry.calls)} ${entry.calls === 1 ? "call" : "calls"}`));
+  }
+
   function analyticsCost(factory, { cost, delivery }, estimate, rows, prior, selection, comparing) {
     const { spend, range, granularity, spendTimeZone } = factory;
-    const { digest } = cost;
+    const { digest, windowBreakdown } = cost;
     const today = range === "today";
     const todaySpend = todayMetered(factory);
     const rangeSpend = spend.pricedUsd;
     const total = today ? todaySpend ?? rangeSpend : rangeSpend;
     const spendRows = factory.spendSeries ?? rows;
     const delta = cost.completeDelta === undefined && prior.length ? delivery.completeDelta : cost.completeDelta;
-    const costDelta = comparing && (delta?.comparisonBasis === "same_time_yesterday" || delta?.completeDays > 0) ? delta : null;
-    const periodBadge = (value, key, priorKey) =>
-      Number.isFinite(value) && value === costDelta?.[key] && rangeSpend === costDelta.pricedUsd
-        ? completeDayBadge(costDelta, key, priorKey, true) : null;
+    const costDelta = comparing && (delta?.comparisonBasis || delta?.completeDays > 0) ? delta : null;
+    const periodBadge = (value, key, priorKey) => {
+      if (!Number.isFinite(value) || value !== costDelta?.[key] || total !== costDelta.pricedUsd) return null;
+      if (!costDelta.comparisonBasis) return completeDayBadge(costDelta, key, priorKey, true);
+      const suffix = costDelta.comparisonBasis === "same_time_yesterday" ? " vs same time yesterday" : " vs prior window";
+      const badge = analyticsDelta(value, costDelta[priorKey], { lowerIsBetter: true, suffix });
+      badge?.classList.add("comparison-badge");
+      return badge;
+    };
     const todayBadge = comparing && Number.isFinite(todaySpend) && todaySpend === cost.todayCompare?.currentUsd
+      && (!windowBreakdown || cost.todayCompare.mode === windowBreakdown.comparisonBasis)
       ? todaySpendBadge(cost.todayCompare, todaySpendZone(factory)) : null;
     const spendReason = spend.rollupPaused ? "Spend updates are paused" : "Spend data hasn’t arrived";
-    const unpriced = today ? estimate?.windows?.find(({ key }) => key === "today")?.unpricedPct
-      ?? digest?.pricingCoverage?.unpricedPct : null;
-    const someUnpriced = unpriced > 5 || spend.unpricedShare > 0.05;
-    const explainSpend = (value) => !Number.isFinite(value) ? spendReason : someUnpriced ? "Some usage not yet priced" : "";
+    const activeUnpriced = today ? (cost.todayUnpriced ?? cost.unpriced) : cost.unpriced;
+    const estimatedUsd = activeUnpriced?.estimatedUsd
+      ?? (today ? cost.todayCompare?.estimatedUsd : cost.completeDelta?.estimatedUsd) ?? spend.estimatedUsd ?? 0;
+    const unpricedCount = (activeUnpriced?.unpricedTokens ?? 0) + (activeUnpriced?.cacheRangeOnlyTokens ?? 0);
+    const harnesses = activeUnpriced?.byHarness.filter(({ unpricedTokens, cacheUnknownRange }) =>
+      unpricedTokens > 0 || cacheUnknownRange).map(({ harness }) => costLabel(harness));
+    const partialRange = activeUnpriced?.cacheRangeOnlyTokens > 0 && activeUnpriced.cacheUnknownRange
+      ? ` · ${costRange(activeUnpriced.cacheUnknownRange)} range` : "";
+    const spendFoot = !Number.isFinite(total) ? spendReason : unpricedCount > 0
+      ? `Partial total · ${compactCostTokens.format(unpricedCount)} tokens unpriced${harnesses?.length ? ` (${harnesses.join(", ")})` : ""}${partialRange}`
+      : "";
+    const spendBadge = periodBadge(total, "pricedUsd", "priorPricedUsd") ?? (today ? todayBadge : null);
+    const spendCard = kpi(today ? "Today's spend" : "Spend", spendMoney(total), spendFoot, { target: "spend", badge: spendBadge });
+    if (estimatedUsd > 0) {
+      spendCard.append(costEstimateDisclosure(`Includes ${money(estimatedUsd)} estimated`, activeUnpriced?.estimateSources));
+    }
+
     const missingUnits = [];
     const unitCosts = [];
-    for (const [label, key, priorKey, product, target] of [
-      ["Cost per goal done", "costPerGoalDone", "priorCostPerGoalDone", "goals completed", "cost-per-goal"],
-      ["Cost per merged PR", "costPerMergedPr", "priorCostPerMergedPr", "merged PRs"],
+    for (const [label, key, priorKey, countKey, priorCountKey, noun, product, target] of [
+      ["Cost per goal done", "costPerGoalDone", "priorCostPerGoalDone", "completedGoals", "priorCompletedGoals", "goal", "goals completed", "cost-per-goal"],
+      ["Cost per merged PR", "costPerMergedPr", "priorCostPerMergedPr", "mergedPrs", "priorMergedPrs", "merged PR", "merged PRs"],
     ]) {
       const value = spend[key];
-      if (Number.isFinite(value)) unitCosts.push(kpi(label, spendMoney(value), "", { target, badge: periodBadge(value, key, priorKey) }));
-      else missingUnits.push({ label, product });
+      const count = spend[countKey] ?? cost.completeDelta?.[countKey];
+      const priorCount = cost.completeDelta?.[priorCountKey];
+      if (!Number.isFinite(value) || count === 0) {
+        missingUnits.push({ label, product });
+        continue;
+      }
+      const foot = Number.isFinite(count) ? [
+        `${number(count)} ${noun}${count === 1 ? "" : "s"}`,
+        count < 3 ? "change hidden below 3" : priorCount != null && priorCount < 3 ? "prior period below 3" : "",
+      ].filter(Boolean).join(" · ") : "";
+      unitCosts.push(kpi(label, spendMoney(value), foot, {
+        target, badge: count >= 3 && priorCount >= 3 ? periodBadge(value, key, priorKey) : null,
+      }));
     }
     const unitNote = missingUnits.length ? el("p",
       `${missingUnits.map(({ label }) => label).join(" and ")} unavailable — ${!Number.isFinite(rangeSpend)
@@ -5467,31 +5624,28 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
     const costCharts = costSeries.filter(({ key }) => key === "pricedUsd" || spendRows.some((row) => Number.isFinite(row[key])))
       .map((metric) => ({ ...metric, format: spendMoney,
         label: metric.key === "pricedUsd" ? granularity === "hour" ? "Hourly spend" : "Daily spend" : metric.label }));
-    const drivers = (entries, name) => (entries ?? []).map((entry) => {
-      const { todayUsd, prev7dDailyAvgUsd: average } = entry;
-      return analyticsRow(spendLabel(name(entry)), average == null ? spendMoney(todayUsd) : `${spendMoney(todayUsd)} (${money(average)})`,
-        analyticsDelta(todayUsd, average, { lowerIsBetter: true }));
-    });
-    const unavailable = digest === null ? "Spend breakdown hasn’t arrived." : "No recorded spending in this breakdown.";
-    const breakdown = (title, rows, scope) => analyticsCard(title, ...(rows.length ? [...(scope ? [note(scope)] : []), ...rows] : [note(unavailable)]));
-    const priorAverage = "Current day estimates, with previous daily averages in parentheses.";
+    const breakdown = (title, makeRows) => {
+      if (!windowBreakdown) {
+        const needsCalendarRange = range === "24h" || range === "custom" && windowBreakdown === null;
+        return analyticsCard(title, note(needsCalendarRange ? "Breakdowns are shown for calendar ranges." : "Spend breakdown hasn’t arrived."));
+      }
+      const scope = windowBreakdown.comparisonBasis === "same_time_yesterday"
+        ? "Compared with same time yesterday" : "Compared with prior window";
+      const rows = makeRows(windowBreakdown);
+      return analyticsCard(title, ...(comparing ? [note(scope)] : []),
+        ...(rows.length ? rows : [note("No recorded spending in this breakdown.")]));
+    };
     const quota = digest?.antigravityQuota;
     const plan = digest || estimate?.planSpend?.observedAt ? estimate?.planSpend : null;
-    const spendBadge = periodBadge(total, "pricedUsd", "priorPricedUsd") ?? (today ? todayBadge : null);
     return [
-      analyticsKpis(
-        kpi(today ? "Today's spend" : "Spend", spendMoney(total), explainSpend(total), { target: "spend", badge: spendBadge }),
-        ...(!today && Number.isFinite(todaySpend) && todaySpend !== total
-          ? [kpi("Today's spend", spendMoney(todaySpend), explainSpend(todaySpend), { badge: todayBadge })] : []),
-        ...unitCosts),
+      analyticsKpis(spendCard, ...unitCosts),
       ...(unitNote ? [unitNote] : []),
       ...(spendRows.some(({ pricedUsd }) => Number.isFinite(pricedUsd))
         ? [analyticsMultiples(costCharts, spendRows, prior, selection, { ...factory, timeZone: spendTimeZone, showZone: false })] : []),
       analyticsGrid(
-        breakdown("Spend by Lane", drivers(digest?.byLane, ({ lane }) => lane), priorAverage),
-        breakdown("Top Models", drivers(digest?.byModel, ({ model, harness }) => `${model} · ${harness}`), priorAverage),
-        breakdown("By Route & Access", (digest?.byRoute ?? []).map(({ route, access, calls, todayUsd }) => analyticsRow(
-          spendLabel(`${route} · ${words(access)}`), spendMoney(todayUsd), pill(`${number(calls)} ${calls === 1 ? "call" : "calls"}`)))),
+        breakdown("Spend by Lane", (window) => costLaneRows(window, comparing)),
+        breakdown("Top Models", ({ byModel }) => costModelRows(byModel, comparing)),
+        breakdown("By Route & Access", ({ byRoute }) => byRoute.map(costRouteRow)),
         analyticsCard(plan?.planName ? `${spendLabel(plan.planName)} · plan allocation` : "Plan allocation",
           note(plan ? `${money(plan.monthlyUsd).replace(/\.00$/, "")}/mo · ${money(plan.dailyUsd)}/day · ${spendMoney(plan.todayUsd)} used`
             : "No plan allocation reported."),
@@ -6236,8 +6390,8 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
     }
     const deliveryBuckets = (rows) => rows.map(({ bucket, partial, completedGoals, mergedPrs, ownerInteractions, typedMessages, decisionPrompts }) =>
       ({ bucket, partial, completedGoals, mergedPrs, ownerInteractions, typedMessages, decisionPrompts }));
-    const costBuckets = (rows) => rows.map(({ bucket, partial, pricedUsd, costPerGoalDone, spendObservedAt }) =>
-      ({ bucket, partial, pricedUsd, costPerGoalDone, spendObservedAt }));
+    const costBuckets = (rows) => rows.map(({ bucket, partial, completedGoals, pricedUsd, costPerGoalDone, spendObservedAt }) =>
+      ({ bucket, partial, completedGoals, pricedUsd, costPerGoalDone, spendObservedAt }));
     const semonFields = (result, key) => {
       const { data, ...status } = result;
       return { ...status, data: data && {
