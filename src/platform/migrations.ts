@@ -1484,6 +1484,8 @@ ${operatorAuditIndexesAndTriggers}
   },
 ];
 
+export const latestPlatformSchemaVersion = migrations.length;
+
 // Read the version with the writer lock held so simultaneous opens cannot apply the same migration.
 export function migrate(db: DatabaseSync): void {
   // Rebuilding a parent table temporarily removes the target of incoming references.
