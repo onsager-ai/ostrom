@@ -16,7 +16,9 @@ const sender = "fixture-thread-12ab34cd";
 const recipient = "fixture-recipient";
 const firstAt = "2026-12-06T00:00:00.000Z";
 const lastAt = "2026-12-07T00:00:00.000Z";
-const footer = "-- WB_MSG kind=decision id=12ab34cd:9 re=12ab34cd:8 sent=2026-12-06T00:00Z from=fixture-env/fixture-thread-12ab34cd to=fixture-env/fixture-recipient";
+const wbMsgId = `${sender.slice(-8)}:9`;
+const re = `${sender.slice(-8)}:8`;
+const footer = `-- WB_MSG kind=decision id=${wbMsgId} re=${re} sent=2026-12-06T00:00Z from=${source.environmentId}/${sender} to=${source.environmentId}/${recipient}`;
 
 test("the host-local backfill pages over retained deliveries and uses T3 sender context", (t) => {
   const directory = mkdtempSync(join(tmpdir(), "ostrom-wb-source-"));
@@ -38,10 +40,12 @@ test("the host-local backfill pages over retained deliveries and uses T3 sender 
     statement.run(id, target, at, JSON.stringify({ createdBy: "agent", creationSource: "mcp", senderThreadId: sender, text, ...payload }));
   };
   insert("a", firstAt, "\nReview [plan](https://example.test/path)\u0007 token=value\n\nowner:7654abcd 04:35Z\n\n" + footer);
-  insert("b", firstAt, "Body\n\n" + footer, { senderThreadId: "unregistered-thread", linkedSender: {} });
+  insert("b", firstAt, "Body\n\n" + footer, { senderThreadId: "unregistered-thread" });
   insert("c", firstAt, "Body\n\n" + footer, { createdBy: "user" });
-  insert("d", lastAt, "A changed title\n\n" + footer.replace("12ab34cd:9", "8765abcd:9"), {}, "unknown-target");
+  const otherThread = "fixture-thread-8765abcd";
+  insert("d", lastAt, "A changed title\n\n" + footer.replace(wbMsgId, `${otherThread.slice(-8)}:9`), {}, "unknown-target");
   insert("e", lastAt, "Quoted footer\n\n> " + footer);
+  insert("f", lastAt, "Linked sender with the same bare thread ID\n\n" + footer, { linkedSender: {} });
 
   const first = readNativeWbMsgDecisionPage(path, source, lanes, undefined, 2);
   assert.deepEqual(first.coverage, { firstAt, lastAt });
@@ -49,8 +53,8 @@ test("the host-local backfill pages over retained deliveries and uses T3 sender 
   assert.deepEqual(first.records, [{
     sourceHostId: source.hostId, sourceMessageId: "a", createdAt: firstAt,
     senderLaneId: "source-lane", recipientLaneId: "target-lane", authority: "chief_pm",
-    title: "Review plan [redacted]", wbMsgId: "12ab34cd:9", wbMsgIdMismatch: false,
-    re: "12ab34cd:8", sent: "2026-12-06T00:00Z", from: `${source.environmentId}/${sender}`,
+    title: "Review plan [redacted]", wbMsgId, wbMsgIdMismatch: false,
+    re, sent: "2026-12-06T00:00Z", from: `${source.environmentId}/${sender}`,
     to: `${source.environmentId}/${recipient}`, ownerCitation: "owner:7654abcd 04:35Z", citationVerified: false,
   }]);
   const next = readNativeWbMsgDecisionPage(path, source, lanes, first.cursor, 2);
@@ -59,8 +63,9 @@ test("the host-local backfill pages over retained deliveries and uses T3 sender 
     [sourceMessageId, wbMsgIdMismatch, wbMsgId, recipientLaneId]), [["d", true, null, null]]);
   const last = readNativeWbMsgDecisionPage(path, source, lanes, next.cursor);
   assert.deepEqual(last.records, []);
-  assert.deepEqual(last.cursor, { createdAt: lastAt, messageId: "e" });
-  assert.equal(readNativeWbMsgDecisionPage(path, { ...source, environmentId: "other-env" }, lanes).droppedSenders, 4);
+  assert.equal(last.droppedSenders, 1);
+  assert.deepEqual(last.cursor, { createdAt: lastAt, messageId: "f" });
+  assert.equal(readNativeWbMsgDecisionPage(path, { ...source, environmentId: "other-env" }, lanes).droppedSenders, 5);
 
   const beforeBackfill = "2026-12-03T23:59:59.000Z";
   insert("old", beforeBackfill, "Outside backfill\n\n" + footer);
@@ -81,7 +86,7 @@ test("WB_MSG deliveries are immutable and only appear on the opted-in authentica
   const record: WbMsgDecisionRecord = {
     sourceHostId: source.hostId, sourceMessageId: manual.id, createdAt: firstAt,
     senderLaneId: lane.id, recipientLaneId: target.id, authority: "chief_pm", title: "Observed decision",
-    wbMsgId: "12ab34cd:9", wbMsgIdMismatch: false, re: null, from: null, to: null, sent: null,
+    wbMsgId, wbMsgIdMismatch: false, re: null, from: null, to: null, sent: null,
     ownerCitation: "audit_01234567-abcd-4321-abcd-0123456789ab", citationVerified: true,
   };
   assert.equal(appendWbMsgDecision(db, record), true);
