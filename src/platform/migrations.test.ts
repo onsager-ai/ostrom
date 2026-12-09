@@ -443,7 +443,9 @@ test("migration 56 defaults old outbox rows to legacy and preserves pinned paths
   assert.deepEqual(db.prepare("PRAGMA foreign_key_check").all(), []);
 });
 
-test(`migration ${latestPlatformSchemaVersion} adds product cards and preserves the previous-version backup`, (t) => {
+const productSchemaVersion = 57;
+
+test(`migration ${productSchemaVersion} adds product cards and preserves the previous-version backup`, (t) => {
   const directory = mkdtempSync(join(tmpdir(), "ostrom-product-migration-"));
   const path = join(directory, "platform.sqlite");
   const backup = join(directory, "platform.sqlite.pre-product");
@@ -452,8 +454,14 @@ test(`migration ${latestPlatformSchemaVersion} adds product cards and preserves 
   initial.close();
   const oldDb = new DatabaseSync(path);
   oldDb.exec("PRAGMA foreign_keys = ON");
-  oldDb.exec(`DROP TABLE product; DELETE FROM platform_schema_version WHERE version = ${latestPlatformSchemaVersion}`);
-  const previousVersion = latestPlatformSchemaVersion - 1;
+  const previousVersion = productSchemaVersion - 1;
+  const currentVersion = oldDb.prepare("SELECT max(version) AS version FROM platform_schema_version").get()?.["version"] as number;
+  const syntheticLaterVersion = currentVersion + 1;
+  assert.ok(syntheticLaterVersion > productSchemaVersion);
+  oldDb.prepare("INSERT INTO platform_schema_version (version) VALUES (?)").run(syntheticLaterVersion);
+  assert.equal(oldDb.prepare("SELECT max(version) AS version FROM platform_schema_version").get()?.["version"], syntheticLaterVersion);
+  oldDb.exec(`DROP TABLE product; DELETE FROM platform_schema_version WHERE version >= ${productSchemaVersion}`);
+  assert.equal(oldDb.prepare("SELECT count(*) AS count FROM platform_schema_version WHERE version >= ?").get(productSchemaVersion)?.["count"], 0);
   assert.equal(oldDb.prepare("SELECT max(version) AS version FROM platform_schema_version").get()?.["version"], previousVersion);
   oldDb.close();
   copyFileSync(path, backup);
