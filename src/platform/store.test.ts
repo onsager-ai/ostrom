@@ -3705,6 +3705,43 @@ test("budgets are scoped by period and updates preserve their identity", (t) => 
   assert.throws(() => store.upsertBudget({ ...input, warnPct: 101 }), PlatformValidationError);
 });
 
+test("run reads resolve lane attribution in precedence order", (t) => {
+  let clock = "2026-11-27T04:00:00Z";
+  const store = memory(t, () => clock);
+  const owner = store.createLane({ slug: "owner", name: "Owner",
+    ownerHost: "fixture-host", ownerEnvId: "fixture-env", ownerThreadId: "owner-thread" });
+  const assigned = store.createLane({ slug: "assigned", name: "Assigned" });
+  const explicit = store.createLane({ slug: "explicit", name: "Explicit" });
+  const storedParent = { parentRef: "fixture-env/owner-thread", awaitedThreadIds: [] };
+  const connector = { connectorKind: "t3" } as const;
+  for (const [id, hostId, runLane, agentLane, delegation, expectedLane, at] of [
+    ["explicit", "fixture-host", explicit.id, assigned.id, storedParent, explicit.id, "2026-11-27T04:01:00Z"],
+    ["assigned", "fixture-host", null, assigned.id, storedParent, assigned.id, "2026-11-27T04:02:00Z"],
+    ["owner", "fixture-host", null, null, null, owner.id, "2026-11-27T04:03:00Z"],
+    ["stored-parent", "fixture-host", null, null, storedParent, owner.id, "2026-11-27T04:04:00Z"],
+    ["cross-host-parent", "remote-host", null, null, storedParent, owner.id, "2026-11-27T04:05:00Z"],
+    ["unattributed", "fixture-host", null, null, null, null, "2026-11-27T04:06:00Z"],
+  ] as const) {
+    clock = at;
+    const agentId = id === "owner" ? owner.ownerAgentId! : id;
+    store.upsertAgent({ ...connector, hostId, id: agentId, laneId: agentLane, externalRef: id,
+      label: id, role: "worker", status: "active", delegation });
+    const run = store.upsertRun({ ...connector, hostId, id, agentId, laneId: runLane, externalRunRef: id, status: "running" });
+    assert.equal(run.laneId, runLane);
+    assert.equal(store.listLiveRuns().find((row) => row.id === id)?.laneId, expectedLane);
+    assert.equal(store.listRuns({ active: true }).find((row) => row.id === id)?.laneId, expectedLane);
+  }
+  assert.deepEqual(store.listRuns({ lane: owner }).map(({ id }) => id), ["cross-host-parent", "stored-parent", "owner"]);
+  const ownerCheckin = store.readLaneCheckin({ now: new Date("2026-11-27T05:00:00Z") }).lanes
+    .find(({ lane }) => lane.id === owner.id);
+  assert.equal(ownerCheckin?.activeRuns, 3);
+  assert.equal(ownerCheckin?.lastActivityAt, "2026-11-27T04:05:00.000Z");
+  assert.deepEqual(
+    store.listLaneDetailAgents(owner).map(({ id }) => id),
+    ["cross-host-parent", "stored-parent", owner.ownerAgentId!].sort(),
+  );
+});
+
 test("unpriced spend stays null and Semon session UIDs stay separate from runtime references", async (t) => {
   const store = memory(t);
   assert.deepEqual(await unavailableSpendSource().getSnapshot("session-1"), { status: "unavailable", snapshot: null });

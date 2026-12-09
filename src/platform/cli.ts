@@ -814,7 +814,8 @@ async function execute(call: Call, command: string, operand: string, flags: Map<
     }
     case "lane checkin": {
       const data = await call("GET", withQuery("/v1/lanes/checkin", {
-        silentHours: optional("silent-hours"), includeParked: flags.has("--include-parked") ? "true" : undefined, limit,
+        silentHours: optional("silent-hours"), includeParked: flags.has("--include-parked") ? "true" : undefined,
+        limit: optional("limit"),
       })) as LaneCheckinResponse;
       const header = ["Lane", "Role", "Status", "Inactive / threshold", "Runs", "Owner decisions", "Alerts", "Context"];
       const rows = data.lanes.map(({ lane, silentHours, thresholdHours, isSilent, activeRuns, pendingOwnerDecisions, openAlerts, firingAlerts = [], context }) => {
@@ -832,7 +833,7 @@ async function execute(call: Call, command: string, operand: string, flags: Map<
     case "lane nudges":
       return { data: await call("GET", withQuery("/v1/lanes/nudges", { silentHours: optional("silent-hours"), limit })) };
     case "roster peers": {
-      const data = await call("GET", withQuery("/v1/roster/peers", { limit })) as PeersMarkdownResponse;
+      const data = await call("GET", withQuery("/v1/roster/peers", { limit: optional("limit") })) as PeersMarkdownResponse;
       return { data, text: data.markdown.trimEnd() };
     }
     case "goal get": {
@@ -1545,8 +1546,9 @@ async function runCli(argv: readonly string[], program: "ostrom" | "ostrom-platf
         result = await execute(call, command, operand, flags, stdin, env);
       }
       const isRead = result.read || readCommands.has(command);
-      const completeJson = json && (command === "control-model health" || command === "eta report");
-      const bounded = isRead && !completeJson && !flags.has("--full") && !flags.has("--limit");
+      const completeOutput = command === "lane checkin" || command === "roster peers"
+        || (json && (command === "control-model health" || command === "eta report"));
+      const bounded = isRead && !completeOutput && !flags.has("--full") && !flags.has("--limit");
       const { output, shortened } = cliOutput(result, json, bounded);
       stdout.write(`${output}\n`);
       if (shortened) stderr.write("Read output shortened to 20 KiB. Use filters to narrow the results.\n");
