@@ -57,7 +57,7 @@ test("Chromium keeps Home and Analytics Cost responsive through cold and expired
   const nextTime = new Date(wallClock).toISOString();
   const windowDay = nextTime.slice(0, 10);
   let cacheOffset = 0;
-  let upstreamDelay = 3500;
+  let upstream = Promise.withResolvers();
   const started = new Map();
   const finished = new Map();
   const semon = createServer(async (incoming, outgoing) => {
@@ -69,7 +69,7 @@ test("Chromium keeps Home and Analytics Cost responsive through cold and expired
     const range = searchParams.get("range");
     started.set(range, (started.get(range) ?? 0) + 1);
     const replacement = cacheOffset > 0;
-    await delay(upstreamDelay);
+    await upstream.promise;
     const report = semonSpendV2Fixture(replacement ? nextTime : observedTimes[range], {
       range, windowDay, tz: searchParams.get("tz"), granularity: searchParams.get("granularity"),
     });
@@ -140,10 +140,22 @@ test("Chromium keeps Home and Analytics Cost responsive through cold and expired
     const loadBoth = (phase, today, range) => Promise.all([
       home.load(phase, today), cost.load(phase, range),
     ]);
-    await loadBoth("cold", "spend unavailable", "Unavailable");
     const ranges = ["today", "7d", "30d"];
-    for (const range of ranges) assert.equal(started.get(range), 1);
-    while (finished.size < ranges.length) await delay(50);
+    async function finishRefresh(count) {
+      const previous = count === 1 ? new Map() : new Map(ranges.map((range) => [range, count - 1]));
+      // Both views must render while Today is blocked and the other refreshes are queued.
+      assert.deepEqual(finished, previous);
+      assert.deepEqual(started, new Map(previous).set("today", count));
+      upstream.resolve();
+      while (ranges.some((range) => (finished.get(range) ?? 0) < count)) {
+        await delay(50, undefined, { signal: t.signal });
+      }
+      const expected = new Map(ranges.map((range) => [range, count]));
+      assert.deepEqual(started, expected);
+      assert.deepEqual(finished, expected);
+    }
+    await loadBoth("cold", "spend unavailable", "Unavailable");
+    await finishRefresh(1);
     await loadBoth("warm", "$0.00", "$4.00");
     assert.equal(await cost.page.locator("#analytics-cost .data-health").count(), 0);
     for (const page of [home.page, cost.page]) {
@@ -180,17 +192,17 @@ test("Chromium keeps Home and Analytics Cost responsive through cold and expired
     }
     await healthPage.close();
     cacheOffset = 60_001;
-    upstreamDelay = 4000;
+    upstream = Promise.withResolvers();
     await loadBoth("expired", "$0.00", "$4.00");
     for (const page of [home.page, cost.page]) {
       await assertStaleDetailButton(page);
       assert.equal(await page.locator(".load-error").count(), 0);
     }
-    for (const range of ranges) assert.equal(started.get(range), 2);
-    while (ranges.some((range) => finished.get(range) !== 2)) await delay(50);
+    await finishRefresh(2);
     await loadBoth("refreshed", "$42.00", "$4.00");
     assert.deepEqual(errors, []);
   } finally {
+    upstream.resolve();
     await browser?.close();
     if (proxy) await close(proxy);
     await dashboard?.close();
