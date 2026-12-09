@@ -1,7 +1,7 @@
-import type { SQLInputValue } from "node:sqlite";
+import type { DatabaseSync, SQLInputValue } from "node:sqlite";
 
 import type { LaneInboxMessage } from "./lane-inbox.ts";
-import type { DecisionAuditAction } from "./types.ts";
+import type { DecisionAuditAction, DecisionDeliveryStatus } from "./types.ts";
 
 export type DecisionDeliveryPath = "legacy" | "inbox";
 export type DecisionDelivery = {
@@ -14,6 +14,35 @@ export type DecisionDelivery = {
   inbox_queued_at_t3: string | null;
   inbox_attempts: number | null;
 };
+
+export function recordDecisionDeliveryRow(db: DatabaseSync, auditId: string, accepted: boolean,
+  deliveredAt: string | null, queuedAtT3: string | undefined): void {
+  db.prepare(`UPDATE decision_outbox
+      SET delivery_status = CASE
+        WHEN ? THEN 'delivered'
+        WHEN delivery_path = 'inbox' THEN 'inbox_retry'
+        ELSE 'pending_retry' END,
+        delivered_at = ?
+      WHERE audit_id = ? AND delivery_status IN ('pending', 'pending_retry', 'inbox_pending', 'inbox_retry')
+        AND (NOT ? OR delivery_path = 'legacy' OR ? IS NOT NULL)`)
+    .run(Number(accepted), deliveredAt, auditId, Number(accepted), queuedAtT3 ?? null);
+}
+
+export function recordDecisionInboxFailureRow(db: DatabaseSync, auditId: string): number {
+  return db.prepare(`UPDATE decision_outbox SET delivery_status = 'failed'
+        WHERE audit_id = ? AND delivery_status IN ('inbox_pending', 'inbox_retry')`).run(auditId).changes;
+}
+
+export function recordDecisionDeliveryMismatchRow(db: DatabaseSync, maxMismatchRetries: number, auditId: string): {
+  delivery_status: DecisionDeliveryStatus; thread_mismatches: number;
+} | undefined {
+  return db.prepare(`UPDATE decision_outbox
+        SET thread_mismatches = thread_mismatches + 1,
+          delivery_status = CASE WHEN thread_mismatches + 1 >= ? THEN 'failed' ELSE 'pending_retry' END
+        WHERE audit_id = ? AND delivery_status IN ('pending', 'pending_retry')
+        RETURNING delivery_status, thread_mismatches`)
+    .get<{ delivery_status: DecisionDeliveryStatus; thread_mismatches: number }>(maxMismatchRetries, auditId);
+}
 
 interface DecisionOutboxReader {
   all<T>(sql: string, ...args: SQLInputValue[]): T[];
