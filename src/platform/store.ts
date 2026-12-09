@@ -11,7 +11,10 @@ import { PlatformConflictError, PlatformForbiddenError, PlatformNotFoundError, P
 export { PlatformConflictError, PlatformForbiddenError, PlatformNotFoundError, PlatformValidationError } from "./errors.ts";
 import { adoptionCaptureTime, isAdoptionCount, isAdoptionDay, isAdoptionPublicationUrl, offsetDay } from "./adoption.ts";
 import { validateCheckpointWriteInput } from "./checkpoint-validation.ts";
-import { getDecision as readDecision, listDecisions as readDecisions, verifyDecisionAudit as readDecisionAudit } from "./decisions-store.ts";
+import {
+  appendDecisionEvent as insertDecisionEvent, getDecision as readDecision, latestDecisionEvent as readLatestDecisionEvent,
+  listDecisionEvents as readDecisionEvents, listDecisions as readDecisions, verifyDecisionAudit as readDecisionAudit,
+} from "./decisions-store.ts";
 import {
   enqueueDecisionDeliveryRow, pendingDecisionDeliveries, recordDecisionDeliveryMismatchRow, recordDecisionDeliveryRow, recordDecisionInboxFailureRow,
 } from "./decision-outbox-store.ts";
@@ -704,7 +707,6 @@ function comparePolicyRunOrder(a: PolicyRunOrder, b: PolicyRunOrder): number {
 type JsonColumns<T, K extends keyof T> = Omit<T, K> & Record<K, string>;
 type GoalRow = JsonColumns<Goal, "weeklyPlan">;
 type GoalAuditRow = JsonColumns<GoalAuditEvent, "detail">;
-type DecisionEventRow = JsonColumns<DecisionEvent, "detail">;
 type PolicyRuleRow = JsonColumns<Omit<PolicyRule, "enabled"> & { enabled: number }, "params">;
 type PolicyEventRow = JsonColumns<PolicyEvent, "detail">;
 type BudgetRow = Omit<Budget, "enabled"> & { enabled: number };
@@ -2516,8 +2518,7 @@ export class PlatformStore {
   }
 
   private appendDecisionEvent(decisionId: string, kind: DecisionEvent["kind"], actor: string, detail: JsonValue, time: string): void {
-    this.db.prepare(`INSERT INTO decision_event (decision_id, kind, actor, detail_json, created_at)
-      VALUES (?, ?, ?, ?, ?)`).run(decisionId, kind, actor, encode(detail, "detail"), time);
+    insertDecisionEvent(this.db, decisionId, kind, actor, detail, time);
   }
 
   createDecision(input: CreateDecisionInput): Decision {
@@ -2663,7 +2664,7 @@ export class PlatformStore {
   }
 
   private latestDecisionEvent(id: string): number {
-    return this.write<{ id: number }>("SELECT id FROM decision_event WHERE decision_id = ? ORDER BY id DESC LIMIT 1", id).id;
+    return readLatestDecisionEvent({ get: this.get.bind(this) }, id);
   }
 
   private requireOwnerDecision(id: string, action: OwnerDecisionAction, now: string): Decision {
@@ -2910,9 +2911,7 @@ export class PlatformStore {
 
   listDecisionEvents(decisionId: string): DecisionEvent[] {
     pathIdentifier(decisionId, "decision ID");
-    return this.all<DecisionEventRow>(`SELECT id, decision_id AS decisionId, kind, actor,
-      detail_json AS detail, created_at AS createdAt FROM decision_event WHERE decision_id = ? ORDER BY id`,
-    decisionId).map((row) => ({ ...row, detail: decode(row.detail) }));
+    return readDecisionEvents({ all: this.all.bind(this) }, decisionId);
   }
 
   listDashboardDecisionActions(since: string, until: string) {
