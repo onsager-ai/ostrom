@@ -42,6 +42,7 @@ import { evaluatePolicyAndHealth } from "./policy-observer.ts";
 import { dryRunSemonAnalytics } from "./semon-api.ts";
 import { createOperatorMcpHandler, runStdioMcp } from "./mcp.ts";
 import { startStatusMcp } from "./status-mcp.ts";
+import { productsPath } from "./product-read-routes.ts";
 import { defaultStatusStateDir, mintStatusApproval, statusPublicOrigin } from "./status-mcp-oauth.ts";
 import { PlatformNotFoundError, PlatformStore } from "./store.ts";
 import { T3HostSupervisor } from "./t3-supervisor.ts";
@@ -836,6 +837,10 @@ async function execute(call: Call, command: string, operand: string, flags: Map<
       const data = await call("GET", withQuery("/v1/roster/peers", { limit: optional("limit") })) as PeersMarkdownResponse;
       return { data, text: data.markdown.trimEnd() };
     }
+    case "product list":
+      return { data: await call("GET", productsPath) };
+    case "product show":
+      return { data: await call("GET", `${productsPath}/${id}`) };
     case "goal get": {
       if (operand !== "") {
         return { data: await call("GET", `/v1/lanes/${id}/goal`) };
@@ -1547,7 +1552,8 @@ async function runCli(argv: readonly string[], program: "ostrom" | "ostrom-platf
       }
       const isRead = result.read || readCommands.has(command);
       const completeOutput = command === "lane checkin" || command === "roster peers"
-        || (json && (command === "control-model health" || command === "eta report"));
+        || (json && (command === "control-model health" || command === "eta report"
+          || command === "product list" || command === "product show"));
       const bounded = isRead && !completeOutput && !flags.has("--full") && !flags.has("--limit");
       const { output, shortened } = cliOutput(result, json, bounded);
       stdout.write(`${output}\n`);
