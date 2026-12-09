@@ -53,6 +53,7 @@ import type { WindowedSpend } from "./semon-spend-client.ts";
 import { liveAnalyticsCost, projectFactorySpend, projectPriorHourlySpend } from "./semon-spend-view.ts";
 import { analyticsSpendDigest, normalizeDigestCostTime, parseSemonDigestCost, type SemonDigestCost } from "./spend-digest-cost.ts";
 import { privateHostAgentIdentifiers } from "./status-mcp-redaction.ts";
+import { listWbMsgDecisions, type WbMsgDecisionFilter } from "./wb-msg-decisions.ts";
 import { eligibleTelegramCard, positiveId, telegramActionDigest, type TelegramChoice } from "./telegram-protocol.ts";
 import { TelegramStore, type TelegramDeliveryStatus } from "./telegram-store.ts";
 import {
@@ -2920,6 +2921,10 @@ export class PlatformStore {
       for (const id of ids) pathIdentifier(id, "decision ID");
     }
     return readDecisions({ all: this.all.bind(this) }, filter);
+  }
+
+  listWbMsgDecisions(filter: WbMsgDecisionFilter = {}) {
+    return listWbMsgDecisions(this.db, filter);
   }
 
   listDecisionEvents(decisionId: string): DecisionEvent[] {

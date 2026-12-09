@@ -21,7 +21,17 @@ export function decisionReadRoute(
   if (route === "/v1/decisions") {
     const ids = query.getAll("ids").flatMap((batch) => batch.split(","));
     if (ids.includes("")) throw new PlatformValidationError("ids must be a comma-separated list of decision IDs");
+    const source = query.get("source");
+    if (source === "wb_msg") {
+      const limit = readLimit(query);
+      const status = query.get("status");
+      if ((status !== null && status !== "all") || query.has("urgency")) return ok([]);
+      return ok(store.listWbMsgDecisions({ authority: query.get("authority") ?? undefined,
+        laneId: query.get("laneId") ?? undefined, limit, ...(ids.length === 0 ? {} : { ids }) }));
+    }
+    if (source !== null && source !== "manual") throw new PlatformValidationError("source must be manual or wb_msg");
     query.delete("ids");
+    query.delete("source");
     const filter = { ...Object.fromEntries(query), limit: readLimit(query) } as DecisionFilter;
     return ok(store.listDecisions(ids.length === 0 ? filter : { ...filter, ids }));
   }
