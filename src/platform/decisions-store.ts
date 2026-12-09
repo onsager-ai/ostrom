@@ -111,7 +111,8 @@ function decisionFromRow(row: DecisionRow): Decision {
 }
 
 export function getDecision(reader: Pick<DecisionReader, "get">, id: string): Decision | null {
-  const row = reader.get<DecisionRow>(`SELECT ${decisionColumns}, delivery_status AS ownerDeliveryStatus FROM decision_read WHERE id = ?`, id);
+  const row = reader.get<DecisionRow>(`SELECT ${decisionColumns}, delivery_status AS ownerDeliveryStatus FROM decision_read
+    WHERE source = 'manual' AND id = ?`, id);
   return row === null ? null : decisionFromRow(row);
 }
 
@@ -121,7 +122,7 @@ export function listDecisions(reader: Pick<DecisionReader, "all">, filter: Decis
   const uniqueIds = [...new Set(ids)];
   const idFilter = uniqueIds.length === 0 ? "" : `AND id IN (${uniqueIds.map(() => "?").join(", ")})`;
   return reader.all<DecisionRow>(`SELECT ${decisionColumns}, delivery_status AS ownerDeliveryStatus FROM decision_read
-      WHERE status = coalesce(?, status) AND authority = coalesce(?, authority)
+      WHERE source = 'manual' AND status = coalesce(?, status) AND authority = coalesce(?, authority)
         AND urgency = coalesce(?, urgency) AND (? = 0 OR lane_id IS ?)
         ${idFilter}
       ORDER BY created_at DESC, id LIMIT ?`,

@@ -1,5 +1,7 @@
 import type { DatabaseSync } from "node:sqlite";
 
+import { wbMsgDecisionConflict, wbMsgDecisionsSchema } from "./wb-msg-decisions.ts";
+
 // Fixed at the actions introduced by migration 29.
 const telegramActions = "'telegram_submit', 'telegram_delivery', 'telegram_inbound', 'telegram_resolve', 'telegram_reply_ack'";
 const decisionTable = (name: string, extraStatuses = "") => `
@@ -114,19 +116,30 @@ export const decisionDeliveryStatusRead = `CASE o.delivery_status
   WHEN 'inbox_retry' THEN 'pending_retry'
   ELSE o.delivery_status END`;
 
-export const decisionReadWithFollowUpGoal = (deliveryStatus: string) => `
+export const decisionReadWithFollowUpGoal = (deliveryStatus: string, includeWbMsg = false) => `
   CREATE VIEW decision_read AS
     SELECT d.id, d.lane_id, d.authority, d.category, d.urgency, d.title, d.evidence_json, d.recommendation,
       d.options_json, CASE WHEN r.audit_id IS NULL THEN d.status ELSE 'retracted' END AS status, d.requested_by,
       d.decided_by, d.answer_json, d.rationale, d.superseded_by_id, d.created_at, d.decided_at, d.expires_at,
       ${deliveryStatus} AS delivery_status, fg.goal_id AS follow_up_goal_id,
       CASE WHEN g.id IS NULL THEN NULL WHEN g.completed_at IS NOT NULL THEN 'completed' ELSE 'active' END AS follow_up_goal_status
+      ${includeWbMsg ? ", 'manual' AS source, NULL AS wb_msg_record" : ""}
     FROM decision d
     LEFT JOIN decision_audit a ON a.decision_id = d.id AND a.action <> 'retracted'
     LEFT JOIN decision_audit r ON r.retracts_audit_id = a.audit_id
     LEFT JOIN decision_outbox o ON o.audit_id = coalesce(r.audit_id, a.audit_id)
     LEFT JOIN decision_follow_up_goal fg ON fg.decision_id = d.id
-    LEFT JOIN goal g ON g.id = fg.goal_id;
+    LEFT JOIN goal g ON g.id = fg.goal_id
+    ${includeWbMsg ? `UNION ALL
+    SELECT w.source_message_id, w.recipient_lane_id, w.authority, NULL, NULL, w.title,
+      NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, w.created_at, NULL, NULL, NULL, NULL, NULL,
+      'wb_msg', json_object('sourceHostId', w.source_host_id, 'sourceMessageId', w.source_message_id,
+        'createdAt', w.created_at, 'senderLaneId', w.sender_lane_id, 'recipientLaneId', w.recipient_lane_id,
+        'authority', w.authority, 'title', w.title, 'wbMsgId', w.wb_msg_id,
+        'wbMsgIdMismatch', w.wb_msg_id_mismatch, 're', w.footer_re, 'from', w.footer_from,
+        'to', w.footer_to, 'sent', w.footer_sent, 'ownerCitation', w.owner_citation,
+        'citationVerified', w.citation_verified, 'conflict', ${wbMsgDecisionConflict})
+      FROM wb_msg_decision w` : ""};
 `;
 
 export function parseT3OwnerParts(id: string): [string, string, string] | null {
@@ -1482,6 +1495,11 @@ ${operatorAuditIndexesAndTriggers}
     `);
     for (const object of schemaObjects) db.exec(object["sql"] as string);
   },
+  `
+  ${wbMsgDecisionsSchema}
+  DROP VIEW decision_read;
+  ${decisionReadWithFollowUpGoal(decisionDeliveryStatusRead, true)}
+  `,
 ];
 
 // Read the version with the writer lock held so simultaneous opens cannot apply the same migration.
