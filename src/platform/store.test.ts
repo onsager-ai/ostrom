@@ -3175,7 +3175,7 @@ test("Selected Today cost excludes output at and after Semon's cutoff in both pe
   const raw = semonSpendV2Fixture(asOf, { range: "today", granularity: "hour", tz, windowDay: "2026-12-08" });
   const options = { range: "today", tz };
   const read = (window: object) => {
-    const report = parseSemonSpendV2({ ...raw, generated_at_utc: at, snapshot_age_seconds: 1800,
+    const report = parseSemonSpendV2({ ...raw, generated_at: at, snapshot_age_seconds: 1800,
       window: { ...raw.window, ...window } });
     return store.readAnalyticsSummary(options, at, { today: report, requested: report, stale: { requested: true } });
   };
@@ -3202,6 +3202,11 @@ test("Selected Today cost excludes output at and after Semon's cutoff in both pe
   assert.equal(missingPrior.costPerGoalDone, 4);
   assert.deepEqual([missingPrior.priorCompletedGoals, missingPrior.priorMergedPrs, missingPrior.priorCostPerMergedPr],
     [null, null, null]);
+
+  const beforeMidnight = "2026-12-07T15:59:00.000Z";
+  const lagged = read({ end: beforeMidnight, as_of: beforeMidnight }).cost.completeDelta;
+  assert(lagged);
+  assert.deepEqual([lagged.completedGoals, lagged.mergedPrs, lagged.priorCompletedGoals, lagged.priorMergedPrs], [0, 0, 0, 0]);
 });
 
 test("Selected historical Cost uses full calendar bounds across the fall DST change", (t) => {

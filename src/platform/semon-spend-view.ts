@@ -415,9 +415,12 @@ function spendOutputCounts(store: PlatformStore, window: SpendWindow, days: numb
   const start = Date.parse(window.start ?? "");
   const end = Date.parse(window.end ?? "");
   const asOf = Date.parse(window.as_of ?? "");
-  const count = (from: number, to: number) => store.readFactoryOutputCounts(
-    new Date(from).toISOString(), new Date(to).toISOString());
-  if (!(start <= end) || end > asOf) return { current: missing, prior: missing };
+  const count = (from: number, to: number) => from >= to ? { completedGoals: 0, mergedPrs: 0 }
+    : store.readFactoryOutputCounts(new Date(from).toISOString(), new Date(to).toISOString());
+  // With a lagging watermark, Semon may clip the end to before the first calendar day.
+  if (!Number.isFinite(start) || !Number.isFinite(end) || end > asOf || (end < start && end !== asOf)) {
+    return { current: missing, prior: missing };
+  }
   const current = count(start, end);
   if (!Number.isFinite(asOf) || days < 1 || days > 90) return { current, prior: missing };
   let zone: ReturnType<typeof calendarZone>;
@@ -431,8 +434,8 @@ function spendOutputCounts(store: PlatformStore, window: SpendWindow, days: numb
   // prior in calendar dates. Today uses elapsed time since local midnight.
   if (zone.start(window.from_date) !== start) return { current, prior: missing };
   const prior = window.range === "today"
-    ? previousDayWindow(zone, start, asOf - start)
-    : { start: zone.start(offsetDay(window.from_date, -days)), end: start };
+    ? previousDayWindow(zone, start, Math.max(0, asOf - start))
+    : { start: zone.start(offsetDay(window.from_date, -days)), end: Math.min(start, asOf) };
   return { current, prior: count(prior.start, prior.end) };
 }
 
