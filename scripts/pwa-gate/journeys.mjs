@@ -1928,6 +1928,28 @@ async function alertsAndClearance(page, { now, phone }) {
   }
 }
 
+async function measureOwnerTitle(line) {
+  await line.waitFor();
+  return line.evaluate((node) => {
+    const lineRects = (element) => {
+      const range = document.createRange();
+      range.selectNodeContents(element);
+      return [...range.getClientRects()].filter(({ width }) => width > 0);
+    };
+    const bounds = node.getBoundingClientRect();
+    const style = getComputedStyle(node);
+    const visible = lineRects(node).filter(({ top }) => style.overflowY === "visible" || top < bounds.bottom);
+    const clone = node.cloneNode(true);
+    Object.assign(clone.style, { position: "absolute", visibility: "hidden", width: `${bounds.width}px`, display: "block",
+      maxHeight: "none", overflow: "visible", webkitLineClamp: "unset" });
+    node.after(clone);
+    const natural = lineRects(clone);
+    clone.remove();
+    const count = (rects) => new Set(rects.map(({ top }) => Math.round(top))).size;
+    return { visible: count(visible), natural: count(natural), fitsWidth: node.scrollWidth <= node.clientWidth };
+  });
+}
+
 async function ownerRecent(page, { now }, state) {
   const recent = page.locator(".pulse-recent");
   const rows = recent.locator(".recent-row");
@@ -1947,6 +1969,11 @@ async function ownerRecent(page, { now }, state) {
   await heading(recent, "Recent").waitFor();
   const today = await loaded(3, "24h");
   assert.deepEqual(today.map(({ line }) => line), [shipped, internalTitle, incident]);
+  await page.evaluate(() => document.fonts.ready.then(() => undefined));
+  state.readableOwnerLine = await measureOwnerTitle(row(shipped).locator(".recent-line"));
+  const { visible, natural, fitsWidth } = state.readableOwnerLine;
+  assert(natural >= 1 && natural <= 2 && visible === natural && fitsWidth,
+    "The shipped owner line must be fully readable at 390 px");
   for (const [index, category] of ["Shipped", "Next for you", "Incidents"].entries()) {
     assert(today[index].context.includes(category), `Recent row should show ${category}`);
   }
@@ -1998,26 +2025,7 @@ async function ownerTitleWrapping(page, settings, state) {
   await page.evaluate(() => document.fonts.ready.then(() => undefined));
   state.wrapping = {};
   for (const [name, selector] of Object.entries({ decision: ".pulse-decision-title > span", recent: ".recent-line" })) {
-    const line = page.locator(selector).filter({ hasText: title });
-    await line.waitFor();
-    state.wrapping[name] = await line.evaluate((node) => {
-      const lineRects = (element) => {
-        const range = document.createRange();
-        range.selectNodeContents(element);
-        return [...range.getClientRects()].filter(({ width }) => width > 0);
-      };
-      const bounds = node.getBoundingClientRect();
-      const style = getComputedStyle(node);
-      const visible = lineRects(node).filter(({ top }) => style.overflowY === "visible" || top < bounds.bottom);
-      const clone = node.cloneNode(true);
-      Object.assign(clone.style, { position: "absolute", visibility: "hidden", width: `${bounds.width}px`, display: "block",
-        maxHeight: "none", overflow: "visible", webkitLineClamp: "unset" });
-      node.after(clone);
-      const natural = lineRects(clone);
-      clone.remove();
-      const count = (rects) => new Set(rects.map(({ top }) => Math.round(top))).size;
-      return { visible: count(visible), natural: count(natural) };
-    });
+    state.wrapping[name] = await measureOwnerTitle(page.locator(selector).filter({ hasText: title }));
   }
   for (const [name, { visible, natural }] of Object.entries(state.wrapping)) {
     assert(natural > 2, `The ${name} fixture needs more than two unclamped lines at 390 px`);

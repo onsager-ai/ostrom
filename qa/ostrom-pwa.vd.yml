@@ -21,6 +21,8 @@ flows:
         with: { locator: { css: '.pulse-recent a.recent-row[href="#decisions/decision/mobile-release"]:has(.recent-line:text-is("Approve the mobile release"))' }, expected: visible }
       - uses: ui/assert-element
         with: { locator: { css: '.pulse-recent button:text-is("Mark all seen")' }, expected: hidden }
+      - uses: ui/assert-element
+        with: { locator: { css: '#view :text("WB_MSG"):visible' }, expected: not_exists }
   home:
     steps:
       - uses: ui/assert-element

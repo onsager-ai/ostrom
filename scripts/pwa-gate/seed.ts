@@ -1,3 +1,4 @@
+import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { adoptionSnapshot, adoptionTraffic, blueskyProfile, publicationEvent, vercelPageView } from "../../src/platform/adoption.fixture.ts";
 import { offsetDay } from "../../src/platform/adoption.ts";
@@ -129,10 +130,15 @@ export function seedPreview(store: PlatformStore, now: Date) {
     });
   }
   store.reconcileT3Host(host, snapshots, { observedAt });
+  const shipment = "Release Kit published the mobile candidate";
+  assert.throws(() => store.addCheckpointAsOwner("release-engineering-manager", {
+    kind: "shipped", summary: "Published the mobile candidate.",
+    ownerLine: `${shipment} -- WB_MSG kind=result re=none`,
+  }), /readable ownerLine/);
   for (const summary of ["Published the mobile candidate.", "Published the candidate after a retry."]) {
     store.addCheckpointAsOwner("release-engineering-manager", {
       kind: "shipped", summary,
-      ownerLine: "Release Kit published the mobile candidate.",
+      ownerLine: `${shipment}.`,
       evidence: { prUrl: "https://github.com/example-org/release/pull/11", "Candidate notes": "https://example.test/release" },
     });
   }

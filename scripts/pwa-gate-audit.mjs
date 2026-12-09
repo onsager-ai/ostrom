@@ -16,6 +16,7 @@ if (!Number.isFinite(now) || (fixture && now !== Date.parse(fixture.capturedAt))
 const timeZone = fixture?.timeZone ?? "Asia/Shanghai";
 const decisionRoute = fixture ? "#decisions/decision/decision-1" : "#decisions/decision/mobile-release";
 const homeHeadline = fixture ? "2 things need you" : "1 thing needs you";
+const recentShipment = "Release Kit now keeps the sign-in screen readable on narrow phones.";
 const releaseRoute = "#lane/release-engineering";
 const releaseCard = `a.fleet-card[href="${releaseRoute}"]`;
 async function pickResponsive(page, label, id, option) {
@@ -38,7 +39,7 @@ const flows = [
     if (await alerts.isVisible()) await alerts.click();
     if (label === "candidate") {
       const recent = page.locator(".pulse-recent");
-      await recent.getByText("Release Kit now keeps the sign-in screen readable on narrow phones.", { exact: true }).waitFor();
+      await recent.getByText(recentShipment, { exact: true }).waitFor();
       await recent.getByRole("button", { name: "7d", exact: true }).click();
       await recent.getByText("A host is nearly out of disk space", { exact: true }).waitFor();
     }
@@ -56,6 +57,7 @@ const flows = [
       .and(hero.locator(`.pulse-decision-title[href="${decisionRoute}"]`)).waitFor();
     await hero.getByRole("link", { name: "All decisions ›", exact: true }).waitFor();
     if (fixture) {
+      await page.locator(".pulse-recent").getByText(recentShipment, { exact: true }).waitFor();
       await page.locator(".pulse-tile").filter({ hasText: "Goals done today" }).locator('strong:text-is("1")').waitFor();
       await page.locator(".pulse-tile").filter({ hasText: "PRs merged today" }).locator('strong:text-is("3")').waitFor();
       const signIn = hero.getByRole("link", { name: "Sign in · Sign in to review the demo" });
@@ -628,11 +630,19 @@ async function capture(browser, label, url, states, visual = true) {
       if (flow === "home" && label === "candidate") {
         const reads = (path) => homeRequests.filter(({ pathname }) => pathname.endsWith(path));
         const prs = reads("/v1/prs");
-        const decisionAuthorities = reads("/v1/decisions").map(({ searchParams }) => searchParams.get("authority")).sort();
-        if (reads("/v1/health/summary").length || reads("/v1/dashboard").length !== 1
-          || decisionAuthorities.join(",") !== "chief_pm,owner"
+        const decisions = reads("/v1/decisions").map(({ searchParams }) => searchParams);
+        const recent = reads("/v1/dashboard/recent");
+        if (reads("/v1/health/summary").length || reads("/v1/dashboard").length !== 1) {
+          throw new Error("Home should read the dashboard once without a separate health summary");
+        }
+        if (decisions.length !== 2 || decisions.some((query) => query.get("authority") !== "owner" || query.get("status") !== "all")
+          || decisions.filter((query) => query.get("view") === "home").length !== 1
+          || decisions.filter((query) => !query.has("view")).length !== 1) {
+          throw new Error("Home should read owner decisions once for the lane directory and once with view=home for the owner list");
+        }
+        if (recent.length !== 1 || recent[0].searchParams.get("range") !== "24h" || recent[0].searchParams.get("limit") !== "12"
           || prs.length !== 1 || prs[0].searchParams.get("state") !== "open" || prs[0].searchParams.get("limit") !== "200") {
-          throw new Error("Home should read dashboard once, decisions once per authority, and only bounded open PRs");
+          throw new Error("Home should start with one bounded 24h Recent read and one bounded open PR read");
         }
       }
       await page.evaluate(async () => {
