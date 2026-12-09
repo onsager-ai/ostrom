@@ -297,7 +297,8 @@ export async function syncTrackedRepoMerges(write: WriteMerges, trackedRepos: re
           const head = pr["head"] == null ? null : object(pr["head"]);
           const key = `${repository.toLowerCase()}#${number}`;
           if (written.has(key) || merges.has(key)) continue;
-          merges.set(key, { repository, number, mergedAt, headSha: nonEmptyString(head?.["sha"]), baseRef: nonEmptyString(base?.["ref"]) });
+          merges.set(key, { repository, number, mergedAt, headSha: nonEmptyString(head?.["sha"]),
+            baseRef: nonEmptyString(base?.["ref"]), mergeSha: nonEmptyString(pr["merge_commit_sha"]), title: nonEmptyString(pr["title"]) });
         }
         if (merges.size > 0) {
           await write([...merges.values()]);

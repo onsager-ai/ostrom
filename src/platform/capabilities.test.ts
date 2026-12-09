@@ -267,6 +267,11 @@ test("operator MCP shares API data, lane checks, and audited writes", async (t) 
   const checkpoint = await call<LaneCheckpoint>("checkpoint_add", { kind: "ack", summary: "Read the brief" });
   assert.equal(checkpoint.actorThread, ownerThread);
   assert.deepEqual(await call("checkpoint_list", { lane: lane.slug }), [checkpoint]);
+  const shipment = { kind: "shipped", summary: "Merged the report changes" };
+  assert.match((await error("checkpoint_add", shipment)).error, /ownerLine.*15 words/);
+  assert.equal((await call<LaneCheckpoint>("checkpoint_add", {
+    ...shipment, ownerLine: "Release Kit exports reports faster.",
+  })).ownerLine, "Release Kit exports reports faster.");
   const announcement = await call<Announcement>("announcement_create", { title: "Ready", body: "Parity check" });
   assert.equal(announcement.authorThread, ownerThread);
   assert.equal((await call<Announcement>("announcement_read", { id: announcement.id })).readByCaller, true);

@@ -1,3 +1,4 @@
+import { homeDecisionTitle } from "./recent.ts";
 import { PlatformNotFoundError, PlatformValidationError } from "./store.ts";
 import type { AnswerDecisionInput, CreateDecisionInput, DecisionFilter, PlatformStore, SupersedeDecisionInput } from "./store.ts";
 import type { CapabilityInterface } from "./types.ts";
@@ -23,7 +24,8 @@ export function decisionReadRoute(
     if (ids.includes("")) throw new PlatformValidationError("ids must be a comma-separated list of decision IDs");
     query.delete("ids");
     const filter = { ...Object.fromEntries(query), limit: readLimit(query) } as DecisionFilter;
-    return ok(store.listDecisions(ids.length === 0 ? filter : { ...filter, ids }));
+    const decisions = store.listDecisions(ids.length === 0 ? filter : { ...filter, ids });
+    return ok(query.get("view") === "home" ? decisions.map((decision) => ({ ...decision, title: homeDecisionTitle(decision) })) : decisions);
   }
   const auditId = /^\/v1\/decisions\/audit\/([^/]+)$/.exec(route)?.[1];
   if (auditId !== undefined) {

@@ -59,6 +59,27 @@ Lane updates use caller-scoped `ostrom checkpoint add|list` and
 Checkpoints are append-only: SQLite triggers reject updates, deletes, and replacement inserts.
 Announcements are pull-based, with per-lane read receipts in `announcement_reads`.
 
+Shipped checkpoints require `--owner-line` in the CLI and `ownerLine` in MCP and HTTP.
+Write one plain sentence of at most 15 words that names the product and the change, with a
+short caveat when it affects the reader. Put hashes, IDs, internal codes, and links in the
+technical summary or evidence. Use `evidence.prUrl` or a GitHub pull request URL as the reference
+to link the change. Recent groups shipped checkpoints by the confirmed merge commit from GitHub,
+or a full commit hash in structured `evidence.mergeSha` when merge metadata is unavailable.
+An earlier shipment without an owner line appears if its linked PR has a readable title.
+Earlier shipments without a readable title remain in the lane's checkpoint log.
+
+Home's Recent feed defaults to the past 24 hours. The 7-day range includes older updates,
+and Show more reveals up to 100 rows in the selected range. Incidents use the policy event
+and host monitoring feeds. A host warning or critical alert stays in the history for seven
+days after it started if Ostrom observed it firing. The linked detail preserves the original alert.
+Pending owner decisions and delegated decision outcomes link to the existing decision records.
+
+Verified dashboard viewers have separate seen states. Opening a row marks that event seen.
+Mark all seen covers the rows currently loaded in the selected range, including rows revealed by
+Show more. The request carries those event keys, so events arriving during the write stay new.
+Viewing one range leaves events outside the loaded rows unseen. Bearer-only previews can read
+Recent without recording receipts.
+
 ## Current implementation notes
 
 See [Architecture](architecture.md) for the current component map. `ConnectorHub` accepts

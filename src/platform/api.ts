@@ -32,14 +32,14 @@ import {
   hayekPrefix, hayekRequestIdHeader, hayekRouteMethod, hayekServiceAssertionHeader, hayekServiceIdentity, hayekWriteBodyLimit,
   mapDeepRequestStatus,
 } from "./hayek-routes.ts";
-import { alertSource, laneAlerts, hostMetricsReader } from "./host-metrics.ts";
+import { alertSource, hostIncidentTitle, laneAlerts, hostMetricsReader } from "./host-metrics.ts";
 import { loopbackAccess } from "./http-routes.ts";
 import { GroupMessagePolicyError } from "./group-policy.ts";
 import { authenticateHttpToken, loadHttpTokens, parseHttpApiUrl, parseHttpListen, readHttpClientToken } from "./http-tokens.ts";
 import type { HttpToken } from "./http-tokens.ts";
 import { createIdentityShadowVerifier } from "./identity-shadow.ts";
 import { readLaneDetail } from "./lane-detail.ts";
-import { M4BusyError, M4Control, isM4LaneWriteRoute, isOwnerDecisionWrite } from "./m4-control.ts";
+import { M4BusyError, M4Control, dashboardOriginHeader, decisionRequestOrigin, isM4LaneWriteRoute, isOwnerDecisionWrite } from "./m4-control.ts";
 import { dispatchM4Route } from "./m4-routes.ts";
 import { M4WritePolicyError, createServerWritePolicyConfig, verifyDecisionOwner, verifyOwnerActor } from "./m4-write-policy.ts";
 import type { M4Dispatch } from "./m4-routes.ts";
@@ -49,6 +49,9 @@ import { createOwnerLogHandler, isOwnerLogPath } from "./owner-log-api.ts";
 import type { SemonOwnerLogOptions } from "./semon-owner-log-client.ts";
 import { readPlatformHealthBase } from "./policy-observer.ts";
 import { qualityAuditsReader } from "./quality-audits.ts";
+import { policyIncidentTitle } from "./policy-alert-routing.ts";
+import { markRecent, readRecent, recentHistoryMs, recentMaxItems,
+  recentPath, recentRange, recentSeenPath } from "./recent.ts";
 import { readSemonAnalytics, semonParityFilters, SemonApiUpstreamError, SemonApiValidationError, SemonSyncConfigError, syncSemonAnalytics } from "./semon-api.ts";
 import { createSemonSpendClient, type SemonSpendClient, type SemonSpendOptions } from "./semon-spend-client.ts";
 import { createScopeLaneMapper } from "./semon-spend-attribution.ts";
@@ -345,6 +348,7 @@ interface PlatformRequestOptions {
   semonFetch?: typeof fetch;
   semonSpendClient?: SemonSpendClient;
   now?: () => number;
+  recentViewer?: string | undefined;
   instanceId?: string;
   observeIdentity?: () => IdentityShadowAttribution;
   laneInboxRouter?: Pick<ReturnType<typeof startLaneInboxRouter>,
@@ -498,6 +502,18 @@ async function dispatch(
   const ok = (body: unknown) => ({ status: 200, body });
   const created = (body: unknown) => ({ status: 201, body });
   const body = async <T extends object>() => objectBody<T>(await readBody());
+  if (get && route === recentPath) {
+    const now = options.now?.() ?? Date.now();
+    const hostId = query.get("hostIncident");
+    if (hostId !== null) {
+      const incident = store.getHostIncident(hostId);
+      if (!incident) throw new PlatformNotFoundError("Host incident not found");
+      return ok({ ...incident, title: hostIncidentTitle(incident.name) });
+    }
+    const range = recentRange(query.get("range"));
+    await readouts.readHostMetrics(new Date(now));
+    return ok(readRecent(store, now, range, readLimit(query, recentMaxItems) ?? 12, options.recentViewer));
+  }
   const managerControl = post ? /^\/v1\/managers\/([^/]+)\/(pause|resume)$/.exec(route) : null;
   if (managerControl) {
     const slug = decodeRouteParam(managerControl[1]!);
@@ -876,6 +892,14 @@ async function dispatch(
     return created(result);
   }
   if (get && route === "/v1/checkpoints") {
+    const id = query.get("id");
+    if (id !== null) {
+      const checkpoint = store.getCheckpoint(id);
+      if (!checkpoint || (query.has("lane") && checkpoint.laneSlug !== query.get("lane"))) {
+        throw new PlatformNotFoundError("Checkpoint not found");
+      }
+      return ok(checkpoint);
+    }
     return ok(store.listCheckpoints({
       laneSlug: query.get("lane") ?? undefined, kind: query.get("kind") ?? undefined,
       since: query.get("since") ?? undefined, limit: feedLimit(query),
@@ -1062,6 +1086,12 @@ async function dispatch(
   }
   if (get && route === "/v1/policy/rules") return ok(store.listPolicyRules());
   if (get && route === "/v1/policy/events") {
+    const incident = query.get("incident");
+    if (incident !== null) {
+      const event = store.getOwnerIncident(incident);
+      if (!event) throw new PlatformNotFoundError("Incident not found");
+      return ok({ ...event, title: policyIncidentTitle(event) });
+    }
     const ownerSince = query.get("ownerSince");
     if (ownerSince !== null) {
       const since = Date.parse(ownerSince);
@@ -1405,7 +1435,10 @@ export async function startPlatformApiServer({
   }
 
   const readouts: Readouts = {
-    build: readPlatformBuild(), readAvailability: availabilityReader(env), readHostMetrics: hostMetricsReader(env),
+    build: readPlatformBuild(), readAvailability: availabilityReader(env),
+    readHostMetrics: hostMetricsReader(env, fetch, (incidents) => {
+      store.rememberHostIncidents(incidents, new Date(now() - recentHistoryMs).toISOString());
+    }),
     readQualityAudits: qualityAuditsReader(env),
   };
   const semonSpendClient = createSemonSpendClient({
@@ -1502,6 +1535,21 @@ export async function startPlatformApiServer({
       let access: Promise<AccessClaims> | undefined;
       const requestAccess = () => externalInboxTrialOwner === undefined ? (access ??= verifyAccess?.(assertions)) : undefined;
       if (useOwnerSubPin && ownerSub === undefined && assertions !== undefined) await pinOwnerSub(await requestAccess());
+      let recentViewer: string | undefined;
+      if (pathname === recentPath || pathname === recentSeenPath) {
+        const claims = await requestAccess();
+        if (claims && claims.sub && claims.email?.trim() && !claims.common_name) {
+          recentViewer = sha256Hex(JSON.stringify([teamDomain?.replace(/\/$/, ""), claims.sub]));
+        }
+        if (request.method === "POST" && pathname === recentSeenPath) {
+          if (!recentViewer || !decisionRequestOrigin(request.headersDistinct, request.headers[dashboardOriginHeader] as string | undefined)) {
+            throw new PlatformForbiddenError("Recent receipts require a verified viewer from the dashboard");
+          }
+          const { keys, ...extra } = objectBody<Record<string, unknown>>(await requestBody(request, false, 16 * 1024));
+          if (Object.keys(extra).length) throw new PlatformValidationError("Send only the event keys from Recent");
+          return reply(response, 200, markRecent(store, now(), recentViewer, keys));
+        }
+      }
 
       if (request.method === "GET" && request.url === telegramDeliveryStatusPath) {
         return reply(response, 200, { deliveries: store.listTelegramDeliveryStatuses() });
@@ -1548,7 +1596,7 @@ export async function startPlatformApiServer({
           },
           headers: request.headersDistinct, decisionRecorded: () => decisionOutbox?.wake(),
         }, readouts, { headers: request.headersDistinct, env, semonFetch, semonSpendClient, now, laneInboxRouter,
-          instanceId: identityAudience(instanceId, env), observeIdentity: shadow.observeIdentity },
+          instanceId: identityAudience(instanceId, env), observeIdentity: shadow.observeIdentity, recentViewer },
       );
       if (request.method === "POST" && pathname === "/v1/messages/send") laneInboxRouter?.wake();
       reply(response, result.status, result.body, result.headers);

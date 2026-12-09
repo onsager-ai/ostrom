@@ -173,3 +173,14 @@ export function listDecisions(reader: Pick<DecisionReader, "all">, filter: Decis
   status === "all" ? null : status ?? null, authority ?? null, urgency ?? null,
   laneId === undefined ? 0 : 1, laneId ?? null, ...uniqueIds, limit ?? -1).map(decisionFromRow);
 }
+
+export function listHomeDecisions(reader: Pick<DecisionReader, "all">, since: string, until: string, limit: number):
+  Pick<Decision, "id" | "laneId" | "authority" | "title" | "createdAt" | "decidedAt">[] {
+  return reader.all(`SELECT id, lane_id AS laneId, authority, title, created_at AS createdAt, decided_at AS decidedAt
+    FROM decision
+    WHERE (authority = 'owner' AND status = 'pending' AND category <> 'routine'
+        AND (expires_at IS NULL OR expires_at > ?) AND created_at BETWEEN ? AND ?)
+      OR (authority = 'chief_pm' AND status IN ('approved', 'rejected', 'resolved') AND decided_at BETWEEN ? AND ?)
+    ORDER BY CASE authority WHEN 'owner' THEN created_at ELSE decided_at END DESC, id LIMIT ?`,
+  until, since, until, since, until, limit);
+}

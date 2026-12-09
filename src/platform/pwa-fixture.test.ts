@@ -45,13 +45,24 @@ test("the dashboard recording replays stable owner decisions and ranges", () => 
 
 test("the recording replays lane checkpoints and capped announcements", () => {
   const checkpoints = fixture.responses["/v1/checkpoints"] as Array<{ laneSlug: string }>;
-  assert.deepEqual(recordedResponse(fixture, "/v1/checkpoints?lane=release-engineering&limit=20"), checkpoints.slice(0, 2));
-  assert.deepEqual(recordedResponse(fixture, "/v1/checkpoints?lane=documentation"), checkpoints.slice(2));
+  assert.deepEqual(recordedResponse(fixture, "/v1/checkpoints?lane=release-engineering&limit=20"), [checkpoints[0], checkpoints[1], checkpoints[3]]);
+  assert.deepEqual(recordedResponse(fixture, "/v1/checkpoints?lane=documentation"), [checkpoints[2]]);
   assert.deepEqual(recordedResponse(fixture, "/v1/checkpoints?lane=maintenance"), []);
   assert.deepEqual(recordedResponse(fixture, "/v1/checkpoints?lane=release-engineering&limit=1"), checkpoints.slice(0, 1));
   const announcements = fixture.responses["/v1/announcements"] as unknown[];
   assert.deepEqual(recordedResponse(fixture, "/v1/announcements?limit=20"), announcements);
   assert.deepEqual(recordedResponse(fixture, "/v1/announcements?limit=1"), announcements.slice(0, 1));
+});
+
+test("the recording replays the same Recent shipment once and serves its original context", () => {
+  const pastDay = recordedResponse(fixture, "/v1/dashboard/recent?range=24h") as { items: { category: string; href: string }[] };
+  const pastWeek = recordedResponse(fixture, "/v1/dashboard/recent?range=7d") as typeof pastDay;
+  assert.equal(pastDay.items.filter(({ category }) => category === "Shipped").length, 1);
+  assert.equal(pastDay.items.length, 3);
+  assert.equal(pastWeek.items.length, 4);
+  const detail = recordedResponse(fixture, "/v1/checkpoints?id=checkpoint-1&lane=release-engineering") as { summary: string };
+  assert.equal(detail.summary, "Complete mobile QA");
+  assert.equal(pastDay.items[0]?.href, "#lane/release-engineering?target=checkpoint%3Acheckpoint-1");
 });
 
 test("the recording replays bounded open and recent PRs", () => {
