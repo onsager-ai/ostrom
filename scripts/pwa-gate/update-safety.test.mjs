@@ -7,13 +7,19 @@ import { test } from "node:test";
 import { pathToFileURL } from "node:url";
 
 import { renderServiceWorker } from "../../src/platform/dashboard.ts";
+import { composeDashboardV2 } from "../../src/platform/dashboard-v2-source.ts";
 import { recordedResponse, validateSanitizedFixture } from "./sanitize-fixture.mjs";
 
 const playwright = pathToFileURL(join(process.env.DUHEM_SIDECAR_DIR, "node_modules/playwright/index.mjs"));
 const { chromium, webkit } = await import(playwright.href);
 const platform = new URL("../../src/platform/", import.meta.url);
 const fixture = validateSanitizedFixture(JSON.parse(await readFile(new URL("../../qa/fixtures/recorded-live-v1.json", import.meta.url), "utf8")));
-const html = (await readFile(new URL("dashboard-v2.html", platform), "utf8")).replace('<html lang="en">', '<html lang="en" data-auth="proxy">');
+const [htmlTemplate, decisions, control] = await Promise.all([
+  readFile(new URL("dashboard-v2.html", platform), "utf8"),
+  readFile(new URL("dashboard-panels/decisions.js", platform), "utf8"),
+  readFile(new URL("dashboard-panels/control.js", platform), "utf8"),
+]);
+const html = composeDashboardV2(htmlTemplate, { decisions, control }).replace('<html lang="en">', '<html lang="en" data-auth="proxy">');
 const template = await readFile(new URL("pwa/sw.js", platform), "utf8");
 const assets = new Map(await Promise.all([
   ["/manifest.webmanifest", "manifest.webmanifest", "application/manifest+json"],

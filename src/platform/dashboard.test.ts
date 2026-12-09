@@ -14,6 +14,7 @@ import { createGunzip } from "node:zlib";
 import { adoptionSnapshot, publicationEvent } from "./adoption.fixture.ts";
 import { dispatchPlatformRequest, startPlatformApiServer } from "./api.ts";
 import { renderServiceWorker, startPlatformDashboard } from "./dashboard.ts";
+import { composeDashboardV2 } from "./dashboard-v2-source.ts";
 import { dashboardSpendWindows } from "./types.ts";
 import type { SourceFreshness } from "./freshness.ts";
 import { fixtureAccess, fixturePairCode, fixtureThread, mockT3 } from "./m4-adapter.fixture.ts";
@@ -114,7 +115,9 @@ test("serves the loopback pages and proxies authenticated reads", async () => {
       for (const theme of ["auto", "light", "dark"]) assert(page.body.includes(`data-theme="${theme}"`));
       assert(!page.body.includes("<script>invalid()</script>"));
 
-      const previewHtml = await readFile(new URL("./dashboard-v2.html", import.meta.url), "utf8");
+      const previewHtml = await readDashboardV2();
+      assert.match(previewHtml, /function decisionsView\(target, \{ itemId, itemKind, entry \} = \{\}\)/);
+      assert.match(previewHtml, /function controlView\(target, \{ tab, entry \}\)/);
       for (const path of ["/", "/preview", "/preview/", "/preview?style=a", "/preview?style=b"]) {
         const preview = await read(url, path);
         assert.equal(preview.status, 200);
@@ -589,11 +592,32 @@ test("public dashboard verifies Access JWTs and refreshes its key cache at a bou
 });
 
 async function dashboardScript(file = "./dashboard.html"): Promise<string> {
-  const html = await readFile(new URL(file, import.meta.url), "utf8");
+  const html = file === "./dashboard-v2.html" ? await readDashboardV2() : await readFile(new URL(file, import.meta.url), "utf8");
   const script = /<script type="module">([\s\S]*?)<\/script>/.exec(html)?.[1];
   assert(script);
   return script;
 }
+
+async function readDashboardV2(): Promise<string> {
+  const [template, decisions, control] = await Promise.all([
+    readFile(new URL("./dashboard-v2.html", import.meta.url), "utf8"),
+    readFile(new URL("./dashboard-panels/decisions.js", import.meta.url), "utf8"),
+    readFile(new URL("./dashboard-panels/control.js", import.meta.url), "utf8"),
+  ]);
+  return composeDashboardV2(template, { decisions, control });
+}
+
+test("dashboard source composer replaces one fixed slot literally", () => {
+  const source = "<script>\n/* @dashboard-panel:decisions */\n/* @dashboard-panel:control */\n</script>";
+  const composed = composeDashboardV2(source, { decisions: "const marker = '$&';\n", control: "function controlView() {}\n" });
+  assert.equal(composed, "<script>\nconst marker = '$&';\nfunction controlView() {}\n</script>");
+  assert.throws(() => composeDashboardV2(source.replace("@dashboard-panel:decisions", "missing"), {
+    decisions: "", control: "",
+  }), /exactly one decisions panel slot/);
+  assert.throws(() => composeDashboardV2(source + "\n/* @dashboard-panel:control */", {
+    decisions: "", control: "",
+  }), /exactly one control panel slot/);
+});
 
 test("legacy dashboard reads linked PRs beyond the first page", async () => {
   const script = await dashboardScript();
@@ -991,21 +1015,27 @@ test("serves installable dashboard assets before loopback bearer authorization",
   assert.equal((await read(url, "/v1/hosts")).status, 401);
 });
 
-test("changing dashboard HTML bytes changes the served service worker's shell cache version", async (t) => {
+test("changing a dashboard panel source changes the served service worker's shell cache version", async (t) => {
   const directory = await mkdtemp(join(tmpdir(), "ostrom-shell-version-"));
   t.after(() => rm(directory, { recursive: true, force: true }));
   const dashboard = await startPlatformDashboard({ socketPath: join(directory, "api.sock") });
   t.after(() => dashboard.close());
   const url = new URL(dashboard.url);
-  const [served, html, template, ...assets] = await Promise.all([
+  const [served, html, template, decisions, control, ...assets] = await Promise.all([
     read(url, "/sw.js"),
-    readFile(new URL("./dashboard-v2.html", import.meta.url)),
+    readDashboardV2().then((html) => Buffer.from(html)),
     readFile(new URL("./pwa/sw.js", import.meta.url)),
+    readFile(new URL("./dashboard-panels/decisions.js", import.meta.url), "utf8"),
+    readFile(new URL("./dashboard-panels/control.js", import.meta.url), "utf8"),
     ...["manifest.webmanifest", ...pwaIcons.slice(0, -1).map(([path]) => path.split("/").at(-1))]
       .map((file) => readFile(new URL("./pwa/" + file, import.meta.url))),
   ]);
   const original = renderServiceWorker(template, [html, ...assets]);
-  const changed = renderServiceWorker(template, [Buffer.concat([html, Buffer.from("\n")]), ...assets]);
+  const panelChange = composeDashboardV2(
+    await readFile(new URL("./dashboard-v2.html", import.meta.url), "utf8"),
+    { decisions: decisions + "\n// panel-only cache fixture\n", control },
+  );
+  const changed = renderServiceWorker(template, [Buffer.from(panelChange), ...assets]);
   assert.equal(served.body, original.body.toString());
   assert.equal(served.headers["cache-control"], "no-cache, no-store, must-revalidate");
   assert.notEqual(changed.version, original.version);
@@ -1015,7 +1045,7 @@ test("changing dashboard HTML bytes changes the served service worker's shell ca
 });
 
 test("preview uses the calm shell and the official monochrome mark with no unsafe DOM sinks", async () => {
-  const html = await readFile(new URL("./dashboard-v2.html", import.meta.url), "utf8");
+  const html = await readDashboardV2();
   assert.match(html, /\.rec-strip p \{[^}]*overflow-wrap: anywhere/);
   assert.match(html, /\.topbar\s*\{[^}]*padding: max\(env\(safe-area-inset-top, 0px\), 10px\)/);
   assert.match(html, /color-scheme:\s*light dark/);
@@ -1057,7 +1087,7 @@ test("preview uses the calm shell and the official monochrome mark with no unsaf
 });
 
 test("preview keeps the approved contrast tokens and chart and evidence touch targets", async () => {
-  const html = await readFile(new URL("./dashboard-v2.html", import.meta.url), "utf8");
+  const html = await readDashboardV2();
   for (const token of [
     "--canvas: light-dark(#F2F2F7, #000000)", "--surface: light-dark(#FFFFFF, #1C1C1E)",
     "--muted: light-dark(#5A5A5F, #8E8E93)", "--ok: light-dark(#15682D, #34C759)",
@@ -1080,7 +1110,7 @@ test("preview keeps the approved contrast tokens and chart and evidence touch ta
 });
 
 test("preview gives controls and their groups pill corners and keeps row corners", async () => {
-  const html = await readFile(new URL("./dashboard-v2.html", import.meta.url), "utf8");
+  const html = await readDashboardV2();
   const css = html.match(/<style>([\s\S]*?)<\/style>/)?.[1]?.replace(/\/\*[\s\S]*?\*\//g, "") ?? "";
   assert.equal([...css.matchAll(/--radius-button\s*:/g)].length, 1);
   assert.match(css, /--radius-button: var\(--pill\)/);
@@ -1110,7 +1140,7 @@ test("preview gives controls and their groups pill corners and keeps row corners
 });
 
 test("preview sets the app viewport and keeps form fields above the iOS focus-zoom threshold", async () => {
-  const html = await readFile(new URL("./dashboard-v2.html", import.meta.url), "utf8");
+  const html = await readDashboardV2();
   assert.match(html, /name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover"/);
   const css = html.match(/<style>([\s\S]*?)<\/style>/)?.[1]?.replace(/\/\*[\s\S]*?\*\//g, "") ?? "";
   const size = css.match(/\ninput, textarea, select \{ font-size: (\d+)px \}/)?.[1];
@@ -1130,7 +1160,7 @@ test("preview sets the app viewport and keeps form fields above the iOS focus-zo
 });
 
 test("each inspector has a grab handle and its own scroll body below the desktop drawer breakpoint", async () => {
-  const html = await readFile(new URL("./dashboard-v2.html", import.meta.url), "utf8");
+  const html = await readDashboardV2();
   for (const id of ["freshness-sheet", "pulse-alert-sheet", "fleet-lane-sheet", "session-inspector"]) {
     const markup = html.match(new RegExp(`<dialog id="${id}"[^>]*>([\\s\\S]*?)</dialog>`))?.[1];
     assert(markup, id);
@@ -1521,7 +1551,7 @@ test("Desktop breadcrumb ancestors link to parents and current labels follow loa
     assert.equal(browser.hash.split("?")[0], parent);
     assert.equal(browser.element("back-btn").hidden, true);
   }
-  const html = await readFile(new URL("./dashboard-v2.html", import.meta.url), "utf8");
+  const html = await readDashboardV2();
   assert.match(html, /<nav id="breadcrumbs" class="breadcrumbs" aria-label="Breadcrumb">/);
   assert.match(html, /id="crumb-current" class="crumb-current" aria-current="page"/);
   assert.match(html, /@media \(min-width: 721px\) \{\s*#back-btn, #inspector-back/s);
@@ -1780,7 +1810,7 @@ test("Duhem #7 browser Back and Close dismiss the alert sheet before leaving Hom
 });
 
 test("Duhem #9 preview pins opaque mobile chrome and reserves the iOS safe areas", async () => {
-  const html = await readFile(new URL("./dashboard-v2.html", import.meta.url), "utf8");
+  const html = await readDashboardV2();
   const css = html.match(/<style>([\s\S]*?)<\/style>/)?.[1]?.replace(/\/\*[\s\S]*?\*\//g, "") ?? "";
   assert.match(css, /\.mobile-bar \.nav-btn \{[^}]*display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2px;[^}]*height: 48px; min-height: 48px; padding: 4px 2px/);
   assert.match(css, /\.mobile-bar \.icon \{ width: 20px; height: 20px \}/);
@@ -2411,7 +2441,7 @@ test("Duhem #2 Home links every decision title and keeps external shortcuts and 
     assert.deepEqual(actions().map(({ href }) => href), [url]);
   }
 
-  const html = await readFile(new URL("./dashboard-v2.html", import.meta.url), "utf8");
+  const html = await readDashboardV2();
   assert.match(html, /\.pulse-decision-action \{[^}]*min-height: 44px/);
   assert.match(html, /\.pulse-decision-title > span \{[^}]*-webkit-line-clamp: 2/);
 });
@@ -2609,7 +2639,7 @@ test("Analytics switches between five accessible panels with shared range contro
     if (index === 4) assert.equal(browser.hash, "#analytics/health");
   }
 
-  const html = await readFile(new URL("./dashboard-v2.html", import.meta.url), "utf8");
+  const html = await readDashboardV2();
   assert.match(html, /\.analytics-switch-sticky \{[^}]*position: sticky; top: var\(--analytics-top\); z-index: 4; background: var\(--canvas\)/);
   assert.match(html, /\.analytics-switch \{[^}]*grid-template-columns: repeat\(5, minmax\(44px, 1fr\)\)/);
   assert.match(html, /\.analytics-switch button \{[^}]*min-width: 44px; min-height: 44px; font-size: 15px/);
@@ -2692,7 +2722,7 @@ test("local seven-day Delivery shows the observed-through hour when hourly cover
 });
 
 test("phone Analytics shows a single title and shares range and comparison settings with desktop", async (t) => {
-  const html = await readFile(new URL("./dashboard-v2.html", import.meta.url), "utf8");
+  const html = await readDashboardV2();
   const fixture = analyticsFixture(t);
   const browser = await previewFunctions(true, (path) => {
     if (!path.startsWith("/v1/factory?")) return fixture.responseFor(path);
@@ -3028,7 +3058,7 @@ test("viewer zone flows through Home, Analytics and the IndexedDB snapshot keys"
   assert.equal(cost.querySelector(".analytics-panel-head")?.querySelector(".cost-zone")?.textContent, timeZone);
   assert.doesNotMatch(previewText(cost.querySelector(".panel-body")!), /Hours in Asia\/Shanghai/);
 
-  const css = (await readFile(new URL("./dashboard-v2.html", import.meta.url), "utf8")).split("<style>")[1]?.split("</style>")[0] ?? "";
+  const css = (await readDashboardV2()).split("<style>")[1]?.split("</style>")[0] ?? "";
   assert.match(css, /\.analytics-panel, \.analytics-body, \.analytics-controls \{[^}]*font-size: 15px/);
   assert.match(css, /\.analytics-panel :is\([^)]*\.unit[^)]*\) \{ font-size: 15px/);
   for (const [, , rule = ""] of css.matchAll(/([^{}]*\.analytics[^{}]*)\{([^{}]*)\}/g)) {
@@ -3824,7 +3854,7 @@ test("Analytics panels load independently and Cost retains only the current quer
 });
 
 test("Cost names a failed spend refresh and keeps the previous total when available", async (t) => {
-  const html = await readFile(new URL("./dashboard-v2.html", import.meta.url), "utf8");
+  const html = await readDashboardV2();
   assert.match(html, /#analytics-cost:has\(\.load-error:not\(:empty\)\) \.card-freshness \{ display: none \}/);
   const fixture = analyticsFixture(t);
   let mode: "degraded" | "healthy" = "degraded";
@@ -4729,7 +4759,7 @@ test("Home uses observation age for spend and keeps the topbar quiet until a maj
   await browserTurn();
   assert.equal(age.textContent, "2 data sources are delayed");
   assert.match(previewText(spend()), /some usage not yet priced/);
-  const html = await readFile(new URL("./dashboard-v2.html", import.meta.url), "utf8");
+  const html = await readDashboardV2();
   assert.match(html, /\.stale-dot-btn \{[^}]*width: 44px; height: 44px/);
   assert.match(html, /card\.dataset\.freshnessSource = source\.key/);
   assert.match(html, /card\.dataset\.freshnessState =/);
@@ -4926,7 +4956,7 @@ test("Home fills compact metric tiles and removes the PR tile when checks clear"
   await browserTurn();
   assert.equal(tiles().length, 2);
 
-  const html = await readFile(new URL("./dashboard-v2.html", import.meta.url), "utf8");
+  const html = await readDashboardV2();
   assert.match(html, /\.pulse-stats \{[^}]*repeat\(2, minmax\(0, 1fr\)\); gap: 8px/);
   assert.match(html, /\.pulse-hero\[data-tone="all-clear"\] \{[^}]*min-height: 44px/);
   assert.match(html, /\.pulse-stat-tile \{[^}]*min-height: 60px; padding: 8px 12px;[^}]*font-size: 15px/);
@@ -5079,7 +5109,7 @@ test("desktop Home shows open alerts and a sorted Lane Summary from loaded entri
   assert.doesNotMatch(previewText(card), /Portfolio Obj|\(KR[12]/);
   assert.match(previewText(card), /8 active · 1 blocked · 1 quiet >24h.*\+1 more/);
   assert.equal(card.querySelector(".pulse-lanes-head")?.querySelector("a")?.href, "#lanes?filter=active");
-  const html = await readFile(new URL("./dashboard-v2.html", import.meta.url), "utf8");
+  const html = await readDashboardV2();
   assert.match(html, /@media \(min-width: 1024px\) \{[^]*?\.pulse-desktop-grid \{ grid-template-columns: minmax\(0, 1fr\) minmax\(0, 1\.05fr\); gap: 16px; align-items: start \}/);
   assert.match(html, /\.pulse-lanes \{ display: none/);
 });
@@ -6515,7 +6545,7 @@ test("Fleet pins stalled lanes and opens the blocker from Session History", asyn
 });
 
 test("Lanes keep cards compact and Lane Detail shows every key result", async () => {
-  const html = await readFile(new URL("./dashboard-v2.html", import.meta.url), "utf8");
+  const html = await readDashboardV2();
   assert.match(html, /\.fleet-card-goal, \.fleet-card-next \{[^}]*-webkit-line-clamp: 2/);
   assert.match(html, /\.fleet-group-toggle \{[^}]*width: 100%; min-height: 44px/);
   assert.match(html, /\.goal-result-row \{[^}]*grid-template-columns: minmax\(0, 1fr\) auto/);
@@ -8680,7 +8710,7 @@ test("Shanghai Cost keeps prior comparisons on their measured windows", async (t
 });
 
 test("Home alert spacing and the snapshot link support freshness drills and keyboard Back", async () => {
-  const html = await readFile(new URL("./dashboard-v2.html", import.meta.url), "utf8");
+  const html = await readDashboardV2();
   assert.match(html, /\.pulse-problems \{[^}]*gap: 4px; margin-top: 4px/);
 
   const fixture = operationsFixture();
@@ -8846,7 +8876,7 @@ test("first-load skeletons show only without a snapshot and never outlive an err
   assert.equal(hasSkeleton(browser.element("view")), false);
   assert.equal(browser.element("snapshot-banner").hidden, false);
   assert.match(browser.element("snapshot-banner").textContent, /^Offline · data from/);
-  const html = await readFile(new URL("./dashboard-v2.html", import.meta.url), "utf8");
+  const html = await readDashboardV2();
   assert.match(html, /@media \(prefers-reduced-motion: reduce\) \{[^}]*\.skel-bar \{ animation: none/);
 });
 
@@ -8888,7 +8918,7 @@ test("Settings shows its observed SLO, probe freshness and running build", async
 });
 
 test("desktop page content and header align to a centered 1200px box", async () => {
-  const html = await readFile(new URL("./dashboard-v2.html", import.meta.url), "utf8");
+  const html = await readDashboardV2();
   assert.match(html, /\.view \{[^}]*width: 100%; max-width: 1200px; margin-inline: auto/);
   assert.match(html, /@media \(width >= 680px\) \{\s*\.topbar \{ padding-inline: max\(20px, calc\(\(100% - 1160px\) \/ 2\)\) \}/);
   assert.match(html, /\.snapshot-banner, \.shell-reload \{ width: calc\(100% - 40px\); max-width: 1160px; margin-inline: auto \}/);
@@ -9138,7 +9168,7 @@ test("Owner Log searches live entries, restores its caller, and keeps public row
   const now = new Date("2026-02-01T12:00:00Z");
   class FixedDate extends Date { static override now() { return now.getTime(); } }
   let rejectPrivate!: (response: Response) => void;
-  const html = await readFile(new URL("./dashboard-v2.html", import.meta.url), "utf8");
+  const html = await readDashboardV2();
   assert.match(html, /Owner Log & Decision Index/);
   assert.match(html, /\/v1\/owner-log/);
   assert.doesNotMatch(html, /\b(?:innerHTML|outerHTML|insertAdjacentHTML)\b/);
