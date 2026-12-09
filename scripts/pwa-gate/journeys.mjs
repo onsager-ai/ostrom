@@ -1012,8 +1012,14 @@ async function navigationRule(page, { phone }) {
   for (const [hash, key] of [["#home", "home"], ["#lanes", "lanes"], ["#analytics", "analytics"],
     ["#decisions", "decisions"], ["#lane/release-engineering", "lane-detail"], ["#system", "system"]]) {
     await enter(hash, key);
-    gaps.push([hash, await page.locator(`#view :is(${firstCard}):visible`).first().evaluate((node) =>
-      node.getBoundingClientRect().top - document.querySelector("#view").getBoundingClientRect().top)]);
+    if (hash === "#lanes") await page.locator("#view .fleet-section.card").first().waitFor();
+    else await page.locator(`#view :is(${firstCard}):visible`).first().waitFor();
+    gaps.push([hash, await page.evaluate((selector) => {
+      const main = document.querySelector("#view");
+      const node = Array.from(main.querySelectorAll(`:is(${selector})`))
+        .find((card) => card.checkVisibility({ opacityProperty: true, visibilityProperty: true }));
+      return node.getBoundingClientRect().top - main.getBoundingClientRect().top;
+    }, firstCard)]);
   }
   const offsets = gaps.map(([, gap]) => gap);
   assert(Math.max(...offsets) - Math.min(...offsets) <= 8, `Uneven space above cards: ${JSON.stringify(gaps)}`);

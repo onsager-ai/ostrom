@@ -6603,7 +6603,7 @@ test("Lanes keep cards compact and Lane Detail shows every key result", async ()
 test("Lane owner copy keeps readable counts and dates and discloses raw evidence", async () => {
   const { functions } = await previewFunctions(true);
   const { lane } = operationsFixture();
-  const revision = "ab".repeat(7);
+  const revision = "a1b2c3d";
   const identifier = ["12345678", "1234", "1234", "1234", "123456789012"].join("-");
   const when = "2026-12-09T10:45:00Z";
   const reference = "https://example.test/changes/42";
@@ -6616,7 +6616,7 @@ test("Lane owner copy keeps readable counts and dates and discloses raw evidence
       keyResults: [{ title: `Record 0.55 / 1 for key_results_completed (${identifier})`, score: 0.55 }],
     },
   };
-  const steps = { next: goal.weeklyPlan.nextStep, blocker: "Wait for pull request #43" };
+  const steps = { next: goal.weeklyPlan.nextStep, blocker: "Wait for pull request #43. Review PR 123 for acceded and defaced entries in batch 12345678." };
   const [weekly, next]: PreviewTestElement[] = functions.laneGoalContent(goal, steps);
   assert(weekly && next);
   const card: PreviewTestElement = functions.fleetCard({ lane, goal, alerts: [], decisions: [], live: [] });
@@ -6624,12 +6624,13 @@ test("Lane owner copy keeps readable counts and dates and discloses raw evidence
   assert(!evidence.open);
   assert.equal(evidence.querySelector("summary")?.textContent, "Details & evidence links");
   const primary = [previewText(card), previewText(weekly), ...next.children.filter((node) => node !== evidence).map(previewText)].join(" ");
-  for (const raw of [revision, identifier, when, reference, "PR #", "request #", "0.55 / 1", "p95_latency", "key_results_completed"]) {
+  for (const raw of [revision, identifier, when, reference, "PR #", "request #", "PR 123", "0.55 / 1", "p95_latency", "key_results_completed"]) {
     assert(!primary.includes(raw), raw);
   }
   assert.match(primary, /3\/3 hosts.*p95 latency.*0 of 1.*Due 12\/09.*Record 55% for key results completed/);
   assert.match(primary, /Next Review the pull request.*Wait for the pull request/);
-  for (const raw of [revision, identifier, when, "PR #42", "pull request #43"]) assert(previewText(evidence).includes(raw), raw);
+  assert.match(primary, /acceded and defaced entries in batch 12345678/);
+  for (const raw of [revision, identifier, when, "PR #42", "pull request #43", "PR 123"]) assert(previewText(evidence).includes(raw), raw);
   assert.equal(evidence.querySelector("a")?.href, reference);
 });
 
