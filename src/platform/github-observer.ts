@@ -9,6 +9,15 @@ import type { GitHubMergedPrInput, GitHubPrObservation } from "./types.ts";
 const exec = promisify(execFile);
 type ReadGitHub = (path: string) => Promise<unknown>;
 
+export class GitHubHttpError extends Error {
+  readonly status: number;
+
+  constructor(status: number) {
+    super(`GitHub API returned HTTP ${status}`);
+    this.status = status;
+  }
+}
+
 async function loadGitHubToken(): Promise<string> {
   const envToken = process.env["GH_TOKEN"]?.trim() || process.env["GITHUB_TOKEN"]?.trim();
   if (envToken) return envToken;
@@ -111,7 +120,7 @@ export function createGitHubReader({
         }
         return cached.body;
       }
-      throw new Error(`GitHub API returned HTTP ${response.status}`);
+      throw new GitHubHttpError(response.status);
     }
 
     let body: unknown;
@@ -135,7 +144,7 @@ export function createGitHubReader({
   };
 }
 
-const readGitHub = createGitHubReader();
+export const readGitHub = createGitHubReader();
 
 function object(value: unknown): Record<string, unknown> {
   if (typeof value !== "object" || value === null || Array.isArray(value)) throw new Error("invalid GitHub response");

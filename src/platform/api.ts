@@ -52,6 +52,9 @@ import { qualityAuditsReader } from "./quality-audits.ts";
 import { policyIncidentTitle } from "./policy-alert-routing.ts";
 import { markRecent, readRecent, recentHistoryMs, recentMaxItems,
   recentPath, recentRange, recentSeenPath } from "./recent.ts";
+import type { readGitHub } from "./github-observer.ts";
+import { productItemPattern, productReadResponse, productsPath } from "./product-read-routes.ts";
+import { projectProductCard } from "./product-reads.ts";
 import { readSemonAnalytics, semonParityFilters, SemonApiUpstreamError, SemonApiValidationError, SemonSyncConfigError, syncSemonAnalytics } from "./semon-api.ts";
 import { createSemonSpendClient, type SemonSpendClient, type SemonSpendOptions } from "./semon-spend-client.ts";
 import { createScopeLaneMapper } from "./semon-spend-attribution.ts";
@@ -82,6 +85,7 @@ type Readouts = {
   readAvailability: ReturnType<typeof availabilityReader>;
   readHostMetrics: ReturnType<typeof hostMetricsReader>;
   readQualityAudits: ReturnType<typeof qualityAuditsReader>;
+  readProductGitHub?: typeof readGitHub | undefined;
 };
 const defaultReadouts: Readouts = {
   build: unknownBuild, readAvailability: availabilityReader(), readHostMetrics: hostMetricsReader({}),
@@ -572,6 +576,18 @@ async function dispatch(
   }
   if (get && route === "/v1/identity/keys") {
     return ok(store.listIdentityKeys(query.get("lane"), query.get("status")));
+  }
+  if (get) {
+    const product = productItemPattern.exec(route);
+    if (product !== null || route === productsPath) {
+      const now = options.now?.() ?? Date.now();
+      const project = (card: Parameters<typeof projectProductCard>[0]) => projectProductCard(card, now, readouts.readProductGitHub);
+      const condition = options.headers?.["if-none-match"];
+      if (product === null) return productReadResponse(await Promise.all(store.listProductCards().map(project)), condition);
+      const card = store.getProductCard(decodeRouteParam(product[1]!));
+      if (card === null) throw new PlatformNotFoundError("product not found");
+      return productReadResponse(await project(card), condition);
+    }
   }
   if (get && route === "/v1/identity/shadow") {
     return ok(store.readIdentityShadow(identityAudience(options.instanceId, options.env ?? process.env),
@@ -1240,7 +1256,7 @@ export interface PlatformApiServer {
 
 export async function startPlatformApiServer({
   store, socketPath, env = process.env, fetchAccessJwks, fetchHayekAccessJwks = fetchAccessJwks, now = Date.now,
-  instanceId,
+  instanceId, readProductGitHub,
   connectorListen = env["OSTROM_CONNECTOR_LISTEN"],
   connectorHost = env["OSTROM_CONNECTOR_HOST"], externalInboxTrialOwner, telegramLoopback,
   httpListen, httpTokensFile,
@@ -1254,6 +1270,7 @@ export async function startPlatformApiServer({
   fetchAccessJwks?: CloudflareAccessOptions["fetchJwks"];
   fetchHayekAccessJwks?: CloudflareAccessOptions["fetchJwks"];
   now?: () => number;
+  readProductGitHub?: typeof readGitHub;
   instanceId?: string;
   connectorListen?: string | undefined;
   connectorHost?: string | undefined;
@@ -1435,6 +1452,7 @@ export async function startPlatformApiServer({
   }
 
   const readouts: Readouts = {
+    readProductGitHub,
     build: readPlatformBuild(), readAvailability: availabilityReader(env),
     readHostMetrics: hostMetricsReader(env, fetch, (incidents) => {
       store.rememberHostIncidents(incidents, new Date(now() - recentHistoryMs).toISOString());

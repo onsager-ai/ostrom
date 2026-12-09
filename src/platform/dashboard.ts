@@ -20,6 +20,7 @@ import { dashboardOriginHeader, decisionRequestOrigin, isM4DecisionWritePath, is
 import { createOwnerLogHandler, isOwnerLogPath, ownerLogError } from "./owner-log-api.ts";
 import type { SemonOwnerLogOptions } from "./semon-owner-log-client.ts";
 import { recentPath, recentSeenPath } from "./recent.ts";
+import { productsPath } from "./product-read-routes.ts";
 import { PlatformStore } from "./store.ts";
 import { telegramDeliveryStatusPath } from "./telegram-protocol.ts";
 
@@ -239,6 +240,7 @@ export async function startPlatformDashboard({
       }
       if (pathname === "/sw.js" || pathname.startsWith(hayekPrefix)) return send(outgoing, 404, "Not found");
     }
+    if (pathname === productsPath || pathname.startsWith(`${productsPath}/`)) return send(outgoing, 404, "Not found");
     if (isOwnerLogPath(pathname)) {
       const access = await verifyAccess?.(incoming.headersDistinct["cf-access-jwt-assertion"]);
       if (!access || !access.email?.trim() || access.common_name || incoming.headersDistinct.host?.length !== 1 ||

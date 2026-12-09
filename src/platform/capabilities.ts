@@ -1,6 +1,7 @@
 import { ownerLineRule } from "./checkpoint-validation.ts";
 import { digestWindows } from "./digest.ts";
 import { hayekDeepRequestsPath } from "./hayek-routes.ts";
+import { productItemPath, productsPath } from "./product-read-routes.ts";
 import {
   announcementPriorities, budgetPeriods, budgetScopes, checkpointKinds, controlModelRuleIds, decisionAuthorities, decisionCategories,
   decisionStatuses, decisionUrgencies, etaWaitReasons, frictionKinds, frictionStatuses, laneHarnesses, laneRoles, laneStatuses, spendSources,
@@ -656,6 +657,12 @@ export const capabilities: readonly Capability[] = [
     "Resume inbox routing for a lane.",
     cli("manager resume", 1, "", "manager resume <slug> [--json]"),
     { method: "POST", path: "/v1/managers/:slug/resume", writeAudit: "audit_log" }, plannedUi, schema({ slug: str }, ["slug"]), managerSocketOnly),
+  capability("CAP-116", "product_list", "Products", "read", "authenticated_reader",
+    "List product cards.", cli("product list", 0, "", "product list", { remote: true }),
+    { method: "GET", path: productsPath }, plannedUi, schema({})),
+  capability("CAP-117", "product_show", "Products", "read", "authenticated_reader",
+    "Read a product card by ID.", cli("product show", 1, "", "product show <id>", { remote: true }),
+    { method: "GET", path: productItemPath }, plannedUi, schema({ id: str }, ["id"])),
 ];
 
 interface LifecycleCommand {

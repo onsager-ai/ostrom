@@ -43,6 +43,8 @@ export const loopbackRoutes: Readonly<Partial<Record<string, LoopbackAccess>>> =
   "GET /v1/policy/events": "read",
   "GET /v1/policy/rules": "read",
   "GET /v1/prs": "read",
+  "GET /v1/products": "read",
+  "GET /v1/products/:id": "read",
   "GET /v1/reminders": "read",
   "GET /v1/roster/peers": "read",
   "GET /v1/roster/snapshot": "read",

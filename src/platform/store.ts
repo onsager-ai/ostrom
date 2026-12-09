@@ -30,6 +30,7 @@ import { ackLaneInboxMessage as ackInboxRow, enqueueLaneInboxMessage as enqueueI
 import { SYSTEM_DECISION_OUTBOX_SENDER_SLUG } from "./lane-inbox.ts";
 import type { EnqueueLaneInboxInput, EnqueueLaneInboxResult, EnqueueSystemDecisionNoticeInput, LaneInboxLeaseKey, LaneInboxMessage, LeaseLaneInboxInput, ListLaneInboxFilter } from "./lane-inbox.ts";
 import { isAdoptionPackage, isAdoptionRepository, isAdoptionRequestPath, isAdoptionSlug, isBlueskyActor, isBlueskyHandle, isBlueskyPostUri, isTrackedRepository, loadPlatformDisplayConfig, type PlatformDisplayConfig } from "./config.ts";
+import { ProductCardStore } from "./product-card-store.ts";
 import { CONNECTOR_DAY_MS, CONNECTOR_MAX_TTL_DAYS, CONNECTOR_MIN_TTL_DAYS, sha256Hex } from "./connector-protocol.ts";
 import { capOutboundConnectorTokenExpiry, readM4ControlSettings, updateM4CredentialTtlSettings } from "./m4-settings-store.ts";
 import type { M4ControlSettings } from "./m4-settings-store.ts";
@@ -1398,6 +1399,14 @@ export class PlatformStore {
   private inbox: ExternalInboxStore | undefined;
 
   readonly displayConfig: Readonly<PlatformDisplayConfig>;
+
+  getProductCard(id: string) {
+    return new ProductCardStore(this.db).get(id);
+  }
+
+  listProductCards() {
+    return new ProductCardStore(this.db).list();
+  }
 
   private constructor(db: DatabaseSync, clock: () => Date | string, displayConfig: Partial<PlatformDisplayConfig> = {}) {
     this.displayConfig = { ...loadPlatformDisplayConfig({}), ...displayConfig };

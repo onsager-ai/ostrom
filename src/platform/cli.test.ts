@@ -18,6 +18,7 @@ import { runPlatformCli } from "./cli.ts";
 import { capabilities } from "./capabilities.ts";
 import { defaultTrackedReposPath, loadTrackedRepos } from "./config.ts";
 import { runOstromCli } from "./ostrom-cli.ts";
+import { ProductCardStore } from "./product-card-store.ts";
 import { createServerWritePolicyConfig, verifyDecisionOwner } from "./m4-write-policy.ts";
 import { semonFixtureToken, semonFixtureUrl, semonSpendFixture } from "./semon-api.fixture.ts";
 import { semonDigestCost } from "./spend-digest-cost.fixture.ts";
@@ -1058,12 +1059,13 @@ test("daemon status MCP commands accept the unified and bare forms", async (t) =
 
 test("bounded database reads fit in 20 KiB in text and JSON on a populated platform", async (t) => {
   const directory = mkdtempSync(join(tmpdir(), "ostrom-cli-bounds-"));
+  const dbPath = join(directory, "platform.db");
   const socketPath = join(directory, "platform.sock");
   const env = { XDG_RUNTIME_DIR: directory, XDG_STATE_HOME: directory };
   const now = Date.now();
   const at = (offset: number) => new Date(now - 86_400_000 + offset * 1000).toISOString();
   let clock = at(0);
-  const store = PlatformStore.open(":memory:", { now: () => clock });
+  const store = PlatformStore.open(dbPath, { now: () => clock });
   t.after(() => { store.close(); rmSync(directory, { recursive: true, force: true }); });
 
   const host = { hostId: "east", label: "East", mcpUrl: "https://t3.example/mcp",
@@ -1079,6 +1081,15 @@ test("bounded database reads fit in 20 KiB in text and JSON on a populated platf
   }));
   const lane = lanes[0]!;
   const other = lanes[1]!;
+  const productId = "bounded-fixture";
+  const db = new DatabaseSync(dbPath);
+  new ProductCardStore(db, () => clock).set({
+    id: productId, summary: "Synthetic bounded-read product",
+    interfaces: [{ kind: "web", where: "fixture", url: "https://example.test", login: "none", visibility: "public" }],
+    ownerLaneId: lane.id, users: ["owner"], links: { repo: "example/product", docs: [] }, updatedBy: "fixture",
+  });
+  db.prepare("UPDATE product SET reviewed_at_ref = ? WHERE id = ?").run("a".repeat(40), productId);
+  db.close();
   const makePr = (index: number, threadId: string): T3PrInput => ({
     hostId: host.hostId, threadId, prHost: "github.com", repository: threadId === "thread-0" ? "example/linked" : "example/other",
     number: index, url: `https://github.com/example/repo/pull/${index}`, source: "manual",
@@ -1143,13 +1154,20 @@ test("bounded database reads fit in 20 KiB in text and JSON on a populated platf
     pageviewsDay: 10, visitorsDay: 8, pageviews7d: 100, visitors7d: 80,
   }]);
 
-  const server = await startPlatformApiServer({ store, env, socketPath });
+  const server = await startPlatformApiServer({ store, env, socketPath, readProductGitHub: async (path) => {
+    if (path.endsWith("/releases/latest")) return {
+      tag_name: "v1", published_at: "2026-12-09T00:00:00Z", draft: false, prerelease: false,
+    };
+    if (path.endsWith("/git/ref/tags/v1")) return { ref: "refs/tags/v1", object: { type: "commit", sha: "a".repeat(40) } };
+    throw new Error(`Unexpected synthetic GitHub route ${path}`);
+  } });
   try {
     const run = (...argv: string[]) => cli(["--socket", socketPath, ...argv], undefined, runOstromCli, { env });
     const client = new PlatformApiClient(socketPath);
     const requiredArgs: Record<string, string[]> = {
       "lane show": [lane.slug], "lane detail": [lane.slug],
       "decision show": [approved.id], "decision verify": [approved.id],
+      "product show": [productId],
       "adoption detail": ["--kind", "page", "--key", "platform:/"],
     };
     const reads = new Set(capabilities.flatMap(({ mode, cli, http }) =>
