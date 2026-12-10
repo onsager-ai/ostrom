@@ -1322,7 +1322,7 @@ async function filterPersistence(page, { phone }) {
   assert.equal(await page.evaluate(() => localStorage.getItem("ostrom-filter-v1:decisions")), null);
 
   if (!phone || page.viewportSize().width !== 390) return;
-  const clearRange = page.locator("#analytics-mobile-ranges").getByRole("menuitem", { name: "Clear", exact: true });
+  const clearRange = page.locator("#analytics-mobile-ranges").getByRole("menuitem", { name: "Clear range", exact: true });
   const range = (value) => mobileAnalyticsRange(page, value);
   const analyticsTab = async (name) => {
     await page.locator("#analytics-topbar-view .analytics-picker-btn").click();
@@ -2094,6 +2094,61 @@ const ostromOwnerJourneys = [
   ["ostrom-owner-spend-context", "#home", ownerSpendContext],
 ];
 
+async function analyticsRangeClear(page, { phone }) {
+  const menu = page.locator("#analytics-mobile-ranges");
+  const desktop = page.locator(".analytics-range");
+  const clear = phone ? menu.getByRole("menuitem", { name: "Clear range", exact: true }) : button(desktop, "Clear range");
+  const compare = phone ? menu.getByRole("menuitemcheckbox", { name: "Compare prior period", exact: true }) : button(desktop, "Compare prior");
+  const compareState = phone ? "aria-checked" : "aria-pressed";
+  const range = page.getByRole("group", { name: "Analytics time range", exact: true });
+  const openRange = async (name) => {
+    if (phone) await mobileAnalyticsRange(page, name).click();
+  };
+  const enter = async (hash) => {
+    await page.evaluate((hash) => { location.hash = hash; }, hash);
+    await at(page, hash, "analytics");
+  };
+  const merged = kpi(page, "delivery", "PRs merged");
+  const pref = "ostrom-analytics-compare";
+  await page.evaluate((key) => localStorage.setItem(key, "off"), pref);
+  await enter("#analytics?compare=on");
+  await openRange("7d");
+  assert.equal(await compare.getAttribute(compareState), "true");
+  assert.equal(await clear.isVisible(), false, "A comparison override alone must not show Clear range");
+  await (phone ? menu.getByRole("menuitem", { name: "30d", exact: true }) : button(range, "30d")).click();
+  await at(page, "#analytics?compare=on&range=30d", "analytics");
+  await merged.getByText("41", { exact: true }).waitFor();
+  await openRange("30d");
+  const bounds = await clear.boundingBox();
+  assert(bounds?.width >= 44 && bounds?.height >= 44, "Clear range should be a 44 px target");
+  assert.equal(await desktop.locator("summary").count(), 0);
+  if (phone) {
+    await assertFeedLayout(page, "#analytics-mobile-ranges", "button");
+    await page.keyboard.press("End");
+    assert.equal(await clear.evaluate((node) => node === document.activeElement), true);
+  }
+  await clear.press("Enter");
+  await page.waitForURL((url) => url.hash === "#analytics");
+  const defaultRange = phone ? mobileAnalyticsRange(page, "7d") : range.getByRole("button", { name: "7d", exact: true, pressed: true });
+  await defaultRange.waitFor();
+  assert.equal(await defaultRange.evaluate((node) => node === document.activeElement), true);
+  await merged.getByText("20", { exact: true }).waitFor();
+  await openRange("7d");
+  assert.equal(await compare.getAttribute(compareState), "false");
+  assert.equal(await page.evaluate((key) => localStorage.getItem(key), pref), "off");
+  assert.equal(await clear.isVisible(), false);
+
+  await enter("#analytics/quality?range=custom&from=2026-12-02&to=2026-12-05&compare=on&filter=failing&target=failing-prs");
+  await page.getByLabel("From", { exact: true }).waitFor();
+  await openRange("Custom");
+  await clear.click();
+  await page.waitForURL((url) => url.hash === "#analytics/quality?filter=failing");
+  await heading(page.locator("#analytics-quality"), "Failing Open PRs").waitFor();
+  await page.getByLabel("From", { exact: true }).waitFor({ state: "hidden" });
+  await openRange("7d");
+  assert.equal(await clear.isVisible(), false, "A Quality filter alone must not show Clear range");
+}
+
 const journeys = [
   ["filter-persistence", "#home", filterPersistence],
   ["ui-28-pulse-alert-sheet", "#home", pulseAlertSheet],
@@ -2163,7 +2218,9 @@ export async function captureJourneys(browser, candidateUrl, output, { viewport,
   }).format(now);
 
   const scheduled = [...journeys];
-  if ([390, 1280].includes(viewport.width)) scheduled.push(...ostromOwnerJourneys);
+  if ([390, 1280].includes(viewport.width)) {
+    scheduled.push(["analytics-range-clear", "#analytics", analyticsRangeClear], ...ostromOwnerJourneys);
+  }
   if (viewport.width === 390) {
     scheduled.push(...sharedOwnerJourneys);
     if (browserName === "chromium") {

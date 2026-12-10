@@ -2810,7 +2810,7 @@ test("phone Analytics shows a single title and shares range and comparison setti
   const [delivery, cost, quality, adoption] = analyticsPanelsOf(view);
   assert(picker && range && about && info && tabControl && rangeControl && tabs && ranges && delivery && cost && quality && adoption);
   const tabItems = tabs.querySelectorAll("button");
-  const rangeItems = ranges.children.filter((item) => item.getAttribute("role") === "menuitem" && item.textContent !== "Clear");
+  const rangeItems = ranges.children.filter((item) => item.getAttribute("role") === "menuitem" && item.textContent !== "Clear range");
   const compare = ranges.children.find((item) => item.getAttribute("role") === "menuitemcheckbox");
   assert(compare);
   assert.deepEqual(rangeItems.map(({ textContent }) => textContent), ["Today", "24h", "7d", "30d", "Custom"]);
@@ -2892,7 +2892,7 @@ test("phone Analytics shows a single title and shares range and comparison setti
   assert.equal(compare.hidden, true);
   assert.equal(range.getAttribute("aria-label"), null);
   Reflect.apply(range.events.get("keydown")!, null, [{ key: "ArrowUp", target: range, preventDefault() {} }]);
-  assert.equal(browser.focused?.textContent, "Clear");
+  assert.equal(browser.focused?.textContent, "Clear range");
   picker.events.get("click")?.();
   tabItems[3]?.events.get("click")?.();
   assert.equal(adoption.hidden, false);
@@ -2910,7 +2910,7 @@ test("Analytics range, tab, and Quality filter each own their Clear", async (t) 
   await browserTurn();
   const controls = browser.element("analytics-topbar-controls");
   const menu = controls.querySelector(".analytics-menu")!;
-  const clear = controlTestButton(menu, "Clear");
+  const clear = controlTestButton(menu, "Clear range");
   const range = controls.querySelector(".analytics-range-btn")!;
   const quality = analyticsPanelsOf(browser.element("view"))[2]!;
   const qualityMenu = previewNodes(quality).find(({ id }) => id === "analytics-quality-filter-menu")!;
@@ -7787,7 +7787,7 @@ test("clearing and reopening a custom range leaves Analytics and Factory ready f
     const trigger = controls.find(({ attrs }) => attrs.get("aria-controls") === menuId);
     assert(menu && trigger);
     trigger.events.get("click")?.();
-    const clear = controlTestButton(menu, "Clear");
+    const clear = controlTestButton(menu, surface === "analytics" ? "Clear range" : "Clear");
     assert.equal(clear.hidden, false);
     clear.events.get("click")?.();
     assert.equal(form.hidden, true);

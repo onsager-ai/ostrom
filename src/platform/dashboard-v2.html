@@ -946,7 +946,7 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
 .analytics-scrub, .analytics-readout, .analytics-links {
   display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; min-width: 0;
 }
-.analytics-range { display: flex; align-items: center; gap: 4px; white-space: nowrap }
+.analytics-range { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; white-space: nowrap }
 .analytics-range .seg button { padding-inline: 4px }
 .analytics-controls input { border-color: var(--muted); max-width: 100% }
 .analytics-scrub button {
@@ -5767,8 +5767,8 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
     item.tabIndex = -1;
     if (!item.getAttribute("role")) item.setAttribute("role", "menuitem");
   }
-  function addPickerClear(picker, reset) {
-    const clear = button("Clear", () => {
+  function addPickerClear(picker, reset, label = "Clear") {
+    const clear = button(label, () => {
       picker.close(true);
       reset();
     });
@@ -6219,9 +6219,18 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
     } };
     body.append(...containers);
     target.append(switcher, body);
-    const desktopRange = group("div", "analytics-range", range, compare);
-    attachFilterClear(entry, { keys: ["range", "compare", "from", "to"], picker: rangeMenu, desktop: desktopRange,
-      label: "Analytics time range", reset: resetRange });
+    const clearRange = button("Clear range", () => {
+      resetRange();
+      range.querySelector('[aria-pressed="true"]').focus({ preventScroll: true });
+    }, "btn-ghost");
+    const menuClearRange = addPickerClear(rangeMenu, resetRange, "Clear range");
+    function updateRangeClear() {
+      const defaults = surfaceFilters(entry.hash)[1];
+      clearRange.hidden = menuClearRange.hidden = ["range", "from", "to"].every((key) => selection(entry, key) === defaults[key]);
+    }
+    entry.filterClears.set("range,from,to", updateRangeClear);
+    updateRangeClear();
+    const desktopRange = group("div", "analytics-range", range, compare, clearRange);
     attachFilterClear(entry, { keys: ["tab"], picker: tabMenu, desktop: switcher, label: "Analytics tab",
       reset: () => selectTab(0, true) });
     controls.append(desktopRange, custom);
