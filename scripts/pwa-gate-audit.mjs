@@ -2,6 +2,7 @@ import { mkdir, readFile, stat, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 
+import { openAnalyticsInfo } from "./pwa-gate/analytics-info.mjs";
 import { captureJourneys, measureRecentMeta } from "./pwa-gate/journeys.mjs";
 import { recordedResponse, validateSanitizedFixture } from "./pwa-gate/sanitize-fixture.mjs";
 
@@ -364,10 +365,9 @@ async function inspectAnalyticsTabs(page, state, label, visual) {
       await compare.click();
       await rangeButton.click();
     }
-    const info = page.getByRole("button", { name: "About this tab" });
-    await info.click();
+    const { trigger } = await openAnalyticsInfo(page);
     await inspectTab("Delivery · tab information");
-    await info.click();
+    await trigger.click();
   }
   await selectRange("Custom");
   await inspectTab("Delivery · custom range");
@@ -417,10 +417,9 @@ async function inspectAnalyticsTabs(page, state, label, visual) {
         throw new Error("Spend diagnostics belong in System Data Health");
       }
       if (mobile) {
-        const info = page.getByRole("button", { name: "About this tab", exact: true });
-        await info.click();
-        if (copy.test(await page.locator("#analytics-mobile-info").innerText())) throw new Error("Cost info contains technical pricing copy");
-        await info.click();
+        const { trigger, panel } = await openAnalyticsInfo(page);
+        if (copy.test(await panel.innerText())) throw new Error("Cost info contains technical pricing copy");
+        await trigger.click();
       }
     }
     if (name === "Cost") {

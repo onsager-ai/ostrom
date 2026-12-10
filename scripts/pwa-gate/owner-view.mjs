@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { pathToFileURL } from "node:url";
+import { openAnalyticsInfo } from "./analytics-info.mjs";
 import { spendContextFindings } from "./owner-experience.mjs";
 
 const pricingTerms = /\b(?:exact[\s\p{Pd}]*priced|source[\s\p{Pd}]*reported|coverage|metered|digest[\s\p{Pd}]*tokens)\b/giu;
@@ -67,8 +68,7 @@ export async function ownerPricingCopy(page, { phone }, state) {
     await openCost(page, range);
     await recordPricing(page, state, `Analytics Cost ${range}`);
     if (phone) {
-      await page.getByRole("button", { name: "About this tab" }).click();
-      await page.locator("#analytics-mobile-info").waitFor();
+      await openAnalyticsInfo(page);
       await recordPricing(page, state, `Analytics Cost ${range} info`);
     }
   }
