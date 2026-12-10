@@ -3747,6 +3747,7 @@ test("Analytics panels load independently and Cost retains only the current quer
       const result = { ...factory, todayPricedUsd: 8, todayTimeZone: "UTC", todaySpendDate: now.slice(0, 10),
         ownerInteractionsPerUnit: { ...ownerInteractionsPerUnit, completedGoals: mode === "no goals" ? 0 : ownerInteractionsPerUnit.completedGoals },
         spend: { ...spend, todayObservedAt: now, observedAt: now, pricedUsd,
+          completedGoals: mode === "no goals" ? 0 : 2, mergedPrs: 4,
           costPerGoalDone: mode === "priced" ? factoryAmount / 2 : null, costPerMergedPr: pricedUsd === null ? null : pricedUsd / 4,
           missingReason: mode === "degraded" ? "Unavailable" : mode === "no goals" ? "No goals done in this range" : undefined },
       };
@@ -3785,7 +3786,7 @@ test("Analytics panels load independently and Cost retains only the current quer
   semonGate.resolve();
   await browserTurn();
   initial = false;
-  assert.deepEqual(values(), ["$24.00", "$8.00", "$12.00", "$6.00"]);
+  assert.deepEqual(values(), ["$24.00", "$12.00", "$6.00"]);
   assert.equal(browser.focused, date);
   assert.equal(date.value, "2026-11-24");
   assert.equal(date.isConnected, true);
@@ -3797,7 +3798,7 @@ test("Analytics panels load independently and Cost retains only the current quer
   assert.match(previewText(cost), /Updating…/);
   await browserTurn();
   assert.equal(body.querySelector(".kpi-grid"), goodKpis);
-  assert.deepEqual(values(), ["$24.00", "$8.00", "$12.00", "$6.00"]);
+  assert.deepEqual(values(), ["$24.00", "$12.00", "$6.00"]);
   assert.match(previewText(cost), /Spend is out of date/);
   assert.deepEqual(panelCounts(panels), good);
 
@@ -3815,7 +3816,7 @@ test("Analytics panels load independently and Cost retains only the current quer
   mode = "no goals";
   refresh();
   await browserTurn();
-  assert.deepEqual(values(), ["$24.00", "$8.00", "$6.00"]);
+  assert.deepEqual(values(), ["$24.00", "$6.00"]);
   assert.match(previewText(body), /Cost per goal done unavailable — no goals completed in this period/);
   assert.doesNotMatch(previewText(cost), /Spend is out of date/);
   assert.equal(panelCounts(panels).cost, good.cost! + 1);
@@ -3836,12 +3837,12 @@ test("Analytics panels load independently and Cost retains only the current quer
 
   newRange.resolve();
   await browserTurn();
-  assert.deepEqual(values(), ["$36.00", "$8.00", "$18.00", "$9.00"]);
+  assert.deepEqual(values(), ["$36.00", "$18.00", "$9.00"]);
   const settled = panelCounts(panels);
   oldRange.resolve();
   await browserTurn();
   assert.deepEqual(panelCounts(panels), settled);
-  assert.deepEqual(values(), ["$36.00", "$8.00", "$18.00", "$9.00"]);
+  assert.deepEqual(values(), ["$36.00", "$18.00", "$9.00"]);
 });
 
 test("Cost names a failed spend refresh and keeps the previous total when available", async (t) => {
@@ -8444,7 +8445,7 @@ test("Analytics Quality shows dated audits only when populated", async () => {
     datedAuditFixture.breakdown.map(({ label, value, note }) => [label, value, note].join(" ")));
 });
 
-test("Cost groups model variants and omits technical spend labels", async (t) => {
+test("Cost omits daily digest breakdowns when window breakdowns are missing", async (t) => {
   const now = "2026-12-03T17:00:00Z";
   const { store, responseFor, globals } = analyticsFixture(t, now);
   store.upsertSpendRollup({ scopeKind: "team", scopeId: null, period: "daily", source: "semon",
@@ -8473,11 +8474,10 @@ test("Cost groups model variants and omits technical spend labels", async (t) =>
   assert.match(previewText(cards[0]!), /Today's spend \$526\.58/);
   assertNoCostJargon(cost);
   const card = (title: string) => cost.querySelectorAll(".band").find((node) => node.querySelector("h2")?.textContent === title)!;
-  assert.match(previewText(card("By Route & Access")), /fixture · subscription \$679\.73 1 call/);
-  const models = card("Top Models").querySelectorAll(".analytics-row");
-  assert.deepEqual(models.map((row) => row.children.slice(0, 2).map(({ textContent }) => textContent)), [
-    ["fixture-model · codex", "$13.00 ($7.00)"], ["fixture-model · claude", "$4.00 ($5.00)"],
-  ]);
+  for (const title of ["Spend by Lane", "Top Models", "By Route & Access"]) {
+    assert.match(previewText(card(title)), /Spend breakdown hasn’t arrived/);
+  }
+  assert.doesNotMatch(previewText(cost), /fixture-model|fixture · subscription/);
 });
 
 test("Analytics Cost shows yesterday’s matching hour and one readable factory error", async (t) => {
@@ -8565,7 +8565,7 @@ test("Analytics Cost uses local Today buckets and preserves historical custom ra
   analyticsTabsOf(view)[1]?.events.get("click")?.();
   const spend = analyticsPanelsOf(view)[1]!;
   const totals = () => spend.querySelectorAll(".kpi-cell").slice(0, 2).map((cell) => cell.querySelector(".kpi-val")?.textContent);
-  assert.deepEqual(totals(), ["$28.00", "$7.00"]);
+  assert.deepEqual(totals(), ["$28.00"]);
   assertNoCostJargon(spend);
   assert.equal(spend.querySelector(".cost-zone")?.textContent, "UTC");
   assert.doesNotMatch(previewText(spend), /\$1,234\.56/);
@@ -8620,7 +8620,7 @@ test("Today Cost keeps measured zero and compares only matching totals", async (
         const factory = Object(result);
         return { ...factory, todayPricedUsd: 0, todaySpendDate: "2026-12-04", todayTimeZone: "Asia/Shanghai",
           spend: { ...factory.spend, rollupPaused: false, todayObservedAt, observedAt,
-            pricedUsd: 0, costPerGoalDone: 0, costPerMergedPr: 0 } };
+            pricedUsd: 0, completedGoals: 1, mergedPrs: 1, costPerGoalDone: 0, costPerMergedPr: 0 } };
       }
       if (path.startsWith("/v1/dashboard")) {
         return { ...Object(result), spend: { ...Object(result).spend, observedAt: "2026-12-03T16:55:00Z" } };
@@ -8678,7 +8678,7 @@ test("Shanghai Cost keeps prior comparisons on their measured windows", async (t
   const kpis = () => cost.querySelector(".kpi-grid")!.children;
   const badges = () => kpis().flatMap((cell) => cell.querySelectorAll(".pill"));
   assert.deepEqual(kpis().map((cell) => cell.querySelector(".kpi-lbl")?.textContent),
-    ["Spend", "Today's spend", "Cost per goal done", "Cost per merged PR"]);
+    ["Spend", "Cost per goal done", "Cost per merged PR"]);
   assert.deepEqual(badges(), []);
   const topbar = browser.element("analytics-topbar-controls");
   assert.equal(browser.element("snapshot-age").textContent, "2 data sources are delayed");

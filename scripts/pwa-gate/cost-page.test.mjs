@@ -1,0 +1,293 @@
+import assert from "node:assert/strict";
+import { once } from "node:events";
+import { readFile } from "node:fs/promises";
+import { createServer } from "node:http";
+import { join } from "node:path";
+import { test } from "node:test";
+import { pathToFileURL } from "node:url";
+
+import { ownerContentFindings, spendContextFindings } from "./owner-experience.mjs";
+
+const { chromium } = await import(pathToFileURL(join(process.env.DUHEM_SIDECAR_DIR, "node_modules/playwright/index.mjs")).href);
+const html = (await readFile(new URL("../../src/platform/dashboard-v2.html", import.meta.url), "utf8"))
+  .replace('<html lang="en">', '<html lang="en" data-auth="proxy">');
+
+const timeZone = "America/Chicago";
+const now = "2026-12-08T18:00:00Z";
+const todayPricedUsd = 20.008;
+const estimateSources = [{
+  harness: "Studio", model: "Example Model", route: null, fallbackLevel: "model",
+  windowDays: 7, windowStart: "2026-12-01", windowEnd: "2026-12-07", sampleSize: 12,
+  backtestErrorPct: 21.3, backtestWindowStart: "2026-12-02", backtestWindowEnd: "2026-12-05", backtestSampleSize: 8,
+}];
+
+function windowSpend(totalUsd, overrides = {}) {
+  return {
+    exactUsd: totalUsd, estimatedUsd: 0, totalUsd, priorExactUsd: 0, priorEstimatedUsd: 0, priorTotalUsd: 0,
+    usdEstimated: false, antigravityListUsd: 0, totalTokens: 0, unpricedTokens: 0, cacheUnknownTokens: 0,
+    cacheRangeOnlyTokens: 0, totalUnpricedTokens: 0, cacheUnknownRange: null, ...overrides,
+  };
+}
+const estimated = windowSpend(6, { exactUsd: 4, estimatedUsd: 2, usdEstimated: true, estimateSources, priorTotalUsd: 5 });
+const mostlyUnpriced = windowSpend(4, { totalTokens: 1200, unpricedTokens: 900, totalUnpricedTokens: 900, priorTotalUsd: 3 });
+const rangeOnly = windowSpend(0, { totalTokens: 3000, cacheUnknownTokens: 3000, cacheRangeOnlyTokens: 3000,
+  totalUnpricedTokens: 3000, cacheUnknownRange: [1, 3] });
+const lane = (name, cost) => ({ name, lane: `team-${name.toLowerCase().replaceAll(" ", "-")}`, status: "active", ...cost });
+const emptyLanes = Array.from({ length: 10 }, (_, index) => lane(`Group ${index + 1}`, windowSpend(0)));
+const byLane = [
+  lane("Release Engineering", windowSpend(6, { priorTotalUsd: 7 })),
+  lane("Platform", estimated), lane("Ops", mostlyUnpriced),
+  lane("Group 1", windowSpend(1.004)), lane("Group 2", windowSpend(1.004)),
+  lane("Alpha", rangeOnly), ...emptyLanes.slice(2),
+];
+const unmapped = lane("Other / unmapped", windowSpend(2));
+const model = (name, spend) => ({ model: name, harness: "Studio", ...spend });
+const longModel = "Example Model With A Long Name That Wraps On A Phone";
+const byModel = [
+  model(longModel, estimated), model(longModel, estimated), model("Alpha Model", rangeOnly),
+  model("Subscription Model", windowSpend(0, { antigravityListUsd: 12 })),
+  model("<synthetic>", estimated), model(" ", estimated), model("Empty Model", windowSpend(0)),
+];
+const byRoute = [
+  { label: "Direct API", access: "team_subscription", calls: 2, usdEst: 18, usdEstimated: true },
+  { label: "unmatched:example", access: "other", calls: 1, usdEst: null, usdRange: [1, 3] },
+  { label: "Local", access: "", calls: 3, usdEst: null, usdRange: null },
+];
+const weeklyBreakdown = {
+  byLane: [
+    lane("Weekly Release", windowSpend(9.297)), lane("Weekly Operations", windowSpend(8.006)),
+    lane("Weekly Research", windowSpend(0)), lane("Weekly Support", windowSpend(0)), ...emptyLanes,
+  ],
+  unmapped: lane("Other / unmapped", windowSpend(2.697)),
+  byModel: [model("Weekly Model", windowSpend(20))],
+  byRoute: [{ label: "Weekly API", access: "", calls: 7, usdEst: 20 }],
+};
+const monthlyBreakdown = {
+  byLane: [lane("Monthly Research", windowSpend(1.005))],
+  unmapped: lane("Other / unmapped", windowSpend(0)),
+  byModel: [model("Monthly Model", windowSpend(1.005))],
+  byRoute: [{ label: "Monthly API", access: "", calls: 1, usdEst: 1.005 }],
+};
+const series = [
+  { bucket: "2026-12-06", partial: false, pricedUsd: 9, completedGoals: 0, costPerGoalDone: null },
+  { bucket: "2026-12-07", partial: false, pricedUsd: 11, completedGoals: 1, costPerGoalDone: 11 },
+];
+const dashboard = { generatedAt: now, githubPrs: [], sourceFreshness: [], spend: { observedAt: now } };
+
+function costResponses(range) {
+  const today = range === "today";
+  const rolling = range === "24h";
+  const noGoals = range === "30d";
+  const comparisonBasis = today ? "same_time_yesterday" : "semon_window";
+  const from = "2026-12-06T06:00:00Z";
+  const completedGoals = noGoals ? 0 : today ? 1 : 4;
+  const mergedPrs = 4;
+  const pricedUsd = today ? todayPricedUsd : noGoals ? 1.005 : 20;
+  const spend = {
+    observedAt: now, todayObservedAt: now, pricedUsd, costPerGoalDone: completedGoals ? pricedUsd / completedGoals : null,
+    costPerMergedPr: pricedUsd / mergedPrs, ...(today ? { completedGoals } : {}), mergedPrs,
+  };
+  const unpriced = {
+    unpricedTokens: 900, cacheUnknownTokens: 3000, cacheRangeOnlyTokens: today ? 0 : 3000,
+    estimatedUsd: today ? 2 : 0, estimatedTokens: today ? 3000 : 0, cacheUnknownRange: [1, 3],
+    estimateSources: today ? estimateSources : [],
+    byHarness: [{ harness: "Studio", unpricedTokens: 900, cacheUnknownRange: null }],
+  };
+  const completeDelta = {
+    comparisonBasis, completeDays: 2, ...spend, priorPricedUsd: 16,
+    completedGoals, priorCompletedGoals: 4, mergedPrs, priorMergedPrs: today ? 2 : 4,
+    priorCostPerGoalDone: 4, priorCostPerMergedPr: today ? 8 : 4,
+  };
+  return {
+    "/v1/factory": {
+      range, from, to: now, granularity: "day", timeZone, spendTimeZone: timeZone, todayTimeZone: timeZone,
+      todayPricedUsd, series: noGoals ? series.slice(0, 1) : series, spend,
+    },
+    "/v1/analytics/summary": {
+      from, to: now, spend,
+      delivery: { priorRange: { to: from, series: series.map((row, index) => ({ ...row, bucket: `2026-12-0${index + 4}` })) } },
+      cost: {
+        completeDelta,
+        unpriced: today ? null : unpriced,
+        todayUnpriced: today ? unpriced : null,
+        todayCompare: { mode: "same_time_yesterday", currentUsd: todayPricedUsd, priorUsd: 16, estimatedUsd: 2 },
+        digest: { byLane: [{ lane: "Old digest lane", todayUsd: 99 }] },
+        windowBreakdown: rolling ? null : {
+          comparisonBasis, timeZone,
+          ...(today ? { byLane, unmapped, byModel, byRoute } : noGoals ? monthlyBreakdown : weeklyBreakdown),
+        },
+      },
+      quality: {}, adoption: {},
+    },
+  };
+}
+
+async function assertLayout(page, panel) {
+  const overflow = await panel.evaluate((node) => {
+    const root = document.documentElement;
+    return [root, node, ...node.querySelectorAll(".cost-row, .cost-row > span, .cost-row-values")]
+      .filter((item) => item.getClientRects().length && item.scrollWidth > item.clientWidth)
+      .map((item) => item.className || item.tagName);
+  });
+  assert.deepEqual(overflow, []);
+  if (page.viewportSize().width === 390) {
+    const undersized = await panel.locator("button:visible").evaluateAll((buttons) => buttons.flatMap((button) => {
+      const { width, height } = button.getBoundingClientRect();
+      return width >= 44 && height >= 44 ? [] : [button.textContent];
+    }));
+    assert.deepEqual(undersized, []);
+  }
+}
+
+test("Chromium renders selected-window Cost figures, breakdowns, and comparisons", { timeout: 60_000 }, async () => {
+  const requests = [];
+  const server = createServer((incoming, outgoing) => {
+    const { pathname, searchParams } = new URL(incoming.url, "http://127.0.0.1");
+    if (pathname === "/") return outgoing.writeHead(200, { "content-type": "text/html; charset=utf-8" }).end(html);
+    if (!pathname.startsWith("/v1/")) return outgoing.writeHead(204).end();
+    const range = searchParams.get("range") ?? "7d";
+    requests.push({ pathname, range, zone: searchParams.get("tz") });
+    const response = costResponses(range)[pathname] ?? {
+      "/v1/dashboard": dashboard, "/v1/semon/analytics": {}, "/v1/hosts": [], "/v1/lanes": [], "/v1/decisions": [],
+      "/v1/adoption": { products: [], pageViews: [], publications: [] },
+    }[pathname] ?? {};
+    return outgoing.writeHead(200, { "content-type": "application/json", "cache-control": "no-store" }).end(JSON.stringify(response));
+  });
+  server.listen(0, "127.0.0.1");
+  await once(server, "listening");
+  const origin = `http://127.0.0.1:${server.address().port}`;
+  let browser;
+  try {
+    browser = await chromium.launch();
+    for (const [width, height, colorScheme] of [[390, 844, "light"], [390, 844, "dark"], [1280, 800, "light"]]) {
+      const page = await browser.newPage({ viewport: { width, height }, colorScheme, hasTouch: width === 390, timezoneId: timeZone, serviceWorkers: "block" });
+      page.setDefaultTimeout(5000);
+      await page.clock.setFixedTime(new Date(now));
+      const panel = page.locator("#analytics-cost");
+      const body = panel.locator(".panel-body");
+      const spend = panel.locator('[data-drill-target="spend"]');
+      const goal = panel.locator('[data-drill-target="cost-per-goal"]');
+      const pr = panel.locator(".kpi-cell").filter({ hasText: "Cost per merged PR" });
+      const card = (heading) => panel.locator(".band").filter({ has: page.getByRole("heading", { name: heading, exact: true }) });
+      const lanes = card("Spend by Lane");
+      const models = card("Top Models");
+      const routes = card("By Route & Access");
+      const breakdownValue = (section, name) => section.locator(".cost-row")
+        .filter({ has: page.getByText(name, { exact: true }) }).locator(".cost-row-values > :first-child");
+      const load = async (range, expected) => {
+        await page.goto(`${origin}/#analytics/cost?range=${range}&compare=on`, { waitUntil: "domcontentloaded" });
+        await panel.getByText(expected, { exact: true }).first().waitFor();
+      };
+      await load("today", "Compared with same time yesterday");
+      assert.equal(await panel.getByText("Compared with same time yesterday", { exact: true }).count(), 3);
+      assert.equal(await spend.locator(".kpi-val").innerText(), "$20.01");
+      assert.equal(await spend.locator(".kpi-val").count(), 1);
+      assert.match(await spend.innerText(), /Partial total · 900 tokens unpriced \(Studio\)/);
+      assert.doesNotMatch(await spend.innerText(), /range/);
+      const estimate = spend.getByRole("button", { name: "Includes $2.00 estimated" });
+      const explanation = "Estimated from the last 7 days' cache mix · backtest error +21% (Dec 2–5)";
+      assert.equal(await estimate.getAttribute("title"), explanation);
+      assert.equal(await estimate.getAttribute("aria-expanded"), "false");
+      if (width === 390) await estimate.tap();
+      else await estimate.click();
+      await spend.getByText(explanation, { exact: true }).waitFor();
+      assert.equal(await estimate.getAttribute("aria-expanded"), "true");
+      assert.match(await goal.innerText(), /1 goal · change hidden below 3/);
+      assert.match(await pr.innerText(), /4 merged PRs · prior period below 3/);
+      assert.doesNotMatch((await goal.innerText()) + (await pr.innerText()), /%/);
+      assert.equal(await lanes.locator(".cost-row:visible").count(), 12);
+      await lanes.getByRole("button", { name: "Show all 14 lanes" }).click();
+      const visible = lanes.locator(".cost-row:visible");
+      assert.equal(await visible.count(), 16);
+      for (const entry of byLane) await lanes.getByText(entry.name, { exact: true }).waitFor();
+      assert.match(await lanes.innerText(), /Other \/ unmapped/);
+      assert.match(await visible.filter({ hasText: "Alpha" }).innerText(), /Unpriced · 3K tokens · \$1\.00–\$3\.00 est\./);
+      assert.match(await visible.filter({ hasText: "Ops" }).innerText(), /Partial/);
+      assert.doesNotMatch(await visible.filter({ hasText: "Ops" }).innerText(), /%/);
+      assert.match(await visible.filter({ hasText: "Group 10" }).innerText(), /\$0\.00/);
+      assert.equal(await breakdownValue(lanes, "Group 1").innerText(), "$1.01");
+      assert.equal(await breakdownValue(lanes, "Group 2").innerText(), "$1.00");
+      const values = await visible.locator(".cost-row-values > :first-child").allInnerTexts();
+      const rowSum = values.slice(0, -1).reduce((sum, value) => sum + Number(/^\$([\d.]+)/.exec(value)?.[1] ?? 0), 0);
+      assert.equal(await lanes.locator("[data-cost-lane-total] .cost-row-values").innerText(), `$${rowSum.toFixed(2)}`);
+      assert.equal(await spend.locator(".kpi-val").innerText(), `$${rowSum.toFixed(2)}`);
+      assert.doesNotMatch(await lanes.innerText(), /team-|Old digest lane/);
+      await lanes.getByRole("button", { name: "Show top 10" }).click();
+      assert.equal(await visible.count(), 12);
+      await lanes.getByText("Other / unmapped", { exact: true }).waitFor();
+      assert.equal(await models.locator(".cost-row").count(), 3);
+      await models.getByText(`${longModel} · Studio`, { exact: true }).waitFor();
+      await models.getByRole("heading", { name: "Excluded from priced total" }).waitFor();
+      const modelEstimate = models.getByRole("button", { name: "$6.00 est." });
+      await modelEstimate.click();
+      await models.getByText(explanation, { exact: true }).waitFor();
+      assert.match(await models.innerText(), /Alpha Model · Studio\s+3K tokens\s+\$1\.00–\$3\.00 range/);
+      const listOnly = models.locator("h3 ~ .cost-row").filter({ hasText: "Subscription Model · Studio" });
+      assert.match(await listOnly.innerText(), /\$12\.00 list price/);
+      assert.doesNotMatch(await models.innerText(), /Unavailable|<synthetic>|Empty Model|\$0\.00/);
+      assert.match(await routes.innerText(), /Direct API · team subscription\s+\$18\.00 est\.\s+2 calls/);
+      assert.match(await routes.innerText(), /Other\s+\$1\.00–\$3\.00 range\s+1 call/);
+      assert.match(await routes.innerText(), /Local\s+Unpriced\s+3 calls/);
+      assert.doesNotMatch(await routes.innerText(), /unmatched:|Other · other/i);
+      const costCopy = await body.innerText();
+      assert.doesNotMatch(costCopy, /previous daily averages|America\/Chicago/);
+      const period = width === 390 ? page.locator(".topbar .analytics-range-btn > span:first-child") : panel.locator(".analytics-range button[aria-pressed=true]");
+      const headerLabel = await period.innerText();
+      const headerZone = width === 390 ? headerLabel.split(" · ")[1] : await panel.locator(".cost-zone").innerText();
+      assert.equal(headerZone, timeZone);
+      assert.deepEqual(spendContextFindings([{ route: "Cost", header: { period: [headerLabel.split(" · ")[0]], timeZone: [headerZone] },
+        cards: { period: costCopy.split("\n").map((text) => text.trim()).filter((text) => text === "Today"),
+          timeZone: costCopy.includes(timeZone) ? [timeZone] : [] } }]), []);
+      const copy = [{ area: "Cost", text: costCopy }];
+      if (width === 390) {
+        const info = page.getByRole("button", { name: "About this tab" });
+        await info.click();
+        copy.push({ area: "Cost info", text: await page.locator("#analytics-mobile-info").innerText() });
+        await info.click();
+      }
+      assert.deepEqual(ownerContentFindings(copy), []);
+      await assertLayout(page, panel);
+      const chart = panel.locator('[data-metric="costPerGoalDone"]');
+      await chart.locator(".analytics-hit").first().dispatchEvent("click");
+      const readout = await chart.locator(".analytics-readout").innerText();
+      assert.match(readout, /No goal finished/);
+      assert.doesNotMatch(readout, /Unavailable/);
+
+      await lanes.getByRole("button", { name: "Show all 14 lanes" }).click();
+      await load("7d", "Compared with prior window");
+      await lanes.getByRole("button", { name: "Show top 10" }).waitFor();
+      assert.equal(await visible.count(), 16);
+      assert.equal(await breakdownValue(lanes, "Weekly Release").innerText(), "$9.30");
+      assert.equal(await breakdownValue(lanes, "Weekly Operations").innerText(), "$8.00");
+      assert.equal(await breakdownValue(lanes, "Other / unmapped").innerText(), "$2.70");
+      assert.equal(await breakdownValue(lanes, "Total").innerText(), "$20.00");
+      assert.equal(await breakdownValue(models, "Weekly Model · Studio").innerText(), "$20.00");
+      assert.equal(await breakdownValue(routes, "Weekly API").innerText(), "$20.00");
+      assert.equal(await lanes.getByText("Release Engineering", { exact: true }).count(), 0);
+      assert.equal(await models.getByText(`${longModel} · Studio`, { exact: true }).count(), 0);
+      assert.equal(await routes.getByText("Direct API · team subscription", { exact: true }).count(), 0);
+      await lanes.getByRole("button", { name: "Show top 10" }).click();
+      assert.match(await spend.innerText(), /Partial total · 3\.9K tokens unpriced \(Studio\) · \$1\.00–\$3\.00 range/);
+      assert.equal(await spend.getByRole("button", { name: /estimated/ }).count(), 0);
+      assert.match(await goal.innerText(), /4 goals/);
+      assert.match(await goal.locator(".pill").innerText(), /\+25%/);
+      assert.match(await pr.locator(".pill").innerText(), /\+25%/);
+      await assertLayout(page, panel);
+      await load("30d", "Cost per goal done unavailable — no goals completed in this period");
+      assert.equal(await goal.count(), 0);
+      assert.equal(await breakdownValue(lanes, "Monthly Research").innerText(), "$1.01");
+      assert.equal(await breakdownValue(lanes, "Total").innerText(), "$1.01");
+      assert.equal(await breakdownValue(models, "Monthly Model · Studio").innerText(), "$1.01");
+      assert.equal(await breakdownValue(routes, "Monthly API").innerText(), "$1.01");
+      await load("24h", "Breakdowns are shown for calendar ranges.");
+      assert.equal(await body.getByText("Breakdowns are shown for calendar ranges.", { exact: true }).count(), 3);
+      assert.doesNotMatch(await body.innerText(), /Old digest lane/);
+      await page.close();
+    }
+    assert(requests.some(({ pathname, range, zone }) => pathname === "/v1/analytics/summary" && range === "today" && zone === timeZone));
+  } finally {
+    await browser?.close();
+    server.closeAllConnections();
+    await new Promise((resolve, reject) => server.close((error) => error ? reject(error) : resolve()));
+  }
+});
