@@ -1091,6 +1091,14 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
 .analytics-row:has(> :nth-child(3)) { grid-template-columns: minmax(0, 1fr) auto auto }
 .analytics-row-name { min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis }
 .analytics-row > :not(:first-child) { white-space: nowrap; flex-shrink: 0 }
+.analytics-row.today-spend-row { grid-template-columns: minmax(0, 1fr) fit-content(60%) }
+.analytics-row.today-spend-row > :last-child { min-width: 0; white-space: normal; text-align: end }
+.today-spend-row small { display: block; font-size: 15px; overflow-wrap: anywhere }
+.cache-estimate-details { overflow-wrap: anywhere }
+.cache-estimate-details summary { cursor: pointer }
+.card.cache-estimate-details { padding-inline: 12px }
+.card.cache-estimate-details summary { min-height: 44px }
+.card.cache-estimate-details[open] { padding-bottom: 12px }
 .cost-pricing > summary.analytics-row {
   grid-template-columns: minmax(0, 1fr) fit-content(58%) auto;
   min-height: 44px; cursor: pointer; list-style: none;
@@ -1721,6 +1729,8 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
   const bucketZoneLabel = ({ granularity, timeZone, timeZoneOffset }) =>
     `${granularity === "hour" ? "Hours" : "Days"} in ${zoneLabel(timeZone, timeZoneOffset)}`;
   const bucketTime = (bucket) => Date.parse(bucket.length === 13 ? `${bucket}:00:00Z` : bucket);
+  const bucketStart = ({ bucket, spendInterval }) => spendInterval ? Date.parse(spendInterval.from) : bucketTime(bucket);
+  const bucketIdentity = ({ bucket, spendInterval }) => spendInterval?.from ?? bucket;
   const latestCompleteIndex = (rows) => {
     const index = rows.findLastIndex((row) => !row.partial);
     return index < 0 ? rows.length - 1 : index;
@@ -1730,20 +1740,20 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
       month: "short", day: "numeric", timeZone: "UTC",
     }).format(new Date(row.bucket.slice(0, 10)));
     const clock = new Intl.DateTimeFormat("en-GB", { timeZone, hour: "2-digit", minute: "2-digit", hourCycle: "h23" });
-    const start = bucketTime(row.bucket);
-    return `${clock.format(start)}–${clock.format(start + 3_600_000)}`;
+    const start = bucketStart(row);
+    const end = row.spendInterval ? Date.parse(row.spendInterval.to) : start + 3_600_000;
+    return `${clock.format(start)}–${clock.format(end)}`;
   }
-  function bucketDisplay({ bucket }, timeZone = activeTimeZone()) {
-    if (bucket.length !== 13) return bucket;
-    if (timeZone === "UTC") return `${bucket.replace("T", " ")}:00`;
-    const time = bucketTime(bucket);
+  function bucketDisplay(row, timeZone = activeTimeZone()) {
+    if (row.bucket.length !== 13) return row.bucket;
+    const time = bucketStart(row);
     const clock = new Intl.DateTimeFormat("en-GB", { timeZone, hour: "2-digit", minute: "2-digit", hourCycle: "h23" });
     return `${zoneDay(time, timeZone)} ${clock.format(time)}`;
   }
-  function bucketZone({ bucket }, timeZone = activeTimeZone(), offset) {
-    if (bucket.length === 13 && timeZone !== "UTC") {
+  function bucketZone(row, timeZone = activeTimeZone(), offset) {
+    if (row.bucket.length === 13 && timeZone !== "UTC") {
       const formatter = new Intl.DateTimeFormat("en-US", { timeZone, timeZoneName: "shortOffset" });
-      offset = formatter.formatToParts(bucketTime(bucket)).find(({ type }) => type === "timeZoneName").value.replace(/^GMT(?:[+-]0(?::00)?)?$/, "UTC").replace("GMT", "UTC");
+      offset = formatter.formatToParts(bucketStart(row)).find(({ type }) => type === "timeZoneName").value.replace(/^GMT(?:[+-]0(?::00)?)?$/, "UTC").replace("GMT", "UTC");
     }
     return zoneLabel(timeZone, offset);
   }
@@ -3521,7 +3531,8 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
     const coverage = data.spend?.unpricedShare;
     const coverageNote = coverage == null ? null : note(`${percent(coverage)} of recorded steps unpriced`);
     const backfillNote = data.spend?.partialBackfill ? pill("Partial spend history", "warn") : null;
-    const spendNote = data.spendSeries ? note(`${dailySpendUtcNote} · see Analytics Cost`) : null;
+    const spendNote = data.spendSeries ? note(data.granularity === "hour" ? "See Analytics Cost for split spend intervals"
+      : `${dailySpendUtcNote} · see Analytics Cost`) : null;
     const ratioNote = note(goalSpendRatioDescription);
     root.append(group("div", "inline-header factory-activity-head", el("h2", "Factory Activity"), controls), picker, ...(spendNote ? [spendNote] : []), ...(coverageNote ? [coverageNote] : []), ...(backfillNote ? [backfillNote] : []), legend, plot, inspectNav, ratioNote);
     function draw() {
@@ -5276,7 +5287,7 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
       }
       matches = new Map(entries.map((entry) => {
         const item = button(entry.label, () => {
-          selection.bucket ??= current.bucket;
+          selection.bucket ??= bucketIdentity(current);
           selection[name] = drill = entry.id;
           render()?.focus();
         });
@@ -5354,7 +5365,7 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
     }
     const chartValue = key === "interactionsPerMergedPr" ? interactionsPerMerge : (row) => row[key];
     const values = rows.map(chartValue);
-    const previous = prior.map(chartValue);
+    const previous = prior.map((row) => row && chartValue(row));
     const measuredValues = [...values, ...previous].filter(Number.isFinite);
     const rawMax = Math.max(0, baseline ?? 0, ...measuredValues);
     const maximum = rawMax > 0 ? niceAxisMax(rawMax) : 1;
@@ -5431,7 +5442,7 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
     function inspect(index) {
       selected = index;
       const row = rows[index];
-      card.dataset.selected = row.bucket;
+      card.dataset.selected = bucketIdentity(row);
       marker.setAttribute("x1", x(index));
       marker.setAttribute("x2", x(index));
       const position = x(index) / width;
@@ -5456,16 +5467,22 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
   }
   function analyticsMultiples(definitions, rows, prior, selection, { timeZone = activeTimeZone(), timeZoneOffset, baseline, s5BaselineLabel, showZone = true, breakdownFor } = {}) {
     if (!rows.length) return analyticsGrid(...definitions.map((metric) => analyticsChart(metric, rows, prior).card));
-    let index = rows.findIndex(({ bucket }) => bucket === selection.bucket);
+    let index = rows.findIndex((row) => bucketIdentity(row) === selection.bucket);
     if (index < 0 && selection.bucket && breakdownFor) {
-      const fromHour = selection.bucket.length === 13;
+      const identity = selection.bucket;
+      const selected = identity.length > 13
+        ? { bucket: identity.slice(0, 13), spendInterval: { from: identity } } : { bucket: identity };
+      const fromHour = selected.bucket.length === 13;
       if (fromHour !== (rows[0].bucket.length === 13)) {
-        const day = bucketDisplay({ bucket: selection.bucket }, timeZone).slice(0, 10);
+        const day = bucketDisplay(selected, timeZone).slice(0, 10);
         const matches = rows.filter((row) => bucketDisplay(row, timeZone).startsWith(day));
-        if (matches.length) index = rows.indexOf(matches[latestCompleteIndex(matches)]);
+        if (matches.length) {
+          index = rows.indexOf(matches[latestCompleteIndex(matches)]);
+          selection.bucket = bucketIdentity(rows[index]);
+        }
       }
       if (index < 0) {
-        selection.clearedInterval = bucketDisplay({ bucket: selection.bucket }, timeZone);
+        selection.clearedInterval = bucketDisplay(selected, timeZone);
         delete selection.bucket;
       }
     }
@@ -5499,7 +5516,7 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
       full.textContent = `Inspecting ${current}${compared ? ` vs ${compared}` : ""}${showZone ? ` · ${bucketZone(row, timeZone, timeZoneOffset)}` : ""}`;
       short.textContent = `${day(current)}${current.length > 10 ? `, ${current.slice(11)}` : ""}${compared ? ` vs ${day(compared)}` : ""}`;
       short.title = showZone && row.bucket.length === 13
-        ? `${full.textContent} · UTC ${[row, priorBucket].filter(Boolean).map(({ bucket }) => isoTime(bucketTime(bucket))).join(" · ")}`
+        ? `${full.textContent} · UTC ${[row, priorBucket].filter(Boolean).map((bucket) => isoTime(bucketStart(bucket))).join(" · ")}`
         : full.textContent;
       previous.disabled = index === 0;
       next.disabled = index === rows.length - 1;
@@ -5510,8 +5527,8 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
     }
     function select(selected) {
       index = Math.max(0, Math.min(selected, rows.length - 1));
-      // Following the newest bucket lets a rolling range advance on the next refresh.
-      selection.bucket = breakdownFor || index !== rows.length - 1 ? rows[index].bucket : undefined;
+      // Keep an explicit drill selection across redraws.
+      selection.bucket = breakdownFor || index !== rows.length - 1 ? bucketIdentity(rows[index]) : undefined;
       delete selection.clearedInterval;
       inspect();
     }
@@ -5698,7 +5715,7 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
     const todaySpend = factory.todayPricedUsd !== undefined ? factory.todayPricedUsd : (() => {
       const spendRows = factory.spendSeries ?? factory.series;
       const todayRows = factory.granularity === "hour"
-        ? spendRows.filter((row) => zoneDay(bucketTime(row.bucket), spendZone) === today)
+        ? spendRows.filter((row) => zoneDay(bucketStart(row), spendZone) === today)
         : spendRows.filter((row) => row.bucket === today);
       return todayRows.some((row) => Number.isFinite(row.pricedUsd))
         ? todayRows.reduce((total, row) => total + (row.pricedUsd ?? 0), 0) : null;
@@ -5741,7 +5758,9 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
     const cause = Number.isFinite(pricedSteps) && Number.isFinite(unpricedSteps) && totalSteps > 0
       ? `${number(unpricedSteps)} of ${number(totalSteps)} steps unpriced`
       : unpricedTokens > 0 ? `${number(unpricedTokens)} tokens unpriced` : "step breakdown unavailable — cause unknown";
-    const coverage = hostMeter("Priced tokens", 100 - unpriced);
+    const cacheEstimated = local ? local.total_tokens > 0 ? 100 * (local.cache_estimated_tokens ?? 0) / local.total_tokens : 0
+      : coverageToday.cache_estimated_pct ?? 0;
+    const coverage = hostMeter("Priced tokens", Math.max(0, 100 - unpriced - cacheEstimated));
     coverage.dataset.tone = unpriced > 5 ? "warn" : "good";
     const cap = unpriced > 5 ? "above" : unpriced === 5 ? "at" : "below";
     const last24h = spend.totals["24h"]?.metered_exact_usd;
@@ -5755,7 +5774,8 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
         analyticsKpis(
           kpi("Last 24h", last24h == null ? "Unavailable" : money(last24h), "Metered exact USD in the last 24 hours"),
           kpi("Today", spendMoney(today), `Metered exact USD since midnight ${window?.tz ?? "UTC"}`)),
-        coverage, note(`${number(unpriced)}% unpriced (${cause}; ${cap} 5% alert cap)`)));
+        coverage, note(`${number(unpriced)}% unpriced (${cause}; ${cap} 5% alert cap)`),
+        ...(cacheEstimated > 0 ? [note(`${number(cacheEstimated)}% with an estimated cache split`)] : [])));
   }
   const spendLabel = (label) => label
     .replace(/\bexact[\s\p{Pd}]*priced\b/giu, "recorded")
@@ -5763,6 +5783,48 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
     .replace(/\bcoverage\b/giu, "data")
     .replace(/\bmetered\b/giu, "usage-based")
     .replace(/\bdigest[\s\p{Pd}]*tokens\b/giu, "usage");
+  const cacheRangeLabel = ([low, high]) => `${money(low)}–${money(high)} cache range`;
+  const cacheEstimateLabel = (usd) => `${spendMoney(usd)} estimated (cache split from backtest)`;
+  const knownCacheProxyLabel = (usd) => `${money(usd)} known-cache proxy`;
+  const planListLabel = (usd) => `${usd < 0.01 ? "<$0.01" : money(usd)} plan list estimate`;
+  function cacheEstimateUsage(estimated, unknown, unit) {
+    if (!Number.isFinite(estimated)) return null;
+    return `${number(estimated)}${Number.isFinite(unknown) ? ` of ${number(unknown)} cache-unknown` : ""} ${unit} estimated`;
+  }
+  function cacheEstimateDetails({ range, estimatedTokens, unknownTokens, estimatedSteps, unknownSteps, cohorts }) {
+    const usage = [cacheEstimateUsage(estimatedTokens, unknownTokens, "tokens"),
+      cacheEstimateUsage(estimatedSteps, unknownSteps, "steps")].filter(Boolean).join(" · ");
+    if (!range && !usage && !cohorts.length) return null;
+    return group("details", "card cache-estimate-details",
+      el("summary", "Cache estimate details"),
+      ...(range ? [note(cacheRangeLabel(range))] : []),
+      ...(usage ? [note(usage)] : []),
+      ...cohorts.map((cohort) => {
+        const { model, harness, donor_model: donor, basis, historical_error: error } = cohort;
+        const signed = basis === "direct_model" && model === donor && donor === "claude-opus-5-5"
+          ? error?.observed_signed_pct : undefined;
+        const result = !Number.isFinite(signed) ? null : signed === 0 ? "matched recorded cost"
+          : `${number(Math.abs(signed))}% ${signed < 0 ? "below" : "above"} recorded cost`;
+        return group("div", "stack",
+          el("strong", `${model} · ${harness}`),
+          note(`${cacheEstimateLabel(cohort.cache_estimated_usd)} · ${basis === "direct_model" ? "Direct model" : "Same family"} · Donor ${donor}`),
+          note(`Training window ${cohort.training_start_utc} to ${cohort.training_end_utc_exclusive} UTC (end exclusive)`),
+          ...[cacheEstimateUsage(cohort.cache_estimated_tokens, cohort.cache_unknown_tokens, "tokens"),
+            cacheEstimateUsage(cohort.cache_estimated_steps, cohort.cache_unknown_steps, "steps")].filter(Boolean).map(note),
+          ...(result ? [note(`Historical backtest sample · ${result} · ${error.test_start_utc} to ${error.test_end_utc_exclusive} UTC (end exclusive)`)] : []));
+      }));
+  }
+  function todaySpendDisplay({ exactUsd, knownCacheProxyUsd, cacheEstimatedUsd, cacheUnknownRange, antigravityListUsd, partial }) {
+    const hasCacheEstimate = Number.isFinite(cacheEstimatedUsd);
+    const details = [
+      ...(partial ? [cacheUnknownRange && !hasCacheEstimate ? "Pricing incomplete" : "Partial"] : []),
+      ...(exactUsd !== null && (partial || knownCacheProxyUsd > 0 || antigravityListUsd > 0) ? ["Exact subtotal"] : []),
+      ...(knownCacheProxyUsd > 0 ? [exactUsd === null ? "Known-cache proxy" : knownCacheProxyLabel(knownCacheProxyUsd)] : []),
+      ...(hasCacheEstimate ? [cacheEstimateLabel(cacheEstimatedUsd)] : []),
+      ...(antigravityListUsd > 0 ? [planListLabel(antigravityListUsd)] : []),
+    ];
+    return { amount: exactUsd ?? (knownCacheProxyUsd > 0 ? knownCacheProxyUsd : null), detail: details.join(" · ") };
+  }
   function costPricing(row) {
     const { exactUsd, estimatedUsd, antigravityListUsd, totalTokens, totalUnpricedTokens, pricedSteps, unpricedSteps } = row;
     const countsKnown = Number.isSafeInteger(pricedSteps) && Number.isSafeInteger(unpricedSteps);
@@ -5801,20 +5863,28 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
   }
   function analyticsCost(factory, { cost, delivery }, estimate, rows, prior, selection, comparing) {
     const { spend, range, granularity, spendTimeZone } = factory;
-    const { digest } = cost;
+    const { digest, todayBreakdown, cacheEstimate } = cost;
     const today = range === "today";
+    const liveToday = today && todayBreakdown !== undefined;
+    const todayTotal = liveToday && todayBreakdown ? todaySpendDisplay(todayBreakdown.total) : null;
     const todaySpend = todayMetered(factory);
     const rangeSpend = spend.pricedUsd;
-    const total = today ? todaySpend ?? rangeSpend : rangeSpend;
+    const total = liveToday ? todayTotal?.amount : today ? todaySpend ?? rangeSpend : rangeSpend;
     const spendRows = factory.spendSeries ?? rows;
     const delta = cost.completeDelta === undefined && prior.length ? delivery.completeDelta : cost.completeDelta;
+    const comparable = !today || (liveToday ? Number.isFinite(todayBreakdown?.priorExactUsd)
+      : delta?.comparisonBasis === "same_time_yesterday" && delta.pricedShare === 1 && delta.priorPricedShare === 1);
     const costDelta = comparing && (delta?.comparisonBasis === "same_time_yesterday" || delta?.completeDays > 0) ? delta : null;
     const periodBadge = (value, key, priorKey) =>
-      Number.isFinite(value) && value === costDelta?.[key] && rangeSpend === costDelta.pricedUsd
+      comparable && Number.isFinite(value) && value === costDelta?.[key] && rangeSpend === costDelta.pricedUsd
         ? completeDayBadge(costDelta, key, priorKey, true) : null;
-    const todayBadge = comparing && Number.isFinite(todaySpend) && todaySpend === cost.todayCompare?.currentUsd
-      ? todaySpendBadge(cost.todayCompare, todaySpendZone(factory)) : null;
-    const spendReason = spend.rollupPaused ? "Spend updates are paused" : "Spend data hasn’t arrived";
+    const todayBadge = !comparing ? null : liveToday
+      ? completeDayBadge({ comparisonBasis: "same_time_yesterday",
+        exactUsd: todayBreakdown?.total.exactUsd, priorExactUsd: todayBreakdown?.priorExactUsd }, "exactUsd", "priorExactUsd", true)
+      : !today && Number.isFinite(todaySpend) && todaySpend === cost.todayCompare?.currentUsd
+        ? todaySpendBadge(cost.todayCompare, todaySpendZone(factory)) : null;
+    const spendReason = spend.rollupPaused ? "Spend updates are paused"
+      : liveToday && todayBreakdown ? "No usage-based price reported" : "Spend data hasn’t arrived";
     const unpriced = today ? estimate?.windows?.find(({ key }) => key === "today")?.unpricedPct
       ?? digest?.pricingCoverage?.unpricedPct : null;
     const someUnpriced = unpriced > 5 || spend.unpricedShare > 0.05;
@@ -5852,7 +5922,7 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
         "muted cost-unit-note"));
     }
     const hourlySpend = today && granularity === "hour" && spendRows[0]?.bucket.length === 13;
-    const hourlySpendComparison = hourlySpend && prior.some(({ pricedUsd }) => Number.isFinite(pricedUsd));
+    const hourlySpendComparison = hourlySpend && prior.some((row) => Number.isFinite(row?.pricedUsd));
     const window = cost.windowBreakdown;
     const hasWindowActivity = ({ totalTokens, exactUsd, estimatedUsd, pricedSteps, unpricedSteps, antigravityListUsd, totalUnpricedTokens }) =>
       totalTokens > 0 || exactUsd > 0 || estimatedUsd > 0 || pricedSteps > 0 || unpricedSteps > 0
@@ -5886,26 +5956,45 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
       .map((metric) => ({ ...metric, format: spendMoney,
         label: metric.key === "pricedUsd" ? granularity === "hour" ? "Hourly spend" : "Daily spend" : metric.label,
         hourlySpendComparison: metric.key === "pricedUsd" && hourlySpendComparison }));
-    const drivers = (entries, name) => (entries ?? []).map((entry) => {
-      const { todayUsd, prev7dDailyAvgUsd: average } = entry;
+    const drivers = (entries, name) => (entries ?? []).map(({ todayUsd, ...entry }) => {
       if (!(todayUsd > 0)) return costPricingRow(spendLabel(name(entry)), { status: "Unavailable",
         reason: "The daily estimate doesn’t include counts to distinguish zero spend from missing prices." });
-      return analyticsRow(spendLabel(name(entry)), average == null ? spendMoney(todayUsd) : `${spendMoney(todayUsd)} (${money(average)})`,
-        analyticsDelta(todayUsd, average, { lowerIsBetter: true }));
+      return analyticsRow(spendLabel(name(entry)), spendMoney(todayUsd));
     });
-    const unavailable = digest === null ? "Spend breakdown hasn’t arrived." : "No recorded spending in this breakdown.";
+    const todayDrivers = (entries, name) => (entries ?? []).map((entry) => {
+      const { amount, detail } = todaySpendDisplay(entry);
+      const row = analyticsRow(name(entry), spendMoney(amount));
+      row.classList.toggle("today-spend-row", true);
+      if (detail) row.children[1].append(el("small", detail, "muted"));
+      if (entry.cacheUnknownRange) {
+        row.children[1].append(group("details", "cache-estimate-details",
+          el("summary", "Cache range"), el("small", cacheRangeLabel(entry.cacheUnknownRange), "muted")));
+      }
+      return row;
+    });
+    const unavailable = (today ? !todayBreakdown : !digest) ? "Spend breakdown hasn’t arrived." : "No recorded spending in this breakdown.";
     const breakdown = (title, rows, scope) => analyticsCard(title, ...(rows.length ? [...(scope ? [note(scope)] : []), ...rows] : [note(unavailable)]));
-    const priorAverage = "Current day estimates, with previous daily averages in parentheses.";
     const windowDrivers = (title, entries, name, legacy, legacyName) => window
       ? analyticsCard(title, note("Semon totals for the selected reporting period."),
         ...entries.map((row) => costPricingRow(spendLabel(name(row)), costPricing(row))),
         ...(!entries.length ? [note("Semon returned no rows for this breakdown.")] : []))
       : analyticsCard(title, note("Selected-period pricing details are unavailable."),
-        ...(legacy?.length ? [note(priorAverage), ...drivers(legacy, legacyName)] : []));
+        ...(legacy?.length ? [note("Current day estimates."), ...drivers(legacy, legacyName)] : []));
     const quota = digest?.antigravityQuota;
     const plan = digest || estimate?.planSpend?.observedAt ? estimate?.planSpend : null;
-    const spendBadge = periodBadge(total, "pricedUsd", "priorPricedUsd") ?? (today ? todayBadge : null);
-    const spendCard = kpi(today ? "Today's spend" : "Spend", spendMoney(total), explainSpend(total), { target: "spend", badge: spendBadge });
+    const spendBadge = liveToday ? todayBadge : periodBadge(total, "pricedUsd", "priorPricedUsd");
+    const hasCacheEstimate = Number.isFinite(cacheEstimate?.usd);
+    const { knownCacheProxyUsd, antigravityListUsd } = spend;
+    const spendDetail = todayTotal ? todayTotal.detail : [
+      cacheEstimate?.range && !hasCacheEstimate ? "Pricing incomplete" : explainSpend(total),
+      total > 0 && (knownCacheProxyUsd > 0 || antigravityListUsd > 0) ? "Exact subtotal" : null,
+      knownCacheProxyUsd > 0 ? knownCacheProxyLabel(knownCacheProxyUsd) : null,
+      hasCacheEstimate ? cacheEstimateLabel(cacheEstimate.usd) : null,
+      antigravityListUsd > 0 ? planListLabel(antigravityListUsd) : null,
+    ].filter(Boolean).join(" · ");
+    const cacheDetails = cacheEstimate && (hasCacheEstimate || cacheEstimate.range) ? cacheEstimateDetails(cacheEstimate) : null;
+    const spendCard = kpi(today ? "Today's spend" : "Spend", spendMoney(total), spendDetail,
+      { target: "spend", badge: spendBadge });
     const pairs = costDelta && completePairDates(spendRows, prior, spendTimeZone, { priced: true });
     const spendComparisonScope = !costDelta ? ""
       : !costDelta.priorPrCostWindowUnverified && costDelta.comparisonBasis !== "semon_window"
@@ -5913,7 +6002,9 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
         ? `${pairs.current} and ${pairs.prior} (${spendTimeZone}).`
         : [bounds && `Current window · ${bounds.start} to ${bounds.end} (end excluded, ${window.timeZone}).`,
           !costDelta.priorPrCostWindowUnverified && "Exact prior comparison bounds are unavailable."].filter(Boolean).join(" ");
-    const todayCosts = comparing && Number.isFinite(todaySpend) && todaySpend === cost.todayCompare?.currentUsd && Number.isFinite(cost.todayCompare.priorUsd);
+    const todayPrior = liveToday ? todayBreakdown?.priorExactUsd : cost.todayCompare?.priorUsd;
+    const todayCosts = comparing && Number.isFinite(todaySpend) && Number.isFinite(todayPrior)
+      && (liveToday ? todaySpend === todayBreakdown.total.exactUsd : todaySpend === cost.todayCompare?.currentUsd);
     const cutoff = Math.min(Date.parse(factory.observedEnd), Date.parse(spend.todayObservedAt ?? factory.observedEnd));
     const dailyPair = (timeZone) => {
       const day = zoneDay(cutoff, timeZone);
@@ -5928,8 +6019,10 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
         ...(!today && Number.isFinite(todaySpend) && todaySpend !== total
           ? [kpi("Today's spend", spendMoney(todaySpend), explainSpend(todaySpend), { badge: todayBadge })] : []),
         ...unitCosts),
-      ...(todayCosts && Number.isFinite(cutoff) ? [analyticsInfoCopy(`Today's spend ${money(todaySpend)} and ${money(cost.todayCompare.priorUsd)} on ${dailyPair(todaySpendZone(factory))}. ${cost.todayCompare.mode === "same_time_yesterday" ? "Same elapsed time both days." : "Prior value covers the full prior day."}`)] : []),
-      ...(costDelta && Number.isFinite(total) && total === costDelta.pricedUsd ? [
+      ...(cacheDetails ? [cacheDetails] : []),
+      ...(todayBreakdown ? [analyticsMetaNote("The total compares with the same elapsed time yesterday when both periods have exact prices. Lane and model rows show today’s amounts. Plan list prices are separate from usage-based spend.")] : []),
+      ...(todayCosts && Number.isFinite(cutoff) ? [analyticsInfoCopy(`Today's spend ${money(todaySpend)} and ${money(todayPrior)} on ${dailyPair(todaySpendZone(factory))}. ${liveToday || cost.todayCompare.mode === "same_time_yesterday" ? "Same elapsed time both days." : "Prior value covers the full prior day."}`)] : []),
+      ...(costDelta && !liveToday && comparable && Number.isFinite(total) && total === costDelta.pricedUsd ? [
         analyticsInfoCopy([`Spend ${spendMoney(costDelta.pricedUsd)} and ${spendMoney(costDelta.priorPricedUsd)}.`, spendComparisonScope].filter(Boolean).join(" ")),
         ...(Number.isFinite(costDelta.completedGoals) && Number.isFinite(costDelta.priorCompletedGoals)
           ? [analyticsInfoCopy(`Goals in the spend comparison ${number(costDelta.completedGoals)} and ${number(costDelta.priorCompletedGoals)}.`)] : []),
@@ -5947,12 +6040,18 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
         ? [analyticsMultiples(costCharts, spendRows, prior, selection, { ...factory, timeZone: spendTimeZone, showZone: false,
           breakdownFor: (key) => key === "pricedUsd" ? laneSpend : { name: "Lane", unavailable: "no goal counts by lane" } })] : []),
       analyticsGrid(
-        windowDrivers("Spend by Lane", window ? window.byLane.filter((row) => row.status === "active" || hasWindowActivity(row))
-          .concat(lanes.includes(window.unmapped) ? [window.unmapped] : []) : [], ({ name }) => name, digest?.byLane, ({ lane }) => lane),
-        windowDrivers("Top Models", window?.byModel.slice(0, 10), ({ model, harness }) => `${model} · ${harness}`,
-          digest?.byModel, ({ model, harness }) => `${model} · ${harness}`),
-        breakdown("By Route & Access", (digest?.byRoute ?? []).map(({ route, access, calls, todayUsd }) => analyticsRow(
-          spendLabel(`${route} · ${words(access)}`), spendMoney(todayUsd), pill(`${number(calls)} ${calls === 1 ? "call" : "calls"}`)))),
+        ...(liveToday ? [
+          breakdown("Spend by Lane", todayDrivers(todayBreakdown?.byLane, ({ lane }) => lane)),
+          breakdown("Top Models", todayDrivers(todayBreakdown?.byModel, ({ model, harness }) => `${model} · ${harness}`)),
+        ] : [
+          windowDrivers("Spend by Lane", window ? window.byLane.filter((row) => row.status === "active" || hasWindowActivity(row))
+            .concat(lanes.includes(window.unmapped) ? [window.unmapped] : []) : [], ({ name }) => name, digest?.byLane, ({ lane }) => lane),
+          windowDrivers("Top Models", window?.byModel.slice(0, 10), ({ model, harness }) => `${model} · ${harness}`,
+            digest?.byModel, ({ model, harness }) => `${model} · ${harness}`),
+        ]),
+        breakdown("By Route & Access", (todayBreakdown?.byRoute ?? digest?.byRoute ?? []).map(({ route, access, calls, todayUsd }) => analyticsRow(
+          spendLabel(`${route} · ${words(access)}`), spendMoney(todayUsd), pill(`${number(calls)} ${calls === 1 ? "call" : "calls"}`))),
+        todayBreakdown?.byRoute === undefined ? "UTC today" : null),
         analyticsCard(plan?.planName ? `${spendLabel(plan.planName)} · plan allocation` : "Plan allocation",
           note(plan ? `${money(plan.monthlyUsd).replace(/\.00$/, "")}/mo · ${money(plan.dailyUsd)}/day · ${spendMoney(plan.todayUsd)} used`
             : "No plan allocation reported."),
@@ -6720,8 +6819,8 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
     }
     const deliveryBuckets = (rows) => rows.map(({ bucket, partial, completedGoals, mergedPrs, ownerInteractions, typedMessages, decisionPrompts }) =>
       ({ bucket, partial, completedGoals, mergedPrs, ownerInteractions, typedMessages, decisionPrompts }));
-    const costBuckets = (rows) => rows.map(({ bucket, partial, pricedUsd, costPerGoalDone, spendObservedAt, pricedSteps, unpricedSteps }) =>
-      ({ bucket, partial, pricedUsd, costPerGoalDone: partial ? null : costPerGoalDone, spendObservedAt, pricedSteps, unpricedSteps }));
+    const costBuckets = (rows) => rows.map(({ bucket, partial, pricedUsd, costPerGoalDone, spendObservedAt, pricedSteps, unpricedSteps, spendInterval }) =>
+      ({ bucket, partial, pricedUsd, costPerGoalDone: partial ? null : costPerGoalDone, spendObservedAt, pricedSteps, unpricedSteps, spendInterval }));
     const semonFields = (result, key) => {
       const { data, ...status } = result;
       return { ...status, data: data && {
@@ -6769,14 +6868,29 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
       const { spend, spendTimeZone, todayTimeZone, todaySpendDate, spendSeries } = factory;
       const { priorRange, completeDelta } = summary.delivery;
       const rows = costBuckets(analyticsBuckets(factory, dashboard.generatedAt));
+      const spendRows = spendSeries ? costBuckets(spendSeries) : rows;
+      const liveHourly = factory.range === "today" && factory.granularity === "hour" && summary.cost.todayBreakdown !== undefined;
+      let prior = [];
+      if ((!spendSeries || liveHourly) && comparison(factory, summary)
+        && (!priorRange.spendTimeZone || priorRange.spendTimeZone === spendTimeZone)) {
+        prior = costBuckets(priorRange.series);
+        if (liveHourly) {
+          // Semon's Today comparison uses time elapsed since local midnight. UTC history can only cover whole hours.
+          const priorStart = Date.parse(priorRange.from);
+          const currentStart = Date.parse(factory.from);
+          const elapsed = new Map(prior.filter((row) => !row.partial).map((row) => [bucketStart(row) - priorStart, row]));
+          const paired = spendRows.map((row) => row.partial || row.spendInterval || !Number.isFinite(row.pricedUsd) ? undefined
+            : elapsed.get(bucketStart(row) - currentStart));
+          prior = paired.some((row) => Number.isFinite(row?.pricedUsd)) ? paired : [];
+        }
+      }
       return { panelFreshness: [dashboard], summarySpend: summary.spend,
         factory: { ...rangeFields(factory), observedEnd: isoTime(Math.min(Date.parse(factory.to), Date.parse(dashboard.generatedAt))),
           spend, spendTimeZone, todayTimeZone, todaySpendDate, todayPricedUsd: todayMetered(factory),
-          ...(spendSeries ? { spendSeries: costBuckets(spendSeries) } : {}), series: rows },
+          ...(spendSeries ? { spendSeries: spendRows } : {}), series: rows },
         cost: summary.cost, delivery: { completeDelta },
         dashboard: { spend: dashboard.spend, sourceFreshness: dashboard.sourceFreshness },
-        rows, prior: !spendSeries && comparison(factory, summary)
-          && (!priorRange.spendTimeZone || priorRange.spendTimeZone === spendTimeZone) ? costBuckets(priorRange.series) : [],
+        rows, prior,
       };
     });
     const reloadQuality = registerPanelLoad(qualityPanel, () => `${rangeKey()}:${qualityFilter()}`, async (reads, signal) => {

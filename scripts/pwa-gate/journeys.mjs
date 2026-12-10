@@ -1804,7 +1804,8 @@ async function assertCostCopy(page) {
   assert.doesNotMatch(await panel.innerText(), costJargon);
   assert.equal(await panel.locator(".data-health, .live-semon-spend").count(), 0);
   const metadata = panel.locator(".panel-body :is(.kpi-foot, .analytics-meta-note, .band > .muted, .analytics-detail-row > .muted)");
-  assert.doesNotMatch((await metadata.allInnerTexts()).join(" "), /\b(?:UTC|GMT|Asia\/\w+|Today|7d|Last 7 days|As of|Updated|Synced)\b/);
+  const text = (await metadata.allInnerTexts()).filter((line) => line !== "UTC today");
+  assert.doesNotMatch(text.join(" "), /\b(?:UTC|GMT|Asia\/\w+|Today|7d|Last 7 days|As of|Updated|Synced)\b/);
 }
 
 async function costEmptyAndUnavailable(page, { phone }) {

@@ -3121,13 +3121,13 @@ test("Today compares completed local hours and a lagging host does not erase obs
 
 test("Today cost ratios and repository counts use the clipped prior local day", async (t) => {
   const cases = [
-    ["Asia/Shanghai", "2026-12-07T18:30:00Z", "2026-12-07T16:00:00Z", "2026-12-06T16:00:00Z", "2026-12-06T18:30:00Z", 1, 4],
-    ["America/Los_Angeles", "2026-12-08T04:30:00Z", "2026-12-07T08:00:00Z", "2026-12-06T08:00:00Z", "2026-12-07T04:30:00Z", 1, 4],
+    ["Asia/Shanghai", "2026-12-07T18:30:00Z", "2026-12-07T16:00:00Z", "2026-12-06T16:00:00Z", "2026-12-06T18:30:00Z", 1],
+    ["America/Los_Angeles", "2026-12-08T04:30:00Z", "2026-12-07T08:00:00Z", "2026-12-06T08:00:00Z", "2026-12-07T04:30:00Z", 1],
     // The 25-hour Sunday clips the comparison at midnight, which includes the boundary goal in Sunday.
-    ["America/Los_Angeles", "2026-11-02T07:30:00Z", "2026-11-01T07:00:00Z", "2026-10-31T07:00:00Z", "2026-11-01T07:00:00Z", 2, 2],
-    ["UTC", "2026-12-08T04:30:00Z", "2026-12-08T00:00:00Z", "2026-12-07T00:00:00Z", "2026-12-07T04:30:00Z", 1, 4],
+    ["America/Los_Angeles", "2026-11-02T07:30:00Z", "2026-11-01T07:00:00Z", "2026-10-31T07:00:00Z", "2026-11-01T07:00:00Z", 2],
+    ["UTC", "2026-12-08T04:30:00Z", "2026-12-08T00:00:00Z", "2026-12-07T00:00:00Z", "2026-12-07T04:30:00Z", 1],
   ] as const;
-  for (const [tz, at, start, priorStart, priorEnd, completedGoals, costPerGoalDone] of cases) await t.test(`${tz} at ${at}`, (t) => {
+  for (const [tz, at, start, priorStart, priorEnd, completedGoals] of cases) await t.test(`${tz} at ${at}`, (t) => {
     let now: string = priorStart;
     const store = memory(t, () => now);
     for (const [name, addedAt] of [["before", priorStart], ["boundary", priorEnd], ["current", at]] as const) {
@@ -3162,15 +3162,16 @@ test("Today cost ratios and repository counts use the clipped prior local day", 
     assert.equal(prior.to, new Date(priorEnd).toISOString());
     assert.equal(prior.series.reduce((sum, bucket) => sum + bucket.mergedPrs, 0), 1);
     assert.equal(prior.series.reduce((sum, bucket) => sum + bucket.completedGoals, 0), 1);
+    assert.equal(summary.cost.todayBreakdown?.total.exactUsd, 4);
     assert.equal(summary.delivery.currentRange?.countedThrough, end);
     assert.equal(summary.delivery.currentRange?.ownerInteractionsPerUnit.completedGoals, completedGoals);
-    assert.deepEqual(summary.cost.todayCompare, { currentUsd: 4, priorUsd: 3, mode: "same_time_yesterday" });
+    assert.deepEqual(summary.cost.todayCompare, { currentUsd: 5, priorUsd: 4, mode: "same_time_yesterday" });
     const delta = summary.cost.completeDelta;
     assert(delta);
-    assert.equal(delta.pricedUsd, 4);
+    assert.equal(delta.pricedUsd, 5);
     assert.equal(delta.completedGoals, completedGoals);
-    assert.equal(delta.costPerGoalDone, costPerGoalDone);
-    assert.equal(delta.priorPricedUsd, 3);
+    assert.equal(delta.costPerGoalDone, 5 / completedGoals);
+    assert.equal(delta.priorPricedUsd, 4);
     assert.equal(delta.priorCostPerMergedPr, null);
     assert.equal(delta.priorCostPerGoalDone, null);
     assert.equal(delta.priorCompletedGoals, null);
@@ -3189,16 +3190,19 @@ test("Today cost ratios and repository counts use the clipped prior local day", 
   });
 });
 
-test("Today projects exact prior hourly spend from the live report and keeps unpriced usage unavailable", (t) => {
+test("Today projects metered prior hours and distinguishes empty hours from unpriced usage", (t) => {
   const now = "2026-12-03T03:30:00Z";
   const store = memory(t, () => now);
   const base = semonSpendV2Fixture(now, { range: "today", granularity: "hour" });
-  const amount = base.window.current;
+  const amount = { ...base.window.current, exact_usd: 0, metered_exact_usd: 0, metered_exact_plus_proxy_usd: 0,
+    exact_plus_proxy_usd: 0, antigravity_list_usd: 0, total_tokens: 0, priced_steps: 0, unpriced_tokens: 0, unpriced_steps: 0 };
   const hours = [
-    { bucket: "2026-12-02T00", ...amount, exact_usd: 2, total_tokens: 10 },
-    { bucket: "2026-12-02T01", ...amount, exact_usd: 0, total_tokens: 0, priced_steps: 0, unpriced_steps: 0 },
-    { bucket: "2026-12-02T02", ...amount, exact_usd: 0, total_tokens: 8, priced_steps: 0, unpriced_steps: 2 },
-    { bucket: "2026-12-02T03", ...amount, exact_usd: 3, total_tokens: 10 },
+    { bucket: "2026-12-02T00", ...amount, exact_usd: 1, metered_exact_usd: 1, metered_exact_plus_proxy_usd: 2,
+      exact_plus_proxy_usd: 2, total_tokens: 10, priced_steps: 1 },
+    { bucket: "2026-12-02T01", ...amount, total_tokens: 10, priced_steps: 1 },
+    { bucket: "2026-12-02T02", ...amount, total_tokens: 8, unpriced_steps: 2, unpriced_tokens: 8 },
+    { bucket: "2026-12-02T03", ...amount, exact_usd: 2, metered_exact_usd: 2, metered_exact_plus_proxy_usd: 3,
+      exact_plus_proxy_usd: 3, total_tokens: 10, priced_steps: 1 },
   ];
   const report = parseSemonSpendV2({ ...base, buckets: { ...base.buckets, hourly_48h: hours },
     window: { ...base.window, buckets: [{ ...base.window.buckets[0]!, bucket: "2026-12-03T00:00Z" }] } });
@@ -3207,7 +3211,8 @@ test("Today projects exact prior hourly spend from the live report and keeps unp
     { requested: report, today: emptyHistory }, { requested: emptyHistory, today: report }, { requested: null, today: report },
   ]) {
     const { series, delivery, cost } = store.readAnalyticsSummary({ range: "today" }, now, bundle);
-    assert.deepEqual(delivery.priorRange?.series.map(({ pricedUsd }) => pricedUsd), [2, 0, null, 3]);
+    // The positive $3 history row covers a whole hour, but the prior window clips it at 03:30.
+    assert.deepEqual(delivery.priorRange?.series.map(({ pricedUsd }) => pricedUsd), [2, 0, null, null]);
     assert.equal(delivery.priorRange?.series.at(-1)?.partial, true);
     const current = series?.[0]?.pricedUsd;
     const previous = delivery.priorRange?.series[0]?.pricedUsd;
@@ -3215,8 +3220,11 @@ test("Today projects exact prior hourly spend from the live report and keeps unp
     assert.equal(previous, 2);
     assert.equal(current! / previous! - 1, 1);
     assert.equal(cost.completeDelta?.comparisonBasis, "same_time_yesterday");
-    assert.equal(cost.completeDelta?.priorPricedUsd, 3);
+    assert.equal(cost.completeDelta?.priorPricedUsd, 4);
   }
+  report.buckets.hourly_48h[3] = { ...report.buckets.hourly_48h[3]!, ...amount, total_tokens: 10, priced_steps: 1 };
+  const clipped = store.readAnalyticsSummary({ range: "today" }, now, { requested: report, today: report });
+  assert.equal(clipped.delivery.priorRange?.series.at(-1)?.pricedUsd, null);
 });
 
 test("a host synced at 07:56 keeps the 08 hour out of hourly owner totals", (t) => {
