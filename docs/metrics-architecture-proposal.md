@@ -14,8 +14,8 @@ definitions during migration. Introduce total cost as a separately named metric 
 coverage, so the exact metered figure keeps its meaning.
 
 Use one versioned connector contract to read observations and one versioned metric-definition
-contract to calculate and display them. Local Ostrom data and provider data both enter through
-those contracts. The connector reader validates observations, the query service resolves the
+contract to calculate and display them. Local Ostrom facts and owner-published feeds enter through
+registered streams. The connector reader validates observations, the query service resolves the
 registered metric definitions, and the dashboard renders the result. A chart selects metric IDs,
 time grain, supported breakdowns, and an evidence view. New metrics that use existing field
 types and aggregations need only definitions and chart declarations. A new provider that
@@ -29,18 +29,20 @@ references. The examples below are synthetic public data.
 ## Connector contract
 
 Proposed `ostrom.metrics.connector/v1` covers both an in-process reader and a separately deployed
-adapter. Each source stream also declares its own record schema and version. Provider-specific
-conversion happens at the adapter. Every adapter returns the same typed envelope.
+adapter. Each source stream also declares its own record schema and version. An adapter maps
+provider fields to the declared wire schema and retains their source units and meaning.
+Normalization and accounting belong to the owner of the derived facts. Every adapter returns
+the same typed envelope.
 
 | Part | Proposed v1 fields and behavior |
 | --- | --- |
-| Registration | Stable connector ID and configured instance ID, source owner, allowed stream/schema versions, dimension and unit mappings, supported history and granularity, cadence, freshness limit, and a reference to the credential binding. The operator registers permitted endpoints and scopes. A definition can reference a registered stream. |
+| Registration | Stable connector ID and configured instance ID, source owner, allowed stream/schema versions, dimension and unit mappings, supported history and granularity, cadence, freshness limit, and a reference to the credential binding. Register permitted endpoints, scopes, and fixed HTTPS request templates or PromQL with typed parameters. Charts select metric IDs and declared filters. Adapters reject redirects off the registered origin. |
 | Auth | Local readers use the existing service's read scope. Network readers use a scoped read credential from the service's credential file or secret mount, restricted to its service identity (for a local file, mode `0600`). Configuration carries references only. Use TLS and authorization headers for remote pull. Keep token values out of environment variables, URLs, fixtures, logs, and records. A metrics credential confers no dashboard, intake, or source-write authority. |
 | Request and page | Read by stream, half-open UTC bounds `[from,to)`, and optional opaque page cursor. Return schema version, records, next cursor, snapshot ID, source watermark `asOf`, generated time, covered ranges, gaps/reasons, and the bounded backfill horizon. Every page uses the same snapshot. The reader records its poll time separately. |
 | Observation | Stable source key, source revision, optional tombstone, time instant or interval, typed fields, units and temporality, canonical dimensions, and access-scoped evidence reference. Amounts retain currency and valuation basis. Source IDs and timestamps come from the source. Unavailable fields carry a reason and have no numeric value. |
 | Identity and revisions | Upsert by configured instance + stream + stable source key. An event uses its provider ID. A bucket uses the provider's stable series key and its original time bounds. A billing allocation uses the charge ID and allocation date. Keep revision and value out of the identity. A replay of a revision is a no-op, a newer revision supersedes it, an older revision cannot overwrite it, and a conflicting payload for the same revision fails validation. An explicit tombstone removes the observation from current results. For a correction to a key-defining field, the source withdraws the old key and supplies the replacement. |
 | Schedule and recovery | Proposed start: use each published source's cadence and watermark (for example five minutes for canonical Semon spend), daily for adoption and billing, and existing monitoring cadence for optional Prometheus. Serialize polls per instance/stream. Resume an interrupted snapshot or reread its bounded range. Advance the durable cursor/watermark only after a complete validated batch is visible. Reprocess affected rollups after corrections. An omitted interval is missing coverage unless the stream explicitly attests to its completeness. |
-| Health and replay | Report last attempt/success, last complete watermark, age against source limit, covered ranges, lag, rejected records/schema errors, and whether a query is using a prior snapshot. Replays use pinned source snapshots and definition revisions. Keep the last valid view on a rejected batch and report the error. Keep replay within configured bounds and scoped to that connector. |
+| Health and replay | Report last attempt/success, last complete watermark, age against source limit, covered ranges, lag, rejected records/schema errors, and whether a query is using a prior snapshot. Replays use pinned source snapshots and definition revisions within the retention limits below. Keep the last valid view on a rejected batch and report the error. A mapping for an existing snapshot API declares the guarantees that source actually supplies. |
 | Transport | Start with an in-process reader and scoped HTTPS JSON pull from owner-published sources, with bounded pagination. PromQL runs in its adapter when configured. A later push transport would need a separate decision on sender authentication, allowed streams, and acknowledgement/replay semantics. |
 
 Map time, lane, product, model, harness, and host (the UI-29 dimensions) through the stream's
@@ -52,27 +54,81 @@ selector. Report matched and eligible record counts or interval durations for ea
 dimension, including combinations. Recompute coverage after filtering. Keep source-specific
 labels on an allowlist to bound cardinality and prevent exposing private IDs as chart labels.
 
+Key a point sample by series and original sample time, a window by series and original bounds,
+and a billing line by its account-scoped source identity. If the provider omits a point sample
+time, the adapter may assign it once at collection and persist it with that observation. Where
+the provider has no ordered revisions, the adapter must persist ordered corrections for the
+same key before publishing them. A new poll or page generation alone creates neither a charge
+nor a correction. Track freshness for a series or interval by its data time, separately from
+poll and page generation times. Replayed samples retain their original freshness, and a missing
+interval leaves the retained history intact.
+
 ## Metric definitions and query results
 
-Propose strict versioned YAML for authored definitions and schema-validated JSON for transport.
-[AWB #390](https://github.com/onsager-ai/agent-workbench/pull/390) specifies strict YAML,
-independent schema versioning, canonical snapshot hashing, and retaining the last valid snapshot
-in its proposed organization-pack format. Adopt those practices and stable namespaced IDs.
-Metric definitions have their own schema and typed operations. AWB's policy actions, matching,
-authority, and rule evaluator have a different purpose. The merged proposal does not establish
-parser compatibility.
+Propose strict versioned YAML for definitions and connector registrations, with schema-validated
+JSON for observation transport. [AWB #390](https://github.com/onsager-ai/agent-workbench/pull/390)
+requires strict parsing, independent schema versioning, normalized snapshot hashing, and staged
+migration with rollback for future organization packs. It leaves the pack's version field,
+version pattern, parser, and exact hash encoding unspecified. The linked v0.4 repository
+contract uses top-level `version: 1` and rejects duplicate keys and IDs, unknown fields, includes,
+and exceptions. Follow its integer `version` convention and add a namespaced `kind` to distinguish
+metric definitions from connector registrations, which have independent version sequences. The
+AWB repository reader uses the vendored `yaml` parser with `uniqueKeys: true` and checks decoded
+string keys. Ostrom adds an explicit core schema and stricter lexical rules. For example, AWB's
+reader permits an explicit core scalar tag where Ostrom rejects all explicit tags. Ostrom also
+hashes a canonical document and pins its inputs separately. AWB's proposed pack hash incorporates
+effective policy, target context, input revisions, and adapter capabilities. Parser parity with
+the future pack format is unverified. [AWB repository contract](https://github.com/onsager-ai/agent-workbench/blob/819fc2badfe4b961ae6aba6c0d918edb29569778/docs/v0.3-policy-contract.md#repository-configuration) · [AWB repository reader](https://github.com/onsager-ai/agent-workbench/blob/819fc2badfe4b961ae6aba6c0d918edb29569778/skills/workbench-setup/scripts/repository-config.mjs)
 
-The loader rejects unknown fields, duplicate keys or IDs, ambiguous YAML constructs, invalid
-field references and units, circular metric references, and incompatible breakdowns. Validate
-declared chart options against their metrics. Normalize the typed definitions and pin their hash
-with the input revisions used for each result. Keep source locations for validation errors.
-Add only the operations needed here: typed field projection, allowed filters, count/distinct
-count, sum, latest, delta/reset-aware increase, duration, percentiles, compatible sums, and
-ratios of aggregates. Interval reconciliation and billing allocation have typed source semantics.
-YAML carries parameters and references to those operations.
+- **Parsing.** One UTF-8 document with a mapping root, using the YAML 1.2 core schema subset.
+  Use the existing npm `yaml` package pinned at `2.9.1`, with `parseDocument` configured for
+  `version: '1.2'`, `schema: 'core'`, `strict: true`, `uniqueKeys: true`, and `merge: false`.
+  Reject parser errors and warnings. Before converting nodes, reject directives, anchors, aliases,
+  explicit tags, merge keys, non-string or complex keys, and duplicate decoded keys within every
+  mapping. Extra documents and includes are invalid. Quoted scalars stay strings, and dates,
+  durations, IDs, and decimal parameters are strings validated by their declared types. Core
+  booleans are accepted only for Boolean fields. Null, including an empty YAML value, requires an
+  explicitly nullable field. Reject NaN, infinities, floats, and implicit coercion. Numeric fields
+  accept integer tokens matching `0|-?[1-9][0-9]*` in full. Validate the token against the safe
+  integer range (`−(2^53−1)` through `2^53−1`) and field bounds before converting it to a
+  JavaScript number. Decimal parameters, where a field permits them, use validated base-10 strings with
+  field-defined precision and no exponent, and normalize equivalent spellings exactly.
+- **Validation and hashing.** Reject unknown fields, duplicate IDs, invalid field references or
+  units, circular metric references, and incompatible breakdowns. Validate chart options against
+  their metrics. Normalize typed data under the declared version, including declared defaults.
+  Sort collections keyed by ID by ID and sort declared sets by their canonical element encoding.
+  Keep ordered lists such as chart series in authored order. Hash the UTF-8 bytes of the
+  [RFC 8785](https://www.rfc-editor.org/rfc/rfc8785) canonical JSON with SHA-256, including
+  `kind` and `version`. Comments, YAML formatting, and diagnostic source locations stay out of the
+  hash. Pin the definition hash, connector registration revision, and input snapshot IDs with
+  each result.
+- **Versions and migration.** Each field addition, including optional fields, and each change
+  to field meaning or defaults requires a schema version bump. Definitions and schemas have
+  their own revisions and release cadence. Deploy readers for new schemas before activating
+  files that use them. Support the current and immediately previous versions side by side (v1
+  only at launch). Older pinned results require their exact stored representation and matching
+  version semantics. Migrate by writing a new revision, validating it, comparing results and
+  coverage on the same snapshots, and reviewing the exact candidate hash before activation.
+  Keep prior hashes immutable and select the previous reviewed revision for rollback. An
+  unsupported version or invalid candidate leaves the active revision in place.
+- **Storage and approval.** Keep public defaults in Ostrom's version-controlled configuration and
+  instance-specific registrations in operator-controlled configuration. Persist the approved
+  canonical representation, hash, schema version, and source revision in SQLite for replay.
+  The proposed review path has Ostrom maintainers review formula and chart changes in the
+  repository, source owners verify stream semantics and scope, and the operator activates the
+  exact approved revisions. Credentials stay in their file or secret mount. Registration
+  approval and live access authorization are separate decisions.
+
+Definitions carry parameters and references to typed operations such as field projection,
+allowed filters, counts, latest, reset-aware deltas, duration, percentiles, compatible sums, and
+ratios of aggregates. Source-owned facts retain their published meaning. In particular,
+`cost.total_usd` selects a Semon-published fact for the requested scope and accounting basis.
+
+This excerpt references `cost.total_usd` from the proposed Semon-backed catalog.
 
 ```yaml
-schema: ostrom.metrics.definitions/v1
+kind: ostrom.metrics.definitions
+version: 1
 metrics:
   - id: output.verified_goals
     source: ostrom.goal_verification/v1
@@ -105,8 +161,10 @@ Use the same ratio operation for owner interactions per verified goal. Resolve b
 in the same cohort, requested time window, and dimension slice, then divide their aggregates.
 Recompute at each grain. Coverage, evidence, and freshness follow both operands. A complete
 zero denominator yields an undefined ratio with a reason. Missing inputs leave a gap and show
-available components. A partial lower bound may be labeled when justified. Cross-source
-breakdowns require comparable scope and an agreed allocation rule. A time-only cost/goal
+available components. A partial lower bound requires an explicit declaration in the definition
+and source evidence for the bound, such as a known positive denominator and a numerator whose
+omitted contributions can only increase it. Cross-source breakdowns require comparable scope
+and an agreed allocation rule. A time-only cost/goal
 definition can still link to independently labeled spend slices and verified goal evidence.
 
 A query returns bucket bounds and timezone, values and units, aggregate parts, active definition
@@ -131,40 +189,88 @@ dimension. Extra breakdowns like currency, channel, and stage are typed fields i
 | Output · Duhem-passed merged PRs | GitHub `repo_id, pr_id, merged_at, merged_head_sha` and verification verdict with `tested_sha, suite_version, result`. Count distinct merges with a required passing verdict for the actual merged change using an attested SHA mapping if needed. Distinguish missing verdict evidence from a recorded failure. | L*, P* |
 | Owner load · Interactions/verified goal | Ostrom normalized owner interaction `interaction_id, occurred_at, kind, actor_class` and verified goals. Distinct interactions divided by distinct verified goals in the same scope/window. Count recorded owner actions and corrections once, deduplicated across surfaces. Exclude automated updates. Coverage of owner actions outside Ostrom is explicit. | L*, P* |
 | Owner load · Pending decisions age, owner corrections | Ostrom decision `requested_at, resolved_at, authority`: age at cutoff for still-pending owner decisions (count, median/p90, oldest). Count distinct explicit correction events by `interaction_id, occurred_at, corrected_ref`; a correction references an earlier decision or delivery claim. | L, P* |
-| Cost · Total fixed + metered infrastructure and token costs, total cost/verified goal | Infrastructure billing owner charge/allocation records and Semon token costs. Sum cash components once in the same currency and window, then apply the ratio. Expose partial components, expected source set, and alternate valuations. | Time only for all-in metrics pending shared cost allocation |
-| Cost · Spend slices and price coverage | Billing charge classes and Semon `priced_tokens, eligible_tokens, model, harness, host` plus valuation classes and supported spend totals. Aggregate priced/eligible token counts before dividing. Show infrastructure by charge type, service/host where sourced, and currency. Show exact, proxy, range, plan amortization, and list-price equivalents with their bases. | Infra X*; token L*, P*, M, H, X |
+| Cost · Total fixed + metered infrastructure and token costs, total cost/verified goal | Proposed Semon total-cost fact for one scope, window, and accounting basis. Read the authoritative USD value and its coverage, then divide by verified goals in that same scope and window. Show published components and alternate valuations. | Time only for all-in metrics pending shared cost allocation |
+| Cost · Spend slices and price coverage | Semon billing charge classes and normalized `priced_tokens, eligible_tokens, model, harness, host` plus valuation classes and supported spend totals. Divide compatible published counts. Show infrastructure by charge type, service/host where sourced, and currency. Show exact, proxy, range, plan amortization, and list-price equivalents with their bases. | Infra X*; token L*, P*, M, H, X |
 | Flow · Lane idle hours | Ostrom roster eligibility and observed lane state intervals. Union observed idle intervals within enrolled time, with disconnected intervals marked unknown. Expose observed hours alongside eligible hours. | L, P* |
 | Flow · Queue depth and wait | Ostrom queue `item_id, enqueued_at, started_at, ended_at, outcome`. Depth at cutoff or maximum per bucket. Wait percentiles for started items with both timestamps. Show age of still-waiting items separately and keep cancellations classified. | L, P*, X* where queue is bound to a host |
 | Flow · Three-attempt rework | Ostrom `work_id, attempt_id, attempt_number, outcome, occurred_at` and recorded rework/stops. Count work reaching each failed-attempt threshold, with second-failure pauses and third-failure stops distinguished. A retry event or repeated status update cannot produce a new attempt. | L, P* |
-| Flow · Estimates vs actual and largest elapsed stage | Semon tasks `estimate_seconds, opened_at, closed_at`, matched to Ostrom lane/goal. Compare total actual wall seconds to total estimates for completed tasks with both values, with matched/eligible counts. Rank unioned elapsed stages in seconds per work item, then aggregate per cohort with the rules below. | L*, P* at work grain. M/H/X* for attributed session-stage drill-ins only |
+| Flow · Estimates vs actual and largest elapsed stage | Semon task snapshots supply estimate and actual wall-clock minutes, matched to Ostrom lane/goal. Compare total actual to total estimates for completed tasks with both values, with matched/eligible counts. Rank unioned elapsed stages in seconds per work item, then aggregate per cohort with the rules below. | L*, P* at work grain. M/H/X* for attributed session-stage drill-ins only |
 | Adoption · Active installs, stars, traffic, outside issues, npm, Docker Hub | Adoption publisher collects existing GitHub snapshots and package activity. Use active installs as a count over its defined active window and identity scope. Use stars as latest stock and period change. Use traffic, issues opened by outside contributors, and npm downloads over their source windows. Label Docker Hub pulls as such and take a bounded delta for a cumulative pull counter. npm or pull counts carry their own meaning when active installs are unavailable. | P, L* |
 | Adoption · Publishing receipts and blog | Publishing owner supplies posted receipts with stable `receipt_id, channel, posted_at`; count distinct channel publications. Blog owner supplies `page_id, window_start, window_end, views, unique_visitors`; sum eligible non-overlapping page views and show uniques at their source grain. | P*, L* |
 
 **Source boundaries.** Ostrom owns the built-in goal, decision, lane, queue, and attempt records
-and joins. The infrastructure/adoption owner supplies normalized provider billing and adoption
-feeds. Semon owns token pricing and session/tool telemetry, GitHub owns CI and PR timestamps,
-Kirzner owns publication receipts, and the blog publisher owns blog counts. Duhem supplies
+and joins. The infrastructure billing producer supplies observations from provider APIs. Adoption
+publishers supply their source observations. Semon owns normalized telemetry counts, token pricing,
+and USD cost facts. GitHub owns CI and PR timestamps, Kirzner owns publication receipts, and
+the blog publisher owns blog counts. Duhem supplies
 verification evidence. Keep raw billing responses, transcripts, owner message bodies, detailed
 access identities, per-install identifiers, and private URLs with their source. Ostrom reads
 scoped facts. The existing authenticated dashboard/API authorizes each drill-in and exposes an
 evidence link only where the viewer can read it.
 
+### Billing observations and cost ownership
+
+The billing producer would read provider APIs and publish provider-native observations through a
+registered connector consumed by Semon. Register the account scope, allowed stream and schema
+versions, billing windows, granularity, lookback, and read scope. Each page carries the snapshot
+and watermark, covered account periods and classes, and gaps with reasons such as unsupported API
+history, late invoices, or unavailable accounts. Records carry stable charge IDs and available
+corrections, service and posting bounds, charge class, signed native amount and currency, and
+scoped references to the source. Provider payloads and credentials stay at the source. Existing
+billing preparation covers an inventory and synthetic API example. A live provider API feed
+with verified scopes, charge IDs, and history remains unconfirmed.
+
+The [published Semon spend contract](https://github.com/onsager-ai/semon/blob/2946b6522fe9300ee9a18cf1f6722dcca735f4c2/docs/reference/analytics-spend.md)
+already describes usage counts, pricing coverage, exact metered spend, estimates, and plan
+valuations. Its `combined_usd` combines verified and estimated token spend. The authoritative
+all-in USD total for the same defined scope, including provider infrastructure and distinct token
+cash charges, needs a **new Semon contract**. Delivery depends on agreement with the billing
+producer and Semon on source scope, feed capabilities, and the published schema.
+
+In the proposed contract Semon publishes the USD total, fixed and variable components, and
+normalized counts with explicit scope, half-open bounds, accounting basis, snapshot ID, source
+pins, and watermark. For each expected source and charge class it reports covered windows,
+missing reasons, and available components, including how much token usage is eligible and priced.
+Semon retains native currency and amounts, and publishes the conversion rate, effective time,
+source and rate-table revision for any conversion. Unsupported currency or an unavailable
+approved rate leaves USD coverage incomplete. Unpriced usage and estimates remain visible
+in their own valuation classes.
+
+Semon resolves duplicate charge IDs within source/account scope, applies corrections once, and
+selects either posted invoice lines or their service-period allocations for a given basis.
+Cross-feed reconciliation uses source evidence of the same charge or of distinct cash charges.
+For example, a subscription invoice and a list-price valuation of its included tokens describe
+one cash obligation. An unresolved overlap leaves the total incomplete and the components
+labeled separately. A complete USD total requires coverage of the expected sources for that
+scope. Any published subtotal of known components carries its own coverage and subtotal label.
+
+Ostrom's registered reader caches Semon's published facts under their immutable snapshot and
+scope for display and replay. The local observation store has no independent billing ledger
+or authoritative USD calculation. `cost.total_usd` reads the published value at the requested
+grain and basis, and the query service computes ratios from same-cohort operands. If Semon has
+yet to publish that scope or grain, Ostrom shows available labeled slices and a missing total.
+
 ### Semon handoff and elapsed-stage accounting
 
-Use the current [published spend contract](https://github.com/onsager-ai/semon/blob/2946b6522fe9300ee9a18cf1f6722dcca735f4c2/docs/reference/analytics-spend.md)
-and task snapshots where their coverage fits. The following is a proposed addition or mapping to
-be confirmed with the telemetry owner, with availability reported by harness:
+Use the published spend contract and current ASI and task snapshots where their coverage fits.
+The mapping below uses snapshot pins. The current ASI and task snapshots provide no assumed
+record-level revision, tombstone, or lookback guarantee. Source-provided linkage and timing are
+conditional capabilities. [ASI schema](https://github.com/onsager-ai/semon/blob/2946b6522fe9300ee9a18cf1f6722dcca735f4c2/docs/reference/asi-schema.md) · [Task output](https://github.com/onsager-ai/semon/blob/2946b6522fe9300ee9a18cf1f6722dcca735f4c2/crates/semon-cli/src/analytics_tasks.rs)
 
-| Stream | Minimum shape |
+| Stream | Current mapping and conditional evidence |
 | --- | --- |
-| Identity and task | Stream version, snapshot ID, source revision, watermark, coverage and missing reasons. Stable `task_id, session_uid, turn_id` and span IDs. Provide exact session identity tuple `origin_namespace, native_harness, native_session_id` where exposed, parent session/turn link and `task_id` link where observed, and canonical or source model/harness/host keys. Task bounds are UTC; estimate and actual duration are seconds. Keep unlinked records visible. |
-| Tokens and prices | Exact non-overlapping window bounds and series key; token counts by available usage class, priced and eligible counts, value with currency and price class or range, and `as_of`. Preserve authoritative totals alongside subset coverage. A missing cache split or price has a reason. A complete measured zero stays numeric zero. Overlapping aggregates such as rolling and daily snapshots cannot be added together. |
-| Session stages | Stable `span_id, session_uid, turn_id, parent_span_id`, kind `thinking` or `tool`, UTC `start_at, end_at` and measured `elapsed_ms` when available, open/complete status, source event class, missing reason and overlap/clock quality. Report timestamps and whether the measurement includes child time or remote wait. For thinking use explicit active-reasoning boundaries only. A duration without bounds can be displayed separately as reported elapsed and cannot enter wall-clock unions. Record missing bounds as unknown; avoid inferring thinking from a turn remainder. |
-| CI correlation | When observed, emit exact `forge, repo_id, pr_id, head_sha, workflow_run_id, run_attempt, job_id` for a dispatched or awaited job, with related task/turn/span ID and provenance. GitHub supplies enqueue, start and completion evidence keyed by run, attempt, and job. An ambiguous join or missing enqueue timestamp leaves the affected stage unknown. A run-level enqueue timestamp can support a separately labeled run-level measure. |
+| Identity and task | Treat `session_uid`, `turn_uid`, and `step_uid` as opaque. `(session_uid, step_uid, ord)` locates a published tool row only within its pinned snapshot. T3 run IDs are origin-local. A native call ID is optional and scoped to its origin/session. Carry parent, task, and span links only when observed with evidence. Keep time-window attribution labeled as inferred, including concurrent overlap. Current task output supplies `taskId`, UTC `openedAt`, nullable `closedAt`, `estimateMinutes` (initial ETA minus opening), and `actualWallClockMinutes`. Keep unlinked records visible. |
+| Tokens and prices | Use each published window, series key, counts, valuation class or range, and `as_of` as documented. Preserve authoritative totals alongside subset coverage and reasons for missing splits or prices. A complete measured zero stays numeric zero. Use disjoint published buckets where a calculation needs compatible counts. |
+| Session stages | ASI `fact_step.ts` and `model_ms` are nullable. `model_ms` reports model invocation time. Active reasoning requires explicit boundaries. ASI `fact_tool_call.ts` and `tool_ms` are nullable and generally lack end timestamps, parent links, and child-time inclusion semantics. An observed linked call/result pair with a common clock can measure elapsed time including wait. Subprocess runtime needs its own measurement. A missing end stays unknown unless independent liveness establishes an open interval. Keep duration-only values outside the clipped wall-time union. |
+| CI correlation | The forge owns PR, workflow run, attempt, and job records at their respective grains. Semon may link an exact observed forge identity to a task, turn, or span with provenance. Branch, head SHA, or timestamp proximity alone is insufficient. Queue wait needs authoritative job enqueue and start. A missing enqueue can leave queue wait unknown while job start and completion still support elapsed time. Report run-level wait separately. |
+
+Report source freshness, timing coverage, and linkage coverage separately. For each harness show
+observed steps and calls, valid bounded pairs, duration-only records, and missing or invalid
+timing. Report matched and eligible task and CI links with their grain and provenance. An
+unknown denominator yields unknown coverage. These mappings establish no live coverage.
 
 Measure task elapsed from opened to closed (or to the as-of cutoff for open tasks, separately).
-Clip intervals to task and query bounds. Tool elapsed includes time waiting on the tool response.
-CI queued spans enqueue to start and CI running spans start to completion. Review wait uses
+Clip eligible intervals to task and query bounds. Review wait uses
 review-request/ready and matching review-completed or withdrawn events. Owner wait uses a
 recorded request and its answer, withdrawal, or as-of cutoff while pending. Source clocks and
 correlation determine which intervals are usable. Expose the union per stage, rank the largest
@@ -178,26 +284,30 @@ as task-hours, and let the viewer drill into the recorded intervals.
 ## Seeded cases and display
 
 Use the existing fixture clock, public synthetic identifiers, and seeded API entry points.
-The billing fixture returns synthetic provider API records only. It models a USD 31 fixed
-charge for a 31-day UTC service period and a USD 2.50 metered charge for one UTC day. The
-fixed line generates a separate USD 1 daily allocation with its charge reference. The posted
-charge is the invoice fact and the daily allocations are the accrual facts for the time series.
-A day with both lines has USD 3.50 infrastructure cost and the fixed allocations reconcile to
-USD 31 for the full period. Reporting selects one accounting basis, so invoice and accrual
-representations of the same line never add together. Token costs can be included when their
-valuation represents a distinct cash charge. Subscription estimates and equivalent token
-valuations stay separate when the source cannot establish distinct cash spend. Keep native
-currency, source amount, basis, and any conversion rate/timestamp/source. A currency without an
-approved conversion stays separate and makes a single-currency total incomplete. The synthetic
-numbers exercise ingest only. Live private billing requires a reviewed provider-backed intake and
-credential scope. Provider design research proceeds separately from this fixture.
+The billing fixture supplies synthetic provider API records for a USD 31 fixed charge for
+December's 31-day UTC service period and a USD 2.50 metered charge for December 10 UTC.
+Keep service-period and billing-period bounds separate. Simulate Semon materializing the USD 1
+daily allocations once and exposing a pinned fact for the December 10 accrual of USD 3.50,
+with complete coverage for that day and zero distinct token charges.
+December has USD 33.50 in known invoice charges with partial metered coverage. Its fixed daily
+allocations reconcile to USD 31 and add nothing to that invoice sum. Identical replay preserves
+both values and coverage. An older replay after a correction preserves the corrected value.
+Ostrom renders the pinned fixture facts and computes the ratio. Allocation ownership and the
+producer handoff require confirmation with both source owners before a live contract.
 
 Keep `adoption_snapshot`, `adoption_traffic_daily`, `adoption_publication_event`, and
 `adoption_page_view` as sources where their keys and windows fit. For cumulative stock, use an
 as-of value and a change from a known baseline. Counter resets need explicit handling or a gap.
 Sum windowed activity over disjoint periods only. Use provider-defined uniques at their given
 window and scope. Rolling traffic/download counts are displayed with their window and cannot
-be summed across overlapping days. Map current daily snapshots to canonical product IDs.
+be summed across overlapping days. Read intersecting source intervals and the previous counter
+baseline for narrow queries, keeping original bounds and source timezone. Normalize inclusive
+npm day ranges to half-open UTC intervals and carry GitHub traffic's rolling 14-day coverage with
+the facts. Adoption windows only aggregate when compatible, with no proration of boundary
+buckets. Seed a Docker Hub counter moving from 120 to 127 and show 7 pulls over the actual
+sample interval, then show the series as stale when its data age exceeds the freshness limit.
+Seed a measured zero download bucket next to an omitted bucket to verify the gap. Map current
+daily snapshots to canonical product IDs.
 
 For seeded parity, compare the existing source values with the connector/query results for
 matched definitions, including the current exact metered figure, Delivery verification, and
@@ -217,11 +327,11 @@ This text sketch shows the order for a single column.
 
 > **Cost · 7 days**\
 > Total USD per verified goal\
-> Dec 3 $3.50 · 1 verified goal\
-> Dec 4 Gap · billing snapshot missing\
+> Dec 10 $3.50 · 1 verified goal\
+> Dec 11 Gap · billing snapshot missing\
 > Time ▾  Coverage ▾
 >
-> **Dec 3 · components**\
+> **Dec 10 · components**\
 > Fixed allocation $1.00\
 > Metered infrastructure $2.50\
 > Token charges $0.00 · complete\
@@ -247,7 +357,7 @@ equivalent metrics. A provider with incomplete coverage declares the gaps.
 
 | Option | Fit for this proposal |
 | --- | --- |
-| Current Ostrom SQLite | Platform tables already store source facts and keyed snapshots. Indexed, bounded reads and joins can support a small time-series-plus-dimensions slice and transactional corrections. Reuse current adoption and domain tables as projections. Use reviewed generic observation storage only for facts without an existing home, with connector keys, revision, bounds, typed dimensions, value, and provenance. Keep provider raw data at source. Measure query latency, volume, and retention against actual workloads. |
+| Current Ostrom SQLite | Platform tables already store source facts and keyed snapshots. Indexed, bounded reads and joins can support a small time-series-plus-dimensions slice and transactional corrections. Reuse current adoption and domain tables as projections. Use generic observation storage for facts without an existing home. Store Semon facts as a snapshot-pinned cache. Keep provider raw data at source. Measure query latency, volume, and retention against actual workloads. |
 | Prometheus local TSDB | Timestamped numeric samples with labels and PromQL work well for scrape-based counters/gauges and monitoring history. Native retention and label cardinality matter. Historical business corrections, record-level attribution, cross-source joins, and evidence lookups fit Ostrom's relational data model. |
 | Prometheus-compatible stores | Remote systems such as Grafana Mimir offer Prometheus-compatible ingestion/query and longer or shared monitoring retention. Evaluate a compatible store if the existing monitoring source cannot cover required retention or query load. It adds infrastructure, retention cost, and a separate authorization boundary. |
 | Alertmanager | Routes, groups, deduplicates and silences firing alerts. Its operational state can enrich current monitoring. Historical lifecycle reporting needs the source evidence described above. |
@@ -266,30 +376,67 @@ of **strict versioned YAML** for definitions and **versioned JSON** for normaliz
 [Grafana Mimir architecture](https://grafana.com/docs/mimir/latest/references/architecture/) ·
 [Datadog metrics API](https://docs.datadoghq.com/api/latest/metrics/)
 
+### Proposed retention and replay
+
+These defaults apply to the metrics projections and cache. Source owners retain their own
+records under their policies. Count days from observation or rollup end, except where stated.
+
+| Class | Proposed default | Reason |
+| --- | --- | --- |
+| Latest normalized observations and Semon fact cache | 90 days, including the boundary counter baseline | Covers monthly review and a prior comparable window with room for corrections. |
+| Superseded revisions and the snapshot manifests that reference them | 30 days after supersession | Supports recent comparisons and correction diagnosis while bounding the extra copies. |
+| Tombstones | 120 days after withdrawal | Keeps delete markers beyond the 90-day detail window and the 30-day correction window. Enforce the accepted ingestion bounds after pruning so an expired replay cannot revive a withdrawn row. |
+| Daily and weekly rollups with coverage and pins | 400 days | Covers year-over-year trends at a lower row count than detailed observations. Corrections outside retained detail require an authoritative republished fact before updating a rollup. |
+| Approved definition and registration revisions | Active revisions while in use, retired revisions for at least 400 days after last use and as long as any retained result references them | Keeps small configuration records available for audit and rollback. |
+
+For initial sizing, 10,000 normalized observation/revision rows per day at roughly 1 KiB per
+indexed row imply about 0.9 GiB for 90 days of detail before WAL, backups, and rollups. Estimate
+those separately from measured database and backup growth. Reusing existing projections and
+monitoring storage limits incremental cost if the instance has spare capacity. These are sizing
+assumptions for review. Use existing query latency, database
+size, source age, and backup size to check the assumptions before extending retention.
+
+Each connector reports its source history and earliest replayable scope. A snapshot pin
+identifies the original inputs, and exact replay requires every pinned dependency and its
+definition semantics. At a retention boundary, the service can use those exact inputs if they
+remain available through an authorized source. If any have expired, return `missing` with the
+affected bounds and reason (`retention_expired`, `snapshot_unavailable`, or
+`definition_version_unavailable` as applicable). A retained rollup can still display its
+recorded value and coverage. A replay or evidence drill-in for missing detail returns
+`missing` with its reason, regardless of whether the rollup was originally complete or
+partial. Evidence access requires both dashboard authorization and the source's read permission
+on each request. Expired evidence returns `missing` with `evidence_expired` for an authorized
+viewer. Restricted evidence is withheld under the existing authorization rules.
+
 ## Review decisions and schedule
 
-1. **Contract and format.** Architecture review of stream identity, revisions, coverage,
-   historical attribution, strict YAML, and the scope of the aggregation operators. Owner
-   decision on the v1 format and approval path for definitions and connector registrations.
-2. **Storage.** Architecture review of SQLite scope, indexes and expected retention, data-source
-   ownership, and a future monitoring backend. Owner decision on storage, retention, and who may
-   access evidence. Capture the accepted shape before any persistence work.
-3. **Meaning of the headline metrics.** Owner decision on verification and correction evidence,
-   which actions count as owner interactions, report timezone, and cash inclusion/allocation
-   policy for shared infrastructure and subscription plans. Until scope and allocation agree,
-   keep total cost/goal time-only and expose incomplete inputs.
-4. **Source access.** Source owners confirm schemas, stable IDs, evidence bounds, and supported
-   dimensions. Architecture reviews transport and credential scope. Owner separately authorizes
-   each live connector and its allowed data. Private billing remains held pending provider design
-   and authorization. A review or fixture pass grants no live access.
+1. **Contract and format.** Technical review of the v1 definition and connector registration
+   formats, including who approves revisions, and source-owner confirmation of stream guarantees.
+2. **Storage and evidence.** Review SQLite with existing domain projections for the first slice,
+   the proposed retention numbers, and which authorized roles may open evidence drill-ins.
+3. **USD ownership.** The existing decision assigns normalized counts and authoritative USD totals
+   to Semon and ratios to Ostrom. Changing that split would require an explicit owner decision
+   to let Ostrom own the all-in USD aggregation from provider and Semon inputs. That alternative
+   is outside this proposal's scope.
+4. **Headline metric meanings.** Resolve verification and correction evidence, which actions
+   count as owner interactions, reporting timezone, and cash inclusion and allocation for shared
+   infrastructure and subscriptions. Keep cost per verified goal time-only until a common
+   allocation supports finer attribution.
+5. **Live source access.** Source owners confirm fields, evidence scope, and supported dimensions.
+   Each live connector requires separate authorization for its permitted data and credentials.
+   Private billing awaits provider design and explicit owner authorization.
+
+Ordinary format, storage, retention, and metric choices follow technical review and existing
+delegated product authority. Route decisions reserved to the owner, including a change in USD
+ownership, new access or permissions, and live private billing, through the existing approval path.
 
 | Milestone | Estimated elapsed hours | Dependency |
 | --- | --- | --- |
 | Public docs-only draft by Dec 10, 18:00 UTC | 2–4 from brief | Current views and seeded layout available |
-| Architecture and source-owner review, owner decision | 8–24 after draft, availability dependent | Architecture review and source confirmations inform owner decisions. Await decisions before selecting a durable contract or enabling intake. |
+| Architecture and source-owner review, design decisions | 8–24 after draft, availability dependent | Review the contract and confirm source capabilities before implementing the selected design. |
 | Seeded connector, definition, query and parity slice | 12–20 after approval | Approved interfaces, storage and metrics semantics. Uses hosted CI and synthetic API evidence. |
-| Semon stage/cost mapping, adoption and optional monitoring | 16–32 after source contracts and scoped approvals | Published fields and alert retention confirmed; provider access separately authorized |
-| Live billing | Estimate after provider design and access decision | Provider research, reviewed auth and scope, currency/valuation policy and source-owner agreement |
+| Semon stage/spend mapping, adoption and optional monitoring | 16–32 after source contracts and scoped approvals | Published fields and alert retention confirmed. Provider access separately authorized. |
+| Total-cost feed and live billing | Estimate after source contracts and access decision | New Semon total-cost contract, provider research, reviewed auth and scope, currency and valuation policy, and source-owner agreement. |
 
 The implementation estimates exclude external approval wait. Confirm delivery windows after source
 availability is known.
