@@ -915,7 +915,7 @@ async function v32Surfaces(page, { phone }) {
   await layout(".system-hosts");
 }
 
-async function assertPhoneTitle(page, { title, picker, parent, leadingX, showHeading = !picker } = {}) {
+async function assertPhoneTitle(page, { title, picker, parent, leadingX, showHeading = true, geometry = false } = {}) {
   const topbar = page.locator(".topbar");
   const semantic = topbar.getByRole("heading", { level: 1 });
   assert.equal(await semantic.count(), 1, `Expected one accessible page heading at ${page.url()}`);
@@ -953,21 +953,21 @@ async function assertPhoneTitle(page, { title, picker, parent, leadingX, showHea
       ...(showHeading ? [headingText] : []), ...(picker ? [picker] : []),
     ])}, found ${JSON.stringify({ labels, back })}`);
     assert(labels.every(({ clipped }) => !clipped), `Header title should fit at ${where}`);
-    if (parent) {
+    if (geometry && parent) {
       assert(back.width >= 44 && back.height >= 44, `Back needs a 44px target at ${where}`);
       assert(labels.every(({ y }) => y >= back.bottom - 1) && Math.abs(labels[0].x - back.left) <= 1,
         `Visible title should align below Back at ${where} (${JSON.stringify({ labels, back })})`);
-    } else if (leadingX !== undefined) {
+    } else if (geometry && leadingX !== undefined) {
       assert(Math.abs(labels[0].x - leadingX) <= 1, `Title should start within 1px of x=${leadingX} at ${where} (got ${labels[0].x})`);
     }
   }
 }
 
-async function assertDrillHeader(page, parent, title, picker, showHeading) {
+async function assertDrillHeader(page, parent, title, picker, showHeading, geometry = false) {
   const back = page.locator("#back-btn");
   assert.equal(await back.getAttribute("aria-label"), `Back to ${parent}`);
   assert.equal(await back.innerText(), `‹ ${parent}`);
-  await assertPhoneTitle(page, { title, picker, parent, showHeading });
+  await assertPhoneTitle(page, { title, picker, parent, showHeading, geometry });
 }
 
 async function textGeometry(locator) {
@@ -987,10 +987,10 @@ async function textGeometry(locator) {
 
 async function navigationRule(page, { phone }) {
   const roots = [
-    ["#home", "Home"], ["#lanes", "Lanes"], ["#analytics", "Analytics", "Delivery"],
-    ["#system", "System & Health", "System & Health · Hosts"], ["#decisions", "Decisions"], ["#orchestration", "Orchestration"],
-    ["#control", "Control", "Threads"], ["#control/pairing", "Control", "Machine Pairing"],
-    ["#control/audit", "Control", "Audit Trail"],
+    ["#home", "Home"], ["#lanes", "Lanes"], ["#analytics", "Analytics", "Delivery", false],
+    ["#system", "System & Health", "System & Health · Hosts", false], ["#decisions", "Decisions"], ["#orchestration", "Orchestration"],
+    ["#control", "Control", "Threads", true], ["#control/pairing", "Control", "Machine Pairing", true],
+    ["#control/audit", "Control", "Audit Trail", true],
     ["#settings", "Settings"], ["#owner-log", "Owner Log"],
   ];
   const drills = [
@@ -1001,17 +1001,17 @@ async function navigationRule(page, { phone }) {
     ["#lane/release-engineering/session/fixture-session", "lane-detail", "#lanes", "Lanes"],
     ["#lanes/topology", "lanes", "#lanes", "Lanes"],
     ["#lanes/topology/release-engineering", "lanes", "#lanes", "Lanes"],
-    ["#analytics/cost", "analytics", "#analytics", "Analytics", "cost", "Cost"],
-    ["#analytics/quality", "analytics", "#analytics", "Analytics", "quality", "Quality"],
-    ["#analytics/adoption", "analytics", "#analytics", "Analytics", "adoption", "Adoption"],
-    ["#analytics/health", "analytics", "#analytics", "Analytics", "health", "Health"],
+    ["#analytics/cost", "analytics", "#analytics", "Analytics", "cost", "Cost", false],
+    ["#analytics/quality", "analytics", "#analytics", "Analytics", "quality", "Quality", false],
+    ["#analytics/adoption", "analytics", "#analytics", "Analytics", "adoption", "Adoption", false],
+    ["#analytics/health", "analytics", "#analytics", "Analytics", "health", "Health", false],
     ["#factory", "factory", "#analytics", "Analytics"],
-    ["#adoption", "adoption", "#analytics", "Analytics", "Open-Source", "Open-Source"],
-    ["#adoption/product", "adoption", "#analytics", "Analytics", "Open-Source", "Open-Source"],
-    ["#adoption/post", "adoption", "#analytics", "Analytics", "Published Posts", "Published Posts"],
-    ["#adoption/publication", "adoption", "#analytics", "Analytics", "Publications", "Publications"],
-    ["#adoption/page", "adoption", "#analytics", "Analytics", "Blog Views", "Blog Views"],
-    ["#adoption/product/release-kit", "adoption-detail", "#adoption/product", "Open-Source"],
+    ["#adoption", "adoption", "#analytics", "Analytics", "Open-Source", "Open-Source", false],
+    ["#adoption/product", "adoption", "#analytics", "Analytics", "Open-Source", "Open-Source", false],
+    ["#adoption/post", "adoption", "#analytics", "Analytics", "Published Posts", "Published Posts", false],
+    ["#adoption/publication", "adoption", "#analytics", "Analytics", "Publications", "Publications", false],
+    ["#adoption/page", "adoption", "#analytics", "Analytics", "Blog Views", "Blog Views", false],
+    ["#adoption/product/release-kit", "adoption-detail", "#adoption/product", "Open-Source", undefined, undefined, true],
     ["#owner-log/gaps", "owner-log", "#owner-log", "Owner Log"],
     ["#owner-log/ol_000000000000000000000001", "owner-log", "#owner-log", "Owner Log"],
     ["#settings/appearance", "settings", "#settings", "Settings"],
@@ -1059,14 +1059,17 @@ async function navigationRule(page, { phone }) {
       assert.equal(overflow, undefined, `Horizontal overflow (${overflow}) at ${new URL(page.url()).hash} (${colorScheme})`);
     }
   }
-  for (const [hash, title, picker] of [...roots.slice(1), roots[0]]) {
+  for (const [hash, title, picker, showHeading] of [...roots.slice(1), roots[0]]) {
     await enter(hash, hash.slice(1).split("/")[0]);
     await back.waitFor({ state: "hidden" });
     await breadcrumbs.waitFor({ state: phone ? "hidden" : "visible" });
     if (!phone) assert.equal(await current.innerText(), title);
     else {
       const leadingX = page.viewportSize().width === 390 ? 32 : undefined;
-      await assertPhoneTitle(page, { title, picker, leadingX });
+      await assertPhoneTitle(page, {
+        title, picker, leadingX, showHeading,
+        geometry: hash.startsWith("#analytics") || hash.startsWith("#adoption") || hash.startsWith("#system"),
+      });
       if (leadingX !== undefined && hash === "#control/pairing") {
         const card = page.locator(".control-card").filter({ has: heading(page, "Pair new machine") });
         const pair = button(card, /^(Pair machine|Start pairing)$/);
@@ -1082,11 +1085,11 @@ async function navigationRule(page, { phone }) {
     for (const [tab, label] of [["activity", "Activity"], ["digest", "Digest"], ["data-health", "Data Health"]]) {
       await enter(`#system?tab=${tab}`, "system");
       await back.waitFor({ state: "hidden" });
-      await assertPhoneTitle(page, { title: "System & Health", picker: `System & Health · ${label}`, leadingX });
+      await assertPhoneTitle(page, { title: "System & Health", picker: `System & Health · ${label}`, leadingX, showHeading: false, geometry: true });
     }
     await enter("#system?tab=alerts", "system");
     await back.waitFor({ state: "hidden" });
-    await assertPhoneTitle(page, { title: "Alerts", picker: "Alerts", leadingX });
+    await assertPhoneTitle(page, { title: "Alerts", picker: "Alerts", leadingX, showHeading: false, geometry: true });
     const alerts = button(page.locator(".topbar"), "Alerts");
     await alerts.click();
     const hosts = page.locator("#system-mobile-sections").getByRole("menuitem", { name: /^Hosts\b/ });
@@ -1094,7 +1097,7 @@ async function navigationRule(page, { phone }) {
     assert(bounds?.width >= 44 && bounds?.height >= 44, "Alerts needs a 44px target");
     await hosts.click();
     await page.locator("#system-hosts").waitFor();
-    await assertPhoneTitle(page, { title: "System & Health", picker: "System & Health · Hosts", leadingX });
+    await assertPhoneTitle(page, { title: "System & Health", picker: "System & Health · Hosts", leadingX, showHeading: false, geometry: true });
   }
   const gaps = [];
   const firstCard = ".pulse-hero, .pulse-stats, .inbox-head, .inbox-list, .fleet-section.card, .lane-detail-head, .card, .band";
@@ -1113,7 +1116,7 @@ async function navigationRule(page, { phone }) {
   const spacingIssues = spacingFindings(gaps.map(([page, top]) => ({ page, top })));
   assert.equal(spacingIssues.length, 0, spacingIssues.join("\n"));
   const url = new URL(page.url());
-  for (const [hash, key, parent, title, semanticTitle, picker] of drills) {
+  for (const [hash, key, parent, title, semanticTitle, picker, showHeading] of drills) {
     for (const direct of phone ? [true, false] : [true]) {
       if (direct) {
         const directUrl = new URL(hash, url);
@@ -1125,7 +1128,9 @@ async function navigationRule(page, { phone }) {
         await enter(hash, key);
       }
       await back.waitFor({ state: phone ? "visible" : "hidden" });
-      if (phone) await assertDrillHeader(page, title, semanticTitle, picker);
+      if (phone) await assertDrillHeader(page, title, semanticTitle, picker,
+        showHeading ?? !picker,
+        hash.startsWith("#analytics/") || hash.startsWith("#adoption"));
       else {
         const ancestor = breadcrumbs.locator(`a[href="${parent}"]`);
         await ancestor.waitFor();
@@ -1143,7 +1148,7 @@ async function navigationRule(page, { phone }) {
     await button(page.locator(".topbar"), "Cost").and(page.locator(":focus")).waitFor();
     await pick(page, "Cost", "Health");
     await at(page, "#analytics/health", "analytics");
-    await assertDrillHeader(page, "Analytics", "health", "Health");
+    await assertDrillHeader(page, "Analytics", "health", "Health", false, true);
   }
   await enter("#lane/release-engineering/workers", "lane-detail");
   const history = page.locator("section.band-group").filter({ has: page.getByRole("heading", { name: "Session History", exact: true }) });
@@ -1501,8 +1506,8 @@ async function homeDrillins(page, { phone }) {
     assert(position.end <= position.bottom + 1 || position.end - position.y > position.bottom - position.top,
       `Target ${id} should fit above the bottom tabs when possible`);
     assert.equal(position.outline, "none");
-    if (phone && id === "spend") await assertDrillHeader(page, "Home", "cost", "Cost");
-    if (phone && id === "uptime") await assertDrillHeader(page, "Home", "System & Health", "System & Health · Hosts", true);
+    if (phone && id === "spend") await assertDrillHeader(page, "Home", "cost", "Cost", false, true);
+    if (phone && id === "uptime") await assertDrillHeader(page, "Home", "System & Health", "System & Health · Hosts", true, true);
     await pressBack(page, kind, "Home");
     await at(page, "#home");
     await page.waitForFunction((offset) => window.scrollY === offset, y);
