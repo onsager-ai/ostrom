@@ -1581,7 +1581,8 @@ test("the Unix socket is private, and the decision API returns 201, 404, and 409
   await assert.rejects(startPlatformApiServer({ store, socketPath }), { code: "EADDRINUSE" });
   assert.deepEqual(await client.request("GET", "/v1/health"), { ok: true });
 
-  const response = await rawPost(socketPath, "/v1/decisions", JSON.stringify(entry));
+  const chiefDecision = { ...entry, authority: "chief_pm" };
+  const response = await rawPost(socketPath, "/v1/decisions", JSON.stringify(chiefDecision));
   assert.equal(response.status, 201);
   assert.equal(response.contentType, "application/json");
   const pending = response.data as Decision;
@@ -1598,8 +1599,8 @@ test("the Unix socket is private, and the decision API returns 201, 404, and 409
   assert.deepEqual(approved.answer, answer.answer);
   assert.equal((await client.request<DecisionVerification>("GET", `${endpoint}/verify`)).valid, true);
   await assert.rejects(client.request("POST", `${endpoint}/answer`, answer), { status: 409 });
-  const replacement = await client.request<Decision>("POST", "/v1/decisions", { ...entry, id: "replacement" });
-  await assert.rejects(client.request("POST", "/v1/decisions", { ...entry, id: "replacement" }), { status: 409 });
+  const replacement = await client.request<Decision>("POST", "/v1/decisions", { ...chiefDecision, id: "replacement" });
+  await assert.rejects(client.request("POST", "/v1/decisions", { ...chiefDecision, id: "replacement" }), { status: 409 });
   const revoked = await client.request<Decision>("POST", `${endpoint}/supersede`, { supersededById: replacement.id, actor: "owner" });
   assert.deepEqual(revoked, { ...approved, status: "superseded", supersededById: replacement.id });
   assert.equal((await client.request<DecisionVerification>("GET", `${endpoint}/verify`)).valid, false);
@@ -3005,10 +3006,10 @@ test("M4 owner routes fail closed when the server Access, owner, or Chief PM set
     const decision = store.createDecision({ ...entry, evidence: {}, options: ["Approve", "Defer"] });
     await assert.rejects(client.request("POST", `/v1/decisions/${decision.id}/resolve`, { action: "approve" }), { status: 404 });
     assert.equal(store.getDecision(decision.id)?.status, "pending");
-    assert.equal((await client.request<Decision>("POST", `/v1/decisions/${decision.id}/answer`, {
+    await assert.rejects(client.request("POST", `/v1/decisions/${decision.id}/answer`, {
       status: "approved", decidedBy: actor, answer: decision.recommendation,
-    })).status,
-      "approved");
+    }), { status: 403 });
+    assert.equal(store.getDecision(decision.id)?.status, "pending");
   }
 });
 
@@ -3093,6 +3094,32 @@ async function decisionWriteFixture(t: TestContext, now: () => string | Date = (
     post<{ confirmationToken: string }>("/v1/m4/confirmations", { decisionId, action: `decision_${action}` });
   return { access, store, client, socketPath, wire, post, issue };
 }
+
+test("generic decision answers require verified confirmation for owner approval", async (t) => {
+  const { store, client, issue, post } = await decisionWriteFixture(t);
+  const pending = store.createDecision({ ...entry, id: "pending-owner" });
+  const deferred = store.resolveDecision(store.createDecision({ ...entry, id: "deferred-owner" }).id, { action: "defer" });
+  const confirmation = await issue(pending.id, "approve");
+
+  for (const decision of [pending, deferred]) {
+    const events = store.listDecisionEvents(decision.id);
+    for (const action of ["answer", "decide"]) {
+      await assert.rejects(client.request("POST", `/v1/decisions/${decision.id}/${action}`, {
+        status: "approved", decidedBy: decisionOwner.email, answer: decision.recommendation,
+      }), { status: 403, message: "Owner approval requires verified M4 confirmation" });
+      assert.deepEqual(store.getDecision(decision.id), decision);
+      assert.deepEqual(store.listDecisionEvents(decision.id), events);
+    }
+  }
+  assert.deepEqual(store.pendingDecisionDeliveries(), []);
+  assert.equal((await client.request<Decision>("POST", `/v1/decisions/${deferred.id}/answer`, {
+    status: "rejected", decidedBy: decisionOwner.email, answer: "Please revise",
+  })).status, "rejected");
+
+  const approved = await post<Decision>(`/v1/m4/decisions/${pending.id}/resolve`, { action: "approve", ...confirmation });
+  assert.equal(approved.status, "approved");
+  assert.equal(store.getDecision(pending.id)?.status, "approved");
+});
 
 test("owner decision API stores selected options and replies, validates answers, and rejects", async (t) => {
   const { store, wire, issue } = await decisionWriteFixture(t);

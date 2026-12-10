@@ -108,6 +108,9 @@ export async function decisionWriteRoute(
   if (post) identity.targetLaneId = () => store.getDecision(id)?.laneId;
   if (post && (action === "answer" || action === "decide")) {
     const input = await body<AnswerDecisionInput>();
+    if (input.status === "approved" && store.getDecision(id)?.authority === "owner") {
+      throw apiError(403, "Owner approval requires verified M4 confirmation");
+    }
     return ok(store.answerDecision(id, identity.interface === "mcp" ? { ...input, decidedBy: callerActor(identity) } : input));
   }
   if (post && action === "supersede") {
