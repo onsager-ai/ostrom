@@ -43,6 +43,7 @@ import { dryRunSemonAnalytics } from "./semon-api.ts";
 import { createOperatorMcpHandler, runStdioMcp } from "./mcp.ts";
 import { startStatusMcp } from "./status-mcp.ts";
 import { productsPath } from "./product-read-routes.ts";
+import { weeklyPlansPath } from "./weekly-plans.ts";
 import { defaultStatusStateDir, mintStatusApproval, statusPublicOrigin } from "./status-mcp-oauth.ts";
 import { PlatformNotFoundError, PlatformStore } from "./store.ts";
 import { T3HostSupervisor } from "./t3-supervisor.ts";
@@ -841,6 +842,15 @@ async function execute(call: Call, command: string, operand: string, flags: Map<
       return { data: await call("GET", productsPath) };
     case "product show":
       return { data: await call("GET", `${productsPath}/${id}`) };
+    case "plan list":
+      return { data: await call("GET", withQuery(weeklyPlansPath, {
+        week: required("week"), lane: optional("lane"), limit, cursor: optional("cursor"),
+      })) };
+    case "plan show":
+      return { data: await call("GET", withQuery(`${weeklyPlansPath}/${id}`, { revision: optional("revision") })) };
+    case "plan draft":
+      if (!flags.has("--stdin-json")) throw new UsageError("plan draft requires --stdin-json");
+      return { data: await call("POST", weeklyPlansPath, parseJson(await text(stdin), "stdin-json")) };
     case "goal get": {
       if (operand !== "") {
         return { data: await call("GET", `/v1/lanes/${id}/goal`) };
@@ -1399,6 +1409,7 @@ async function runCli(argv: readonly string[], program: "ostrom" | "ostrom-platf
       }
     }
     if (command === "pilot-attempts record" && db !== undefined) throw new UsageError("pilot-attempts record requires the platform socket");
+    if (command === "plan draft" && db !== undefined) throw new UsageError("plan draft requires the platform socket");
     if (command === "owner-interactions collect") {
       if (db !== undefined || socket !== undefined) throw new UsageError("owner-interactions collect does not use --db or --socket");
       const { optional, required } = flagReaders(flags);
@@ -1553,7 +1564,7 @@ async function runCli(argv: readonly string[], program: "ostrom" | "ostrom-platf
       const isRead = result.read || readCommands.has(command);
       const completeOutput = command === "lane checkin" || command === "roster peers"
         || (json && (command === "control-model health" || command === "eta report"
-          || command === "product list" || command === "product show"));
+          || command === "product list" || command === "product show" || command === "plan list" || command === "plan show"));
       const bounded = isRead && !completeOutput && !flags.has("--full") && !flags.has("--limit");
       const { output, shortened } = cliOutput(result, json, bounded);
       stdout.write(`${output}\n`);

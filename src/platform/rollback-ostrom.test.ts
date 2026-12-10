@@ -7,6 +7,7 @@ import { backup, DatabaseSync } from "node:sqlite";
 import { test, type TestContext } from "node:test";
 import { fileURLToPath } from "node:url";
 
+import { latestPlatformSchemaVersion } from "./migrations.ts";
 import { ProductCardStore } from "./product-card-store.ts";
 import type { ProductCard } from "./product-card-types.ts";
 import { PlatformStore } from "./store.ts";
@@ -259,6 +260,8 @@ test("a stopped schema 58 rollback retains Recent data when v57 writes and v58 r
       id: productId, summary: "Release reports", ownerLaneId: lane.id, interfaces: [], users: ["owner"],
       links: { repo: "example/release", docs: [] }, updatedBy: "fixture-writer",
     });
+    // Model a stopped schema 58 source using a marker-only rollback from the current schema.
+    source.exec("DELETE FROM platform_schema_version WHERE version > 58");
     await backup(source, prepared);
   } finally {
     source.close();
@@ -310,7 +313,8 @@ test("a stopped schema 58 rollback retains Recent data when v57 writes and v58 r
   assert.deepEqual(reopened.recentSeenKeys("viewer", ["shipment"]), new Set(["shipment"]));
   const reapplied = new DatabaseSync(database, { readOnly: true });
   try {
-    assert.equal(version(reapplied), 58);
+    assert.equal(reapplied.prepare("SELECT version FROM platform_schema_version WHERE version = 58").get()?.["version"], 58);
+    assert.equal(version(reapplied), latestPlatformSchemaVersion);
     assert.deepEqual(new ProductCardStore(reapplied).get(productId), product);
     const merge = reapplied.prepare("SELECT merge_sha, title FROM github_merged_pr WHERE number = 1").get();
     assert.equal(merge?.["merge_sha"], mergeSha);

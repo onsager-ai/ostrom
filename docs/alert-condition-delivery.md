@@ -73,12 +73,7 @@ before any native queue work.
 ## Migration and rollback
 
 The alert-condition persistence change on the pinned implementation branch adds schema
-version 59. Pull request #1137 also currently proposes schema 59 from base schema 58, so the
-two open branches collide if merged independently. Neither branch has landed on `main` as of
-the design update. Do not renumber either migration in anticipation. Whichever change lands
-second must reconcile the migration ID and rollback versions against the updated base before
-merge. For the alert migration by itself, rollback from schema 59 to 58 uses the stopped
-SQLite backup and marker-only method documented in [running.md](running.md#prepare-a-stopped-rollback-from-schema-59-to-58).
+version 60, after weekly-plan schema 59 from #1137 and Home schema 58. Rollback from schema 60 to 59 uses the stopped SQLite backup and marker-only method documented in [running.md](running.md#prepare-a-stopped-rollback-from-schema-60-to-59). Removing marker 60 preserves alert state and plan history; reapplying schema 60 retains both.
 
 Before changing delivery, verify the deployed bridge and configured sender authority,
 queue semantics, owner chat binding, and a single owner of the paging attempt. Use existing
