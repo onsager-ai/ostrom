@@ -141,7 +141,10 @@ test("marker-only rollback and schema 60 reapply preserve alert and weekly-plan 
   const store = PlatformStore.open(path);
   const lane = store.createLane({ slug: "alerts", name: "Alerts" });
   store.createWeeklyPlanDraft({ lane: "alerts", weekStart: "2026-12-07", author: "fixture", requestId: "draft-1",
-    changeReason: "Initial plan", expectedRevisionId: null, keyResults: [] });
+    changeReason: "Initial plan", expectedRevisionId: null, objective: "Retain plan history", scopeRefs: [],
+    keyResults: [{ id: "kr-1", title: "Retain records", metricName: "Rows", metricUnit: "rows", target: 1,
+      comparison: ">=", evidence: "Review the retained rows" }] });
+  store.recordAlertCondition(firing);
   store.recordAlertCondition({ ...firing, observedAt: repeat });
   store.close();
 
