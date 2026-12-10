@@ -8341,21 +8341,6 @@ test("Analytics Cost shows one Today spend total with comparison dates in Info",
     assert.doesNotMatch(info, costJargon);
     assert(info.includes(day));
     assert.match(info, /Same elapsed time both days/);
-    const chart = panel.querySelectorAll(".analytics-multiple").find(({ dataset }) => dataset.metric === "pricedUsd")!;
-    const selector = chart.querySelector("select")!;
-    selector.value = "Lane";
-    selector.events.get("change")?.();
-    const breakdown = chart.querySelector(".analytics-breakdown")!;
-    assert.match(previewText(breakdown), /Lane values are unavailable.*Semon reports totals for the selected reporting period/);
-    const lane = previewNodes(breakdown).find(({ dataset }) => dataset.lane);
-    assert(lane, "Real Semon window attribution supplies a drill");
-    const inspected = chart.dataset.selected;
-    lane.events.get("click")?.();
-    assert.match(previewText(breakdown), /Semon reporting period.*Recorded spend \$4\.00/);
-    previewNodes(breakdown).find(({ textContent }) => textContent === "Back to chart")?.events.get("click")?.();
-    assert.equal(selector.value, "Lane");
-    assert.equal(chart.dataset.selected, inspected);
-    assert.equal(previewNodes(breakdown).find(({ dataset }) => dataset.lane)?.getAttribute("aria-current"), "true");
 
     browser.navigate("#system?tab=data-health");
     await browserTurn();
@@ -8670,6 +8655,20 @@ test("Analytics Cost shows yesterday’s matching hour and one readable factory 
   hit?.events.get("click")?.();
   assert.match(previewText(chart.querySelector(".analytics-readout")!), /\$4\.00.*vs \$3\.00.*\+33\.3%/);
   assert(chart.querySelectorAll("rect").some(({ attrs }) => attrs.get("stroke") === "var(--trend-spend)"));
+  const selector = chart.querySelector("select")!;
+  selector.value = "Lane";
+  selector.events.get("change")?.();
+  const breakdown = chart.querySelector(".analytics-breakdown")!;
+  assert.match(previewText(breakdown), /Lane values are unavailable.*Semon reports totals for the selected reporting period/);
+  const lane = previewNodes(breakdown).find(({ dataset }) => dataset.lane);
+  assert(lane, "Real Semon window attribution supplies a drill");
+  const inspected = chart.dataset.selected;
+  lane.events.get("click")?.();
+  assert.match(previewText(breakdown), /Semon reporting period.*Recorded spend \$4\.00/);
+  previewNodes(breakdown).find(({ textContent }) => textContent === "Back to chart")?.events.get("click")?.();
+  assert.equal(selector.value, "Lane");
+  assert.equal(chart.dataset.selected, inspected);
+  assert.equal(previewNodes(breakdown).find(({ dataset }) => dataset.lane)?.getAttribute("aria-current"), "true");
   assertNoCostJargon(panel);
 });
 
