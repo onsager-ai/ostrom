@@ -120,6 +120,13 @@ test("draft revisions bind the canonical content, retain history and make retrie
       /requestId already used/);
 
     store.close();
+    const rolledBack = new DatabaseSync(path);
+    try {
+      rolledBack.exec("DELETE FROM platform_schema_version WHERE version >= 59");
+      assert.equal(rolledBack.prepare("SELECT max(version) AS version FROM platform_schema_version").get()?.["version"], 58);
+    } finally {
+      rolledBack.close();
+    }
     store = PlatformStore.open(path);
     const reordered = Object.fromEntries(Object.entries(kr).reverse());
     assert.deepEqual(store.createWeeklyPlanDraft({ ...input, keyResults: [reordered, input.keyResults[1]] }), first);
@@ -135,6 +142,7 @@ test("draft revisions bind the canonical content, retain history and make retrie
 
     const raw = new DatabaseSync(path);
     try {
+      assert.equal(raw.prepare("SELECT version FROM platform_schema_version WHERE version = 59").get()?.["version"], 59);
       raw.exec("PRAGMA foreign_keys = OFF");
       assert.throws(() => raw.exec("DELETE FROM weekly_plan"), /weekly plan identity is immutable/);
       assert.throws(() => raw.exec("UPDATE weekly_plan_revision SET change_reason = 'changed'"), /append-only/);
