@@ -150,6 +150,8 @@ function costPerMerge(estimate: number | null, merges: number): string {
   return `${usd(estimate === null ? null : estimate / merges)} (${number.format(merges)} merged)`;
 }
 
+const goalSpendRatioLabel = "Window spend ÷ goals finished (not per-output cost)";
+
 export function digestCostLines(
   store: PlatformStore, asOf: string, lanes: Lane[], clean: (text: string) => string,
   { digestMergeOwners = store.displayConfig.digestMergeOwners, repoAliases = store.displayConfig.repoAliases }:
@@ -218,7 +220,7 @@ export function digestCostLines(
   return [
     ...(headline === undefined ? [] : [
       ...billingHeadlineLines(headline, date, clean).map((line) => line + suffix),
-      `**Estimated cost per goal done** · ${goalCost === null ? "n/a" : usd(goalCost)} (7-day Analytics Cost)${goalCostSuffix}`,
+      `**${goalSpendRatioLabel}** · ${goalCost === null ? "n/a" : usd(goalCost)} (7-day Analytics Cost)${goalCostSuffix}`,
     ]),
     ...[
       [`**Tokens & estimated USD** · ${date} UTC${previousDate} vs prior 7-day daily average · ${usageText(report.by_lane, true)}`,
@@ -228,7 +230,7 @@ export function digestCostLines(
         + `${number.format(coverage.prev_7d_priced_pct)}%${methodCoverage(priorCoverage)} prior 7 days · `
         + `Unpriced causes (${unpricedCauses(coverage.unpriced_by_cause, clean)})`
         + (priorCauses === undefined ? "" : ` · Prior 7-day unpriced causes (${unpricedCauses(jsonObject(priorCauses), clean)})`),
-      `**Estimated cost per merged PR** · ${unitCosts.join(" · ") || "No lane usage"}`,
+      `**Window spend ÷ PRs merged (not per-output cost)** · ${unitCosts.join(" · ") || "No lane usage"}`,
       ...quotaHeadroomLines(report, clean),
       `**Top 3 cost drivers** · ${drivers.join(" / ") || "none"}`,
     ].map((line) => line + suffix),
@@ -261,7 +263,7 @@ export function liveDigestCostLines(
   mapScopeToLane: ScopeLaneMapper,
 ): string[] {
   const costPerGoal = completedGoals === 0 ? "n/a" : weekly === null ? "unavailable" : usd(weekly.window.current.exact_usd / completedGoals);
-  const goalLine = `**Estimated cost per goal done** · ${costPerGoal} (7-day Analytics Cost)`
+  const goalLine = `**${goalSpendRatioLabel}** · ${costPerGoal} (7-day Analytics Cost)`
     + (weekly === null ? "" : ` · generated ${weekly.generated_at_utc}`);
   if (report === null) return ["Semon cost readout unavailable.", goalLine];
   const generated = ` · generated ${report.generated_at_utc}`;

@@ -432,7 +432,7 @@ async function deliveryToday(page, { day, timeZone, phone }) {
   await spendRow.getByText("Detail ›", { exact: true }).waitFor();
   assert.equal(await spendRow.getAttribute("href"), "#analytics/cost?range=today&target=spend");
   assert.equal(await page.locator(".pulse-tile-cost").count(), 0);
-  assert.equal(await page.locator("#view").getByText("Cost per goal done (7d)").count(), 0);
+  assert.equal(await page.locator('#view [data-drill-target="cost-per-goal"]').count(), 0);
   const [goalBox, prBox, spendBox, tilesBox] = await Promise.all([
     goals.boundingBox(), prs.boundingBox(), spendCard.boundingBox(), tiles.boundingBox(),
   ]);

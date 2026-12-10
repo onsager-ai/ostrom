@@ -3393,6 +3393,10 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
   // The Activity note names the hourly granularity, so the range label stays short enough for a phone row.
   const ranges = [["24h", "24h"], ["7d", "7d"], ["14d", "14d"], ["30d", "30d"], ["custom", "Custom"]];
   const factoryPath = (options) => viewerPath("/v1/factory", options);
+  const goalSpendRatioLabel = "Spend ÷ goals finished";
+  const prSpendRatioLabel = "Spend ÷ PRs merged";
+  const goalSpendRatioDescription = "Window spend ÷ goals finished (not per-output cost).";
+  const prSpendRatioDescription = "Window spend ÷ PRs merged (not per-output cost).";
   const trendSeries = [
     { key: "completedGoals", label: "Goals done", color: "var(--trend-goals)", axis: "Count", bar: true },
     { key: "mergedPrs", label: "PRs merged", color: "var(--trend-prs)", axis: "Count", bar: true },
@@ -3400,7 +3404,7 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
     { key: "decisionPrompts", label: "Decision prompts", color: "var(--trend-prompts)", axis: "Count" },
     { key: "ownerInteractions", label: "Total interactions", color: "var(--trend-interactions)", axis: "Count" },
     { key: "pricedUsd", label: "Spend", color: "var(--trend-spend)", axis: "USD" },
-    { key: "costPerGoalDone", label: "Cost per goal done", color: "var(--trend-unit)", axis: "USD" },
+    { key: "costPerGoalDone", label: goalSpendRatioLabel, color: "var(--trend-unit)", axis: "USD" },
   ];
   const trendSeriesKey = "ostrom-preview-trends-series";
   const trendNormalizedKey = "ostrom-preview-trends-normalized";
@@ -3486,9 +3490,11 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
     const coverageNote = coverage == null ? null : note(`${percent(coverage)} of recorded steps unpriced`);
     const backfillNote = data.spend?.partialBackfill ? pill("Partial spend history", "warn") : null;
     const spendNote = data.spendSeries ? note(`${dailySpendUtcNote} · see Analytics Cost`) : null;
-    root.append(group("div", "inline-header factory-activity-head", el("h2", "Factory Activity"), controls), picker, ...(spendNote ? [spendNote] : []), ...(coverageNote ? [coverageNote] : []), ...(backfillNote ? [backfillNote] : []), legend, plot, inspectNav);
+    const ratioNote = note(goalSpendRatioDescription);
+    root.append(group("div", "inline-header factory-activity-head", el("h2", "Factory Activity"), controls), picker, ...(spendNote ? [spendNote] : []), ...(coverageNote ? [coverageNote] : []), ...(backfillNote ? [backfillNote] : []), legend, plot, inspectNav, ratioNote);
     function draw() {
       const active = trendSeries.filter(({ key }) => trendSelection.has(key));
+      ratioNote.hidden = !trendSelection.has("costPerGoalDone");
       pickerButton.textContent = `Series (${active.length})`;
       normalizedButton.setAttribute("aria-pressed", String(normalized));
       picker.replaceChildren(...trendSeries.map((series) => {
@@ -5116,7 +5122,7 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
   }
   const analyticsTabs = [
     ["Delivery", "How much are we shipping, and how little does it interrupt me?"],
-    ["Cost", "What are we spending, what drives it, and is cost per goal done falling?"],
+    ["Cost", "What are we spending, what drives it, and how does spend compare with outputs finished?"],
     ["Quality", "Is the factory shipping clean work on the first try, or looping on failures?"],
     ["Adoption", "Are people finding, installing, and reading what we ship?"],
     ["Health", "Whole-system health readout in shadow mode (read-only, no actuation)"],
@@ -5132,7 +5138,7 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
   ];
   const costSeries = [
     { key: "pricedUsd", label: "Daily spend", color: "--trend-spend", bars: true, format: money },
-    { key: "costPerGoalDone", label: "Cost per goal done", color: "--trend-unit", format: money },
+    { key: "costPerGoalDone", label: goalSpendRatioLabel, description: goalSpendRatioDescription, color: "--trend-unit", format: money },
   ];
   const trafficSeries = [
     { key: "views", label: "Daily GitHub Repo Views", color: "--series-blue", bars: true },
@@ -5244,9 +5250,10 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
       }
     });
   }
-  function analyticsChart({ key, label, color, bars, hourlySpendComparison, format = number }, rows, prior, select, baseline, timeZone, defaultIndex, baselineLabel) {
+  function analyticsChart({ key, label, description, color, bars, hourlySpendComparison, format = number }, rows, prior, select, baseline, timeZone, defaultIndex, baselineLabel) {
     const card = group("section", "band analytics-multiple", el("h2", label));
     card.dataset.metric = key;
+    if (description) card.append(note(description));
     if (!rows.length) {
       card.append(note("No buckets recorded."));
       return { card, inspect: () => {} };
@@ -5552,12 +5559,14 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
     const explainSpend = (value) => !Number.isFinite(value) ? spendReason : someUnpriced ? "Some usage not yet priced" : "";
     const missingUnits = [];
     const unitCosts = [];
-    for (const [label, key, priorKey, product, target] of [
-      ["Cost per goal done", "costPerGoalDone", "priorCostPerGoalDone", "goals completed", "cost-per-goal"],
-      ["Cost per merged PR", "costPerMergedPr", "priorCostPerMergedPr", "merged PRs"],
+    for (const [label, description, key, priorKey, product, target] of [
+      [goalSpendRatioLabel, goalSpendRatioDescription, "costPerGoalDone", "priorCostPerGoalDone", "goals completed", "cost-per-goal"],
+      [prSpendRatioLabel, prSpendRatioDescription, "costPerMergedPr", "priorCostPerMergedPr", "merged PRs"],
     ]) {
       const value = spend[key];
-      if (Number.isFinite(value)) unitCosts.push(kpi(label, spendMoney(value), "", { target, badge: periodBadge(value, key, priorKey) }));
+      if (Number.isFinite(value)) unitCosts.push(kpi(label, spendMoney(value), description, {
+        target, badge: periodBadge(value, key, priorKey),
+      }));
       else missingUnits.push({ label, product });
     }
     const unitNote = missingUnits.length ? el("p",
@@ -5991,13 +6000,14 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
         group("ul", "", ...health.knownGaps.map(({ label, detail }) =>
           group("li", "", el("strong", label), el("span", ` · ${detail}`))))),
       analyticsGrid(
-        card("Cost per accepted deliverable", cost,
+        card("Spend ÷ outputs finished", cost,
+          note("Window spend ÷ outputs finished (not per-output cost)."),
           pricedMoneyRow("Exact real compute", exact.usd7d, exact.usdToday, exact),
           pricedMoneyRow("Subscription list-price shadow", plan.listUsd7d, plan.listUsdToday, plan,
             plan.recordedPlanName ? ` · ${plan.recordedPlanName} ${plan.recordedPlanMonthlyUsd == null ? missing : money(plan.recordedPlanMonthlyUsd)}/month, `
               + `${plan.recordedPlanDailyUsd == null ? missing : money(plan.recordedPlanDailyUsd)}/day` : ""),
           moneyRow("Proxy & cache-unknown band", proxy.gap ?? missing, proxy),
-          row("Cost denominators (7d)", `${number(cost.mergedPrs7d)} PRs · ${number(cost.completedGoals7d)} goals`),
+          row("Outputs finished (7d)", `${number(cost.mergedPrs7d)} PRs · ${number(cost.completedGoals7d)} goals`),
           ...(pricing ? [row("Today's token pricing", `${units(pricing.pricedPct, "%")} priced · ${units(pricing.exactPct, "%")} exact · `
             + `${units(pricing.proxyPct, "%")} proxy · ${units(pricing.rangePct, "%")} range · ${units(pricing.unpricedPct, "%")} unpriced`)] : [])),
         card("Quality", quality,

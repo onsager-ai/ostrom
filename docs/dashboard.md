@@ -15,8 +15,9 @@ open the relevant `#system`, `#lanes`, or `#freshness-sheet` detail.
 
 The compact pending-decisions row disappears when there are no pending decisions. Decision cards
 and the 20-item paginated History are on `#decisions`. When there are no problems, a collapsed
-“All clear” row expands to show all six health areas. Three sparkline tiles show “Goals done”, “PRs merged”, and
-“Cost per goal done”.
+“All clear” row expands to show all six health areas. Home shows today’s goals done, PRs merged,
+and spend. Analytics Cost shows window spend ÷ goals finished and window spend ÷ PRs merged
+(not per-output cost).
 
 A compact Announcements strip links to `#lanes`. When a live feed is unavailable, the strip keeps
 showing saved announcements and identifies that the live update failed.
