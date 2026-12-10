@@ -79,11 +79,16 @@ function projectDashboardRun({ id, agentId, laneId, hostId, status, model, start
 }
 
 export function projectDashboardHealth(health: Omit<ReturnType<typeof readPlatformHealthBase>, "waits"> & { waits: T3PendingWait[] }) {
+  const agentRefs = new Set(health.agents.map(({ externalRef }) => externalRef));
   return {
     hosts: health.hosts.map(projectDashboardHost), unhealthyHosts: health.unhealthyHosts.map(projectDashboardHost),
     agents: health.agents.map(({ id, role, laneId, connectorKind, hostId, externalRef, label, status, lastSeenAt, delegation }) =>
       ({ id, role, laneId, connectorKind, hostId, externalRef, label, status, lastSeenAt,
-        delegation: delegation && { waitingFor: delegation.waitingFor } })),
+        delegation: delegation && {
+          waitingFor: delegation.waitingFor ?? (delegation.awaitedThreadIds.length ? "worker" : null),
+          parentRef: delegation.parentRef && agentRefs.has(delegation.parentRef) ? delegation.parentRef : null,
+          awaitedThreadIds: delegation.awaitedThreadIds.filter((ref) => agentRefs.has(ref)),
+        } })),
     activeRuns: health.activeRuns.map(projectDashboardRun), stalledRuns: health.stalledRuns.map(projectDashboardRun),
     latestRuns: health.latestRuns, laneDecisionRefs: health.laneDecisionRefs, laneAgentCounts: health.laneAgentCounts,
     factory: health.factory, ownerQuestionCardsByDay: health.ownerQuestionCardsByDay,
@@ -113,8 +118,8 @@ export function projectDashboardLaneDetail(detail: ReturnType<typeof readLaneDet
     lane: projectDashboardLane(detail.lane), goal: goal(detail.goal), currentWeekGoal: goal(detail.currentWeekGoal),
     goalHistory: detail.goalHistory.map(projectDashboardGoal),
     prs: detail.prs.map(({ lastError: _error, lastWakeOutcome: _wake, ...pr }) => pr),
-    activeRuns: detail.activeRuns, activeRunCount: detail.activeRunCount, openPrCount: detail.openPrCount,
-    recentAgents: detail.recentAgents, spend: detail.spend, decisions: detail.decisions.map(projectDashboardDecision),
+    activeRuns: detail.activeRuns, recentAgents: detail.recentAgents, spend: detail.spend,
+    decisions: detail.decisions.map(projectDashboardDecision),
     alerts: detail.alerts.map(projectDashboardPolicy), alertSourceStatus: detail.alertSourceStatus, timeline: detail.timeline,
   };
 }

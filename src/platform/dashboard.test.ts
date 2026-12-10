@@ -618,7 +618,9 @@ test("public dashboard verifies Access JWTs and refreshes its key cache at a bou
   const url = new URL(dashboard.url);
   const encode = (value: unknown) => Buffer.from(JSON.stringify(value)).toString("base64url");
   const jwt = (claims: Record<string, unknown> = {}, header: Record<string, unknown> = {}, key = first.privateKey) => {
-    const input = `${encode({ alg: "RS256", kid: "first", ...header })}.${encode({ iss: teamDomain, aud, exp: nowSec + 3600, ...claims })}`;
+    const input = `${encode({ alg: "RS256", kid: "first", ...header })}.${encode({
+      iss: teamDomain, aud, exp: nowSec + 3600, type: "app", email: "viewer@example.test", sub: "fixture-viewer", ...claims,
+    })}`;
     return `${input}.${sign("RSA-SHA256", Buffer.from(input), key).toString("base64url")}`;
   };
   const withJwt = (assertion: string | string[], path = "/") =>
@@ -629,7 +631,7 @@ test("public dashboard verifies Access JWTs and refreshes its key cache at a bou
   }
   const valid = jwt();
   const invalid = [
-    valid + "=", "broken.jwt", "eA.eA.eA", jwt({}, { kid: "" }),
+    valid + "=", "broken.jwt", "eA.eA.eA", jwt({}, { kid: "" }), jwt({ email: undefined, sub: undefined }),
     ...["none", "HS256", "RS512"].map((alg) => jwt({}, { alg })),
     jwt({}, {}, second.privateKey), jwt({ iss: `${teamDomain}/` }), jwt({ aud: "other" }),
     jwt({ aud: [aud, 1] }), jwt({ exp: nowSec }), jwt({ exp: String(nowSec + 3600) }), jwt({ nbf: nowSec + 61 }),

@@ -909,11 +909,14 @@ async function dispatch(
     const sourceFreshness = [...spend.sourceFreshness, qualityAuditFreshness(qualityAudits, now)];
     if (serviceRead) {
       const { displayConfig: { repoAliases }, ownerActionSlo, timeZone, timeZoneOffset, staleThresholdMinutes } = base;
+      const materialize = hostMetrics?.semonMaterializeDaemon;
+      const { cause: _materializeCause, ...materializeStatus } = materialize ?? {};
       return ok({ ...projectDashboardHealth(base), ...spend, displayConfig: { repoAliases }, ownerActionSlo, timeZone,
         timeZoneOffset, staleThresholdMinutes, generatedAt, build: readouts.build, availability: projectDashboardAvailability(availability),
         hostMetrics: hostMetrics && { observedAt: hostMetrics.observedAt, hosts: hostMetrics.hosts,
           hostsAvailable: hostMetrics.hostsAvailable, alertsAvailable: hostMetrics.alertsAvailable,
-          alerts: hostMetrics.alerts.map(({ summary: _summary, ...alert }) => alert), semonMaterializeDaemon: hostMetrics.semonMaterializeDaemon },
+          alerts: hostMetrics.alerts.map(({ summary: _summary, ...alert }) => alert),
+          semonMaterializeDaemon: materialize ? materializeStatus : null },
         sourceFreshness: sourceFreshness.map(projectDashboardFreshness) });
     }
     return ok({ ...base, ...spend, generatedAt, availability, hostMetrics, build: readouts.build, sourceFreshness });
