@@ -8,7 +8,8 @@ import {
 import { semonSpendDayLimit, type SemonSpendQuery, type SharedSpendBundle, type WindowedSpend } from "./semon-spend-client.ts";
 import { calendarZone, previousDayWindow, type PlatformStore } from "./store.ts";
 import { dashboardSpendWindows, spendWindow } from "./types.ts";
-import type { AnalyticsCostUnpriced, AnalyticsCostWindowBreakdown, AnalyticsSpendDigest, AnalyticsSummary, AnalyticsWindowModelSpend, AnalyticsWindowRouteSpend,
+import type { AnalyticsCostUnpriced, AnalyticsCostWindowBreakdown, AnalyticsSpendDigest, AnalyticsSummary, AnalyticsTodaySpend,
+  AnalyticsTodaySpendBreakdown, AnalyticsWindowModelSpend, AnalyticsWindowRouteSpend,
   FactoryRangeMetrics, FactorySeriesBucket,
 } from "./types.ts";
 
@@ -283,6 +284,74 @@ type SpendWindow = SemonSpendV2["window"];
 type WindowModelRow = SpendWindow["by_harness_model"][number];
 type WindowModel = WindowModelRow & { model: string };
 
+type TodayCost = SpendWindow["current"] & { cache_unknown?: boolean; usd_range?: [number, number] | null };
+
+function todaySpendAmounts(rows: TodayCost[]): AnalyticsTodaySpend {
+  const total: AnalyticsTodaySpend = { exactUsd: null, estimatedUsd: 0, cacheUnknownRange: null, antigravityListUsd: 0, partial: false };
+  let hasUsage = false;
+  let exactUsd = 0;
+  for (const row of rows) {
+    const band = row.cache_unknown_usd_range ?? row.usd_range;
+    const cacheUnknown = row.cache_unknown || (row.cache_unknown_tokens ?? 0) > 0 || (row.cache_unknown_steps ?? 0) > 0
+      || (row.cache_range_only_tokens ?? 0) > 0 || (row.cache_range_only_steps ?? 0) > 0 || band != null;
+    const partial = row.unpriced_steps > 0 || row.unpriced_tokens > 0 || cacheUnknown;
+    // Older v2 reports included a cache-unknown midpoint in exact-plus-proxy.
+    const estimate = cacheUnknown || (row.cache_estimated_usd ?? 0) > 0 ? row.cache_estimated_usd ?? 0
+      : Math.max(0, row.metered_exact_plus_proxy_usd - row.metered_exact_usd);
+    const bandFullyEstimated = row.cache_estimated_usd !== undefined
+      && (row.cache_range_only_tokens ?? (row.cache_unknown_tokens === undefined ? null : unestimatedCacheTokens(row))) === 0
+      && (row.cache_range_only_steps ?? (row.cache_unknown_steps === undefined ? null
+        : Math.max(0, row.cache_unknown_steps - (row.cache_estimated_steps ?? 0)))) === 0;
+    hasUsage ||= partial || row.total_tokens > 0 || row.priced_steps > 0 || row.antigravity_list_usd > 0 || estimate > 0;
+    if (row.metered_exact_usd > 0 || (!partial && row.priced_steps > 0 && estimate === 0)) {
+      exactUsd += row.metered_exact_usd;
+      total.exactUsd = exactUsd;
+    }
+    total.estimatedUsd += estimate;
+    if (!bandFullyEstimated) total.cacheUnknownRange = sumUsdRange(total.cacheUnknownRange, band);
+    total.antigravityListUsd += row.antigravity_list_usd;
+    total.partial ||= partial;
+  }
+  if (!hasUsage) total.exactUsd = 0;
+  return total;
+}
+
+function todaySpendBreakdown(
+  report: SemonSpendV2, metrics: FactoryRangeMetrics, mapScopeToLane: ScopeLaneMapper,
+): AnalyticsTodaySpendBreakdown | null {
+  const { window } = report;
+  const zone = calendarZone(metrics.timeZone);
+  const start = Date.parse(metrics.from);
+  const cutoff = Date.parse(report.generated_at_utc);
+  const day = zone.day(start);
+  if (window.range !== "today" || window.tz !== metrics.timeZone || window.from_date !== day || window.to_date !== day
+    || cutoff < start || cutoff > Date.parse(metrics.to) || zone.day(cutoff) !== day) return null;
+
+  const total = todaySpendAmounts([window.current]);
+  const prior = todaySpendAmounts([window.prior_comparable]);
+  const elapsed = cutoff - start;
+  const previous = previousDayWindow(zone, start, elapsed);
+  // Row-level prior amounts carry no pricing coverage. Only the aggregate can be compared.
+  const hasCacheCoverage = [window.current, window.prior_comparable].every((row) =>
+    row.cache_unknown_steps !== undefined && row.cache_unknown_tokens !== undefined);
+  const priorExactUsd = elapsed > 0 && previous.end - previous.start === elapsed
+    && hasCacheCoverage && !total.partial && !prior.partial && total.estimatedUsd === 0 && prior.estimatedUsd === 0
+    && total.exactUsd !== null && prior.exactUsd !== null ? prior.exactUsd : null;
+  const bySpend = (a: AnalyticsTodaySpend, b: AnalyticsTodaySpend) =>
+    (b.exactUsd ?? 0) + b.estimatedUsd - (a.exactUsd ?? 0) - a.estimatedUsd
+    || Number(b.partial) - Number(a.partial) || b.antigravityListUsd - a.antigravityListUsd;
+  const byLane = [...Map.groupBy(window.by_scope, mapScopeToLane)]
+    .map(([lane, rows]) => ({ lane, ...todaySpendAmounts(rows) }))
+    .sort((a, b) => bySpend(a, b) || a.lane.localeCompare(b.lane)).slice(0, 10);
+  const byModel = [...Map.groupBy(windowModelRows(window), ({ harness, model }) => JSON.stringify([harness, model]))]
+    .map(([, rows]) => {
+      const { harness, model } = rows[0]!;
+      return { harness, model: model ?? "Unknown", ...todaySpendAmounts(rows) };
+    })
+    .sort((a, b) => bySpend(a, b) || a.model.localeCompare(b.model)).slice(0, 10);
+  return { total, priorExactUsd, byLane, byModel };
+}
+
 function windowModelRows(window: SpendWindow | undefined): WindowModelRow[] {
   return (window?.by_harness_model ?? []).filter((row) => row.model?.trim() !== "<synthetic>");
 }
@@ -431,6 +500,9 @@ export function liveAnalyticsCost(
   const todayPrior = todayWindow?.prior_comparable ?? today?.totals.same_time_yesterday;
   const cost = {
     digest: today && mapper && liveAnalyticsSpendDigest(today, mapper),
+    ...(metrics.range === "today" && {
+      todayBreakdown: activeReport && mapper ? todaySpendBreakdown(activeReport, metrics, mapper) : null,
+    }),
     unpriced,
     todayUnpriced: todayWindow === activeWindow ? unpriced
       : todayWindow ? windowUnpriced(todayWindow.current, windowModelRows(todayWindow)) : null,

@@ -142,6 +142,67 @@ test("harness routes count cache-unknown calls once and retain unnamed model usa
   assert.equal(cost.completeDelta.priorCostPerMergedPr, null);
 });
 
+test("Today shows selected-window exact spend, classified estimates, and partial pricing", (t) => {
+  const store = PlatformStore.open(":memory:");
+  t.after(() => store.close());
+  for (const slug of ["active", "quiet", "range", "unknown"]) store.createLane({ slug, name: slug });
+  const metrics = store.readFactoryMetricsForRange({ range: "today", tz: "Asia/Shanghai" }, semonFixtureTime);
+  const raw = semonSpendV2Fixture(semonFixtureTime, { range: "today", tz: metrics.timeZone, todayUsd: 100 });
+  const { window } = raw;
+  const empty = {
+    exact_usd: 0, metered_exact_usd: 0, metered_exact_plus_proxy_usd: 0, exact_plus_proxy_usd: 0, antigravity_list_usd: 0,
+    total_tokens: 0, priced_steps: 0, unpriced_tokens: 0, unpriced_steps: 0, cache_unknown_tokens: 0, cache_unknown_steps: 0,
+  };
+  const exact = { ...empty, exact_usd: 4, metered_exact_usd: 4, metered_exact_plus_proxy_usd: 4, total_tokens: 10, priced_steps: 1 };
+  const range = { ...empty, cache_unknown_steps: 1, cache_unknown_tokens: 8, total_tokens: 8, cache_unknown_usd_range: [1, 3],
+    metered_exact_plus_proxy_usd: 2, usd_est: null };
+  const unknown = { ...empty, unpriced_steps: 1, usd_est: null };
+  const rawScope = window.by_scope[0]!;
+  const rawModel = window.by_harness_model[0]!;
+  const report = parseSemonSpendV2({ ...raw, window: { ...window,
+    current: { ...exact, ...range, exact_usd: 4, metered_exact_usd: 4, metered_exact_plus_proxy_usd: 6,
+      unpriced_steps: 1, priced_steps: 1, cache_estimated_usd: 2, antigravity_list_usd: 5, total_tokens: 38 },
+    prior_comparable: exact,
+    by_scope: [
+      { ...rawScope, ...exact, lane: "active" },
+      { ...rawScope, ...empty, usd_est: null, lane: "quiet" },
+      { ...rawScope, ...range, lane: "range", prior_exact_usd: 0 },
+      { ...rawScope, ...unknown, lane: "unknown" },
+    ],
+    by_harness_model: [
+      { ...rawModel, ...exact, cache_estimated_usd: 2 },
+      { ...rawModel, ...range, cache_unknown: true },
+      { ...rawModel, ...unknown, harness: "claude", unpriced_steps: 0, unpriced_tokens: 1, total_tokens: 1 },
+      { ...rawModel, ...empty, harness: "antigravity", antigravity_list_usd: 5, total_tokens: 20, prior_exact_usd: 0 },
+    ],
+  } });
+  const project = (report: SemonSpendV2 | null) => liveAnalyticsCost(store, { today: report, requested: report }, metrics, undefined).todayBreakdown;
+  assert.equal(project(null), null);
+  const cost = project(report);
+  assert(cost);
+  assert.deepEqual(cost.total, { exactUsd: 4, estimatedUsd: 2, cacheUnknownRange: [1, 3], antigravityListUsd: 5, partial: true });
+  assert.equal(cost.priorExactUsd, null);
+  assert.deepEqual(cost.byLane.map(({ lane, exactUsd, partial, cacheUnknownRange }) => [lane, exactUsd, partial, cacheUnknownRange]), [
+    ["active", 4, false, null], ["range", null, true, [1, 3]], ["unknown", null, true, null], ["quiet", 0, false, null],
+  ]);
+  assert.deepEqual(cost.byModel.map(({ harness, model, exactUsd, estimatedUsd, partial, antigravityListUsd }) =>
+    [harness, model, exactUsd, estimatedUsd, partial, antigravityListUsd]), [
+    ["codex", "example-model", 4, 2, true, 0], ["claude", "example-model", null, 0, true, 0],
+    ["antigravity", "example-model", null, 0, false, 5],
+  ]);
+  assert.deepEqual(cost.byModel[0]?.cacheUnknownRange, [1, 3]);
+
+  report.window.current = { ...report.window.current, ...empty, cache_estimated_usd: undefined, cache_unknown_usd_range: null };
+  assert.equal(project(report)?.total.exactUsd, 0);
+  assert.equal(project(report)?.priorExactUsd, 4);
+  report.window.prior_comparable.cache_unknown_steps = 1;
+  assert.equal(project(report)?.priorExactUsd, null);
+  report.window.prior_comparable.cache_unknown_steps = undefined;
+  assert.equal(project(report)?.priorExactUsd, null);
+  report.window.tz = "UTC";
+  assert.equal(project(report), null);
+});
+
 test("live lane spend sums scopes, preserves unassigned spend, and records zero for quiet lanes", (t) => {
   const store = PlatformStore.open(":memory:");
   t.after(() => store.close());

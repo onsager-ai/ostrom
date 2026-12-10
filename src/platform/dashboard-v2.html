@@ -1049,6 +1049,9 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
 .analytics-row:has(> :nth-child(3)) { grid-template-columns: minmax(0, 1fr) auto auto }
 .analytics-row-name { min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis }
 .analytics-row > :not(:first-child) { white-space: nowrap; flex-shrink: 0 }
+.analytics-row.today-spend-row { grid-template-columns: minmax(0, 1fr) fit-content(60%) }
+.analytics-row.today-spend-row > :last-child { min-width: 0; white-space: normal; text-align: end }
+.today-spend-row small { display: block; font-size: 15px; overflow-wrap: anywhere }
 .system-health .analytics-row { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) }
 .system-health .analytics-row > span { min-width: 0; white-space: normal; overflow-wrap: anywhere }
 .system-health .analytics-row > span + span { text-align: end }
@@ -5448,21 +5451,38 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
     .replace(/\bcoverage\b/giu, "data")
     .replace(/\bmetered\b/giu, "usage-based")
     .replace(/\bdigest[\s\p{Pd}]*tokens\b/giu, "usage");
+  function todaySpendDisplay({ exactUsd, estimatedUsd, cacheUnknownRange, antigravityListUsd, partial }) {
+    const details = [
+      ...(partial ? ["Partial"] : []),
+      ...(exactUsd !== null && (partial || estimatedUsd > 0 || antigravityListUsd > 0) ? ["Exact subtotal"] : []),
+      ...(estimatedUsd > 0 ? [exactUsd === null ? "Estimate" : `${money(estimatedUsd)} estimated`] : []),
+      ...(cacheUnknownRange ? [`${money(cacheUnknownRange[0])}–${money(cacheUnknownRange[1])} cache range`] : []),
+      ...(antigravityListUsd > 0 ? [`${money(antigravityListUsd)} plan list estimate`] : []),
+    ];
+    return { amount: exactUsd ?? (estimatedUsd > 0 ? estimatedUsd : null), detail: details.join(" · ") };
+  }
   function analyticsCost(factory, { cost, delivery }, estimate, rows, prior, selection, comparing) {
     const { spend, range, granularity, spendTimeZone } = factory;
-    const { digest } = cost;
+    const { digest, todayBreakdown } = cost;
     const today = range === "today";
+    const liveToday = today && todayBreakdown !== undefined;
+    const todayTotal = liveToday && todayBreakdown ? todaySpendDisplay(todayBreakdown.total) : null;
     const todaySpend = todayMetered(factory);
     const rangeSpend = spend.pricedUsd;
-    const total = today ? todaySpend ?? rangeSpend : rangeSpend;
+    const total = liveToday ? todayTotal?.amount : today ? todaySpend ?? rangeSpend : rangeSpend;
     const spendRows = factory.spendSeries ?? rows;
     const delta = cost.completeDelta === undefined && prior.length ? delivery.completeDelta : cost.completeDelta;
-    const costDelta = comparing && (delta?.comparisonBasis === "same_time_yesterday" || delta?.completeDays > 0) ? delta : null;
+    const comparable = !today || (liveToday ? Number.isFinite(todayBreakdown?.priorExactUsd)
+      : delta?.comparisonBasis === "same_time_yesterday" && delta.pricedShare === 1 && delta.priorPricedShare === 1);
+    const costDelta = comparing && comparable && (delta?.comparisonBasis === "same_time_yesterday" || delta?.completeDays > 0) ? delta : null;
     const periodBadge = (value, key, priorKey) =>
       Number.isFinite(value) && value === costDelta?.[key] && rangeSpend === costDelta.pricedUsd
         ? completeDayBadge(costDelta, key, priorKey, true) : null;
-    const todayBadge = comparing && Number.isFinite(todaySpend) && todaySpend === cost.todayCompare?.currentUsd
-      ? todaySpendBadge(cost.todayCompare, todaySpendZone(factory)) : null;
+    const todayBadge = !comparing ? null : liveToday
+      ? analyticsDelta(todayBreakdown?.total.exactUsd, todayBreakdown?.priorExactUsd,
+        { lowerIsBetter: true, suffix: " vs same time yesterday" })
+      : !today && Number.isFinite(todaySpend) && todaySpend === cost.todayCompare?.currentUsd
+        ? todaySpendBadge(cost.todayCompare, todaySpendZone(factory)) : null;
     const spendReason = spend.rollupPaused ? "Spend updates are paused" : "Spend data hasn’t arrived";
     const unpriced = today ? estimate?.windows?.find(({ key }) => key === "today")?.unpricedPct
       ?? digest?.pricingCoverage?.unpricedPct : null;
@@ -5484,29 +5504,34 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
     const costCharts = costSeries.filter(({ key }) => key === "pricedUsd" || spendRows.some((row) => Number.isFinite(row[key])))
       .map((metric) => ({ ...metric, format: spendMoney,
         label: metric.key === "pricedUsd" ? granularity === "hour" ? "Hourly spend" : "Daily spend" : metric.label }));
-    const drivers = (entries, name) => (entries ?? []).map((entry) => {
-      const { todayUsd, prev7dDailyAvgUsd: average } = entry;
-      return analyticsRow(spendLabel(name(entry)), average == null ? spendMoney(todayUsd) : `${spendMoney(todayUsd)} (${money(average)})`,
-        analyticsDelta(todayUsd, average, { lowerIsBetter: true }));
+    const drivers = (entries, name) => (entries ?? []).map((entry) => analyticsRow(spendLabel(name(entry)), spendMoney(entry.todayUsd)));
+    const todayDrivers = (entries, name) => (entries ?? []).map((entry) => {
+      const { amount, detail } = todaySpendDisplay(entry);
+      const row = analyticsRow(name(entry), spendMoney(amount));
+      row.classList.add("today-spend-row");
+      if (detail) row.children[1].append(el("small", detail, "muted"));
+      return row;
     });
-    const unavailable = digest === null ? "Spend breakdown hasn’t arrived." : "No recorded spending in this breakdown.";
+    const unavailable = (today ? !todayBreakdown : !digest) ? "Spend breakdown hasn’t arrived." : "No recorded spending in this breakdown.";
     const breakdown = (title, rows, scope) => analyticsCard(title, ...(rows.length ? [...(scope ? [note(scope)] : []), ...rows] : [note(unavailable)]));
-    const priorAverage = "Current day estimates, with previous daily averages in parentheses.";
     const quota = digest?.antigravityQuota;
     const plan = digest || estimate?.planSpend?.observedAt ? estimate?.planSpend : null;
-    const spendBadge = periodBadge(total, "pricedUsd", "priorPricedUsd") ?? (today ? todayBadge : null);
+    const spendBadge = liveToday ? todayBadge : periodBadge(total, "pricedUsd", "priorPricedUsd");
     return [
       analyticsKpis(
-        kpi(today ? "Today's spend" : "Spend", spendMoney(total), explainSpend(total), { target: "spend", badge: spendBadge }),
+        kpi(today ? "Today's spend" : "Spend", spendMoney(total), todayTotal ? todayTotal.detail : explainSpend(total), { target: "spend", badge: spendBadge }),
         ...(!today && Number.isFinite(todaySpend) && todaySpend !== total
           ? [kpi("Today's spend", spendMoney(todaySpend), explainSpend(todaySpend), { badge: todayBadge })] : []),
         ...unitCosts),
       ...(unitNote ? [unitNote] : []),
+      ...(todayBreakdown ? [analyticsMetaNote("The total compares with the same elapsed time yesterday when both periods have exact prices. Lane and model rows show today’s amounts. Plan list prices are separate from usage-based spend.")] : []),
       ...(spendRows.some(({ pricedUsd }) => Number.isFinite(pricedUsd))
         ? [analyticsMultiples(costCharts, spendRows, prior, selection, { ...factory, timeZone: spendTimeZone, showZone: false })] : []),
       analyticsGrid(
-        breakdown("Spend by Lane", drivers(digest?.byLane, ({ lane }) => lane), priorAverage),
-        breakdown("Top Models", drivers(digest?.byModel, ({ model, harness }) => `${model} · ${harness}`), priorAverage),
+        breakdown("Spend by Lane", today ? todayDrivers(todayBreakdown?.byLane, ({ lane }) => lane)
+          : drivers(digest?.byLane, ({ lane }) => lane), today ? null : "Current day estimates."),
+        breakdown("Top Models", today ? todayDrivers(todayBreakdown?.byModel, ({ model, harness }) => `${model} · ${harness}`)
+          : drivers(digest?.byModel, ({ model, harness }) => `${model} · ${harness}`), today ? null : "Current day estimates."),
         breakdown("By Route & Access", (digest?.byRoute ?? []).map(({ route, access, calls, todayUsd }) => analyticsRow(
           spendLabel(`${route} · ${words(access)}`), spendMoney(todayUsd), pill(`${number(calls)} ${calls === 1 ? "call" : "calls"}`)))),
         analyticsCard(plan?.planName ? `${spendLabel(plan.planName)} · plan allocation` : "Plan allocation",

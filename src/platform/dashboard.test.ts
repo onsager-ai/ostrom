@@ -8218,7 +8218,12 @@ test("Analytics Cost shows one Today spend total and keeps timestamps in System 
     const tz = browserZone || "UTC";
     const { store, responseFor, globals } = analyticsFixture(t, now);
     store.upsertGitHubMergedPrs([{ repository: "org/example", number: 1, mergedAt: observedAt }]);
-    const report = parseSemonSpendV2(semonSpendV2Fixture(observedAt, { range: "today", granularity: "hour", tz, windowDay: day, todayUsd: 17 }));
+    const raw = semonSpendV2Fixture(observedAt, { range: "today", granularity: "hour", tz, windowDay: day, todayUsd: 17 });
+    const model = raw.window.by_harness_model[0]!;
+    const report = parseSemonSpendV2({ ...raw, window: { ...raw.window, by_harness_model: [
+      { ...model, cache_unknown: true, cache_unknown_steps: 1, cache_unknown_usd_range: [1, 2], cache_estimated_usd: 0.5 },
+      { ...model, harness: "antigravity", exact_usd: 0, metered_exact_usd: 0, metered_exact_plus_proxy_usd: 0, priced_steps: 0 },
+    ] } });
     const bundle = { today: report, requested: report };
     const browser = await previewFunctions(true, (path) => {
       const url = new URL(path, "https://example.test");
@@ -8234,14 +8239,20 @@ test("Analytics Cost shows one Today spend total and keeps timestamps in System 
     assert.equal(spendCards.length, 1);
     assert.equal(spendCards[0]?.querySelector(".kpi-val")?.textContent, "$4.00");
     assert.equal(spendCards[0]?.dataset.drillTarget, "spend");
-    assert.match(previewText(spendCards[0]!), /vs same time yesterday/);
+    assert.match(previewText(spendCards[0]!), /Partial · Exact subtotal/);
+    assert.doesNotMatch(previewText(spendCards[0]!), /vs same time yesterday/);
+    const models = panel.querySelectorAll(".today-spend-row").map(previewText);
+    assert(models.some((row) => /example-model · codex .*\$4\.00.*Partial.*\$0\.50 estimated.*\$1\.00–\$2\.00 cache range/.test(row)));
+    assert(models.some((row) => /example-model · antigravity Unavailable \$2\.00 plan list estimate/.test(row)));
     assert.match(previewText(panel), /Cost per goal done unavailable — no goals completed in this period/);
     assert(!panel.querySelectorAll(".analytics-multiple").some(({ dataset }) => dataset.metric === "costPerGoalDone"));
     assertNoCostJargon(panel);
     assert.doesNotMatch(previewText(panel.querySelector(".panel-body")!), /as of|updated|synced|UTC|Asia\//i);
     assert(previewText(browser.element("analytics-topbar-controls")).includes(`Today · ${tz}`));
     browser.element("analytics-topbar-view").querySelector(".analytics-info-btn")?.events.get("click")?.();
-    assert.doesNotMatch(previewText(browser.element("analytics-topbar-view").querySelector(".analytics-info-popover")!), costJargon);
+    const info = previewText(browser.element("analytics-topbar-view").querySelector(".analytics-info-popover")!);
+    assert.doesNotMatch(info, costJargon);
+    assert.match(info, /same elapsed time yesterday/);
 
     browser.navigate("#system?tab=data-health");
     await browserTurn();
@@ -8474,9 +8485,14 @@ test("Cost groups model variants and omits technical spend labels", async (t) =>
   assertNoCostJargon(cost);
   const card = (title: string) => cost.querySelectorAll(".band").find((node) => node.querySelector("h2")?.textContent === title)!;
   assert.match(previewText(card("By Route & Access")), /fixture · subscription \$679\.73 1 call/);
-  const models = card("Top Models").querySelectorAll(".analytics-row");
-  assert.deepEqual(models.map((row) => row.children.slice(0, 2).map(({ textContent }) => textContent)), [
-    ["fixture-model · codex", "$13.00 ($7.00)"], ["fixture-model · claude", "$4.00 ($5.00)"],
+  assert.equal(card("Top Models").querySelectorAll(".analytics-row").length, 0);
+  browser.navigate("#analytics/cost?range=7d");
+  await browserTurn();
+  const cost7d = analyticsPanelsOf(browser.element("view"))[1]!;
+  const topModels = cost7d.querySelectorAll(".band").find((node) => node.querySelector("h2")?.textContent === "Top Models")!;
+  const models = topModels.querySelectorAll(".analytics-row");
+  assert.deepEqual(models.map((row) => row.children.map(({ textContent }) => textContent)), [
+    ["fixture-model · codex", "$13.00"], ["fixture-model · claude", "$4.00"],
   ]);
 });
 
@@ -8484,9 +8500,16 @@ test("Analytics Cost shows yesterday’s matching hour and one readable factory 
   const now = "2026-12-03T15:30:00Z";
   const fixture = analyticsFixture(t, now);
   const raw = semonSpendV2Fixture(now, { range: "today", granularity: "hour" });
+  const covered = { cache_unknown_steps: 0, cache_unknown_tokens: 0, unpriced_steps: 0, unpriced_tokens: 0, antigravity_list_usd: 0 };
   const report = parseSemonSpendV2({ ...raw, buckets: { ...raw.buckets,
     hourly_48h: [{ bucket: "2026-12-02T14", ...raw.window.prior_comparable }] },
-    window: { ...raw.window, buckets: [{ ...raw.window.buckets[0]!, bucket: "2026-12-03T14:00Z", partial: false }] } });
+    window: { ...raw.window,
+      current: { ...raw.window.current, ...covered, metered_exact_plus_proxy_usd: 4 },
+      prior_comparable: { ...raw.window.prior_comparable, ...covered, metered_exact_plus_proxy_usd: 3 },
+      by_harness_model: raw.window.by_harness_model.map((row) => ({ ...row, ...covered, metered_exact_plus_proxy_usd: 4 })),
+      by_scope: raw.window.by_scope.map((row) => ({ ...row, ...covered, metered_exact_plus_proxy_usd: 4 })),
+      buckets: [{ ...raw.window.buckets[0]!, bucket: "2026-12-03T14:00Z", partial: false }],
+    } });
   const bundle = { today: report, requested: report };
   let failed = true;
   const browser = await previewFunctions(true, (path) => {
@@ -8507,6 +8530,10 @@ test("Analytics Cost shows yesterday’s matching hour and one readable factory 
   await browserTurn();
   assert.equal(panel.querySelector(".load-error"), undefined);
   assert.equal(panel.querySelector(".kpi-val")?.textContent, "$4.00");
+  assert.match(previewText(panel.querySelector(".kpi-cell")!), /\+33\.3% vs same time yesterday/);
+  const drivers = panel.querySelectorAll(".today-spend-row");
+  assert.equal(drivers.length, 2);
+  assert.deepEqual(drivers.map(previewText), ["unassigned $4.00", "example-model · codex $4.00"]);
   const chart = panel.querySelectorAll(".analytics-multiple").find(({ dataset }) => dataset.metric === "pricedUsd")!;
   const hit = chart.querySelectorAll("rect").filter(({ attrs }) => attrs.get("class") === "analytics-hit").at(-2);
   hit?.events.get("click")?.();

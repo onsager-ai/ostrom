@@ -897,6 +897,21 @@ export interface AnalyticsCostWindowBreakdown {
   byRoute: AnalyticsWindowRouteSpend[];
 }
 
+export interface AnalyticsTodaySpend {
+  exactUsd: number | null;
+  estimatedUsd: number;
+  cacheUnknownRange: [number, number] | null;
+  antigravityListUsd: number;
+  partial: boolean;
+}
+
+export interface AnalyticsTodaySpendBreakdown {
+  total: AnalyticsTodaySpend;
+  priorExactUsd: number | null;
+  byLane: (AnalyticsTodaySpend & { lane: string })[];
+  byModel: (AnalyticsTodaySpend & { harness: string; model: string })[];
+}
+
 export interface FeedbackLoopStats {
   sampleCount: number;
   medianMinutes: number | null;
@@ -948,6 +963,7 @@ export interface AnalyticsSummary extends Pick<FactoryRangeMetrics, "range" | "f
   };
   cost: {
     digest: AnalyticsSpendDigest | null;
+    todayBreakdown?: AnalyticsTodaySpendBreakdown | null;
     unpriced?: AnalyticsCostUnpriced | null;
     todayUnpriced?: AnalyticsCostUnpriced | null;
     windowBreakdown?: AnalyticsCostWindowBreakdown | null;
