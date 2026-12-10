@@ -153,7 +153,7 @@ test("status MCP OAuth, transport and tool discovery", async () => {
       (await json<{ error: { code: number } }>(await rpc(token, method, params))).error.code;
     assert.equal(await rpcError("unknown"), -32601);
     assert.equal(await rpcError("tools/call", { name: "answer_decision" }), -32602);
-    for (const name of ["product_list", "product_show"]) {
+    for (const name of ["product_list", "product_show", "roster_render_peers"]) {
       assert.equal(await rpcError("tools/call", { name }), -32602);
     }
     for (const capability of capabilities.filter(({ domain }) => domain === "Owner log")) {
