@@ -182,6 +182,8 @@ function selectedSpendReport({ requested, today }: WindowedSpend, range: Factory
 export function projectFactorySpend(metrics: FactoryRangeMetrics, bundle: WindowedSpend): FactoryRangeMetrics {
   const { today, stale } = bundle;
   const report = selectedSpendReport(bundle, metrics.range);
+  const publishedStale = report?.served_from === "published_snapshot" && report.stale === true;
+  const refreshStale = (bundle.requested === null && metrics.range === "today" ? stale?.today : stale?.requested) === true;
   const at = report?.generated_at_utc ?? null;
   const hourly = metrics.granularity === "hour";
   const window = report?.window;
@@ -236,7 +238,9 @@ export function projectFactorySpend(metrics: FactoryRangeMetrics, bundle: Window
     spend: {
       rollupPaused: false, observedAt: at, todayObservedAt: today?.generated_at_utc ?? null, pricedUsd, pricedSteps, unpricedSteps,
       ...(estimatedUsd !== undefined && { estimatedUsd, usdEstimated: estimatedUsd > 0 }),
-      stale: (bundle.requested === null && metrics.range === "today" ? stale?.today : stale?.requested) === true,
+      stale: publishedStale || refreshStale,
+      ...(publishedStale && pricedUsd !== null && report.stale_reason === "partial_drain_deferred"
+        && { staleReason: report.stale_reason }),
       todayStale: stale?.today === true, completedGoals, mergedPrs,
       unpricedShare: ratio(unpricedSteps, pricedSteps + unpricedSteps), bucketsWithSpend, bucketsMissingSpend,
       partialBackfill: bucketsWithSpend > 0 && bucketsMissingSpend > 0,

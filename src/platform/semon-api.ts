@@ -237,6 +237,7 @@ function billingField<T>(parse: (value: unknown) => T): Validate<T> {
 const spendV2 = fields({
   schema: oneOf("semon-analytics-spend/v2"),
   ...spendFields,
+  served_from: optional(string), stale: optional(bool), stale_reason: optional(string),
   totals: spendTotals(costV2),
   buckets: fields({
     hourly_48h: rows(fields({ bucket: hour, ...costFieldsV2 })),
