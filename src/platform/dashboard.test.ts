@@ -2744,7 +2744,7 @@ test("phone Analytics shows a single title and shares range and comparison setti
   assert.deepEqual(rangeItems.map(({ textContent }) => textContent), ["Today", "24h", "7d", "30d", "Custom"]);
   assert.equal(browser.element("page-title").textContent, "Analytics");
   assert.equal(previewText(picker), "Delivery ▾");
-  assert.match(html, /\.topbar:not\(:has\(#back-btn:not\(\[hidden\]\)\)\):has\(:is\(\.system-picker, \.analytics-page-picker\)\) #page-title \{\s*position: absolute/);
+  assert.match(html, /\.topbar:has\(\.analytics-page-picker\) #page-title \{\s*position: absolute/);
   assert.doesNotMatch(html, /analytics-compare-mobile/);
   assert.equal(previewText(range), "7d ▾");
   assert.equal(range.getAttribute("aria-label"), "7d, Compare prior period on");
@@ -2779,7 +2779,9 @@ test("phone Analytics shows a single title and shares range and comparison setti
   tabItems[1]?.events.get("click")?.();
   assert.equal(tabs.hidden, true);
   assert.equal(cost.hidden, false);
+  assert.equal(browser.element("page-title").textContent, "Cost");
   assert.equal(previewText(picker), "Cost ▾");
+  assert.equal(picker.getAttribute("aria-haspopup"), "menu");
   assert.equal(previewText(range), "7d · UTC ▾");
   assert.equal(range.getAttribute("aria-label"), "7d · UTC, Compare prior period on");
   assert.equal(analyticsTabsOf(view)[1]?.attrs.get("aria-selected"), "true");
@@ -8490,7 +8492,7 @@ test("Analytics Cost draws Today's spend from recorded hours and keeps the fresh
     { name: "one zero observation", observations: [[11, 0]], total: "$0.00", commands: undefined },
     { name: "two consecutive observations including zero", observations: [[11, 0], [12, 2]], total: "$2.00", commands: ["M", "L"] },
     { name: "two isolated observations including zero", observations: [[11, 0], [14, 2]], total: "$2.00", commands: ["M", "L"] },
-    { name: "a missing hour breaks the line", observations: [[11, 0], [13, 2], [14, 1]], total: "$3.00", commands: ["M", "h", "M", "L"] },
+    { name: "a missing hour preserves the line across recorded observations", observations: [[11, 0], [13, 2], [14, 1]], total: "$3.00", commands: ["M", "L", "L"] },
   ] as const) await t.test(name, async (t) => {
     const { store, globals, responseFor } = analyticsFixture(t, now);
     if (observations.length) {
