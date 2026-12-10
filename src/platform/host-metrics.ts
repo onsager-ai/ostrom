@@ -1,6 +1,30 @@
-import type { HostAlertSummary, ThreadContextMetric } from "./types.ts";
+import { sha256Hex } from "./connector-protocol.ts";
+import type { HostAlertSummary, HostIncident, ThreadContextMetric } from "./types.ts";
 
 export type { HostAlertSummary, ThreadContextMetric } from "./types.ts";
+
+const hostTitles: Readonly<Record<string, string>> = {
+  HostDown: "A host stopped responding",
+  DiskUsageWarning: "A host is running low on disk space",
+  DiskUsageCritical: "A host is nearly out of disk space",
+  MemoryLowWarning: "A host is running low on memory",
+  MemoryLowCritical: "A host is nearly out of memory",
+  HostHighCPU: "A host is under heavy load",
+  HostThermalWarning: "A host is running hot",
+  HostThermalCritical: "A host reached a critical temperature",
+  TrackedServiceDown: "A monitored service stopped responding",
+  OstromSourceFreshnessUnhealthy: "Ostrom data updates are delayed",
+  OstromSourceFreshnessScrapeFailed: "Ostrom data updates could not be checked",
+  OstromDashboardProxyFailures: "The dashboard is having connection failures",
+  OstromDashboardProxyCheckFailed: "The dashboard connection check failed",
+  SemonMaterializeDaemonRestartLoop: "Semon is restarting repeatedly",
+  SemonCheckpointUnhealthyWarning: "Semon data updates are delayed",
+  SemonCheckpointStaleCritical: "Semon data updates have stalled",
+};
+
+export function hostIncidentTitle(name: string): string {
+  return Object.hasOwn(hostTitles, name) ? hostTitles[name]! : "Host monitoring reported an incident";
+}
 
 const cacheTtlMs = 30_000;
 export const SEMON_MATERIALIZE_RESTART_ALERT_RULE = "SemonMaterializeDaemonRestartLoop";
@@ -116,7 +140,8 @@ function summarizeMaterializeRestarts(entries: unknown[], alerts: HostAlertSumma
   return { host, restarts1h: Math.round(value * 100) / 100, alertThreshold1h, alertRule, alertActive, exceedsThreshold, cause };
 }
 
-export function hostMetricsReader(env: NodeJS.ProcessEnv, fetchImpl: typeof fetch = fetch) {
+export function hostMetricsReader(env: NodeJS.ProcessEnv, fetchImpl: typeof fetch = fetch,
+  onIncidents?: (incidents: HostIncident[]) => void) {
   const prometheus = env["OSTROM_PROMETHEUS_URL"]?.trim().replace(/\/+$/, "");
   const alertmanager = env["OSTROM_ALERTMANAGER_URL"]?.trim().replace(/\/+$/, "");
   const configured = Boolean(prometheus || alertmanager);
@@ -174,22 +199,33 @@ export function hostMetricsReader(env: NodeJS.ProcessEnv, fetchImpl: typeof fetc
   }
 
   function summarizeAlerts(entries: unknown[], startField: "startsAt" | "activeAt"): HostAlertSummary[] {
-    return entries.flatMap((entry): HostAlertSummary[] => {
+    const incidents: HostIncident[] = [];
+    const alerts = entries.flatMap((entry): HostAlertSummary[] => {
       const alert = fields(entry);
       const labels = fields(alert?.["labels"]);
       const name = label(labels?.["alertname"]);
       if (!name) return [];
       const lane = label(labels?.["lane"]);
       const severity = label(labels?.["severity"]);
-      return [{
+      const summary: HostAlertSummary = {
         name,
         host: label(labels?.["host"]),
         ...(lane ? { lane } : {}),
         severity: severity === "critical" || severity === "warning" ? severity : "info",
         summary: label(fields(alert?.["annotations"])?.["summary"]),
         startsAt: label(alert?.[startField]),
-      }];
+      };
+      const started = Date.parse(summary.startsAt ?? "");
+      if (onIncidents && summary.severity !== "info" && Number.isFinite(started)) {
+        const startsAt = new Date(started).toISOString();
+        const identity = Object.entries(labels ?? {}).sort(([a], [b]) => a.localeCompare(b));
+        const id = sha256Hex(JSON.stringify([identity, startsAt]));
+        incidents.push({ ...summary, startsAt, id });
+      }
+      return [summary];
     });
+    onIncidents?.(incidents);
+    return alerts;
   }
 
   async function readHosts(): Promise<{ hosts: HostMetricSummary[]; ok: boolean }> {

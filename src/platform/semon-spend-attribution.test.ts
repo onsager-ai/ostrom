@@ -5,7 +5,7 @@ import { liveDigestCostLines } from "./digest-cost-lines.ts";
 import { semonFixtureTime, semonSpendCacheEstimateFixture, semonSpendV2Fixture, semonSpendWindowFixture } from "./semon-api.fixture.ts";
 import { parseSemonSpendV2, type SemonSpendV2 } from "./semon-api.ts";
 import { aggregateLaneSpend, aggregateWindowLaneSpend, createScopeLaneMapper, type ScopeLaneMapper } from "./semon-spend-attribution.ts";
-import { liveAnalyticsCost, liveAnalyticsSpendDigest, liveSpendReader } from "./semon-spend-view.ts";
+import { liveAnalyticsCost, liveAnalyticsSpendDigest, liveSpendReader, projectFactorySpend } from "./semon-spend-view.ts";
 import { PlatformStore } from "./store.ts";
 
 type Scope = Parameters<ScopeLaneMapper>[0];
@@ -219,7 +219,38 @@ test("Today shows selected-window exact spend, classified estimates, and partial
   assert.equal(view(report), null);
 });
 
-test("Today omits history-only models before ranking, and requires subscription classification for Carbon fallback", (t) => {
+test("Today leaves zero hours without pricing coverage missing in a fractional-offset zone", (t) => {
+  const store = PlatformStore.open(":memory:");
+  t.after(() => store.close());
+  const tz = "Asia/Kolkata";
+  const metrics = store.readFactoryMetricsForRange({ range: "today", tz }, semonFixtureTime);
+  const raw = semonSpendV2Fixture(semonFixtureTime, { range: "today", granularity: "hour", tz });
+  const point = { ...raw.window.buckets[1]!, total_tokens: 0 };
+  const covered = { ...raw.totals.today, exact_usd: 0, metered_exact_usd: 0, metered_exact_plus_proxy_usd: 0,
+    antigravity_list_usd: 0, exact_plus_proxy_usd: 0, priced_steps: 1, unpriced_steps: 0 };
+  const current = { ...covered, exact_usd: 4, metered_exact_usd: 4, metered_exact_plus_proxy_usd: 4,
+    exact_plus_proxy_usd: 4, total_tokens: 20, priced_steps: 2 };
+  const report = parseSemonSpendV2({ ...raw, window: { ...raw.window, current, buckets: [
+    { ...point, bucket: "2026-12-04T15:00+05:30", partial: false },
+    { ...point, bucket: "2026-12-04T16:00+05:30", total_tokens: 10, partial: false },
+    { ...raw.window.buckets[0]!, bucket: "2026-12-04T17:00+05:30", partial: true },
+  ] }, buckets: { ...raw.buckets, hourly_48h: [
+    { ...covered, bucket: "2026-12-04T09", total_tokens: 0, priced_steps: 0 },
+    { ...covered, bucket: "2026-12-04T10", total_tokens: 10 },
+  ] } });
+  const { series } = projectFactorySpend(metrics, { today: report, requested: report });
+  const pointFor = (hour: string) => {
+    const row = series.find(({ bucket }) => bucket === `2026-12-04T${hour}`);
+    assert(row);
+    return [row.pricedUsd, row.pricedSteps, row.unpricedSteps, row.spendObservedAt];
+  };
+  assert.deepEqual(pointFor("08"), [null, null, null, null]);
+  assert.deepEqual(pointFor("09"), [null, null, null, null]);
+  assert.deepEqual(pointFor("10"), [null, null, null, null]);
+  assert.deepEqual(pointFor("11"), [4, null, null, semonFixtureTime]);
+});
+
+test("Today omits history-only models and uses classified Carbon fallback only at model scope", (t) => {
   const store = PlatformStore.open(":memory:");
   t.after(() => store.close());
   const metrics = store.readFactoryMetricsForRange({ range: "today", tz: "UTC" }, semonFixtureTime);
@@ -232,17 +263,27 @@ test("Today omits history-only models before ranking, and requires subscription 
     { ...empty, model: "observed-zero", usd_est: 0 },
     { ...empty, model: "unpriced", total_tokens: 100, unpriced_tokens: 100, unpriced_steps: 1 },
     { ...empty, harness: "antigravity", model: "gemini-4-carbon", total_tokens: 10, usd_est: 0.0000804 },
+    { ...empty, harness: "antigravity", model: "gemini-4-carbon-mixed", total_tokens: 30, priced_steps: 1,
+      antigravity_list_usd: 2, exact_plus_proxy_usd: 2, usd_est: 7 },
   ] } });
-  const models = () => liveAnalyticsCost(store, { today: report, requested: report }, metrics, undefined).todayBreakdown?.byModel;
-  assert.deepEqual(models()?.map(({ model, exactUsd, antigravityListUsd, partial }) => [model, exactUsd, antigravityListUsd, partial]), [
-    ["unpriced", null, 0, true], ["gemini-4-carbon", null, 0, false], ["observed-zero", 0, 0, false],
+  const breakdown = () => liveAnalyticsCost(store, { today: report, requested: report }, metrics, undefined).todayBreakdown;
+  const before = breakdown();
+  assert(before);
+  assert.deepEqual(before.byModel.map(({ model, exactUsd, antigravityListUsd, partial }) => [model, exactUsd, antigravityListUsd, partial]), [
+    ["unpriced", null, 0, true], ["gemini-4-carbon-mixed", null, 2, false],
+    ["gemini-4-carbon", null, 0, false], ["observed-zero", 0, 0, false],
   ]);
   report.billing_headline.subscription_list_equivalent.push({
-    kind: "point", route: "antigravity", label: "Antigravity", today_usd: 0.0000804, prev_7d_daily_avg_usd: null,
+    kind: "point", route: "antigravity", label: "Antigravity", today_usd: 7.0000804, prev_7d_daily_avg_usd: null,
   });
-  const carbon = models()?.find(({ model }) => model === "gemini-4-carbon");
-  assert.deepEqual(carbon, { harness: "antigravity", model: "gemini-4-carbon",
-    exactUsd: null, knownCacheProxyUsd: 0, antigravityListUsd: 0.0000804, cacheUnknownRange: null, partial: false });
+  const after = breakdown();
+  assert(after);
+  for (const [model, antigravityListUsd] of [["gemini-4-carbon", 0.0000804], ["gemini-4-carbon-mixed", 7]] as const) {
+    assert.deepEqual(after.byModel.find((row) => row.model === model), { harness: "antigravity", model,
+      exactUsd: null, knownCacheProxyUsd: 0, antigravityListUsd, cacheUnknownRange: null, partial: false });
+  }
+  assert.deepEqual(after.total, before.total);
+  assert.deepEqual(after.byLane, before.byLane);
 });
 
 test("live lane spend sums scopes, preserves unassigned spend, and records zero for quiet lanes", (t) => {

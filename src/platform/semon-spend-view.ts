@@ -218,11 +218,17 @@ export function projectFactorySpend(metrics: FactoryRangeMetrics, bundle: Window
     const utc = history.get(row.bucket);
     const aligned = !hourly || (measured !== undefined && spendBucketTime(measured.bucket) % hourMs === 0);
     const steps = aligned && utc?.total_tokens === measured?.total_tokens ? utc : undefined;
-    // Semon emits zero for both empty buckets and buckets with usage but no metered price.
-    const unpricedSteps = steps?.unpriced_steps ?? window?.current.unpriced_steps;
-    const pricedUsd = measured ? isToday
-      ? todayMeteredUsd(measured, steps?.priced_steps, unpricedSteps, steps?.unpriced_tokens)
-      : hasMeteredSpend(measured, steps?.priced_steps, unpricedSteps) ? meteredUsd(measured) : null : null;
+    // Selected buckets omit pricing counts. Whole-window counts cannot resolve an ambiguous zero.
+    let pricedUsd: number | null = null;
+    if (measured) {
+      if (isToday) {
+        pricedUsd = todayMeteredUsd(measured, steps?.priced_steps, steps?.unpriced_steps, steps?.unpriced_tokens);
+      } else {
+        const metered = meteredUsd(measured);
+        if (metered > 0 || ((!hourly || steps !== undefined) && hasMeteredSpend(measured, steps?.priced_steps,
+          steps?.unpriced_steps ?? window?.current.unpriced_steps))) pricedUsd = metered;
+      }
+    }
     if (partialWindow && pricedUsd !== null && measured?.cache_estimated_usd !== undefined) {
       bucketEstimatedUsd = (bucketEstimatedUsd ?? 0) + measured.cache_estimated_usd;
     }
@@ -378,11 +384,10 @@ function todaySpendBreakdown(
     .map(([, rows]) => {
       const { harness, model } = rows[0]!;
       const spend = todaySpendAmounts(rows);
-      // Semon classifies the Antigravity digest fallback as subscription list value.
+      // The model estimate can include catalog and fallback list prices in the same row.
       if (harness === "antigravity" && antigravitySubscription) {
-        spend.antigravityListUsd += rows.reduce((sum, row) =>
-          sum + (row.antigravity_list_usd === 0 && row.metered_exact_plus_proxy_usd === 0 && !todayCacheUnknown(row)
-            ? row.usd_est ?? 0 : 0), 0);
+        spend.antigravityListUsd = rows.reduce((sum, row) => sum + (row.metered_exact_plus_proxy_usd === 0
+          ? Math.max(row.antigravity_list_usd, row.usd_est ?? 0) : row.antigravity_list_usd), 0);
       }
       return { harness, model: model ?? "Unknown", ...spend };
     })

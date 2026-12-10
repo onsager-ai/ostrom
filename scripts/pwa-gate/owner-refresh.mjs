@@ -83,8 +83,10 @@ async function navigationRefresh(page, hash, delay) {
   await page.route(hosts, intercept, { times: 1 });
   try {
     const completed = page.waitForResponse((response) => response.url() === hosts && response.ok());
-    await page.locator(`#mobile-nav a[href="${hash}"]`).click();
-    await Promise.race([held.promise, completed.then(() => { throw new Error("Preview refresh was not held"); })]);
+    await Promise.all([
+      Promise.race([held.promise, completed.then(() => { throw new Error("Preview refresh was not held"); })]),
+      page.locator(`#mobile-nav a[href="${hash}"]`).click(),
+    ]);
     if (delay) await page.waitForTimeout(delay);
     await observer.evaluate((trace) => trace.markReleased());
     release.resolve();

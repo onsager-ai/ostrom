@@ -2,8 +2,8 @@ import { mkdir, readFile, stat, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 
-import { captureJourneys } from "./pwa-gate/journeys.mjs";
-import { validateSanitizedFixture } from "./pwa-gate/sanitize-fixture.mjs";
+import { captureJourneys, measureRecentMeta } from "./pwa-gate/journeys.mjs";
+import { recordedResponse, validateSanitizedFixture } from "./pwa-gate/sanitize-fixture.mjs";
 
 const [, , candidateUrl, output, candidateSha, baseSha, baseUrl] = process.argv;
 const fixture = process.env.PWA_GATE_FIXTURE
@@ -16,6 +16,7 @@ if (!Number.isFinite(now) || (fixture && now !== Date.parse(fixture.capturedAt))
 const timeZone = fixture?.timeZone ?? "Asia/Shanghai";
 const decisionRoute = fixture ? "#decisions/decision/decision-1" : "#decisions/decision/mobile-release";
 const homeHeadline = fixture ? "2 things need you" : "1 thing needs you";
+const recentShipment = "Release Kit now keeps the sign-in screen readable on narrow phones.";
 const releaseRoute = "#lane/release-engineering";
 const releaseCard = `a.fleet-card[href="${releaseRoute}"]`;
 async function pickResponsive(page, label, id, option) {
@@ -32,6 +33,17 @@ async function parentBack(page, label) {
 }
 
 const flows = [
+  ["home-owner-updates", "#home", async (page, label) => {
+    await page.locator('#view[data-view-ready="home"] .pulse-decision-title').first().waitFor();
+    const alerts = page.locator('.pulse-problems-btn[aria-expanded="false"]');
+    if (await alerts.isVisible()) await alerts.click();
+    if (label === "candidate") {
+      const recent = page.locator(".pulse-recent");
+      await recent.getByText(recentShipment, { exact: true }).waitFor();
+      await recent.getByRole("button", { name: "7d", exact: true }).click();
+      await recent.getByText("A host is nearly out of disk space", { exact: true }).waitFor();
+    }
+  }],
   ["home", "#home", async (page, label) => {
     await page.locator('#view[data-view-ready="home"]').waitFor();
     if (label === "base") return;
@@ -45,6 +57,7 @@ const flows = [
       .and(hero.locator(`.pulse-decision-title[href="${decisionRoute}"]`)).waitFor();
     await hero.getByRole("link", { name: "All decisions ›", exact: true }).waitFor();
     if (fixture) {
+      await page.locator(".pulse-recent").getByText(recentShipment, { exact: true }).waitFor();
       await page.locator(".pulse-tile").filter({ hasText: "Goals done today" }).locator('strong:text-is("1")').waitFor();
       await page.locator(".pulse-tile").filter({ hasText: "PRs merged today" }).locator('strong:text-is("3")').waitFor();
       const signIn = hero.getByRole("link", { name: "Sign in · Sign in to review the demo" });
@@ -311,6 +324,7 @@ const journeySizes = [...journeyViewports, [1440, 900]];
 const colorSchemes = ["light", "dark"];
 function statesFor(selectedFlows, widths) {
   return selectedFlows.flatMap(([flow, hash, settle]) => widths.flatMap(([width, height]) => {
+    if (flow === "home-owner-updates" && (!fixture || width !== 390)) return [];
     if (["decisions", "system", "orchestration"].includes(flow) && width !== 390 && width !== 1280) return [];
     return colorSchemes.map((colorScheme) => ({ flow, hash, settle, width, height, colorScheme }));
   }));
@@ -407,6 +421,28 @@ async function inspectAnalyticsTabs(page, state, label, visual) {
         await info.click();
         if (copy.test(await page.locator("#analytics-mobile-info").innerText())) throw new Error("Cost info contains technical pricing copy");
         await info.click();
+      }
+    }
+    if (name === "Cost") {
+      await selectRange("Today");
+      const cost = page.locator("#analytics-cost");
+      const chart = cost.locator('[data-metric="pricedUsd"]');
+      await chart.waitFor();
+      const freshness = cost.locator(".stale-dot-btn:visible");
+      if (await freshness.count() && (!(await freshness.first().isEnabled())
+        || !(await freshness.first().getAttribute("aria-label")))) {
+        throw new Error("Cost Today must keep a rendered freshness control accessible");
+      }
+      if (label === "candidate") {
+        const legend = chart.locator(".analytics-compare-legend");
+        await legend.waitFor();
+        const labels = (await legend.locator(".analytics-compare-item").allInnerTexts()).map((text) => text.trim());
+        if (labels.join(",") !== "Today,Yesterday") throw new Error(`Hourly spend comparison labels are ${labels.join(", ")}`);
+      }
+      if (visual && state.width === 390) {
+        const screenshot = `${label}/analytics-cost-today-390-${state.colorScheme}.png`;
+        await page.screenshot({ path: join(output, screenshot), fullPage: true, animations: "disabled" });
+        state.costTodayScreenshot = screenshot;
       }
     }
     if (name === "Quality") {
@@ -589,6 +625,81 @@ async function systemFreshness(page) {
   }
 }
 
+async function replayRecentWithReceipts(page, previewUrl) {
+  const preview = new URL(previewUrl);
+  if (preview.protocol !== "http:" || preview.hostname !== "127.0.0.1") {
+    throw new Error("Recent capture receipts require the disposable loopback preview");
+  }
+  const path = "/v1/dashboard/recent";
+  const recordedItems = fixture.responses[path].items;
+  const seen = new Set(recordedItems.filter((item) => item.category === "Shipped").map(({ key }) => key));
+  const keys = new Set(recordedItems.map(({ key }) => key));
+  await page.route((url) => url.origin === preview.origin && url.pathname === path, (route) => {
+    const request = new URL(route.request().url());
+    const feed = recordedResponse(fixture, request.pathname + request.search);
+    return route.fulfill({ json: { ...feed, canMarkSeen: true,
+      items: feed.items.map((item) => ({ ...item, seen: seen.has(item.key) })) } });
+  });
+  await page.route(new URL(path + "/seen", preview).href, (route) => {
+    const postedKeys = route.request().postDataJSON().keys.filter((key) => keys.has(key));
+    for (const key of postedKeys) seen.add(key);
+    return route.fulfill({ json: { seen: postedKeys } });
+  });
+}
+
+async function inspectOwnerUpdates(page, label, state) {
+  const nav = page.locator("#mobile-nav");
+  await nav.waitFor();
+  const position = await nav.evaluate((node) => getComputedStyle(node).position);
+  if (position !== "fixed") throw new Error("Expected the normal fixed Home tab bar before capture");
+  await nav.evaluate((node) => { node.hidden = true; });
+  await nav.waitFor({ state: "hidden" });
+  state.tabBar = { position, hiddenForCapture: true };
+  if (label === "base") return;
+
+  const recent = page.locator(".pulse-recent");
+  const rows = recent.locator(".recent-row");
+  const markAll = recent.getByRole("button", { name: "Mark all seen", exact: true });
+  await markAll.waitFor();
+  const badges = await rows.locator(".recent-new:visible").evaluateAll((markers) => markers.map((badge) => {
+    const range = document.createRange();
+    range.selectNodeContents(badge);
+    const bounds = badge.getBoundingClientRect();
+    const copyBounds = badge.parentElement.getBoundingClientRect();
+    return {
+      title: badge.parentElement.querySelector(".recent-line").textContent,
+      textLines: range.getClientRects().length,
+      fontSize: parseFloat(getComputedStyle(badge).fontSize),
+      fits: badge.scrollWidth <= badge.clientWidth && badge.scrollHeight <= badge.clientHeight
+        && bounds.left >= copyBounds.left && bounds.right <= copyBounds.right,
+    };
+  }));
+  const newMarkers = badges.length;
+  if (newMarkers !== 3 || await rows.count() !== 4 || !(await markAll.isEnabled())) {
+    throw new Error("The Recent capture needs one seen row, three New markers and an enabled Mark all seen button");
+  }
+  state.recent = { newMarkers, seenRows: 1, markAllSeenEnabled: true, badges, metadata: {} };
+  for (const badge of badges) {
+    if (badge.textLines !== 1 || badge.fontSize < 15 || !badge.fits) {
+      throw new Error(`Recent New badge must fit on one readable line: ${JSON.stringify(badge)}`);
+    }
+  }
+  for (const [category, line] of [["Shipped", recentShipment], ["Incidents", "Opened: Repeated failures detected"]]) {
+    const row = rows.filter({ has: page.getByText(line, { exact: true }) });
+    const metadata = await measureRecentMeta(row);
+    if (!metadata.singleLine || metadata.fontSize < 15 || metadata.clipped.length || !metadata.fitsWidth) {
+      throw new Error(`${category} metadata and date must fit on one readable line: ${JSON.stringify(metadata)}`);
+    }
+    state.recent.metadata[category] = metadata;
+  }
+  const nextRow = rows.filter({ has: page.getByText("· Next for you", { exact: true }) });
+  const nextMetadata = await measureRecentMeta(nextRow);
+  if (!nextMetadata.singleLine || nextMetadata.clipped.includes("span") || !nextMetadata.fitsWidth) {
+    throw new Error(`Next for you and its date must be visible: ${JSON.stringify(nextMetadata)}`);
+  }
+  state.recent.metadata["Next for you"] = nextMetadata;
+}
+
 async function capture(browser, label, url, states, visual = true) {
   const report = { expectedStates: states.length, states: [], errors: [] };
   const folder = visual ? label : "webkit";
@@ -596,7 +707,9 @@ async function capture(browser, label, url, states, visual = true) {
   for (const { flow, hash, settle, width, height, colorScheme } of states) {
     const state = { flow, width, height, colorScheme, issues: [], errors: [] };
     report.states.push(state);
-    const context = await browser.newContext({ viewport: { width, height }, colorScheme, timezoneId: timeZone, locale: "en-US" });
+    const ownerUpdates = flow === "home-owner-updates";
+    const context = await browser.newContext({ viewport: { width, height }, colorScheme, timezoneId: timeZone, locale: "en-US",
+      ...(ownerUpdates && label === "candidate" ? { serviceWorkers: "block" } : {}) });
     try {
       const page = await context.newPage();
       await page.clock.setFixedTime(now);
@@ -610,23 +723,33 @@ async function capture(browser, label, url, states, visual = true) {
       if (flow === "home" && label === "candidate") page.on("request", (request) => {
         homeRequests.push(new URL(request.url()));
       });
+      if (ownerUpdates && label === "candidate") await replayRecentWithReceipts(page, url);
       const response = await page.goto(new URL(start, url).href);
       if (!response?.ok()) throw new Error(`Preview navigation returned ${response?.status()}`);
       await settle(page, label);
       if (flow === "home" && label === "candidate") {
         const reads = (path) => homeRequests.filter(({ pathname }) => pathname.endsWith(path));
         const prs = reads("/v1/prs");
-        const decisionAuthorities = reads("/v1/decisions").map(({ searchParams }) => searchParams.get("authority")).sort();
-        if (reads("/v1/health/summary").length || reads("/v1/dashboard").length !== 1
-          || decisionAuthorities.join(",") !== "chief_pm,owner"
+        const decisions = reads("/v1/decisions").map(({ searchParams }) => searchParams);
+        const recent = reads("/v1/dashboard/recent");
+        if (reads("/v1/health/summary").length || reads("/v1/dashboard").length !== 1) {
+          throw new Error("Home should read the dashboard once without a separate health summary");
+        }
+        if (decisions.length !== 2 || decisions.some((query) => query.get("authority") !== "owner" || query.get("status") !== "all")
+          || decisions.filter((query) => query.get("view") === "home").length !== 1
+          || decisions.filter((query) => !query.has("view")).length !== 1) {
+          throw new Error("Home should read owner decisions once for the lane directory and once with view=home for the owner list");
+        }
+        if (recent.length !== 1 || recent[0].searchParams.get("range") !== "24h" || recent[0].searchParams.get("limit") !== "12"
           || prs.length !== 1 || prs[0].searchParams.get("state") !== "open" || prs[0].searchParams.get("limit") !== "200") {
-          throw new Error("Home should read dashboard once, decisions once per authority, and only bounded open PRs");
+          throw new Error("Home should start with one bounded 24h Recent read and one bounded open PR read");
         }
       }
       await page.evaluate(async () => {
         await document.fonts.ready;
         window.scrollTo(0, 0);
       });
+      if (ownerUpdates) await inspectOwnerUpdates(page, label, state);
       if (visual) {
         Object.assign(state, await page.evaluate(inspectPage));
         if (state.viewport.width !== width || state.viewport.height !== height || !state.targets || !state.textSamples) {
@@ -638,6 +761,14 @@ async function capture(browser, label, url, states, visual = true) {
       await page.screenshot({ path, fullPage: true, animations: "disabled" });
       if (!(await stat(path)).size) throw new Error("Audit screenshot is empty");
       state.screenshot = screenshot;
+      if (ownerUpdates && label === "candidate") {
+        const recent = page.locator(".pulse-recent");
+        const markAll = recent.getByRole("button", { name: "Mark all seen", exact: true });
+        await markAll.click();
+        await recent.locator(".recent-new").first().waitFor({ state: "hidden" });
+        state.recent.syntheticReceipt = await markAll.isDisabled();
+        if (!state.recent.syntheticReceipt) throw new Error("The synthetic receipt did not clear Recent's new markers");
+      }
       if (flow === "home") {
         if (label === "candidate") await homeDecision(page);
         await inspectHomeAlerts(page, state, label, visual);
@@ -694,6 +825,12 @@ const pairs = chromiumStates.map(({ flow, width, height, colorScheme }, index) =
   flow, width, height, colorScheme,
   candidate: candidate.states[index]?.screenshot ?? null,
   base: base?.states[index]?.screenshot ?? null,
+  ...(flow === "analytics" && width === 390 ? {
+    costToday: {
+      candidate: candidate.states[index]?.costTodayScreenshot ?? null,
+      base: base?.states[index]?.costTodayScreenshot ?? null,
+    },
+  } : {}),
 }));
 const manifest = {
   candidateSha, baseSha, visualChanges: Boolean(baseUrl),

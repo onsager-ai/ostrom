@@ -112,6 +112,7 @@ export interface Lane {
 export interface AddCheckpointInput {
   kind: typeof checkpointKinds[number];
   summary: string;
+  ownerLine?: string;
   evidence?: JsonValue;
   refId?: string;
 }
@@ -179,11 +180,18 @@ export interface LaneCheckpoint {
   laneName: string;
   kind: AddCheckpointInput["kind"];
   summary: string;
+  ownerLine: string | null;
   evidence: JsonValue;
   refId: string | null;
   actorThread: string;
   createdAt: string;
 }
+
+export type HomeShipment = Pick<LaneCheckpoint, "id" | "laneSlug" | "laneName" | "createdAt"> & {
+  ownerLine: string;
+  mergeIdentity: [source: "merge", observedSha: string] | [source: "lane-merge", laneSlug: string, claimedSha: string] | null;
+  checkpointIds: string[];
+};
 
 export type ThreadContextMetric = {
   host: string | null;
@@ -202,6 +210,8 @@ export type HostAlertSummary = {
   summary: string | null;
   startsAt: string | null;
 };
+
+export type HostIncident = Omit<HostAlertSummary, "startsAt"> & { id: string; startsAt: string };
 
 export interface LaneCheckinEntry {
   lane: Omit<Lane, "ownerAgentId" | "createdAt" | "updatedAt">;
@@ -1037,6 +1047,8 @@ export interface GitHubMergedPrInput {
   number: number;
   mergedAt: string;
   headSha?: string | null;
+  mergeSha?: string | null;
+  title?: string | null;
   baseRef?: string | null;
 }
 

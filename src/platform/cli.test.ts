@@ -444,6 +444,14 @@ for (const transport of ["db", "socket", "ssh"]) {
       "--kind", "status", "--summary", "Selected lane");
     assert.equal(selectedCheckpoint.laneSlug, "lane-a");
     assert.equal(selectedCheckpoint.actorThread, "thread-multi");
+    const shipment = ["checkpoint", "add", "--lane", "lane-a", "--kind", "shipped", "--summary", "Merged the report changes"];
+    const missingLine = await invoke("thread-multi", ...shipment);
+    assert.notEqual(missingLine.code, 0);
+    assert.match(missingLine.stdout + missingLine.stderr, /--owner-line.*15 words/);
+    const ownerLine = "Tolmap: smoother zoom on phones, speed not yet verified.";
+    const shipped = await run<LaneCheckpoint>("thread-multi", ...shipment, "--owner-line", ownerLine);
+    assert.equal(shipped.ownerLine, ownerLine);
+    assert.equal(store.getCheckpoint(shipped.id)?.ownerLine, ownerLine);
     assert.deepEqual(await run("thread-reader", "checkpoint", "list", "--lane", "author", "--kind", "status",
       "--since", checkpoint.createdAt, "--limit", "1"), [checkpoint]);
     const announcement = await run<Announcement>("thread-author", "announcement", "create", "--title", "Plan", "--body",
@@ -465,6 +473,8 @@ for (const transport of ["db", "socket", "ssh"]) {
     assert.equal((await invoke("", "checkpoint", "add", "--kind", "status", "--summary", "Ready")).code, 2);
     if (transport === "ssh") {
       assert.deepEqual(sent, [
+        "--json checkpoint-self --stdin-json",
+        "--json checkpoint-self --stdin-json",
         "--json checkpoint-self --stdin-json",
         "--json checkpoint-self --stdin-json",
         "--json checkpoint-self --stdin-json",
@@ -528,16 +538,17 @@ for (const transport of ["db", "socket"]) {
       "--owner-agent", owner.id);
     assert.equal(lane.priorityRank, 2);
     assert.deepEqual(await call<Lane[]>("lane", "list"), [lane]);
-    const create = (title: string, category: Decision["category"] = "weekly_plan") => call<Decision>("decision", "create",
-      "--title", title, "--authority", "owner", "--urgency", "blocking_today", "--category", category,
+    const create = (title: string, category: Decision["category"] = "weekly_plan",
+      authority: Decision["authority"] = "owner") => call<Decision>("decision", "create",
+      "--title", title, "--authority", authority, "--urgency", "blocking_today", "--category", category,
       "--recommendation", "Proceed", "--requested-by", "manager", "--lane", "platform",
       "--evidence", '{"count":2}', "--options", '["Proceed", "Wait"]');
-    const pending = await create("Approve the plan");
+    const pending = await create("Approve the plan", "weekly_plan", "chief_pm");
     assert.equal(pending.laneId, lane.id);
     assert.deepEqual(pending.evidence, { count: 2 });
     assert.deepEqual(pending.options, ["Proceed", "Wait"]);
     assert.deepEqual(await call<Decision>("decision", "show", pending.id), pending);
-    assert.deepEqual(await call<Decision[]>("decision", "list", "--status", "pending", "--authority", "owner",
+    assert.deepEqual(await call<Decision[]>("decision", "list", "--status", "pending", "--authority", "chief_pm",
       "--urgency", "blocking_today", "--lane", "platform"), [pending]);
     await verify(pending.id, "pending", 1);
     await verify("missing", "not_found", 1);
@@ -579,8 +590,10 @@ for (const transport of ["db", "socket"]) {
     const ownerAction = await create("Approve a new campaign", "owner_action");
     assert.equal(ownerAction.category, "owner_action");
     await verify(ownerAction.id, "pending", 1);
-    await call<Decision>("decision", "answer", ownerAction.id, "--status", "approved", "--by", "owner", "--answer", "Proceed");
-    await verify(ownerAction.id, "approved", 0);
+    const refused = await run("decision", "answer", ownerAction.id, "--status", "approved", "--by", "owner", "--answer", "Proceed");
+    assert.equal(refused.code, 1);
+    assert.match(refused.stderr, /Owner approval requires verified M4 confirmation/);
+    await verify(ownerAction.id, "pending", 1);
     const ownerActor = { sub: "fixture-subject", email: "fixture-owner@example.test" };
     const decisionOwner = verifyDecisionOwner(ownerActor,
       createServerWritePolicyConfig({ ownerSub: ownerActor.sub, ownerEmails: [ownerActor.email] }));

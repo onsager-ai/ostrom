@@ -1173,14 +1173,14 @@ test("checkpoint feeds derive the lane from the caller and filter before applyin
   laneWithOwner(store, "second", "environment/thread-2");
   const early = store.addCheckpointAsOwner("environment/thread-1", { kind: "status", summary: " Started " });
   now = "2026-11-27T05:00:00Z";
-  const shipped = store.addCheckpointAsOwner("thread-1", { kind: "shipped", summary: " Shipped ", evidence: { ready: true }, refId: " run:12 " });
+  const shipped = store.addCheckpointAsOwner("thread-1", { kind: "shipped", summary: " Shipped ", ownerLine: "Release Kit improved exports.", evidence: { ready: true }, refId: " run:12 " });
   const ack = store.addCheckpointAsOwner("thread-1", { kind: "ack", summary: "Acknowledged" });
   now = "2026-11-27T06:00:00Z";
-  const other = store.addCheckpointAsOwner("thread-2", { kind: "shipped", summary: "Other lane" });
+  const other = store.addCheckpointAsOwner("thread-2", { kind: "shipped", summary: "Other lane", ownerLine: "Guidebook added a search page." });
   assert.match(shipped.id, /^chk_[0-9a-f]{12}$/);
   assert.deepEqual(shipped, {
     id: shipped.id, laneId: first.id, laneSlug: first.slug, laneName: first.name, actorThread: "thread-1",
-    kind: "shipped", summary: "Shipped", evidence: { ready: true }, refId: "run:12", createdAt: "2026-11-27T05:00:00.000Z",
+    kind: "shipped", summary: "Shipped", ownerLine: "Release Kit improved exports.", evidence: { ready: true }, refId: "run:12", createdAt: "2026-11-27T05:00:00.000Z",
   });
   const tied = [shipped, ack].sort((a, b) => b.id.localeCompare(a.id));
   assert.deepEqual(store.listCheckpoints(), [other, ...tied, early]);

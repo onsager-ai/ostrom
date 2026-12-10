@@ -65,6 +65,7 @@ test("validates live spend v2 while preserving historical v1 snapshots", async (
   assert.equal(report.by_scope_model[0]?.total_tokens, 10);
   assert.deepEqual(parseSemonSpendV2({
     ...raw, by_lane: "ignored", top_drivers_today: "ignored", window: { ...raw.window, by_lane: "ignored" },
+    by_scope_model: [{ ...raw.by_scope_model[0]!, exact_usd: 4, priced_steps: 3, unpriced_steps: 0 }],
   }), report);
   for (const key of ["window", "by_scope", "by_scope_model", "by_route", "billing_headline", "quota_headroom", "digest"] as const) {
     assert.throws(() => parseSemonSpendV2({ ...raw, [key]: undefined }), new RegExp(key));

@@ -20,6 +20,7 @@ import type { SourceFreshness } from "./freshness.ts";
 import { fixtureAccess, fixturePairCode, fixtureThread, mockT3 } from "./m4-adapter.fixture.ts";
 import { datedAuditFixture } from "./quality-audits.fixture.ts";
 import type { DatedQualityAudit } from "./quality-audits.ts";
+import { markRecent, recentPath, recentSeenPath } from "./recent.ts";
 import { controlModelSpendFixture } from "./control-model-health.fixture.ts";
 import { readControlModelHealth, recordControlModelEvaluation } from "./control-model-health.ts";
 import { parseSemonSpendV2, readSemonAnalytics } from "./semon-api.ts";
@@ -385,6 +386,79 @@ test("public dashboard accepts Cloudflare Access alone without a bearer token", 
   assert.equal((await read(url, path, { ...writeHeaders, "cf-access-authenticated-user-email": email }, "POST", body)).status, 404);
   assert.equal(store.getDecision(decision.id)?.status, "pending");
   assert.equal(store.listDecisionEvents(decision.id).length, 1);
+});
+
+test("dashboard Recent receipts require verified same-origin viewers and stay private to each Access subject", async (t) => {
+  const keys = generateKeyPairSync("rsa", { modulusLength: 2048 });
+  const jwk = { ...keys.publicKey.export({ format: "jwk" }), kid: "fixture" };
+  const fetchJwks = async () => ({ keys: [jwk] });
+  const encode = (value: unknown) => Buffer.from(JSON.stringify(value)).toString("base64url");
+  const token = (sub: string, email = "reader@example.test", extra = {}) => {
+    const claims = { iss: teamDomain, aud, sub, email, exp: Date.now() / 1000 + 3600, ...extra };
+    const input = `${encode({ alg: "RS256", kid: "fixture" })}.${encode(claims)}`;
+    return `${input}.${sign("RSA-SHA256", Buffer.from(input), keys.privateKey).toString("base64url")}`;
+  };
+  const { socketPath, publicUrl: origin } = await publicOptions(t);
+  const database = join(dirname(socketPath), "platform.sqlite");
+  const now = () => Date.parse("2026-12-04T14:20:00Z");
+  let store = PlatformStore.open(database, { now: () => new Date(now() - 60_000) });
+  store.recordPolicyEvent({ ruleCode: "two_failure_stop", summary: "Private technical evidence" });
+  store.recordDedupedPolicyEvent({ ruleCode: "host_limits", summary: "Previous capacity warning" },
+    "older-incident", "2026-12-04T13:00:00Z");
+  const task = store.createDecision({ authority: "owner", category: "release", urgency: "blocking_today",
+    title: "Review ref:123", recommendation: "Review the report", requestedBy: "fixture" });
+  const startApi = () => startPlatformApiServer({ store, socketPath, now, fetchAccessJwks: fetchJwks,
+    env: { OSTROM_CF_ACCESS_TEAM_DOMAIN: teamDomain, OSTROM_CF_ACCESS_AUD: aud, OSTROM_M4_OWNER_SUB: "fixture-owner" } });
+  let api: Awaited<ReturnType<typeof startApi>> | undefined;
+  t.after(async () => {
+    try { await api?.close(); }
+    finally { store.close(); }
+  });
+  api = await startApi();
+  const dashboard = await startPlatformDashboard({ socketPath, publicUrl: origin, cfAccess: { teamDomain, aud, fetchJwks } });
+  t.after(() => dashboard.close());
+  const url = new URL(dashboard.url);
+  const credentials = (assertion: string) => ({ host: new URL(origin).host, "cf-access-jwt-assertion": assertion });
+  const first = credentials(token("viewer-one"));
+  const second = credentials(token("viewer-two"));
+  const send = (headers: OutgoingHttpHeaders, body: unknown, extra: OutgoingHttpHeaders = {}) =>
+    read(url, recentSeenPath, { ...headers, origin, "content-type": "application/json",
+      "sec-fetch-site": "same-origin", "x-ostrom-decision": "1", ...extra }, "POST", JSON.stringify(body));
+  const feed = async (headers: OutgoingHttpHeaders, limit: number) => {
+    const response = await read(url, `${recentPath}?range=24h&limit=${limit}`, headers);
+    assert.equal(response.status, 200);
+    assert.equal(response.headers["cache-control"], "no-store");
+    return JSON.parse(response.body) as { canMarkSeen: boolean; hasMore: boolean; items: { key: string; seen: boolean }[] };
+  };
+  const snapshot = await feed(first, 2);
+  assert.equal(snapshot.canMarkSeen, true);
+  assert.equal(snapshot.hasMore, true);
+  assert.equal(snapshot.items.length, 2);
+  const payload = { keys: snapshot.items.map(({ key }) => key) };
+  assert.equal((await send(first, payload, { origin: "https://foreign.example" })).status, 403);
+  assert.equal((await send(first, payload, { "sec-fetch-site": "cross-site" })).status, 403);
+  assert.equal((await send({ host: new URL(origin).host }, payload)).status, 403);
+  const service = credentials(token("service", "service@example.test", { common_name: "fixture-service" }));
+  assert.equal((await feed(service, 2)).canMarkSeen, false);
+  assert.equal((await send(service, payload)).status, 403);
+  assert.equal((await send(first, { ...payload, viewer: "viewer-two" })).status, 400);
+  const marked = await send(first, payload);
+  assert.equal(marked.status, 200);
+  assert.deepEqual(new Set<string>(JSON.parse(marked.body).seen), new Set(payload.keys));
+  assert.equal((await send(first, payload)).status, 200);
+  await api.close();
+  api = undefined;
+  store.close();
+  store = PlatformStore.open(database);
+  api = await startApi();
+  const reloaded = await feed(credentials(token("viewer-one", "renamed@example.test")), 3);
+  assert.deepEqual(reloaded.items.map(({ key, seen }) => seen === payload.keys.includes(key)), [true, true, true]);
+  assert.deepEqual(reloaded.items.map(({ seen }) => seen), [true, true, false]);
+  assert.deepEqual((await feed(second, 3)).items.map(({ seen }) => seen), [false, false, false]);
+  const decisions = await read(url, "/v1/decisions?status=all&authority=owner&view=home", first);
+  assert.equal(JSON.parse(decisions.body)[0]?.title, "Review this decision");
+  const detail = await read(url, `/v1/decisions/${task.id}`, first);
+  assert.equal(JSON.parse(detail.body).title, "Review ref:123");
 });
 
 test("public dashboard enforces proxy headers and keeps the bearer token out of the browser", async (t) => {
@@ -3524,6 +3598,7 @@ function operationsFixture() {
     if (path === "/v1/hosts" || path === "/v1/reminders") return [];
     if (path === "/v1/semon/analytics") return null;
     if (path.startsWith("/v1/checkpoints?")) return [];
+    if (path.startsWith(recentPath + "?")) return { items: [], canMarkSeen: false, hasMore: false };
     if (path === "/v1/adoption") return { products: [], publishedPosts: { posts: [] }, pageViews: [], publications: [] };
     if (path.startsWith("/v1/decisions?")) return [decision];
     if (path === "/v1/health/summary") return health;
@@ -4210,7 +4285,7 @@ for (const firstSettlesFirst of [false, true]) {
     const browser = await previewFunctions(true, responseFor, {
       hash: "#home",
       respond: (path) => {
-        if (!holdRefreshes || !path.startsWith("/v1/dashboard")) return undefined;
+        if (!holdRefreshes || !/^\/v1\/dashboard(?:\?|$)/.test(path)) return undefined;
         const request = Promise.withResolvers<object>();
         held.push(request);
         return request.promise;
@@ -4248,7 +4323,7 @@ for (const homeSettlesFirst of [true, false]) {
     const browser = await previewFunctions(true, responseFor, {
       hash: "#lanes",
       respond: (path) => {
-        if (path.startsWith("/v1/lanes") && holdLanes || path.startsWith("/v1/dashboard") && holdHome) {
+        if (path.startsWith("/v1/lanes") && holdLanes || /^\/v1\/dashboard(?:\?|$)/.test(path) && holdHome) {
           const request = Promise.withResolvers<object>();
           held.set(path.startsWith("/v1/lanes") ? "lanes" : "home", request);
           return request.promise;
@@ -4643,59 +4718,80 @@ test("Duhem #3 Home opens Delivery and Cost on Today in the viewer time zone", a
   assert.equal(controlTestButton(view, "Today").attrs.get("aria-pressed"), "true");
 });
 
-test("Home uses a stable visit cutoff for live shipped, decided, incident, and owner-only items", async (t) => {
+test("Home Recent switches ranges, marks exactly what was loaded, and reopens incident detail", async (t) => {
   const fixture = operationsFixture();
-  const opened = Date.parse("2026-12-04T09:00:00Z");
-  let now = opened;
-  class FixedDate extends Date { static override now() { return now; } }
-  const at = (minutes: number) => new Date(opened + minutes * 60_000).toISOString();
-  const key = "ostrom.home.lastVisitAt";
-  const storage = new Map([[key, String(opened - 60 * 60_000)]]);
-  const store = PlatformStore.open(":memory:", { now: () => new Date(now) });
+  const captured = Date.parse("2026-12-04T14:20:00Z");
+  const at = (minutes: number) => new Date(captured + minutes * 60_000).toISOString();
+  const old = at(-25 * 60);
+  const store = PlatformStore.open(":memory:", { now: () => at(-6) });
   t.after(() => store.close());
-  store.recordDedupedPolicyEvent({ ruleCode: "host_limits", summary: "Recovered worker" }, "recovered", at(-120));
-  store.resolveInactivePolicyEvents("host_limits", [], at(-20));
-  store.recordDedupedPolicyEvent({ ruleCode: "host_limits", summary: "Probe failed" }, "probe", at(-14));
-  store.recordDedupedPolicyEvent({ ruleCode: "goal_stale", summary: "Internal work" }, "routine", at(-12));
-  let populated = true;
-  const browser = await previewFunctions(true, (path) => {
-    if (path === "/v1/checkpoints?limit=25") return populated ? [
-      { kind: "shipped", summary: "Old shipment", createdAt: at(-120) },
-      { kind: "status", summary: "Routine update", createdAt: at(-2) },
-      ...[-4, -3, -2, -1].map((offset) => ({ kind: "shipped", summary: `Shipment ${-offset}`, createdAt: at(offset) })),
-    ] : [];
-    if (path === "/v1/decisions?status=all&authority=chief_pm") return populated ? [
-      { title: "Approved a rollout", authority: "chief_pm", status: "approved", decidedAt: at(-3) },
-      { title: "Owner resolved", authority: "owner", status: "resolved", decidedAt: at(-2) },
-    ] : [];
-    if (path === "/v1/decisions?status=all&authority=owner") return populated ? [
-      { id: "review", title: "Review release", authority: "owner", status: "pending", expiresAt: at(15) },
-    ] : [];
-    if (path.startsWith("/v1/policy/events?")) {
-      return populated ? dispatchPlatformRequest(store, "GET", path, async () => undefined).then(({ body }) => body) : [];
+  const incident = store.recordDedupedPolicyEvent({ ruleCode: "two_failure_stop", summary: "Run ref:32 failed twice" },
+    "fixture-incident", at(-3))!;
+  store.recordDedupedPolicyEvent({ ruleCode: "host_limits", summary: "Historical resource details" }, "older-incident", old);
+  for (let index = 0; index < 10; index++) {
+    store.recordDedupedPolicyEvent({ ruleCode: "host_limits", summary: "Previous host warning" },
+      `historical-incident-${index}`, at(-26 * 60 - index));
+  }
+  const decision = store.createDecision({ authority: "owner", category: "release", urgency: "blocking_today",
+    title: "Review ref:42", recommendation: "Read the changes", requestedBy: "fixture" });
+  const writes: string[][] = [];
+  const browser = await previewFunctions(true, (path, options) => {
+    if (path === recentSeenPath && options.method === "POST") {
+      const { keys } = JSON.parse(String(options.body)) as { keys: string[] };
+      writes.push(keys);
+      if (keys.length > 1) store.recordDedupedPolicyEvent({ ruleCode: "host_limits", summary: "Late incident details" }, "late", at(-1));
+      return markRecent(store, captured, "first", keys);
     }
+    if (path.startsWith(recentPath + "?") || path.startsWith("/v1/policy/events?incident=")) {
+      return dispatchPlatformRequest(store, "GET", path, async () => undefined, undefined, undefined, {
+        now: () => captured, recentViewer: "first",
+      }).then(({ body }) => body);
+    }
+    if (path === "/v1/decisions?status=all&authority=owner&view=home") return [];
+    if (path === "/v1/decisions/" + decision.id) return decision;
     return fixture.responseFor(path);
-  }, { hash: "#home", globals: { Date: FixedDate }, storage });
-  const brief = () => browser.element("view").querySelector(".pulse-brief");
+  }, { hash: "#home", mobile: true });
   await browserTurn();
-  assert.match(previewText(brief()!), /Since your last visit Shipped Shipment 1 08:59 Shipment 2 08:58 Shipment 3 08:57/);
-  assert.match(previewText(brief()!), /Decided for you \(Chief of Staff\) Approved a rollout 08:57/);
-  assert.match(previewText(brief()!), /Incidents Opened · Probe failed 08:46 Resolved · Recovered worker 08:40/);
-  assert.match(previewText(brief()!), /Next for you Review release 09:15/);
-  assert.doesNotMatch(previewText(brief()!), /Old shipment|Routine update|Shipment 4|Internal work|Owner resolved/);
-  now += 60_000;
-  browser.setVisibility("hidden");
-  assert.equal(storage.get(key), String(now));
-  now += 60_000;
-  browser.fireWindow("pagehide", {});
-  assert.equal(storage.get(key), String(now));
+  const panel = () => browser.element("view").querySelector(".pulse-recent")!;
+  const detail = () => previewNodes(browser.element("view")).find(({ dataset }) => dataset.panelId === "incident-detail")!;
+  const rows = () => panel().querySelectorAll(".recent-row");
+  assert.deepEqual(rows().map((row) => row.querySelector(".recent-line")?.textContent), [
+    "Opened: Repeated failures detected", "Review this decision",
+  ]);
+  assert.equal(panel().querySelectorAll(".recent-new").length, 2);
+  assert.doesNotMatch(previewText(panel()), /ref:32|ref:42|Since your last visit/);
+  controlTestButton(panel(), "7d").events.get("click")?.();
+  await browserTurn();
+  assert.equal(rows().length, 12);
+  const loaded = await dispatchPlatformRequest(store, "GET", `${recentPath}?range=7d&limit=12`,
+    async () => undefined, undefined, undefined, { now: () => captured, recentViewer: "first" });
+  controlTestButton(panel(), "Mark all seen").events.get("click")?.();
+  await browserTurn();
+  assert.deepEqual(writes[0], (loaded.body as { items: { key: string }[] }).items.map(({ key }) => key));
   browser.element("refresh-view").events.get("click")?.();
   await browserTurn();
-  assert.match(previewText(brief()!), /Shipment 1/);
-  populated = false;
-  browser.element("refresh-view").events.get("click")?.();
+  assert.equal(rows().length, 12);
+  assert.equal(panel().querySelectorAll(".recent-new").length, 1);
+  controlTestButton(panel(), "Show more").events.get("click")?.();
   await browserTurn();
-  assert.equal(brief(), undefined);
+  assert.equal(rows().length, 14);
+  assert.equal(panel().querySelectorAll(".recent-new").length, 2);
+  assert(rows().at(-1)?.querySelector(".recent-new"), "The row outside the loaded page must stay new");
+  const latest = rows()[0]!;
+  latest.events.get("click")?.();
+  browser.click(latest);
+  await browserTurn();
+  assert.equal(writes[1]?.length, 1);
+  assert.match(previewText(detail()), /Late incident details/);
+  browser.back();
+  await browserTurn();
+  assert.equal(rows().length, 14);
+  assert.equal(panel().querySelectorAll(".recent-new").length, 1);
+  const recorded = rows().find((row) => row.href?.includes(incident.id));
+  assert(recorded);
+  browser.click(recorded);
+  await browserTurn();
+  assert.match(previewText(detail()), /Run ref:32 failed twice/);
 });
 
 test("Home uses observation age for spend and keeps the topbar quiet until a majority is delayed", async () => {
@@ -5120,10 +5216,10 @@ test("Home shares its reads and keeps decisions and alerts usable when delivery 
     });
     await browserTurn();
     const paths = browser.calls.map(({ path }) => path);
-    assert.equal(paths.filter((path) => path.startsWith("/v1/dashboard")).length, 1);
+    assert.equal(paths.filter((path) => /^\/v1\/dashboard(?:\?|$)/.test(path)).length, 1);
     assert.equal(paths.filter((path) => path.startsWith("/v1/health/summary")).length, 0);
     assert.deepEqual(paths.filter((path) => path.startsWith("/v1/decisions")), [
-      "/v1/decisions?status=all&authority=owner", "/v1/decisions?status=all&authority=chief_pm",
+      "/v1/decisions?status=all&authority=owner", "/v1/decisions?status=all&authority=owner&view=home",
     ]);
     assert.deepEqual(paths.filter((path) => path.startsWith("/v1/prs")), ["/v1/prs?state=open&limit=200"]);
 
@@ -8229,7 +8325,8 @@ test("Analytics Cost shows one Today spend total and keeps timestamps in System 
       by_harness_model: [
         { ...model, cache_unknown: true, cache_unknown_steps: 1, cache_unknown_usd_range: [1, 2],
           metered_exact_plus_proxy_usd: 6, cache_estimated_usd: 0.5 },
-        { ...model, harness: "antigravity", exact_usd: 0, metered_exact_usd: 0, metered_exact_plus_proxy_usd: 0, priced_steps: 0 },
+        { ...model, harness: "antigravity", exact_usd: 0, metered_exact_usd: 0, metered_exact_plus_proxy_usd: 0,
+          exact_plus_proxy_usd: 2, usd_est: 2, priced_steps: 0 },
         { ...model, harness: "antigravity", model: "gemini-4-carbon", exact_usd: 0, metered_exact_usd: 0,
           metered_exact_plus_proxy_usd: 0, exact_plus_proxy_usd: 0, antigravity_list_usd: 0, priced_steps: 0, usd_est: 0.0000804 },
       ],
@@ -8549,6 +8646,46 @@ test("Cost groups model variants and omits technical spend labels", async (t) =>
   ]);
 });
 
+test("Analytics Cost sparks only finite hourly observations and keeps the freshness control separate", async (t) => {
+  const now = "2026-12-03T15:30:00.000Z";
+  const observedAt = "2026-12-03T14:10:00.000Z";
+  for (const { name, observations, total, commands } of [
+    { name: "no observations", observations: [], total: "Unavailable", commands: undefined },
+    { name: "one zero observation", observations: [[11, 0]], total: "$0.00", commands: undefined },
+    { name: "two consecutive observations including zero", observations: [[11, 0], [12, 2]], total: "$2.00", commands: ["M", "L"] },
+    { name: "two isolated observations including zero", observations: [[11, 0], [14, 2]], total: "$2.00", commands: ["M", "L"] },
+    { name: "a missing hour connects recorded observations", observations: [[11, 0], [13, 2], [14, 1]], total: "$3.00", commands: ["M", "L", "L"] },
+  ] as const) await t.test(name, async (t) => {
+    const { store, globals, responseFor } = analyticsFixture(t, now);
+    if (observations.length) {
+      const pricedUsd = observations.reduce<number>((sum, [, usd]) => sum + usd, 0);
+      store.upsertSpendRollup({ scopeKind: "team", scopeId: null, period: "daily", source: "semon",
+        since: "2026-12-03T00:00:00.000Z", until: observedAt, observedAt,
+        sessionCount: observations.length, unpricedCount: 0, incompleteCount: 0, usdEst: pricedUsd, sourceReportedUsd: null,
+        billedUsd: null, preferredUsd: pricedUsd, coverage: "partial", snapshotId: null, asOf: null,
+        buckets: observations.map(([hour, usd]) => ({ granularity: "hour", bucket: `2026-12-03T${hour}`,
+          source: "semon", pricedSteps: 1, unpricedSteps: 0, pricedUsd: usd, observedAt })),
+      });
+    }
+    const browser = await previewFunctions(true, responseFor, { hash: "#analytics/cost?range=today", globals, timeZone: "UTC" });
+    await browserTurn();
+    const panel = analyticsPanelsOf(browser.element("view"))[1]!;
+    const card = panel.querySelectorAll(".kpi-cell").find(({ dataset }) => dataset.drillTarget === "spend");
+    assert(card);
+    assert.equal(card.querySelector(".kpi-lbl")?.textContent, "Today's spend");
+    assert.equal(card.querySelector(".kpi-val")?.textContent, total);
+    const spark = card.querySelector(".pulse-spark");
+    const path = spark?.querySelector("path")?.attrs.get("d");
+    assert.deepEqual(path?.match(/[MLh]/g), commands);
+    if (commands) assert.equal(spark?.attrs.get("aria-hidden"), "true");
+    else assert.equal(spark, undefined);
+    if (observations.length) {
+      assert.equal(panel.dataset.freshnessState, "stale");
+      assert.match(card.querySelector(".stale-dot-btn")?.attrs.get("aria-label") ?? "", /^Spend data is .* old$/);
+    }
+  });
+});
+
 test("Analytics Cost shows yesterday’s matching hour and one readable factory error", async (t) => {
   const now = "2026-12-03T15:30:00Z";
   const fixture = analyticsFixture(t, now);
@@ -8588,10 +8725,14 @@ test("Analytics Cost shows yesterday’s matching hour and one readable factory 
   assert.equal(drivers.length, 2);
   assert.deepEqual(drivers.map(previewText), ["unassigned $4.00", "example-model · codex $4.00"]);
   const chart = panel.querySelectorAll(".analytics-multiple").find(({ dataset }) => dataset.metric === "pricedUsd")!;
+  assert.deepEqual(chart.querySelectorAll(".analytics-compare-item").map(previewText), ["Today", "Yesterday"]);
+  assert(chart.querySelectorAll("rect").some(({ attrs }) => attrs.get("fill") === "var(--trend-spend)"));
+  assert(chart.querySelectorAll("rect").some(({ attrs }) =>
+    attrs.get("fill") === "transparent" && attrs.get("stroke") === "var(--trend-spend)"));
   const hit = chart.querySelectorAll("rect").filter(({ attrs }) => attrs.get("class") === "analytics-hit").at(-2);
   hit?.events.get("click")?.();
   assert.match(previewText(chart.querySelector(".analytics-readout")!), /\$4\.00.*vs \$3\.00.*\+33\.3%/);
-  assert(chart.querySelectorAll("rect").some(({ attrs }) => attrs.get("stroke") === "var(--series-baseline)"));
+  assert(chart.querySelectorAll("rect").some(({ attrs }) => attrs.get("stroke") === "var(--trend-spend)"));
   assertNoCostJargon(panel);
 });
 
@@ -8702,7 +8843,7 @@ test("Today Cost keeps measured zero and compares only matching totals", async (
           spend: { ...factory.spend, rollupPaused: false, todayObservedAt, observedAt,
             pricedUsd: 0, costPerGoalDone: 0, costPerMergedPr: 0 } };
       }
-      if (path.startsWith("/v1/dashboard")) {
+      if (/^\/v1\/dashboard(?:\?|$)/.test(path)) {
         return { ...Object(result), spend: { ...Object(result).spend, observedAt: "2026-12-03T16:55:00Z" } };
       }
       if (path.startsWith("/v1/analytics/summary")) {

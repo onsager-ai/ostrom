@@ -5,6 +5,24 @@ inputs:
   analytics_url: { type: string }
   detail_url: { type: string }
 flows:
+  home_recent:
+    steps:
+      - uses: ui/assert-element
+        with: { locator: { css: '.pulse-recent h2:text-is("Recent")' }, expected: visible }
+      - uses: ui/assert-element
+        with: { locator: { css: '.pulse-recent button[aria-pressed="true"]:text-is("24h")' }, expected: visible }
+      - uses: ui/assert-element
+        with: { locator: { css: '.pulse-recent a.recent-row[href^="#lane/"]:has(.recent-line:text-is("Release Kit published the mobile candidate."))' }, expected: visible }
+      - uses: ui/assert-element
+        with: { locator: { css: '.recent-list li:has(.recent-line:text-is("Release Kit published the mobile candidate.")) ~ li:has(.recent-line:text-is("Release Kit published the mobile candidate."))' }, expected: not_exists }
+      - uses: ui/assert-element
+        with: { locator: { css: '.pulse-recent a.recent-row[href^="#system?tab=alerts"]:has(.recent-line:has-text("Repeated failures detected"))' }, expected: visible }
+      - uses: ui/assert-element
+        with: { locator: { css: '.pulse-recent a.recent-row[href="#decisions/decision/mobile-release"]:has(.recent-line:text-is("Approve the mobile release"))' }, expected: visible }
+      - uses: ui/assert-element
+        with: { locator: { css: '.pulse-recent button:text-is("Mark all seen")' }, expected: hidden }
+      - uses: ui/assert-element
+        with: { locator: { css: '#view :text("WB_MSG"):visible' }, expected: not_exists }
   home:
     steps:
       - uses: ui/assert-element
@@ -434,6 +452,7 @@ criteria:
             with: {viewport: { width: 390, height: 844 }, color_scheme: light}
           - *load_home
           - call: home
+          - call: home_recent
           - *settled
           - *width
           - *theme
@@ -456,6 +475,7 @@ criteria:
             with: {viewport: { width: 390, height: 844 }, color_scheme: dark}
           - *load_home
           - call: home
+          - call: home_recent
           - *settled
           - *width
           - *theme
