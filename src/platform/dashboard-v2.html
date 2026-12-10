@@ -980,6 +980,7 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
 .alert-row details > .muted { overflow-wrap: anywhere }
 .ops-row.alert-row:first-child { padding-top: 4px }
 .system-menu-hint { color: var(--muted); white-space: nowrap }
+.analytics-comparison-note { display: none }
 @media (min-width: 680px) {
   .system-hosts { grid-template-columns: repeat(2, minmax(0, 1fr)) }
   .analytics-grid, .analytics-panel .kpi-grid { grid-template-columns: repeat(2, minmax(0, 1fr)) }
@@ -5106,9 +5107,7 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
   }
   function completeDayBadge(delta, key, priorKey, lowerIsBetter = false) {
     if (!delta) return null;
-    const badge = analyticsDelta(delta[key], delta[priorKey], { lowerIsBetter,
-      suffix: delta.comparisonBasis === "same_time_yesterday" ? " vs same time yesterday" : ` vs prior ${delta.completeDays}d` });
-    if (badge && delta.comparisonBasis === "same_time_yesterday") badge.classList.add("comparison-badge");
+    const badge = analyticsDelta(delta[key], delta[priorKey], { lowerIsBetter });
     if (badge) badge.title = delta.comparisonBasis === "semon_window" ? "Compared with Semon’s prior comparable window"
       : delta.comparisonBasis === "same_time_yesterday"
       ? `Compared with the same elapsed time yesterday in ${activeTimeZone()}`
@@ -5280,8 +5279,8 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
       const priorBucket = prior[index];
       const current = bucketDisplay(row, timeZone);
       const compared = priorBucket ? bucketDisplay(priorBucket, timeZone) : "";
-      full.textContent = `Inspecting ${current}${compared ? ` vs ${compared}` : ""}${showZone ? ` · ${bucketZone(row, timeZone, timeZoneOffset)}` : ""}`;
-      short.textContent = `${day(current)}${current.length > 10 ? `, ${current.slice(11)}` : ""}${compared ? ` vs ${day(compared)}` : ""}`;
+      full.textContent = `Inspecting ${current}${showZone ? ` · ${bucketZone(row, timeZone, timeZoneOffset)}` : ""}`;
+      short.textContent = `${day(current)}${current.length > 10 ? `, ${current.slice(11)}` : ""}`;
       short.title = showZone && row.bucket.length === 13
         ? `${full.textContent} · UTC ${[row, priorBucket].filter(Boolean).map(({ bucket }) => isoTime(bucketTime(bucket))).join(" · ")}`
         : full.textContent;
@@ -5301,10 +5300,10 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
   }
   const analyticsMetaNote = (text) => el("p", text, "muted description analytics-meta-note");
   const analyticsComparisonNote = (factory, delta, zone = zoneLabel(factory.timeZone, factory.timeZoneOffset)) =>
-    el("p", delta.comparisonBasis === "semon_window" ? `Compared with Semon’s prior comparable window · ${zone}` : factory.range === "today"
-      ? `Partial day · ${delta.completeHours} complete hours so far (vs same time yesterday) · Partial hour excluded from delta`
-      : `Comparing ${delta.completeDays} complete ${delta.completeDays === 1 ? "day" : "days"} vs prior ${delta.completeDays} in ${zone} · today excluded`,
-    "muted description analytics-compare-note");
+    el("p", delta.comparisonBasis === "semon_window" ? `Comparison basis: Semon’s prior comparable window · ${zone}` : factory.range === "today"
+      ? `Comparison basis: same elapsed time yesterday in ${zone} · ${delta.completeHours} complete hours; partial hour excluded`
+      : `Comparison basis: ${delta.completeDays} complete ${delta.completeDays === 1 ? "day" : "days"} before this range in ${zone} · today excluded`,
+    "muted description analytics-comparison-note");
   function analyticsDelivery(factory, delivery, rows, prior, selection) {
     const { ownerInteractionsPerUnit: i, weeklyGoalsHit: g, goalCycleTime: c, s5BaselineLabel: label } = factory;
     const baseline = s5PerDay(factory);
@@ -5337,8 +5336,7 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
           { unit: "/ day", badge: completeDayBadge(delta, "decisionPrompts", "priorDecisionPrompts", true) }),
         kpi("Weekly Goals Hit", percent(g.rate), `${metricRatio(g.completed, g.total)} completed · ${c.medianHours == null ? "no timed goals" : `${hoursText(c.medianHours)} median cycle`}`, { target: "goals" })),
       analyticsMetaNote(bucketZoneLabel(factory)),
-      ...(factory.range === "today" ? [analyticsComparisonNote(factory, { completeHours: rows.filter(({ partial }) => !partial).length })]
-        : delta ? [analyticsComparisonNote(factory, delta)] : []),
+      ...(prior.length && delta ? [analyticsComparisonNote(factory, delta)] : []),
       ...(factory.hourlyAvailable === false ? [note("Some hourly interaction buckets are unavailable.")] : []),
       analyticsMultiples(deliverySeries, rows, prior, selection, { ...factory, baseline: s5PerBucket(factory) }),
       analyticsList("Merged PRs by Repository", repoRows, "No merged PRs in this range.",
@@ -5395,12 +5393,11 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
   }
   function todaySpendBadge(comparison, zone) {
     if (!Number.isFinite(comparison?.priorUsd)) return null;
-    const sameTime = comparison.mode === "same_time_yesterday";
-    const suffix = sameTime ? " vs same time yesterday" : " vs full day yesterday";
-    const badge = analyticsDelta(comparison.currentUsd, comparison.priorUsd, { lowerIsBetter: true, suffix })
-      ?? pill(`${money(comparison.priorUsd)}${suffix}`);
-    badge.classList.add("comparison-badge");
-    badge.title = sameTime ? `Compared with the same elapsed time yesterday in ${zone}` : `Compared with yesterday’s full daily rollup in ${zone}`;
+    const badge = analyticsDelta(comparison.currentUsd, comparison.priorUsd, { lowerIsBetter: true })
+      ?? pill(money(comparison.priorUsd));
+    badge.title = comparison.mode === "same_time_yesterday"
+      ? `Compared with the same elapsed time yesterday in ${zone}`
+      : `Compared with yesterday’s full daily rollup in ${zone}`;
     return badge;
   }
   function semonNotConnected(dashboard, result, digest) {
@@ -5495,6 +5492,10 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
     const quota = digest?.antigravityQuota;
     const plan = digest || estimate?.planSpend?.observedAt ? estimate?.planSpend : null;
     const spendBadge = periodBadge(total, "pricedUsd", "priorPricedUsd") ?? (today ? todayBadge : null);
+    const comparisonNote = costDelta ? analyticsComparisonNote(factory, costDelta, todaySpendZone(factory))
+      : comparing && todayBadge ? analyticsMetaNote(cost.todayCompare.mode === "same_time_yesterday"
+        ? `Comparison basis: same elapsed time yesterday in ${todaySpendZone(factory)}`
+        : `Comparison basis: yesterday’s full daily rollup in ${todaySpendZone(factory)}`) : null;
     return [
       analyticsKpis(
         kpi(today ? "Today's spend" : "Spend", spendMoney(total), explainSpend(total), { target: "spend", badge: spendBadge }),
@@ -5502,6 +5503,7 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
           ? [kpi("Today's spend", spendMoney(todaySpend), explainSpend(todaySpend), { badge: todayBadge })] : []),
         ...unitCosts),
       ...(unitNote ? [unitNote] : []),
+      ...(comparisonNote ? [comparisonNote] : []),
       ...(spendRows.some(({ pricedUsd }) => Number.isFinite(pricedUsd))
         ? [analyticsMultiples(costCharts, spendRows, prior, selection, { ...factory, timeZone: spendTimeZone, showZone: false })] : []),
       analyticsGrid(
@@ -6028,8 +6030,8 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
     function toggleCompare() {
       state.compare = !state.compare;
       updateFilters(entry, { compare: state.compare ? "on" : "off" });
-      updateCompare();
       redrawCompare();
+      updateCompare();
     }
     const compare = button("Compare prior", toggleCompare, "analytics-toggle");
     const compareLabel = "Compare prior period";
@@ -6045,6 +6047,7 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
       rangeMenu.trigger.querySelector("span").textContent = label;
       if (rangeCompare.hidden) rangeMenu.trigger.removeAttribute("aria-label");
       else rangeMenu.trigger.setAttribute("aria-label", `${label}, ${compareLabel} ${state.compare ? "on" : "off"}`);
+      if (!info.hidden) updateInfo();
     }
     const custom = factoryRangeForm(setRange);
     custom.hidden = state.range !== "custom";
@@ -6091,7 +6094,7 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
     qualityControls.append(qualityFilters.picker.control, qualityFilters.desktop);
     const infoQuestion = el("p");
     const info = group("div", "analytics-info-popover", infoQuestion);
-    info.id = "analytics-mobile-info";
+    info.id = "analytics-info";
     const infoButton = button("", () => toggleInfo(info.hidden), "analytics-info-btn");
     infoButton.append(pageGlyph("info"));
     infoButton.setAttribute("aria-label", "About this tab");
@@ -6116,7 +6119,7 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
     }
     function updateInfo() {
       infoQuestion.textContent = analyticsTabs[state.active][1];
-      info.replaceChildren(infoQuestion, ...[...content[state.active].querySelectorAll(".analytics-meta-note")]
+      info.replaceChildren(infoQuestion, ...[...content[state.active].querySelectorAll(".analytics-meta-note, .analytics-comparison-note")]
         .map(({ textContent }) => analyticsMetaNote(textContent)));
     }
     toggleInfo(false);

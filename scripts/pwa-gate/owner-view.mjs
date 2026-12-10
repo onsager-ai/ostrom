@@ -68,7 +68,7 @@ export async function ownerPricingCopy(page, { phone }, state) {
     await recordPricing(page, state, `Analytics Cost ${range}`);
     if (phone) {
       await page.getByRole("button", { name: "About this tab" }).click();
-      await page.locator("#analytics-mobile-info").waitFor();
+      await page.locator("#analytics-info").waitFor();
       await recordPricing(page, state, `Analytics Cost ${range} info`);
     }
   }
