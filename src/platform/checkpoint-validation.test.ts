@@ -7,8 +7,8 @@ import { test, type TestContext } from "node:test";
 
 import { apiError, dispatchPlatformRequest } from "./api.ts";
 import {
-  extractCheckpointSummaryEta, hasWbMsgFooterLine, validateCheckpointEvidence, validateCheckpointRefId,
-  validateCheckpointSenderIdentity,
+  extractCheckpointSummaryEta, hasWbMsgFooterLine, readableCheckpointPrTitle, validateCheckpointEvidence, validateCheckpointRefId,
+  validateCheckpointSenderIdentity, validateCheckpointWriteInput,
 } from "./checkpoint-validation.ts";
 import { PlatformForbiddenError, PlatformValidationError } from "./errors.ts";
 import { PlatformStore } from "./store.ts";
@@ -72,6 +72,31 @@ test("checkpoint sender identity rejects malformed, delegated, and mismatched ca
       error instanceof PlatformForbiddenError && error.message === "delegated worker threads cannot write lane checkpoints");
   }
   assert.throws(() => validateCheckpointSenderIdentity("env-2/thread-1", "env-1"), PlatformForbiddenError);
+});
+
+test("new shipped checkpoints require one readable owner line", () => {
+  const input = { kind: "shipped", summary: "Merged endpoint fix" } as const;
+  assert.throws(() => validateCheckpointWriteInput("thread-1", input), /--owner-line.*15 words.*naming the product/);
+  for (const ownerLine of [" ", "Release Kit saves reports.\nExports open faster.",
+    "Release Kit saves reports.\u2028Exports open faster.", "Release Kit saves reports. Exports open faster.",
+    "Release Kit saves reports. exports open faster.",
+    "Release Kit landed abcdef123.", "Release Kit finished work with run:12.",
+    "Release Kit fixed ITEM-45.", "Release Kit shipped https://example.test.",
+    "Release Kit shipped BA1 M4.", "Release Kit implemented Coase 3406 option A.",
+    "Release Kit now makes its reports available to every person who has an account and asks for access."]) {
+    assert.throws(() => validateCheckpointWriteInput("thread-1", { ...input, ownerLine }), /plain sentence/, ownerLine);
+  }
+  assert.equal(validateCheckpointWriteInput("thread-1", {
+    ...input, ownerLine: " Release Kit: reports open faster; large exports still take longer. ",
+  }).ownerLine, "Release Kit: reports open faster; large exports still take longer.");
+  assert.equal(validateCheckpointWriteInput("thread-1", ready).ownerLine, null);
+});
+
+test("legacy pull request titles suppress internal references and keep plain wording", () => {
+  for (const title of ["Finish BA1 M4 (#5)", "Implement Coase 3406 option A (#6)"]) {
+    assert.equal(readableCheckpointPrTitle(title), null, title);
+  }
+  assert.equal(readableCheckpointPrTitle("Support M4 Macs and improve exports (#7)"), "Support M4 Macs and improve exports");
 });
 
 function fixture(t: TestContext, owners: readonly (readonly [string, string])[]) {
@@ -156,7 +181,7 @@ test("checkpoint store rejects writes before inserting and appends valid checkpo
 
   const writes: AddCheckpointInput[] = [
     { kind: "status", summary: " Ready ", refId: ` ${syntheticRef("42")} ` },
-    { kind: "shipped", summary: "Merged", refId: "https://example.com/repos/sample/pull/42" },
+    { kind: "shipped", summary: "Merged", ownerLine: "Release Kit improved exports.", refId: "https://example.com/repos/sample/pull/42" },
     { kind: "eta", summary: "Next update", evidence: { eta }, refId: "run:12" },
     { kind: "eta", summary: `ETA: ${eta}` },
     { kind: "eta", summary: `ETA: ${eta}`, evidence: { eta } },

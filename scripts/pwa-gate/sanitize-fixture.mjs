@@ -110,12 +110,39 @@ const decision = {
 };
 const feedEvidence = scalar((value) => value === "The browser checks are ready for review."
   || value === "https://example.test/sign-in", () => "The browser checks are ready for review.");
+const fixtureMergeSha = "a".repeat(40);
+const checkpointEvidence = scalar((value) => feedEvidence.accept(value) || (
+  value !== null && typeof value === "object" && !Array.isArray(value)
+  && Object.keys(value).length === 2 && url.accept(value.url) && value.mergeSha === fixtureMergeSha
+), (value) => value?.mergeSha === fixtureMergeSha && url.accept(value.url) ? { url: value.url, mergeSha: fixtureMergeSha }
+  : "The browser checks are ready for review.");
 const checkpoint = {
   id: identity("checkpoint"), laneId, laneSlug,
   laneName: scalar(laneName.accept, (value, context, row) => laneName.redact(value, context, { id: row.laneId })),
   kind: choices("shipped", "status", "blocked", "eta", "ack"),
-  summary: literal("Complete mobile QA", "Verify narrow screens", "Confirm the rollback", "Review release notes"),
-  evidence: feedEvidence, refId: identity("ref"), createdAt: date,
+  summary: literal("Complete mobile QA", "Release workflow finished after a retry (run:42)",
+    "Verify narrow screens", "Confirm the rollback", "Review release notes"),
+  ownerLine: literal("Release Kit now keeps the sign-in screen readable on narrow phones."),
+  evidence: checkpointEvidence, refId: identity("ref"), createdAt: date,
+};
+const recent = {
+  items: [{
+    key: identity("recent"), category: choices("Shipped", "Incidents", "Next for you", "Decided for you"),
+    product: literal("Release Kit", "Ostrom", "Release Engineering", "Infrastructure"),
+    line: literal("Release Kit now keeps the sign-in screen readable on narrow phones.",
+      "Opened: Repeated failures detected", "Approve the mobile release", "A host is nearly out of disk space"),
+    at: date,
+    href: literal("#lane/release-engineering?target=checkpoint%3Acheckpoint-1",
+      "#system?tab=alerts&target=incident%3Aevent-1", "#decisions/decision/decision-1",
+      "#system?tab=alerts&target=host-incident%3Ahost-incident-1"),
+    seen: flag,
+  }],
+  hasMore: flag, canMarkSeen: choices(false),
+};
+const historicalHost = {
+  id: identity("host-incident"), name: choices("DiskUsageCritical"),
+  severity: choices("critical"), summary: literal("Disk usage exceeded the critical threshold."),
+  title: literal("A host is nearly out of disk space"), startsAt: date,
 };
 const receiptCount = scalar((value) => Number.isSafeInteger(value) && value >= 0);
 const announcement = {
@@ -532,6 +559,8 @@ const adoptionDetailPath = "/v1/adoption/detail?kind=product&key=release-kit";
 
 function responseSchema(path) {
   if (Object.hasOwn(routes, path)) return routes[path];
+  if (path === "/v1/dashboard/recent") return recent;
+  if (path === "/v1/dashboard/recent?hostIncident=host-incident-1") return historicalHost;
   const range = rangePath.exec(path);
   if (range) return routes[`/v1/${range[1]}`];
   if (spendPath.test(path)) return spend;
@@ -619,6 +648,8 @@ function responseKey(requestPath) {
     key += `?period=${query.get("period")}`;
   } else if (pathname === "/v1/digest" && query.has("window") && query.get("window") !== "01:00Z") {
     key += `?window=${query.get("window")}`;
+  } else if (pathname === "/v1/dashboard/recent" && query.has("hostIncident")) {
+    key += `?hostIncident=${query.get("hostIncident")}`;
   } else if (pathname === "/v1/adoption/detail") {
     key += `?kind=${query.get("kind")}&key=${query.get("key")}`;
   }
@@ -627,9 +658,27 @@ function responseKey(requestPath) {
 
 export function recordedResponse(fixture, requestPath) {
   const key = responseKey(requestPath);
+  if (/^\/v1\/decisions\/decision-[1-9]\d*$/.test(key)) {
+    return fixture.responses["/v1/decisions"].find(({ id }) => key.endsWith("/" + id));
+  }
   if (!Object.hasOwn(fixture.responses, key)) return undefined;
   const response = fixture.responses[key];
   const query = new URL(requestPath, "https://example.test").searchParams;
+  if (key === "/v1/dashboard/recent") {
+    const since = Date.parse(fixture.capturedAt) - (query.get("range") === "7d" ? 7 : 1) * 86_400_000;
+    const items = response.items.filter(({ at }) => Date.parse(at) >= since);
+    const limit = Number(query.get("limit") ?? 12);
+    return { ...response, items: items.slice(0, limit), hasMore: items.length > limit };
+  }
+  if (key === "/v1/checkpoints" && query.has("id")) {
+    const checkpoint = response.find(({ id, laneSlug }) => id === query.get("id") && laneSlug === query.get("lane"));
+    return checkpoint ? { ...checkpoint, pullRequestUrl: checkpoint.kind === "shipped" ? "https://github.com/example-org/release/pull/12" : null }
+      : undefined;
+  }
+  if (key === "/v1/policy/events" && query.has("incident")) {
+    const event = response.find(({ id }) => id === query.get("incident"));
+    return event ? { ...event, title: "Repeated failures detected" } : undefined;
+  }
   if (key === "/v1/prs") {
     const state = query.get("state") ?? "all";
     const since = query.get("openOrSince");

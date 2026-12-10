@@ -27,8 +27,11 @@ test("all capability IDs, schemas, exceptions, and interfaces trace to the regis
   assert.deepEqual(capabilities.map(({ id }) => id),
     Array.from({ length: 117 }, (_, index) => `CAP-${String(index + 1).padStart(2, "0")}`));
   assert.equal(new Set(capabilities.map(({ name }) => name)).size, 117);
-  assert.deepEqual(Object.keys(scopedExceptions), Array.from({ length: 24 }, (_, index) =>
+  assert.deepEqual(Object.keys(scopedExceptions), Array.from({ length: 25 }, (_, index) =>
     `E${String(index + 1).padStart(2, "0")}`));
+  assert.deepEqual(httpExceptions.filter(({ exception }) => exception === "E25").map(({ method, path }) => [method, path]), [
+    ["GET", "/v1/dashboard/recent"], ["POST", "/v1/dashboard/recent/seen"],
+  ]);
 
   const { commands, aliases, remoteCommands, renderUsage } = buildCliRegistry();
   const commandSources = [
@@ -151,7 +154,7 @@ test("every registered platform route has explicit loopback access and authority
     if (/^\/v1\/(?:owner-log|m4|hayek|managers)(?:\/|$)/.test(path)
       || (method !== "GET" && (path.startsWith("/v1/decisions/") && path !== "/v1/decisions/self/create"))
       || (method !== "GET" && /^\/v1\/lanes(?:\/[^/]+(?:\/roster)?)?$/.test(path))
-      || path === "/v1/control-model/evaluate") {
+      || path === "/v1/control-model/evaluate" || path.startsWith("/v1/dashboard/recent")) {
       assert.equal(access, "socket-only", `${method} ${path}`);
     }
   }
@@ -267,6 +270,11 @@ test("operator MCP shares API data, lane checks, and audited writes", async (t) 
   const checkpoint = await call<LaneCheckpoint>("checkpoint_add", { kind: "ack", summary: "Read the brief" });
   assert.equal(checkpoint.actorThread, ownerThread);
   assert.deepEqual(await call("checkpoint_list", { lane: lane.slug }), [checkpoint]);
+  const shipment = { kind: "shipped", summary: "Merged the report changes" };
+  assert.match((await error("checkpoint_add", shipment)).error, /ownerLine.*15 words/);
+  assert.equal((await call<LaneCheckpoint>("checkpoint_add", {
+    ...shipment, ownerLine: "Release Kit exports reports faster.",
+  })).ownerLine, "Release Kit exports reports faster.");
   const announcement = await call<Announcement>("announcement_create", { title: "Ready", body: "Parity check" });
   assert.equal(announcement.authorThread, ownerThread);
   assert.equal((await call<Announcement>("announcement_read", { id: announcement.id })).readByCaller, true);

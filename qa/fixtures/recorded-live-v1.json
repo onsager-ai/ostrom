@@ -1154,10 +1154,35 @@
       "timeZone": "Asia/Shanghai",
       "timeZoneOffset": "+08:00"
     },
+    "/v1/dashboard/recent": {
+      "items": [
+        { "key": "recent-1", "category": "Shipped", "product": "Release Kit",
+          "line": "Release Kit now keeps the sign-in screen readable on narrow phones.",
+          "at": "2026-12-04T14:05:00.000Z", "href": "#lane/release-engineering?target=checkpoint%3Acheckpoint-1", "seen": false },
+        { "key": "recent-2", "category": "Next for you", "product": "Release Engineering",
+          "line": "Approve the mobile release", "at": "2026-12-04T13:25:00.000Z",
+          "href": "#decisions/decision/decision-1", "seen": false },
+        { "key": "recent-3", "category": "Incidents", "product": "Release Engineering",
+          "line": "Opened: Repeated failures detected", "at": "2026-12-04T11:35:00.000Z",
+          "href": "#system?tab=alerts&target=incident%3Aevent-1", "seen": false },
+        { "key": "recent-4", "category": "Incidents", "product": "Infrastructure",
+          "line": "A host is nearly out of disk space", "at": "2026-12-03T12:00:00.000Z",
+          "href": "#system?tab=alerts&target=host-incident%3Ahost-incident-1", "seen": false }
+      ],
+      "canMarkSeen": false,
+      "hasMore": false
+    },
+    "/v1/dashboard/recent?hostIncident=host-incident-1": {
+      "id": "host-incident-1", "name": "DiskUsageCritical", "severity": "critical",
+      "summary": "Disk usage exceeded the critical threshold.", "title": "A host is nearly out of disk space",
+      "startsAt": "2026-12-03T12:00:00.000Z"
+    },
     "/v1/checkpoints": [
       {
         "id": "checkpoint-1", "laneId": "lane-1", "laneSlug": "release-engineering", "laneName": "Release Engineering",
-        "kind": "shipped", "summary": "Complete mobile QA", "evidence": "https://example.test/sign-in",
+        "kind": "shipped", "summary": "Complete mobile QA",
+        "ownerLine": "Release Kit now keeps the sign-in screen readable on narrow phones.",
+        "evidence": {"url": "https://example.test/sign-in", "mergeSha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"},
         "refId": "ref-1", "createdAt": "2026-12-04T14:05:00.000Z"
       },
       {
@@ -1169,6 +1194,12 @@
         "id": "checkpoint-3", "laneId": "lane-2", "laneSlug": "documentation", "laneName": "Documentation",
         "kind": "blocked", "summary": "Review release notes", "evidence": null,
         "refId": null, "createdAt": "2026-12-04T13:25:00.000Z"
+      },
+      {
+        "id": "checkpoint-4", "laneId": "lane-1", "laneSlug": "release-engineering", "laneName": "Release Engineering",
+        "kind": "shipped", "summary": "Release workflow finished after a retry (run:42)",
+        "evidence": {"url": "https://example.test/sign-in", "mergeSha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"},
+        "refId": "ref-4", "createdAt": "2026-12-04T13:15:00.000Z"
       }
     ],
     "/v1/announcements": [

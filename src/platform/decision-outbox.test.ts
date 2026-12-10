@@ -430,7 +430,7 @@ test("inbox events stay out of the v55 drain through retries and rollback with a
 
   assertV55Drain();
   store.close();
-  db.exec("DELETE FROM platform_schema_version WHERE version = 56");
+  db.exec("DELETE FROM platform_schema_version WHERE version >= 56");
   assert.deepEqual(db.prepare(v55PendingDecisionDeliveries).all().map((row) => row.decision_id), legacyIds);
   store = PlatformStore.open(path, clock);
   assert.equal(store.pruneExpiredLaneInboxBodies("2027-01-01T12:00:00.000Z"), 1);

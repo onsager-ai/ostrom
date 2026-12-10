@@ -444,6 +444,14 @@ for (const transport of ["db", "socket", "ssh"]) {
       "--kind", "status", "--summary", "Selected lane");
     assert.equal(selectedCheckpoint.laneSlug, "lane-a");
     assert.equal(selectedCheckpoint.actorThread, "thread-multi");
+    const shipment = ["checkpoint", "add", "--lane", "lane-a", "--kind", "shipped", "--summary", "Merged the report changes"];
+    const missingLine = await invoke("thread-multi", ...shipment);
+    assert.notEqual(missingLine.code, 0);
+    assert.match(missingLine.stdout + missingLine.stderr, /--owner-line.*15 words/);
+    const ownerLine = "Tolmap: smoother zoom on phones, speed not yet verified.";
+    const shipped = await run<LaneCheckpoint>("thread-multi", ...shipment, "--owner-line", ownerLine);
+    assert.equal(shipped.ownerLine, ownerLine);
+    assert.equal(store.getCheckpoint(shipped.id)?.ownerLine, ownerLine);
     assert.deepEqual(await run("thread-reader", "checkpoint", "list", "--lane", "author", "--kind", "status",
       "--since", checkpoint.createdAt, "--limit", "1"), [checkpoint]);
     const announcement = await run<Announcement>("thread-author", "announcement", "create", "--title", "Plan", "--body",
@@ -465,6 +473,8 @@ for (const transport of ["db", "socket", "ssh"]) {
     assert.equal((await invoke("", "checkpoint", "add", "--kind", "status", "--summary", "Ready")).code, 2);
     if (transport === "ssh") {
       assert.deepEqual(sent, [
+        "--json checkpoint-self --stdin-json",
+        "--json checkpoint-self --stdin-json",
         "--json checkpoint-self --stdin-json",
         "--json checkpoint-self --stdin-json",
         "--json checkpoint-self --stdin-json",

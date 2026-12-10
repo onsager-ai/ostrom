@@ -1489,6 +1489,14 @@ test("the Unix socket exposes append-only checkpoints under the caller's lane", 
     }
   }
   assert.deepEqual(await client.request("GET", route), [checkpoint]);
+  const shipment = { ...input, kind: "shipped", summary: "Merged the export changes" };
+  await assert.rejects(client.request("POST", `${route}/self`, shipment), { status: 400, message: /ownerLine.*15 words/ });
+  const shipped = await client.request<LaneCheckpoint>("POST", `${route}/self`, { ...shipment, ownerLine: "Release Kit exports reports faster.",
+    refId: "https://github.com/example/release/pull/42" });
+  assert.deepEqual(await client.request("GET", `${route}?id=${shipped.id}&lane=first`), {
+    ...shipped, pullRequestUrl: "https://github.com/example/release/pull/42",
+  });
+  await assert.rejects(client.request("GET", `${route}?id=${shipped.id}&lane=another`), { status: 404 });
 });
 
 test("checkpoint owners can select one of their lanes explicitly", async (t) => {

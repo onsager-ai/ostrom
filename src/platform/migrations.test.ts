@@ -460,7 +460,15 @@ test(`migration ${productSchemaVersion} adds product cards and preserves the pre
   assert.ok(syntheticLaterVersion > productSchemaVersion);
   oldDb.prepare("INSERT INTO platform_schema_version (version) VALUES (?)").run(syntheticLaterVersion);
   assert.equal(oldDb.prepare("SELECT max(version) AS version FROM platform_schema_version").get()?.["version"], syntheticLaterVersion);
-  oldDb.exec(`DROP TABLE product; DELETE FROM platform_schema_version WHERE version >= ${productSchemaVersion}`);
+  // Reconstruct the pre-product schema before copying the backup.
+  oldDb.exec(`DROP TABLE recent_seen;
+    DROP TABLE recent_host_incident;
+    DROP INDEX lane_checkpoints_shipped_by_time;
+    ALTER TABLE lane_checkpoints DROP COLUMN owner_line;
+    ALTER TABLE github_merged_pr DROP COLUMN merge_sha;
+    ALTER TABLE github_merged_pr DROP COLUMN title;
+    DROP TABLE product;
+    DELETE FROM platform_schema_version WHERE version >= ${productSchemaVersion}`);
   assert.equal(oldDb.prepare("SELECT count(*) AS count FROM platform_schema_version WHERE version >= ?").get(productSchemaVersion)?.["count"], 0);
   assert.equal(oldDb.prepare("SELECT max(version) AS version FROM platform_schema_version").get()?.["version"], previousVersion);
   oldDb.close();
@@ -471,6 +479,7 @@ test(`migration ${productSchemaVersion} adds product cards and preserves the pre
   const db = new DatabaseSync(path);
   t.after(() => db.close());
   assert.equal(db.prepare("SELECT max(version) AS version FROM platform_schema_version").get()?.["version"], latestPlatformSchemaVersion);
+  assert.equal(db.prepare("SELECT version FROM platform_schema_version WHERE version = ?").get(productSchemaVersion)?.["version"], productSchemaVersion);
   assert.deepEqual(db.prepare("PRAGMA foreign_key_list(product)").all().map((row) => [row["table"], row["from"], row["on_delete"]]),
     [["lane", "owner_lane_id", "RESTRICT"]]);
   assert.deepEqual(db.prepare("PRAGMA foreign_key_check").all(), []);

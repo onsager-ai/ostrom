@@ -1,3 +1,4 @@
+import { ownerLineRule } from "./checkpoint-validation.ts";
 import { digestWindows } from "./digest.ts";
 import { hayekDeepRequestsPath } from "./hayek-routes.ts";
 import { productItemPath, productsPath } from "./product-read-routes.ts";
@@ -31,6 +32,7 @@ export const scopedExceptions = {
   E22: { surface: "Shadow identity", reason: "Key administration and shadow reporting use the HTTP API." },
   E23: { surface: "Roster snapshot transport", reason: "Sync clients use raw HTTP response bytes and conditional reads." },
   E24: { surface: "Manager inbox routing controls", reason: "Pausing and resuming inbox routing require direct operator access to the private socket." },
+  E25: { surface: "Dashboard Recent and seen receipts", reason: "Recent is a dashboard view. Seen receipts require a verified same-origin dashboard viewer." },
 } as const;
 
 export const callerIdentityFields = ["callerThread", "caller_thread", "decidedBy", "decided_by", "actor"] as const;
@@ -43,6 +45,7 @@ export type CapabilityMethod = "GET" | "POST" | "PUT" | "PATCH" | "DELETE";
 type Permission = "public_status" | "authenticated_reader" | "lane_owner" | "lane_writer" | "operator_socket" | "verified_owner" | "hayek_service_token";
 
 export type JsonSchema = true | {
+  description?: string;
   type?: "string" | "boolean" | "number" | "integer" | "object" | "array" | "null";
   enum?: readonly string[];
   anyOf?: readonly JsonSchema[];
@@ -269,8 +272,10 @@ export const capabilities: readonly Capability[] = [
     schema({ lane: str, kind: choice(checkpointKinds), since: str, limit: positiveInt })),
   capability("CAP-23", "checkpoint_add", "Checkpoints", "write", "lane_owner",
     "Add checkpoint.",
-    cli("checkpoint add", 0, "lane kind summary evidence ref", "checkpoint add [--lane SLUG] --kind status|shipped|eta|blocked|ack --summary TEXT [--evidence JSON] [--ref ID]", { remote: true }), { method: "POST", path: "/v1/checkpoints/self" }, plannedUi,
-    schema({ laneSlug: str, kind: choice(checkpointKinds), summary: str, evidence: true, refId: str }, ["kind", "summary"])),
+    cli("checkpoint add", 0, "lane kind summary owner-line evidence ref", "checkpoint add [--lane SLUG] --kind status|shipped|eta|blocked|ack --summary TEXT [--owner-line TEXT] [--evidence JSON] [--ref ID]", { remote: true }), { method: "POST", path: "/v1/checkpoints/self" }, plannedUi,
+    schema({ laneSlug: str, kind: choice(checkpointKinds), summary: str,
+      ownerLine: { type: "string", description: `Required for shipped checkpoints. ${ownerLineRule}` },
+      evidence: true, refId: str }, ["kind", "summary"])),
   capability("CAP-24", "announcement_list", "Announcements", "read", "authenticated_reader",
     "List announcements.",
     cli("announcement list", 0, "unread lane include-expired limit", "announcement list [--unread] [--lane SLUG] [--include-expired] [--limit N]", { remote: true }), { method: "GET", path: "/v1/announcements" }, { surface: "Announcement feed" },
@@ -699,6 +704,8 @@ export const lifecycleCommands: readonly LifecycleCommand[] = [
 
 export const httpExceptions = [
   { method: "GET", path: "/v1/health", exception: "E13" },
+  { method: "GET", path: "/v1/dashboard/recent", exception: "E25" },
+  { method: "POST", path: "/v1/dashboard/recent/seen", exception: "E25" },
   { method: "GET", path: "/v1/operator/telegram/deliveries", exception: "E10" },
   { method: "POST", path: "/v1/owner-interactions/rollups", exception: "E14" },
   { method: "POST", path: "/v1/owner-interactions/rollup", exception: "E14" },

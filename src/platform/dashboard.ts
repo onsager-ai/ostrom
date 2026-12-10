@@ -19,6 +19,7 @@ import {
 import { dashboardOriginHeader, decisionRequestOrigin, isM4DecisionWritePath, isM4WriteRoute, isOwnerDecisionWrite } from "./m4-control.ts";
 import { createOwnerLogHandler, isOwnerLogPath, ownerLogError } from "./owner-log-api.ts";
 import type { SemonOwnerLogOptions } from "./semon-owner-log-client.ts";
+import { recentPath, recentSeenPath } from "./recent.ts";
 import { productsPath } from "./product-read-routes.ts";
 import { PlatformStore } from "./store.ts";
 import { telegramDeliveryStatusPath } from "./telegram-protocol.ts";
@@ -309,6 +310,7 @@ export async function startPlatformDashboard({
       }
     }
     const writeM4 = incoming.method === "POST" && isM4WriteRoute(pathname);
+    const writeRecent = incoming.method === "POST" && pathname === recentSeenPath;
     const decisionReadPath = /^\/v1\/decisions(?:\/[^/]+)?$/.test(pathname);
     const decisionWritePath = isM4DecisionWritePath(pathname);
     const corsOrigin = origin !== undefined && allowedOrigins.has(origin) && trusted(host, undefined) &&
@@ -325,7 +327,7 @@ export async function startPlatformDashboard({
     if (incoming.method === "POST" && /^\/v1\/decisions\/[^/]+\/resolve$/.test(pathname)) {
       return send(outgoing, 404, "Not found");
     }
-    if (incoming.method !== "GET" && !(readOnly && incoming.method === "HEAD") && !writeM4) {
+    if (incoming.method !== "GET" && !(readOnly && incoming.method === "HEAD") && !writeM4 && !writeRecent) {
       outgoing.setHeader("Allow", "GET");
       return send(outgoing, 405, "Method not allowed");
     }
@@ -342,6 +344,21 @@ export async function startPlatformDashboard({
     if (access && access.sub !== undefined) {
       const scope = createHash("sha256").update(`ostrom-cache-scope-v1:${access.sub}`).digest("hex").slice(0, 24);
       outgoing.setHeader("X-Ostrom-Cache-Scope", scope);
+    }
+    if (writeRecent) {
+      const sameOrigin = decisionRequestOrigin(incoming.headersDistinct, publicOrigin?.origin);
+      if (!access || !access.sub || !access.email?.trim() || access.common_name || sameOrigin === null || readOnly) {
+        return send(outgoing, 403, "Forbidden");
+      }
+      try {
+        const body = await readWriteBody(incoming);
+        if (body !== null) return proxy(outgoing, recentSeenPath, gzip, { body, assertion: assertions?.[0], decisionOrigin: sameOrigin });
+        outgoing.setHeader("Connection", "close");
+        incoming.resume();
+        return send(outgoing, 413, "Recent receipt exceeds 16 KiB");
+      } catch {
+        return send(outgoing, 400, "Invalid Recent receipt");
+      }
     }
     if (pathname.startsWith("/review/")) {
       outgoing.setHeader("Content-Security-Policy", "default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; img-src 'self' data:; font-src 'none'; connect-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'");
@@ -447,7 +464,8 @@ export async function startPlatformDashboard({
       return send(outgoing, 401, "Unauthorized");
     }
     const snapshot = pathname === "/v1/roster/snapshot";
-    const forwardAccess = snapshot || pathname === "/v1/dashboard" || pathname === "/v1/health/summary" || pathname.startsWith("/v1/m4/");
+    const forwardAccess = snapshot || pathname === "/v1/dashboard" || pathname === recentPath
+      || pathname === "/v1/health/summary" || pathname.startsWith("/v1/m4/");
     proxy(outgoing, snapshot ? pathname : path, gzip, {
       assertion: forwardAccess && assertions?.length === 1 ? assertions[0] : undefined,
       ifNoneMatch: snapshot ? incoming.headersDistinct["if-none-match"]?.join(",") : undefined,
@@ -498,6 +516,7 @@ function sendHtml(response: ServerResponse, gzip: boolean, plain: Buffer, compre
 }
 
 function proxyLogPath(pathname: string): string {
+  if (pathname === recentPath || pathname === recentSeenPath) return pathname;
   // Log known route names only. Path parameters and URLs supplied by clients may contain credentials or identities.
   if (pathname.startsWith(hayekPrefix)) return "/v1/hayek/[redacted]";
   if (pathname === "/v1/lanes/checkin" || pathname === "/v1/lanes/nudges"

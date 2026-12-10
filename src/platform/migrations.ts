@@ -1495,6 +1495,32 @@ ${operatorAuditIndexesAndTriggers}
       reviewed_at_ref TEXT CHECK (reviewed_at_ref IS NULL OR (length(reviewed_at_ref) = 40 AND reviewed_at_ref NOT GLOB '*[^0-9a-f]*'))
     ) STRICT;
   `,
+  (db: DatabaseSync) => {
+    const columns = (table: string) => db.prepare("SELECT name FROM pragma_table_info(?)").all(table).map((row) => row["name"]);
+    if (!columns("lane_checkpoints").includes("owner_line")) db.exec("ALTER TABLE lane_checkpoints ADD COLUMN owner_line TEXT");
+    const mergeColumns = columns("github_merged_pr");
+    if (!mergeColumns.includes("merge_sha")) db.exec("ALTER TABLE github_merged_pr ADD COLUMN merge_sha TEXT");
+    if (!mergeColumns.includes("title")) db.exec("ALTER TABLE github_merged_pr ADD COLUMN title TEXT");
+    db.exec(`
+      CREATE INDEX IF NOT EXISTS lane_checkpoints_shipped_by_time ON lane_checkpoints(created_at DESC, id DESC) WHERE kind = 'shipped';
+      CREATE TABLE IF NOT EXISTS recent_host_incident (
+        id TEXT PRIMARY KEY,
+        name TEXT NOT NULL,
+        host TEXT,
+        lane TEXT,
+        severity TEXT NOT NULL CHECK (severity IN ('critical', 'warning')),
+        summary TEXT,
+        starts_at TEXT NOT NULL
+      ) STRICT, WITHOUT ROWID;
+      CREATE INDEX IF NOT EXISTS recent_host_incident_by_time ON recent_host_incident(starts_at DESC, id);
+      CREATE TABLE IF NOT EXISTS recent_seen (
+        viewer TEXT NOT NULL,
+        event_key TEXT NOT NULL,
+        seen_at TEXT NOT NULL,
+        PRIMARY KEY (viewer, event_key)
+      ) STRICT, WITHOUT ROWID;
+    `);
+  },
 ];
 
 export const latestPlatformSchemaVersion = migrations.length;

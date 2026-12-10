@@ -10,14 +10,15 @@ import type { DispatchFields, FailureReason, HandbackFields } from "../pilot/wir
 import { PlatformConflictError, PlatformForbiddenError, PlatformNotFoundError, PlatformValidationError } from "./errors.ts";
 export { PlatformConflictError, PlatformForbiddenError, PlatformNotFoundError, PlatformValidationError } from "./errors.ts";
 import { adoptionCaptureTime, isAdoptionCount, isAdoptionDay, isAdoptionPublicationUrl, offsetDay } from "./adoption.ts";
-import { validateCheckpointWriteInput } from "./checkpoint-validation.ts";
+import { canonicalMergeSha, checkpointEvidenceFields, checkpointPr,
+  readableCheckpointPrTitle, readableOwnerTitle, validateCheckpointWriteInput } from "./checkpoint-validation.ts";
 import {
   appendDecisionEvent as insertDecisionEvent, getDecision as readDecision,
   listDashboardDecisionActions as readDashboardDecisionActions, listDecisionEvents as readDecisionEvents,
   listDecisions as readDecisions, verifyDecisionAudit as readDecisionAudit,
   insertOwnerDecisionChallenge, latestDecisionEventId, latestDecisionEventTextId, getOwnerDecisionChallenge, getConsumedOwnerDecisionChallenge,
   getOriginalDecisionAuditId, updatePendingOwnerDecision, insertOwnerDecisionAudit,
-  updateDecisionAnswer,
+  updateDecisionAnswer, listHomeDecisions,
   supersedeDecisionRow, expireDecisionRow, insertDecisionFollowUpGoal, insertDecisionRow, deleteDecisionFollowUpGoal, upsertDecisionFollowUpGoal,
 } from "./decisions-store.ts";
 import {
@@ -76,11 +77,11 @@ import type {
   GitHubMergedPrInput, OwnerInteractionCounts, OwnerInteractionDay, OwnerInteractionRollupInput, OwnerInteractionSource,
   OwnerInteractionSummary, PilotAttemptReport, PilotMessage, PilotUnjoined, SyncDigestRemindersInput, UpdateFrictionInput,
   DashboardSpendEstimate, DecisionAudit, DecisionAuditAction, DecisionDeliveryStatus, OwnerActionSloSummary, OwnerActionSloWindow, OwnerDecisionAction,
-  AddCheckpointInput, AnalyticsFeedbackLoops, Announcement, CreateAnnouncementInput, FeedbackLoopMetric, FeedbackLoopStats, LaneCheckpoint,
+  AddCheckpointInput, AnalyticsFeedbackLoops, Announcement, CreateAnnouncementInput, FeedbackLoopMetric, FeedbackLoopStats, HomeShipment, LaneCheckpoint,
   CapabilityWriteAuditEntry, RecordCapabilityWriteAuditInput,
   AgentIdentityKey, IdentityShadowStatus,
   ControlModelAdvisoryLogStats, ControlModelAdvisoryRecord, RuleId,
-  HostAlertSummary, LaneCheckinEntry, LaneCheckinResponse, LaneNudgesResponse, PeersMarkdownResponse, RosterPeer, ThreadContextMetric,
+  HostAlertSummary, HostIncident, LaneCheckinEntry, LaneCheckinResponse, LaneNudgesResponse, PeersMarkdownResponse, RosterPeer, ThreadContextMetric,
   EtaDoneInput, EtaEstimateInput, EtaReport, EtaStartInput, EtaTask, EtaTaskKey,
 } from "./types.ts";
 
@@ -730,7 +731,8 @@ type RunRow = JsonColumns<Run, "waitingDetail" | "semonIdentity">;
 
 type CheckpointRow = Omit<LaneCheckpoint, "evidence"> & { evidenceJson: string | null };
 const checkpointColumns = `c.id, c.lane_id AS laneId, l.slug AS laneSlug, l.name AS laneName,
-  c.kind, c.summary, c.evidence_json AS evidenceJson, c.ref_id AS refId, c.actor_thread AS actorThread, c.created_at AS createdAt`;
+  c.kind, c.summary, c.owner_line AS ownerLine, c.evidence_json AS evidenceJson, c.ref_id AS refId,
+  c.actor_thread AS actorThread, c.created_at AS createdAt`;
 
 function checkpointFromRow({ evidenceJson, ...row }: CheckpointRow): LaneCheckpoint {
   return { ...row, evidence: evidenceJson === null ? null : decode(evidenceJson) };
@@ -2914,6 +2916,10 @@ export class PlatformStore {
     return readDecisionEvents({ all: this.all.bind(this) }, decisionId);
   }
 
+  listHomeDecisions(since: string, until: string, limit: number) {
+    return listHomeDecisions({ all: this.all.bind(this) }, since, until, limit);
+  }
+
   listDashboardDecisionActions(since: string, until: string) {
     return readDashboardDecisionActions({ all: this.all.bind(this) }, since, until);
   }
@@ -3566,7 +3572,7 @@ export class PlatformStore {
   addCheckpointAsOwner(callerThread: string, input: AddCheckpointInput & { laneSlug?: string; callerEnvironment?: string | undefined }): LaneCheckpoint {
     return this.transaction(() => {
       const { callerEnvironment, laneSlug } = input;
-      const { kind, summary, refId, evidenceJson } = validateCheckpointWriteInput(callerThread, input, callerEnvironment);
+      const { kind, summary, ownerLine, refId, evidenceJson } = validateCheckpointWriteInput(callerThread, input, callerEnvironment);
       // Legacy calls without an environment can match a bare thread ID.
       const qualified = callerThread.includes("/");
       const exact = callerEnvironment !== undefined || qualified;
@@ -3576,10 +3582,97 @@ export class PlatformStore {
         : this.assertLaneOwnerThread(laneSlug, ownerRef, {}, exact);
       const id = newId("chk");
       const createdAt = this.now();
-      this.db.prepare(`INSERT INTO lane_checkpoints (id, lane_id, kind, summary, evidence_json, ref_id, actor_thread, created_at)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?)`).run(id, lane.id, kind, summary, evidenceJson, refId, callerThread, createdAt);
+      this.db.prepare(`INSERT INTO lane_checkpoints (id, lane_id, kind, summary, owner_line, evidence_json, ref_id, actor_thread, created_at)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`).run(id, lane.id, kind, summary, ownerLine, evidenceJson, refId, callerThread, createdAt);
       return checkpointFromRow(this.write<CheckpointRow>(`SELECT ${checkpointColumns}
         FROM lane_checkpoints c JOIN lane l ON l.id = c.lane_id WHERE c.id = ?`, id));
+    });
+  }
+
+  getCheckpoint(id: string): (LaneCheckpoint & { pullRequestUrl: string | null }) | null {
+    pathIdentifier(id, "checkpoint ID");
+    const row = this.get<CheckpointRow>(`SELECT ${checkpointColumns} FROM lane_checkpoints c
+      JOIN lane l ON l.id = c.lane_id WHERE c.id = ?`, id);
+    if (row === null) return null;
+    const checkpoint = checkpointFromRow(row);
+    const pr = checkpointPr(checkpointEvidenceFields(checkpoint.evidence), checkpoint.refId, checkpoint.evidence);
+    return { ...checkpoint, pullRequestUrl: pr ? `https://github.com/${pr.repository}/pull/${pr.number}` : null };
+  }
+
+  listHomeShipments(since: string, until: string, limit: number): HomeShipment[] {
+    const rows = this.db.prepare(`SELECT ${checkpointColumns} FROM lane_checkpoints c
+      JOIN lane l ON l.id = c.lane_id WHERE c.kind = 'shipped' AND c.created_at >= ? AND c.created_at <= ?
+      ORDER BY c.created_at DESC, c.id DESC`).iterate(since, until);
+    const byMerge = new Map<string, HomeShipment>();
+    const items: HomeShipment[] = [];
+    for (const row of rows) {
+      const { id, laneSlug, laneName, createdAt, ownerLine, evidence, refId } = checkpointFromRow(row as unknown as CheckpointRow);
+      const fields = checkpointEvidenceFields(evidence);
+      const pr = checkpointPr(fields, refId, evidence);
+      const merge = pr && this.get<{ mergeSha: string | null; title: string | null }>(
+        "SELECT merge_sha AS mergeSha, title FROM github_merged_pr WHERE pr_host = 'github.com' AND repository = ? AND number = ?",
+        pr.repository, pr.number);
+      const observedSha = canonicalMergeSha(merge?.mergeSha);
+      const claimedSha = canonicalMergeSha(fields.mergeSha)
+        ?? canonicalMergeSha(fields.mergeCommitSha) ?? canonicalMergeSha(fields.merge_commit_sha);
+      const mergeIdentity: HomeShipment["mergeIdentity"] = observedSha !== null ? ["merge", observedSha]
+        : claimedSha !== null ? ["lane-merge", laneSlug, claimedSha] : null;
+      const mergeKey = mergeIdentity === null ? null : JSON.stringify(mergeIdentity);
+      const previous = mergeKey === null ? undefined : byMerge.get(mergeKey);
+      if (previous) {
+        previous.checkpointIds.push(id);
+        continue;
+      }
+      if (items.length >= limit) continue;
+
+      let line = readableOwnerTitle(ownerLine);
+      if (line === null && pr) {
+        const linked = this.get<{ title: string }>(`SELECT title FROM t3_thread_pr WHERE lower(pr_host) = 'github.com'
+          AND lower(repository) = ? AND number = ? AND title IS NOT NULL ORDER BY host_id, thread_id LIMIT 1`,
+        pr.repository, pr.number);
+        line = readableCheckpointPrTitle(merge?.title ?? null) ?? readableCheckpointPrTitle(linked?.title ?? null);
+      }
+      if (line === null) continue;
+      const item = { id, laneSlug, laneName, ownerLine: line, createdAt, mergeIdentity, checkpointIds: [id] };
+      if (mergeKey !== null) byMerge.set(mergeKey, item);
+      items.push(item);
+    }
+    return items;
+  }
+
+  rememberHostIncidents(incidents: readonly HostIncident[], since: string): void {
+    this.transaction(() => {
+      const insert = this.db.prepare(`INSERT INTO recent_host_incident (id, name, host, lane, severity, summary, starts_at)
+        VALUES (?, ?, ?, ?, ?, ?, ?) ON CONFLICT(id) DO UPDATE SET summary = excluded.summary
+        WHERE excluded.summary IS NOT NULL AND excluded.summary IS NOT recent_host_incident.summary`);
+      for (const { id, name, host, lane, severity, summary, startsAt } of incidents) {
+        if (startsAt >= since) insert.run(id, name, host, lane ?? null, severity, summary, startsAt);
+      }
+      this.db.prepare("DELETE FROM recent_host_incident WHERE starts_at < ?").run(since);
+    });
+  }
+
+  listHostIncidents(since: string, until: string, limit: number): HostIncident[] {
+    return this.all<HostIncident>(`SELECT id, name, host, lane, severity, summary, starts_at AS startsAt
+      FROM recent_host_incident WHERE starts_at BETWEEN ? AND ? ORDER BY starts_at DESC, id LIMIT ?`, since, until, limit);
+  }
+
+  getHostIncident(id: string): HostIncident | null {
+    return this.get<HostIncident>(`SELECT id, name, host, lane, severity, summary, starts_at AS startsAt
+      FROM recent_host_incident WHERE id = ?`, id);
+  }
+
+  recentSeenKeys(viewer: string, keys: readonly string[]): Set<string> {
+    return new Set(this.all<{ key: string }>(`SELECT event_key AS key FROM recent_seen WHERE viewer = ?
+      AND event_key IN (SELECT value FROM json_each(?))`, viewer, JSON.stringify(keys)).map(({ key }) => key));
+  }
+
+  markRecentSeen(viewer: string, keys: readonly string[]): void {
+    this.transaction(() => {
+      const insert = this.db.prepare(`INSERT INTO recent_seen (viewer, event_key, seen_at) VALUES (?, ?, ?)
+        ON CONFLICT DO NOTHING`);
+      const at = this.now();
+      for (const key of keys) insert.run(viewer, key, at);
     });
   }
 
@@ -3828,12 +3921,22 @@ export class PlatformStore {
       .map((row) => ({ ...row, detail: decode(row.detail) }));
   }
 
-  listRecentOwnerAlerts(since: string, limit: number): (PolicyEvent & { resolvedAt: string | null })[] {
+  listRecentOwnerAlerts(since: string, limit: number, until?: string): (PolicyEvent & { resolvedAt: string | null })[] {
     return this.all<PolicyEventRow & { resolvedAt: string | null }>(`SELECT ${policyEventColumns}, resolved_at AS resolvedAt FROM policy_event
-      WHERE created_at >= ? OR resolved_at >= ?
-      ORDER BY max(created_at, coalesce(resolved_at, created_at)) DESC, rowid DESC`, since, since)
+      WHERE (created_at >= ? AND (? IS NULL OR created_at <= ?))
+        OR (resolved_at >= ? AND (? IS NULL OR resolved_at <= ?))
+      ORDER BY max(created_at, coalesce(resolved_at, created_at)) DESC, rowid DESC`,
+    since, until ?? null, until ?? null, since, until ?? null, until ?? null)
       .map((row) => ({ ...row, detail: decode(row.detail) }))
-      .filter(isOwnerPageAlert).slice(0, limit);
+        .filter(isOwnerPageAlert).slice(0, limit);
+  }
+
+  getOwnerIncident(id: string): (PolicyEvent & { resolvedAt: string | null }) | null {
+    const row = this.get<PolicyEventRow & { resolvedAt: string | null }>(`SELECT ${policyEventColumns},
+      resolved_at AS resolvedAt FROM policy_event WHERE id = ?`, id);
+    if (row === null) return null;
+    const event = { ...row, detail: decode(row.detail) };
+    return isOwnerPageAlert(event) ? event : null;
   }
 
   recordFriction(input: RecordFrictionInput): FrictionEntry {
@@ -5350,10 +5453,12 @@ export class PlatformStore {
     const now = this.now();
     return this.transaction(() => {
       const upsert = this.db.prepare(`INSERT INTO github_merged_pr
-        (pr_host, repository, number, merged_at, head_sha, base_ref, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?)
+        (pr_host, repository, number, merged_at, head_sha, base_ref, updated_at, merge_sha, title) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
         ON CONFLICT (pr_host, repository, number) DO UPDATE SET merged_at = excluded.merged_at,
           head_sha = coalesce(excluded.head_sha, github_merged_pr.head_sha),
-          base_ref = coalesce(excluded.base_ref, github_merged_pr.base_ref), updated_at = excluded.updated_at`);
+          base_ref = coalesce(excluded.base_ref, github_merged_pr.base_ref), updated_at = excluded.updated_at,
+          merge_sha = coalesce(excluded.merge_sha, github_merged_pr.merge_sha),
+          title = coalesce(excluded.title, github_merged_pr.title)`);
       const backfill = this.db.prepare(`UPDATE t3_thread_pr SET merged_at = ?
         WHERE lower(pr_host) = ? AND lower(repository) = ? AND number = ? AND state = 'merged'`);
       const keys = new Set<string>();
@@ -5368,7 +5473,9 @@ export class PlatformStore {
         const host = prHost.toLowerCase();
         const repository = input.repository.toLowerCase();
         const mergedAt = isoTimestamp(input.mergedAt, "mergedAt");
-        upsert.run(host, repository, number, mergedAt, headSha, baseRef, now);
+        const title = input.title ?? null;
+        if (title !== null) nonEmpty(title, "title");
+        upsert.run(host, repository, number, mergedAt, headSha, baseRef, now, canonicalMergeSha(input.mergeSha), title);
         backfill.run(mergedAt, host, repository, number);
         keys.add(JSON.stringify([host, repository, number]));
       }
