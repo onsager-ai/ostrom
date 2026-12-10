@@ -3995,6 +3995,71 @@ test("Cost shows cached spend while it updates in the background", async (t) => 
   }
 });
 
+test("Cost explains a partial drain only for the stale published report it displays", async (t) => {
+  const fixture = analyticsFixture(t);
+  const cutoff = "2026-12-03T08:59:30.000Z";
+  const drain = "The last recorded drain left work pending.";
+  const token = "partial_drain_deferred";
+  let selected: { served_from: string; stale: boolean; stale_reason?: unknown } =
+    { served_from: "published_snapshot", stale: true, stale_reason: token };
+  let fail = false;
+  const browser = await previewFunctions(true, (path) => {
+    const response = fixture.responseFor(path);
+    if (!path.startsWith("/v1/factory?")) return response;
+    const factory = response as FactoryResponse;
+    const today = parseSemonSpendV2({ ...semonSpendV2Fixture(cutoff, { range: "today", granularity: "hour" }),
+      served_from: "published_snapshot", stale: true, stale_reason: token });
+    const requested = parseSemonSpendV2({ ...semonSpendV2Fixture(cutoff, { range: factory.range }),
+      ...(factory.range === "30d" ? { served_from: "published_snapshot", stale: true } : selected) });
+    return projectFactorySpend(factory, { requested, today });
+  }, { hash: "#analytics/cost", timeZone: "UTC", globals: fixture.globals, trackConnections: true,
+    respond: (path) => fail && path.startsWith("/v1/factory?") ? { ok: false, status: 503 } : undefined });
+  await browserTurn();
+
+  const cost = mountedPanels(browser.element("view")).get("cost")!;
+  const refresh = async () => {
+    browser.element("refresh-view").events.get("click")?.();
+    await browserTurn();
+  };
+  const message = () => cost.querySelector(".stale-dot-detail")?.querySelector("p")?.textContent;
+  const generic = "Spend data is stale — updating in background";
+  assert.equal(message(), `${generic} ${drain}`);
+  assert.match(previewText(cost), /Spend \$4\.00/);
+
+  fail = true;
+  await refresh();
+  assert.equal(cost.querySelector(".load-error")?.textContent, `Spend is out of date — the latest data couldn’t be loaded. ${drain}`);
+  assert.match(previewText(cost), /Spend \$4\.00/);
+
+  fail = false;
+  selected = { served_from: "published_snapshot", stale: true };
+  await refresh();
+  assert.equal(message(), generic);
+  assert.equal(cost.querySelector(".load-error"), undefined);
+  selected = { ...selected, stale_reason: "future_reason" };
+  await refresh();
+  assert.equal(message(), generic);
+  selected = { ...selected, stale_reason: { reason: token } };
+  await refresh();
+  assert.equal(message(), generic);
+  assert.equal(cost.querySelector(".load-error"), undefined);
+  assert.match(previewText(cost), /Spend \$4\.00/);
+  selected = { ...selected, stale: false, stale_reason: token };
+  await refresh();
+  assert.equal(cost.querySelector(".card-freshness")?.hidden, true);
+  assert.equal(message(), "");
+  selected = { ...selected, served_from: "live_query", stale: true };
+  await refresh();
+  assert.equal(cost.querySelector(".card-freshness")?.hidden, true);
+
+  selected = { ...selected, served_from: "published_snapshot" };
+  await refresh();
+  assert.equal(message(), `${generic} ${drain}`);
+  controlTestButton(cost, "30d").events.get("click")?.();
+  await browserTurn();
+  assert.equal(message(), generic);
+});
+
 test("An optional diagnostics outage does not mark the Cost panel stale", async (t) => {
   const fixture = analyticsFixture(t);
   let degraded = true;

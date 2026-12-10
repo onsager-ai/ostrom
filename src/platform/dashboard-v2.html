@@ -2677,6 +2677,7 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
     node.hidden = !stale;
     if (!stale) {
       detail.hidden = true;
+      message.textContent = "";
       trigger.setAttribute("aria-expanded", "false");
       return;
     }
@@ -2688,7 +2689,7 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
       : entry.status === "missing" ? `${name} data unavailable`
       : recent ? `${name} data is stale` : `${name} data is ${entry.relative.replace(/ ago$/, "")} old`;
     if (trigger.getAttribute("aria-label") !== label) trigger.setAttribute("aria-label", label);
-    const explanation = `${label} — ${firstText(entry.error, entry.cause) ?? "updating in background"}`;
+    const explanation = `${label} — ${firstText(entry.error, entry.cause) ?? "updating in background"}${source.detailSuffix ?? ""}`;
     if (message.textContent !== explanation) message.textContent = explanation;
   }
   function showCardFreshness(node, card, source) {
@@ -6241,6 +6242,8 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
     });
     const costError = loadError("");
     costError.setAttribute("role", "status");
+    const spendStaleSuffix = (spend) => spend?.stale === true && spend.staleReason === "partial_drain_deferred"
+      ? " The last recorded drain left work pending." : "";
     const costPanel = panel(1, ({ factory, cost, delivery, dashboard, rows, prior, staleSpend }) => {
       spendTimeZone = costZone.textContent = factory.spendTimeZone ?? factory.timeZone ?? activeTimeZone();
       updateCompare();
@@ -6249,6 +6252,7 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
       cards[0].children[0].append(analyticsFreshness[1]);
       showCardFreshness(analyticsFreshness[1], containers[1], {
         ...source, status: source.status === "error" ? undefined : source.status, forceStale: staleSpend, error: null, cause: null,
+        detailSuffix: spendStaleSuffix(factory.spend),
       });
       return costError.parentElement === content[1] ? [costError, ...cards] : cards;
     }, {
@@ -6263,7 +6267,7 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
         if (status === "ready" || status === "loading") costError.remove();
         if (status !== "stale" && status !== "error") return;
         costError.textContent = content[1].querySelector(".kpi-val")?.textContent?.startsWith("$")
-          ? "Spend is out of date — the latest data couldn’t be loaded."
+          ? `Spend is out of date — the latest data couldn’t be loaded.${spendStaleSuffix(costPanel.state.lastGood?.factory.spend)}`
           : "Spend unavailable — the latest data couldn’t be loaded.";
         content[1].prepend(costError);
       },
