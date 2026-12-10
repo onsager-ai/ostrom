@@ -3242,9 +3242,9 @@ test("Analytics draws partial bars and lines and only compares complete days in 
   assert(line?.querySelectorAll("circle").some(({ attrs }) => attrs.get("fill") === "var(--surface)"));
   const headlines = delivery.querySelectorAll(".kpi-cell").map(previewText);
   assert.equal(headlines[0], "Goals done 0");
-  assert.match(headlines[1] ?? "", /PRs merged 0% vs prior 6d 3/);
-  assert.match(headlines[2] ?? "", /Interactions \/ merged PR -25% vs prior 6d/);
-  assert.match(headlines[3] ?? "", /Decision Prompts 0% vs prior 6d.*\/ day.*Fixed Nov baseline · 53\/day/);
+  assert.match(headlines[1] ?? "", /PRs merged \+0% 3/);
+  assert.match(headlines[2] ?? "", /Interactions \/ merged PR -25%/);
+  assert.match(headlines[3] ?? "", /Decision Prompts \+0%.*\/ day.*Fixed Nov baseline · 53\/day/);
   assert.match(previewText(delivery), /Comparing 6 complete days vs prior 6 in UTC · today excluded/);
 });
 
@@ -8304,7 +8304,7 @@ test("System Data Health flags spend observations over 30 minutes old", async ()
   }
 });
 
-test("Analytics Cost shows one Today spend total and keeps timestamps in System Data Health", async (t) => {
+test("Analytics Cost shows one Today spend total with comparison dates in Info", async (t) => {
   const cases = [
     ["Asia/Shanghai", "2026-12-07T18:30:00Z", "2026-12-07T18:12:00Z", "2026-12-08", "2026-12-08 02:12 UTC+8"],
     ["America/Los_Angeles", "2026-12-08T04:30:00Z", "2026-12-08T04:12:00Z", "2026-12-07", "2026-12-07 20:12 UTC-8"],
@@ -8330,14 +8330,32 @@ test("Analytics Cost shows one Today spend total and keeps timestamps in System 
     assert.equal(spendCards.length, 1);
     assert.equal(spendCards[0]?.querySelector(".kpi-val")?.textContent, "$4.00");
     assert.equal(spendCards[0]?.dataset.drillTarget, "spend");
-    assert.match(previewText(spendCards[0]!), /vs same time yesterday/);
+    assert.match(spendCards[0]?.querySelector(".pill")?.textContent ?? "", /^[+-]\d/);
     assert.match(previewText(panel), /Cost per goal done unavailable — no goals completed in this period/);
     assert(!panel.querySelectorAll(".analytics-multiple").some(({ dataset }) => dataset.metric === "costPerGoalDone"));
     assertNoCostJargon(panel);
-    assert.doesNotMatch(previewText(panel.querySelector(".panel-body")!), /as of|updated|synced|UTC|Asia\//i);
+    assert.doesNotMatch(previewText(spendCards[0]!), /as of|updated|synced|UTC|Asia\//i);
     assert(previewText(browser.element("analytics-topbar-controls")).includes(`Today · ${tz}`));
     browser.element("analytics-topbar-view").querySelector(".analytics-info-btn")?.events.get("click")?.();
-    assert.doesNotMatch(previewText(browser.element("analytics-topbar-view").querySelector(".analytics-info-popover")!), costJargon);
+    const info = previewText(browser.element("analytics-topbar-view").querySelector(".analytics-info-popover")!);
+    assert.doesNotMatch(info, costJargon);
+    assert(info.includes(day));
+    assert.match(info, /Same elapsed time both days/);
+    const chart = panel.querySelectorAll(".analytics-multiple").find(({ dataset }) => dataset.metric === "pricedUsd")!;
+    const selector = chart.querySelector("select")!;
+    selector.value = "Lane";
+    selector.events.get("change")?.();
+    const breakdown = chart.querySelector(".analytics-breakdown")!;
+    assert.match(previewText(breakdown), /Lane values are unavailable.*Semon reports totals for the selected reporting period/);
+    const lane = previewNodes(breakdown).find(({ dataset }) => dataset.lane);
+    assert(lane, "Real Semon window attribution supplies a drill");
+    const inspected = chart.dataset.selected;
+    lane.events.get("click")?.();
+    assert.match(previewText(breakdown), /Semon reporting period.*Recorded spend \$4\.00/);
+    previewNodes(breakdown).find(({ textContent }) => textContent === "Back to chart")?.events.get("click")?.();
+    assert.equal(selector.value, "Lane");
+    assert.equal(chart.dataset.selected, inspected);
+    assert.equal(previewNodes(breakdown).find(({ dataset }) => dataset.lane)?.getAttribute("aria-current"), "true");
 
     browser.navigate("#system?tab=data-health");
     await browserTurn();

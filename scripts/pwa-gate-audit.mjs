@@ -1,4 +1,5 @@
 import { mkdir, readFile, stat, writeFile } from "node:fs/promises";
+import { createHash } from "node:crypto";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 
@@ -6,9 +7,8 @@ import { captureJourneys, measureRecentMeta } from "./pwa-gate/journeys.mjs";
 import { recordedResponse, validateSanitizedFixture } from "./pwa-gate/sanitize-fixture.mjs";
 
 const [, , candidateUrl, output, candidateSha, baseSha, baseUrl] = process.argv;
-const fixture = process.env.PWA_GATE_FIXTURE
-  ? validateSanitizedFixture(JSON.parse(await readFile(process.env.PWA_GATE_FIXTURE, "utf8")))
-  : undefined;
+const fixtureBytes = process.env.PWA_GATE_FIXTURE ? await readFile(process.env.PWA_GATE_FIXTURE) : null;
+const fixture = fixtureBytes ? validateSanitizedFixture(JSON.parse(fixtureBytes)) : undefined;
 const now = Date.parse(process.env.PWA_GATE_NOW ?? fixture?.capturedAt ?? new Date().toISOString());
 if (!Number.isFinite(now) || (fixture && now !== Date.parse(fixture.capturedAt))) {
   throw new Error("The audit clock must match the fixture capture time");
@@ -330,6 +330,13 @@ function statesFor(selectedFlows, widths) {
   }));
 }
 const chromiumStates = statesFor(flows, viewports);
+for (const tab of ["cost", "delivery"]) {
+  chromiumStates.push(...statesFor([[`analytics-ordinary-${tab}`, `#analytics/${tab}?range=7d&compare=on`, async (page) => {
+    const panel = page.locator(`#analytics-${tab}`);
+    await panel.locator(".kpi-val").first().waitFor();
+    await panel.locator(".analytics-plot").first().waitFor();
+  }]], [[390, 844], [728, 900], [1280, 800]]));
+}
 const webkitStates = statesFor(flows.filter(([flow]) => ["home", "lanes", "analytics"].includes(flow)), journeyViewports);
 
 // Earlier dashboard versions have one scrolling page. Their Analytics sample is already complete.
@@ -364,10 +371,12 @@ async function inspectAnalyticsTabs(page, state, label, visual) {
       await compare.click();
       await rangeButton.click();
     }
-    const info = page.getByRole("button", { name: "About this tab" });
-    await info.click();
-    await inspectTab("Delivery · tab information");
-    await info.click();
+    if (label === "candidate") {
+      const info = page.getByRole("button", { name: "About this tab" });
+      await info.click();
+      await inspectTab("Delivery · tab information");
+      await info.click();
+    }
   }
   await selectRange("Custom");
   await inspectTab("Delivery · custom range");
@@ -452,6 +461,45 @@ async function inspectAnalyticsTabs(page, state, label, visual) {
         await inspectTab("Quality · repository breakdown");
       }
     }
+  }
+}
+
+async function inspectAnalyticsParity(page, tab) {
+  const panel = page.locator(`#analytics-${tab}`);
+  const selectRange = async (range) => {
+    await page.locator(".analytics-range-btn").click();
+    await page.locator("#analytics-mobile-ranges").getByRole("menuitem", { name: range, exact: true }).click();
+  };
+  const chart = panel.locator(tab === "cost" ? '[data-metric="pricedUsd"]' : '[data-metric="mergedPrs"]');
+  const breakdown = chart.getByRole("combobox");
+  await breakdown.selectOption("Lane");
+  await chart.getByRole("status").filter({ hasText: /2026-12-03 and 2026-11-26.*Lane values are unavailable/ }).waitFor();
+  if (tab === "cost") await chart.locator(".analytics-unpriced").first().waitFor({ state: "attached" });
+  await chart.locator(".analytics-hit").nth(5).click();
+  await selectRange("24h");
+  await chart.getByRole("status").filter({ hasText: /^2026-12-03 23:00/ }).waitFor();
+  if (await breakdown.inputValue() !== "Lane") throw new Error("Inspecting 24h dropped the selected lane breakdown");
+  await selectRange("Today");
+  await panel.getByRole("status").filter({ hasText: /2026-12-03.*outside this range/ }).waitFor();
+  if (await breakdown.inputValue() !== "Lane" ||
+      await page.evaluate(() => document.documentElement.scrollWidth > innerWidth)) {
+    throw new Error("Today's chart lost the lane selection or overflowed");
+  }
+  if (tab === "delivery") {
+    const freshness = panel.locator("#delivery-source-freshness button");
+    await freshness.focus();
+    await panel.locator("#delivery-source-freshness .stale-dot-detail").waitFor();
+    if (!(await freshness.innerText()).trim()) throw new Error("Delivery freshness label is hidden");
+    await freshness.press("Escape");
+    await panel.locator("#delivery-source-freshness .stale-dot-detail").waitFor({ state: "hidden" });
+    await page.getByRole("button", { name: "About this tab" }).click();
+    const info = page.locator("#analytics-mobile-info");
+    await info.getByText(/3 PRs merged so far through 2026-12-04 22:20/).waitFor();
+    await info.getByText(/PRs merged 3 and 4/).waitFor();
+    await info.getByText(/2026-11-23 through 2026-11-29.*21 PRs merged/).waitFor();
+    const repositories = panel.locator('[data-repository-coverage="unavailable"]');
+    await repositories.getByText("Recorded repository rows sum to 4. The selected period contains 3 merges.").waitFor();
+    if (await repositories.locator(".analytics-row").count()) throw new Error("Inconsistent repository rows were displayed");
   }
 }
 
@@ -727,6 +775,12 @@ async function capture(browser, label, url, states, visual = true) {
       const response = await page.goto(new URL(start, url).href);
       if (!response?.ok()) throw new Error(`Preview navigation returned ${response?.status()}`);
       await settle(page, label);
+      const analyticsTab = flow.startsWith("analytics-ordinary-") ? flow.slice("analytics-ordinary-".length) : null;
+      if (analyticsTab) state.ordinary = await page.locator(`#analytics-${analyticsTab} > .panel-body`).evaluate((body) => ({
+        headings: [...body.querySelectorAll("h2")].map((node) => node.textContent),
+        values: [...body.querySelectorAll(".kpi-lbl, .kpi-val")].map((node) => node.textContent),
+        viewport: { width: innerWidth, height: innerHeight },
+      }));
       if (flow === "home" && label === "candidate") {
         const reads = (path) => homeRequests.filter(({ pathname }) => pathname.endsWith(path));
         const prs = reads("/v1/prs");
@@ -778,6 +832,10 @@ async function capture(browser, label, url, states, visual = true) {
       }
       if (flow === "lanes" && label === "candidate") await lanesRoundTrip(page);
       if (flow === "analytics") await inspectAnalyticsTabs(page, state, label, visual);
+      if (analyticsTab && label === "candidate" && fixture && width === 390 && colorScheme === "light") {
+        await inspectAnalyticsParity(page, analyticsTab);
+        state.analyticsParity = "passed";
+      }
     } catch (error) {
       state.errors.push(error.message);
     } finally {
@@ -825,6 +883,16 @@ const pairs = chromiumStates.map(({ flow, width, height, colorScheme }, index) =
   flow, width, height, colorScheme,
   candidate: candidate.states[index]?.screenshot ?? null,
   base: base?.states[index]?.screenshot ?? null,
+  ...(flow.startsWith("analytics-ordinary-") ? {
+    actualViewport: {
+      candidate: candidate.states[index]?.ordinary?.viewport ?? null,
+      base: base?.states[index]?.ordinary?.viewport ?? null,
+    },
+    comparison: baseUrl && base?.states[index]?.ordinary && candidate.states[index]?.ordinary
+      ? JSON.stringify(base.states[index].ordinary) === JSON.stringify(candidate.states[index].ordinary) ? "same block order and KPI values" : "different block order, KPI values or viewport"
+      : "unpaired",
+    capture: "full page",
+  } : {}),
   ...(flow === "analytics" && width === 390 ? {
     costToday: {
       candidate: candidate.states[index]?.costTodayScreenshot ?? null,
@@ -834,6 +902,8 @@ const pairs = chromiumStates.map(({ flow, width, height, colorScheme }, index) =
 }));
 const manifest = {
   candidateSha, baseSha, visualChanges: Boolean(baseUrl),
+  fixture: fixture ? { version: fixture.fixtureVersion, capturedAt: fixture.capturedAt, timeZone,
+    sha256: createHash("sha256").update(fixtureBytes).digest("hex") } : null,
   comparison: baseUrl ? "visual files changed" : "no visual files changed",
   pairs,
 };
@@ -843,7 +913,8 @@ await writeJson("webkit-audit.json", webkitReport);
 if (base) await writeJson("base-audit.json", base);
 await writeJson("pairing-manifest.json", manifest);
 
-const complete = pairs.every((pair) => pair.candidate && (!baseUrl || pair.base));
+const complete = pairs.every((pair) => pair.candidate && (!baseUrl || pair.base &&
+  (!pair.actualViewport || pair.comparison === "same block order and KPI values")));
 if (!complete) console.error("The screenshot pairing manifest is incomplete");
 const browserPassed = (report) => report.passed && !report.errors.length && report.states.length === report.expectedStates;
 const passed = complete && browserPassed(candidate) && browserPassed(webkitReport)
