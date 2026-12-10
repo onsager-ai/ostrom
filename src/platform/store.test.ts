@@ -3121,26 +3121,35 @@ test("Today compares completed local hours and a lagging host does not erase obs
 
 test("Today cost ratios and repository counts use the clipped prior local day", async (t) => {
   const cases = [
-    ["Asia/Shanghai", "2026-12-07T18:30:00Z", "2026-12-07T16:00:00Z", "2026-12-06T16:00:00Z", "2026-12-06T18:30:00Z"],
-    ["America/Los_Angeles", "2026-12-08T04:30:00Z", "2026-12-07T08:00:00Z", "2026-12-06T08:00:00Z", "2026-12-07T04:30:00Z"],
-    ["America/Los_Angeles", "2026-11-02T07:30:00Z", "2026-11-01T07:00:00Z", "2026-10-31T07:00:00Z", "2026-11-01T07:00:00Z"],
-    ["UTC", "2026-12-08T04:30:00Z", "2026-12-08T00:00:00Z", "2026-12-07T00:00:00Z", "2026-12-07T04:30:00Z"],
+    ["Asia/Shanghai", "2026-12-07T18:30:00Z", "2026-12-07T16:00:00Z", "2026-12-06T16:00:00Z", "2026-12-06T18:30:00Z", 1, 4],
+    ["America/Los_Angeles", "2026-12-08T04:30:00Z", "2026-12-07T08:00:00Z", "2026-12-06T08:00:00Z", "2026-12-07T04:30:00Z", 1, 4],
+    // The 25-hour Sunday clips the comparison at midnight, which includes the boundary goal in Sunday.
+    ["America/Los_Angeles", "2026-11-02T07:30:00Z", "2026-11-01T07:00:00Z", "2026-10-31T07:00:00Z", "2026-11-01T07:00:00Z", 2, 2],
+    ["UTC", "2026-12-08T04:30:00Z", "2026-12-08T00:00:00Z", "2026-12-07T00:00:00Z", "2026-12-07T04:30:00Z", 1, 4],
   ] as const;
-  for (const [tz, at, start, priorStart, priorEnd] of cases) await t.test(`${tz} at ${at}`, (t) => {
+  for (const [tz, at, start, priorStart, priorEnd, completedGoals, costPerGoalDone] of cases) await t.test(`${tz} at ${at}`, (t) => {
     let now: string = priorStart;
     const store = memory(t, () => now);
     for (const [name, addedAt] of [["before", priorStart], ["boundary", priorEnd], ["current", at]] as const) {
       now = addedAt;
       const lane = store.createLane({ slug: name, name });
-      store.setGoal({ laneId: lane.id, statement: "Finish a goal", metricName: "Goals", metricTarget: 1 });
-      store.completeGoal(lane.id);
+      const id = `goal-${name}`;
+      store.setGoal({ id, laneId: lane.id, statement: "Finish a goal", metricName: "Goals", metricTarget: 1 });
+      const completed = store.completeGoal(lane.id);
+      assert.equal(completed.id, id);
+      assert.equal(completed.completedAt, new Date(addedAt).toISOString());
       store.upsertGitHubMergedPrs([{ repository: `org/${name}`, number: 1, mergedAt: addedAt }]);
     }
     const options = { range: "today", ...(tz === "UTC" ? {} : { tz }) };
     const day = calendarZone(tz).day(Date.parse(at));
     const fixture = semonSpendV2Fixture(at, { range: "today", granularity: "hour", tz, windowDay: day, todayUsd: 17 });
     const end = new Date(Date.parse(at) + 1).toISOString();
-    const report = parseSemonSpendV2({ ...fixture, window: { ...fixture.window, start, end, as_of: end } });
+    const [priced, partial] = fixture.window.buckets;
+    const window = { ...fixture.window, start, end, as_of: end, buckets: [
+      { ...priced!, bucket: `${start.slice(0, 13)}:00Z` },
+      { ...partial!, bucket: `${at.slice(0, 13)}:00Z` },
+    ] };
+    const report = parseSemonSpendV2({ ...fixture, window });
     const summary = store.readAnalyticsSummary(options, at, { today: report, requested: report });
     const prior = summary.delivery.priorRange;
     assert(prior);
@@ -3149,21 +3158,30 @@ test("Today cost ratios and repository counts use the clipped prior local day", 
     assert.equal(prior.to, new Date(priorEnd).toISOString());
     assert.equal(prior.series.reduce((sum, bucket) => sum + bucket.mergedPrs, 0), 1);
     assert.equal(prior.series.reduce((sum, bucket) => sum + bucket.completedGoals, 0), 1);
+    assert.equal(summary.delivery.currentRange?.countedThrough, end);
+    assert.equal(summary.delivery.currentRange?.ownerInteractionsPerUnit.completedGoals, completedGoals);
     assert.deepEqual(summary.cost.todayCompare, { currentUsd: 4, priorUsd: 3, mode: "same_time_yesterday" });
-    assert.equal(summary.cost.completeDelta?.priorCostPerMergedPr, 3);
-    assert.equal(summary.cost.completeDelta?.costPerGoalDone, 4);
-    assert.equal(summary.cost.completeDelta?.completedGoals, 1);
-    assert.equal(summary.cost.completeDelta?.priorCostPerGoalDone, null);
-    assert.equal(summary.cost.completeDelta?.priorCompletedGoals, null);
-    assert.equal(summary.cost.completeDelta?.priorMergedPrs, 1);
+    const delta = summary.cost.completeDelta;
+    assert(delta);
+    assert.equal(delta.pricedUsd, 4);
+    assert.equal(delta.completedGoals, completedGoals);
+    assert.equal(delta.costPerGoalDone, costPerGoalDone);
+    assert.equal(delta.priorPricedUsd, 3);
+    assert.equal(delta.priorCostPerMergedPr, 3);
+    assert.equal(delta.priorCostPerGoalDone, null);
+    assert.equal(delta.priorCompletedGoals, null);
+    assert.equal(delta.priorMergedPrs, 1);
     assert.equal(summary.delivery.mergedPrsByRepo.find(({ repository }) => repository === "org/before")?.prior, 1);
     assert.equal(summary.delivery.mergedPrsByRepo.find(({ repository }) => repository === "org/boundary")?.prior ?? 0, 0);
-    const earlier = parseSemonSpendV2({ ...fixture, window: { ...fixture.window, start,
-      end: new Date(Date.parse(at) - 60_000).toISOString(), as_of: end } });
+    assert.equal(summary.series?.[0]?.completedGoals, completedGoals - 1);
+    assert.equal(summary.series?.at(-1)?.completedGoals, 1);
+    const earlier = parseSemonSpendV2({ ...fixture, window: { ...window,
+      end: new Date(Date.parse(at) - 60_000).toISOString() } });
     const unmatched = store.readAnalyticsSummary(options, at, { today: earlier, requested: earlier });
-    assert.equal(unmatched.spend.completedGoals, 1);
+    assert.equal(unmatched.spend.completedGoals, completedGoals);
     assert.equal(unmatched.spend.costPerGoalDone, null);
     assert.equal(unmatched.spend.goalCostWindowUnverified, true);
+    assert.equal(unmatched.cost.completeDelta?.costPerGoalDone, null);
   });
 });
 
