@@ -158,10 +158,13 @@ test("marker-only rollback and schema 60 reapply preserve alert and weekly-plan 
   assert.equal(db.prepare("SELECT count(*) AS count FROM weekly_plan_revision").get()?.["count"], 1);
   assert.equal(db.prepare("SELECT count(*) AS count FROM alert_condition").get()?.["count"], 1);
   assert(db.prepare("SELECT name FROM sqlite_schema WHERE type = 'trigger' AND name = 'weekly_plan_revision_no_update'").get());
+  assert(db.prepare("SELECT name FROM sqlite_schema WHERE type = 'trigger' AND name = 'weekly_plan_no_delete'").get());
+  assert.throws(() => db.exec("UPDATE weekly_plan_revision SET change_reason = 'changed'"), /append-only/);
+  assert.throws(() => db.exec("DELETE FROM weekly_plan"), /identity is immutable/);
 
   const reapplied = PlatformStore.open(path);
   t.after(() => reapplied.close());
   assert.equal(db.prepare("SELECT max(version) AS version FROM platform_schema_version").get()?.["version"], 60);
   assert.equal(reapplied.getAlertCondition(source, labels)?.count, 2);
-  assert.equal(reapplied.listWeeklyPlans("2026-12-07", lane.slug, 10, null).length, 1);
+  assert.equal(reapplied.listWeeklyPlans("2026-12-07", lane.slug, 10, null).plans.length, 1);
 });
