@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
+import { openAnalyticsInfo } from "./analytics-info.mjs";
 import { emulateOwnerSafeArea, ownerRefreshPresentation } from "./owner-refresh.mjs";
 import { ownerPricingCopy, ownerSpendContext, ownerTodaySpend, visibleCopy } from "./owner-view.mjs";
 import {
@@ -1778,10 +1779,8 @@ async function costEmptyAndUnavailable(page, { phone }) {
   assert.equal(await page.locator('#analytics-cost [data-metric="costPerGoalDone"]').count(), 0);
   await assertCostCopy(page);
   if (phone) {
-    await button(page, "About this tab").click();
-    const info = page.locator("#analytics-mobile-info");
-    await info.waitFor();
-    assert.doesNotMatch(await info.innerText(), costJargon);
+    const { panel } = await openAnalyticsInfo(page);
+    assert.doesNotMatch(await panel.innerText(), costJargon);
   }
   await page.unroute(factory, emptyUnits);
   await page.route(factory, (route) => route.fulfill({ status: 503, json: { error: "Spend source unavailable" } }));
