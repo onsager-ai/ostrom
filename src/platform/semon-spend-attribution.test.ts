@@ -224,7 +224,7 @@ test("Today leaves zero hours without pricing coverage missing in a fractional-o
   t.after(() => store.close());
   const tz = "Asia/Kolkata";
   const metrics = store.readFactoryMetricsForRange({ range: "today", tz }, semonFixtureTime);
-  const raw = semonSpendV2Fixture(semonFixtureTime, { range: "today", granularity: "hour", tz });
+  const raw = semonSpendV2Fixture(semonFixtureTime, { range: "today", granularity: "hour", tz: metrics.timeZone });
   const point = { ...raw.window.buckets[1]!, total_tokens: 0 };
   const covered = { ...raw.totals.today, exact_usd: 0, metered_exact_usd: 0, metered_exact_plus_proxy_usd: 0,
     antigravity_list_usd: 0, exact_plus_proxy_usd: 0, priced_steps: 1, unpriced_steps: 0 };
@@ -248,6 +248,62 @@ test("Today leaves zero hours without pricing coverage missing in a fractional-o
   assert.deepEqual(pointFor("09"), [null, null, null, null]);
   assert.deepEqual(pointFor("10"), [null, null, null, null]);
   assert.deepEqual(pointFor("11"), [4, null, null, semonFixtureTime]);
+  assert.deepEqual(series.find(({ pricedUsd }) => pricedUsd === 4)?.spendInterval,
+    { from: "2026-12-04T11:30:00.000Z", to: "2026-12-04T12:30:00.000Z" });
+});
+
+test("Today verifies the zone offset and keeps the actual start of a DST-shortened hour", (t) => {
+  const store = PlatformStore.open(":memory:");
+  t.after(() => store.close());
+  const now = "2026-10-03T16:15:00Z";
+  const tz = "Australia/Lord_Howe";
+  const metrics = store.readFactoryMetricsForRange({ range: "today", tz }, now);
+  const raw = semonSpendV2Fixture(now, { range: "today", granularity: "hour", tz: metrics.timeZone, windowDay: "2026-10-04" });
+  const amount = raw.window.buckets[0]!;
+  const report = parseSemonSpendV2({ ...raw, window: { ...raw.window, buckets: [
+    { ...amount, bucket: "2026-10-04T02:00+11:00" },
+    { ...amount, bucket: "2026-10-04T01:00+11:00" },
+  ] } });
+  const { series } = projectFactorySpend(metrics, { today: report, requested: report });
+  const points = series.filter(({ pricedUsd }) => pricedUsd !== null);
+  assert.equal(points.length, 1);
+  assert.equal(points[0]?.pricedUsd, 4);
+  assert.deepEqual(points[0]?.spendInterval, { from: "2026-10-03T15:30:00.000Z", to: "2026-10-03T16:00:00.000Z" });
+});
+
+test("Today leaves plan-only spend and unit costs unavailable even with catalog-priced turns", (t) => {
+  const now = "2026-12-04T12:30:00Z";
+  const store = PlatformStore.open(":memory:", { now: () => now });
+  t.after(() => store.close());
+  store.upsertGitHubMergedPrs([{ repository: "org/plan", number: 1, mergedAt: "2026-12-04T11:15:00Z" }]);
+  const metrics = store.readFactoryMetricsForRange({ range: "today" }, now, undefined, false);
+  const raw = semonSpendV2Fixture(now, { range: "today", granularity: "hour" });
+  const catalog = { ...raw.window.current, exact_usd: 0, metered_exact_usd: 0, metered_exact_plus_proxy_usd: 0,
+    exact_plus_proxy_usd: 3, antigravity_list_usd: 2, total_tokens: 10, priced_steps: 2, unpriced_steps: 0, unpriced_tokens: 0 };
+  const empty = { ...catalog, exact_plus_proxy_usd: 0, antigravity_list_usd: 0, total_tokens: 0, priced_steps: 0 };
+  const report = parseSemonSpendV2({ ...raw, billing_headline: { ...raw.billing_headline,
+    subscription_list_equivalent: [{ route: "antigravity", label: "Antigravity", kind: "point",
+      today_usd: 3, prev_7d_daily_avg_usd: null }],
+  }, window: { ...raw.window, current: catalog, buckets: [
+    { ...empty, bucket: "2026-12-04T10:00Z", partial: false },
+    { ...catalog, bucket: "2026-12-04T11:00Z", partial: false },
+  ] }, buckets: { ...raw.buckets, hourly_48h: [
+    { ...empty, bucket: "2026-12-04T10" }, { ...catalog, bucket: "2026-12-04T11" },
+  ] } });
+  const bundle = { today: report, requested: report };
+  const { series, spend } = projectFactorySpend(metrics, bundle);
+  assert.equal(series.find(({ bucket }) => bucket.endsWith("T10"))?.pricedUsd, 0);
+  const plan = series.find(({ bucket }) => bucket.endsWith("T11"));
+  assert.equal(plan?.mergedPrs, 1);
+  assert.equal(plan?.pricedSteps, 2);
+  assert.equal(plan?.pricedUsd, null);
+  assert.equal(plan?.costPerMergedPr, null);
+  assert.equal(spend.pricedUsd, null);
+  assert.equal(spend.costPerMergedPr, null);
+  const cost = liveAnalyticsCost(store, bundle, metrics, undefined);
+  assert.deepEqual(cost.todayBreakdown?.total, { exactUsd: null, knownCacheProxyUsd: 0, cacheUnknownRange: null,
+    antigravityListUsd: 2, partial: false });
+  assert.equal(cost.todayCompare.currentUsd, null);
 });
 
 test("Today omits history-only models and uses classified Carbon fallback only at model scope", (t) => {

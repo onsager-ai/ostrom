@@ -288,12 +288,12 @@ Ostrom can still read previously imported pilot-attempt snapshots.
 Live Semon freshness defaults to 30 minutes and can be changed with
 `OSTROM_SEMON_STALE_THRESHOLD_MINUTES`.
 
-Analytics Cost uses Semon's selected calendar window for Today. Selected hourly buckets carry
-amounts and token totals while pricing counts are available in UTC history. A zero hourly amount
-needs coverage for the same bucket. In a fractional-offset zone such as Asia/Kolkata, the local
-hour crosses UTC hour boundaries and a zero without coverage appears as missing. Positive amounts
-come directly from the selected bucket. Semon needs to supply pricing counts for those local hours
-before Ostrom can distinguish measured zero from missing pricing there.
+Analytics Cost uses Semon's selected calendar window for Today. Hourly charts display the selected
+interval in the viewer's timezone. A zero requires evidence from the same interval. Matching UTC
+history can confirm an empty hour, but its pricing count includes catalog-priced subscription turns
+and cannot confirm a metered zero for an hour with usage. Hours that cross UTC boundaries use the
+selected bucket's positive spend directly. They leave the zero and per-output amounts unavailable
+when the corresponding UTC counts cover a different interval.
 
 The guarded daily Semon pricing-pilot import is installed from
 `contrib/systemd/ostrom-pricing-pilot-import.{sh,service,timer}`. It reads a two-hour UTC window;

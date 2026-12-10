@@ -1693,6 +1693,7 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
   const bucketZoneLabel = ({ granularity, timeZone, timeZoneOffset }) =>
     `${granularity === "hour" ? "Hours" : "Days"} in ${zoneLabel(timeZone, timeZoneOffset)}`;
   const bucketTime = (bucket) => Date.parse(bucket.length === 13 ? `${bucket}:00:00Z` : bucket);
+  const bucketStart = ({ bucket, spendInterval }) => spendInterval ? Date.parse(spendInterval.from) : bucketTime(bucket);
   const latestCompleteIndex = (rows) => {
     const index = rows.findLastIndex((row) => !row.partial);
     return index < 0 ? rows.length - 1 : index;
@@ -1702,20 +1703,20 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
       month: "short", day: "numeric", timeZone: "UTC",
     }).format(new Date(row.bucket.slice(0, 10)));
     const clock = new Intl.DateTimeFormat("en-GB", { timeZone, hour: "2-digit", minute: "2-digit", hourCycle: "h23" });
-    const start = bucketTime(row.bucket);
-    return `${clock.format(start)}–${clock.format(start + 3_600_000)}`;
+    const start = bucketStart(row);
+    const end = row.spendInterval ? Date.parse(row.spendInterval.to) : start + 3_600_000;
+    return `${clock.format(start)}–${clock.format(end)}`;
   }
-  function bucketDisplay({ bucket }, timeZone = activeTimeZone()) {
-    if (bucket.length !== 13) return bucket;
-    if (timeZone === "UTC") return `${bucket.replace("T", " ")}:00`;
-    const time = bucketTime(bucket);
+  function bucketDisplay(row, timeZone = activeTimeZone()) {
+    if (row.bucket.length !== 13) return row.bucket;
+    const time = bucketStart(row);
     const clock = new Intl.DateTimeFormat("en-GB", { timeZone, hour: "2-digit", minute: "2-digit", hourCycle: "h23" });
     return `${zoneDay(time, timeZone)} ${clock.format(time)}`;
   }
-  function bucketZone({ bucket }, timeZone = activeTimeZone(), offset) {
-    if (bucket.length === 13 && timeZone !== "UTC") {
+  function bucketZone(row, timeZone = activeTimeZone(), offset) {
+    if (row.bucket.length === 13 && timeZone !== "UTC") {
       const formatter = new Intl.DateTimeFormat("en-US", { timeZone, timeZoneName: "shortOffset" });
-      offset = formatter.formatToParts(bucketTime(bucket)).find(({ type }) => type === "timeZoneName").value.replace(/^GMT(?:[+-]0(?::00)?)?$/, "UTC").replace("GMT", "UTC");
+      offset = formatter.formatToParts(bucketStart(row)).find(({ type }) => type === "timeZoneName").value.replace(/^GMT(?:[+-]0(?::00)?)?$/, "UTC").replace("GMT", "UTC");
     }
     return zoneLabel(timeZone, offset);
   }
@@ -5368,7 +5369,7 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
       full.textContent = `Inspecting ${current}${compared ? ` vs ${compared}` : ""}${showZone ? ` · ${bucketZone(row, timeZone, timeZoneOffset)}` : ""}`;
       short.textContent = `${day(current)}${current.length > 10 ? `, ${current.slice(11)}` : ""}${compared ? ` vs ${day(compared)}` : ""}`;
       short.title = showZone && row.bucket.length === 13
-        ? `${full.textContent} · UTC ${[row, priorBucket].filter(Boolean).map(({ bucket }) => isoTime(bucketTime(bucket))).join(" · ")}`
+        ? `${full.textContent} · UTC ${[row, priorBucket].filter(Boolean).map((bucket) => isoTime(bucketStart(bucket))).join(" · ")}`
         : full.textContent;
       previous.disabled = index === 0;
       next.disabled = index === rows.length - 1;
@@ -5467,7 +5468,7 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
     const todaySpend = factory.todayPricedUsd !== undefined ? factory.todayPricedUsd : (() => {
       const spendRows = factory.spendSeries ?? factory.series;
       const todayRows = factory.granularity === "hour"
-        ? spendRows.filter((row) => zoneDay(bucketTime(row.bucket), spendZone) === today)
+        ? spendRows.filter((row) => zoneDay(bucketStart(row), spendZone) === today)
         : spendRows.filter((row) => row.bucket === today);
       return todayRows.some((row) => Number.isFinite(row.pricedUsd))
         ? todayRows.reduce((total, row) => total + (row.pricedUsd ?? 0), 0) : null;
@@ -6370,8 +6371,8 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
     }
     const deliveryBuckets = (rows) => rows.map(({ bucket, partial, completedGoals, mergedPrs, ownerInteractions, typedMessages, decisionPrompts }) =>
       ({ bucket, partial, completedGoals, mergedPrs, ownerInteractions, typedMessages, decisionPrompts }));
-    const costBuckets = (rows) => rows.map(({ bucket, partial, pricedUsd, costPerGoalDone, spendObservedAt }) =>
-      ({ bucket, partial, pricedUsd, costPerGoalDone, spendObservedAt }));
+    const costBuckets = (rows) => rows.map(({ bucket, partial, pricedUsd, costPerGoalDone, spendObservedAt, spendInterval }) =>
+      ({ bucket, partial, pricedUsd, costPerGoalDone, spendObservedAt, spendInterval }));
     const semonFields = (result, key) => {
       const { data, ...status } = result;
       return { ...status, data: data && {

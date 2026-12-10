@@ -3143,9 +3143,10 @@ test("Today cost ratios and repository counts use the clipped prior local day", 
     assert.equal(prior.to, new Date(priorEnd).toISOString());
     assert.equal(prior.series.reduce((sum, bucket) => sum + bucket.mergedPrs, 0), 1);
     assert.equal(prior.series.reduce((sum, bucket) => sum + bucket.completedGoals, 0), 1);
-    assert.deepEqual(summary.cost.todayCompare, { currentUsd: 4, priorUsd: 3, mode: "same_time_yesterday" });
-    assert.equal(summary.cost.completeDelta?.priorCostPerMergedPr, 3);
-    assert.equal(summary.cost.completeDelta?.priorCostPerGoalDone, 3);
+    assert.equal(summary.cost.todayBreakdown?.total.exactUsd, 4);
+    assert.deepEqual(summary.cost.todayCompare, { currentUsd: 5, priorUsd: 4, mode: "same_time_yesterday" });
+    assert.equal(summary.cost.completeDelta?.priorCostPerMergedPr, 4);
+    assert.equal(summary.cost.completeDelta?.priorCostPerGoalDone, 4);
     assert.equal(summary.cost.completeDelta?.priorCompletedGoals, 1);
     assert.equal(summary.cost.completeDelta?.priorMergedPrs, 1);
     assert.equal(summary.delivery.mergedPrsByRepo.find(({ repository }) => repository === "org/before")?.prior, 1);
@@ -3153,16 +3154,19 @@ test("Today cost ratios and repository counts use the clipped prior local day", 
   });
 });
 
-test("Today projects exact prior hourly spend from the live report and keeps unpriced usage unavailable", (t) => {
+test("Today projects metered prior hours and distinguishes empty hours from unpriced usage", (t) => {
   const now = "2026-12-03T03:30:00Z";
   const store = memory(t, () => now);
   const base = semonSpendV2Fixture(now, { range: "today", granularity: "hour" });
-  const amount = base.window.current;
+  const amount = { ...base.window.current, exact_usd: 0, metered_exact_usd: 0, metered_exact_plus_proxy_usd: 0,
+    exact_plus_proxy_usd: 0, antigravity_list_usd: 0, total_tokens: 0, priced_steps: 0, unpriced_tokens: 0, unpriced_steps: 0 };
   const hours = [
-    { bucket: "2026-12-02T00", ...amount, exact_usd: 2, total_tokens: 10 },
-    { bucket: "2026-12-02T01", ...amount, exact_usd: 0, total_tokens: 0, priced_steps: 0, unpriced_steps: 0 },
-    { bucket: "2026-12-02T02", ...amount, exact_usd: 0, total_tokens: 8, priced_steps: 0, unpriced_steps: 2 },
-    { bucket: "2026-12-02T03", ...amount, exact_usd: 3, total_tokens: 10 },
+    { bucket: "2026-12-02T00", ...amount, exact_usd: 1, metered_exact_usd: 1, metered_exact_plus_proxy_usd: 2,
+      exact_plus_proxy_usd: 2, total_tokens: 10, priced_steps: 1 },
+    { bucket: "2026-12-02T01", ...amount },
+    { bucket: "2026-12-02T02", ...amount, total_tokens: 8, unpriced_steps: 2, unpriced_tokens: 8 },
+    { bucket: "2026-12-02T03", ...amount, exact_usd: 2, metered_exact_usd: 2, metered_exact_plus_proxy_usd: 3,
+      exact_plus_proxy_usd: 3, total_tokens: 10, priced_steps: 1 },
   ];
   const report = parseSemonSpendV2({ ...base, buckets: { ...base.buckets, hourly_48h: hours },
     window: { ...base.window, buckets: [{ ...base.window.buckets[0]!, bucket: "2026-12-03T00:00Z" }] } });
@@ -3179,7 +3183,7 @@ test("Today projects exact prior hourly spend from the live report and keeps unp
     assert.equal(previous, 2);
     assert.equal(current! / previous! - 1, 1);
     assert.equal(cost.completeDelta?.comparisonBasis, "same_time_yesterday");
-    assert.equal(cost.completeDelta?.priorPricedUsd, 3);
+    assert.equal(cost.completeDelta?.priorPricedUsd, 4);
   }
 });
 

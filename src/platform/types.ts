@@ -752,7 +752,11 @@ export interface CalendarZone {
 }
 
 export type FactorySpendBucket = Pick<FactoryBucket, "bucket" | "label" | "pricedUsd" | "pricedSteps" | "unpricedSteps"
-  | "spendObservedAt" | "completedGoals" | "mergedPrs" | "costPerGoalDone" | "costPerMergedPr"> & { partial: boolean };
+  | "spendObservedAt" | "completedGoals" | "mergedPrs" | "costPerGoalDone" | "costPerMergedPr"> & {
+    partial: boolean;
+    /** Selected spend interval when it differs from the UTC activity bucket. */
+    spendInterval?: { from: string; to: string };
+  };
 
 export interface FactoryRangeMetrics extends CalendarZone {
   range: typeof factoryRanges[number] | "custom";
@@ -791,7 +795,7 @@ export interface FactoryRangeMetrics extends CalendarZone {
   ciVerifiedMergeRate: Omit<FactoryMetrics["ciVerifiedMergeRate"], "windowDays"> & { windowDays: number };
 }
 
-export type FactorySeriesBucket = FactoryBucket & { partial: boolean };
+export type FactorySeriesBucket = FactoryBucket & Pick<FactorySpendBucket, "partial" | "spendInterval">;
 export type FactoryResponse = FactoryRangeMetrics & { sourceFreshness: SourceFreshness[] };
 
 export interface AnalyticsSpendDigest {

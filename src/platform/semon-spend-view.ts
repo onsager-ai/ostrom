@@ -140,9 +140,33 @@ export function liveSpendReader(
   };
 }
 
-function spendBucketTime(bucket: string) {
-  const offset = bucket.endsWith("Z") ? "Z" : bucket.slice(-6);
-  return Date.parse(`${bucket.slice(0, 13)}:00:00${offset}`);
+type SpendInterval = { start: number; end: number };
+
+function selectedSpendHour(bucket: string, zone: ReturnType<typeof calendarZone>): SpendInterval | null {
+  const suffix = bucket.endsWith("Z") ? "Z" : bucket.slice(-6);
+  const start = Date.parse(`${bucket.slice(0, 13)}:00:00${suffix}`);
+  const end = start + hourMs;
+  if (!Number.isFinite(start)) return null;
+  const offset = suffix === "Z" ? 0 : Date.parse(`${bucket.slice(0, 13)}:00:00Z`) - start;
+  const matches = (time: number) => {
+    const name = zone.offsetAt(time);
+    if (name === "UTC") return offset === 0;
+    const [, sign, hours, minutes = "0"] = /^UTC([+-])(\d{1,2})(?::(\d{2}))?$/.exec(name) ?? [];
+    return (sign === "-" ? -1 : 1) * (Number(hours) * 60 + Number(minutes)) * 60_000 === offset;
+  };
+  const startsInOffset = matches(start);
+  const endsInOffset = matches(end - 1);
+  if (startsInOffset && endsInOffset) return { start, end };
+  if (!startsInOffset && !endsInOffset) return null;
+  // Semon intersects the labeled wall-clock hour with the applicable timezone offset segment.
+  let low = start + 1;
+  let high = end - 1;
+  while (low < high) {
+    const middle = Math.floor((low + high) / 2);
+    if (matches(middle) === startsInOffset) low = middle + 1;
+    else high = middle;
+  }
+  return startsInOffset ? { start, end: low } : { start: low, end };
 }
 
 type MeteredBucket = Parameters<typeof meteredUsd>[0] & { total_tokens: number };
@@ -151,32 +175,37 @@ const hasMeteredSpend = (bucket: MeteredBucket, pricedSteps = 0, unpricedSteps?:
   meteredUsd(bucket) > 0 || bucket.total_tokens === 0 || pricedSteps > 0 || unpricedSteps === 0;
 
 type TodayMeteredCost = Pick<SpendWindow["current"],
-  "metered_exact_plus_proxy_usd" | "antigravity_list_usd" | "total_tokens"> & TodayCacheCoverage;
+  "metered_exact_plus_proxy_usd" | "exact_plus_proxy_usd" | "antigravity_list_usd" | "total_tokens"> & TodayCacheCoverage;
 
-function todayMeteredUsd(row: TodayMeteredCost, pricedSteps = 0, unpricedSteps?: number, unpricedTokens = 0) {
-  const usd = row.metered_exact_plus_proxy_usd;
-  const cacheUnknown = todayCacheUnknown(row);
-  const empty = row.total_tokens === 0 && unpricedTokens === 0 && unpricedSteps === 0 && row.antigravity_list_usd === 0 && !cacheUnknown;
-  return usd > 0 || pricedSteps > 0 && !cacheUnknown || empty ? usd : null;
+function todayMeteredUsd(row: TodayMeteredCost, coverage?: SpendWindow["current"]) {
+  if (row.metered_exact_plus_proxy_usd > 0) return row.metered_exact_plus_proxy_usd;
+  // The producer counts catalog-priced plan usage in priced_steps as well.
+  const empty = row.total_tokens === 0 && row.exact_plus_proxy_usd === 0 && row.antigravity_list_usd === 0 && !todayCacheUnknown(row)
+    && coverage !== undefined && coverage.total_tokens === 0 && coverage.priced_steps === 0 && coverage.unpriced_steps === 0
+    && coverage.unpriced_tokens === 0 && coverage.exact_plus_proxy_usd === 0 && coverage.antigravity_list_usd === 0
+    && coverage.metered_exact_plus_proxy_usd === 0 && !todayCacheUnknown(coverage);
+  return empty ? 0 : null;
 }
 
-const todayTotalMeteredUsd = (row: SpendWindow["current"]) =>
-  todayMeteredUsd(row, row.priced_steps, row.unpriced_steps, row.unpriced_tokens);
+const todayTotalMeteredUsd = (row: SpendWindow["current"]) => todayMeteredUsd(row, row);
 
 export function projectPriorHourlySpend(prior: FactoryRangeMetrics, { requested, today }: WindowedSpend): FactorySeriesBucket[] {
   // History contains whole UTC hours. A local window starting mid-hour has different bucket boundaries.
   if (Date.parse(prior.from) % hourMs !== 0) return prior.series;
   const report = requested?.buckets.hourly_48h.length ? requested : today;
   if (!report) return prior.series;
+  const zone = calendarZone(prior.timeZone);
   const hours = new Map(report.buckets.hourly_48h.map((row) => [row.bucket, row]));
   return prior.series.map((row) => {
     const measured = hours.get(row.bucket);
     if (!measured) return row;
+    const start = Date.parse(`${row.bucket}:00:00Z`);
+    if (!zone.hourLabel(start).endsWith(":00") || zone.offsetAt(start) !== zone.offsetAt(start + hourMs - 1)) return row;
     const pricedUsd = todayTotalMeteredUsd(measured);
     return { ...row, pricedUsd, spendObservedAt: pricedUsd === null ? null : report.generated_at_utc,
       pricedSteps: measured.priced_steps, unpricedSteps: measured.unpriced_steps,
-      costPerGoalDone: pricedUsd === null ? null : ratio(pricedUsd, row.completedGoals),
-      costPerMergedPr: pricedUsd === null ? null : ratio(pricedUsd, row.mergedPrs),
+      costPerGoalDone: pricedUsd === null || row.partial ? null : ratio(pricedUsd, row.completedGoals),
+      costPerMergedPr: pricedUsd === null || row.partial ? null : ratio(pricedUsd, row.mergedPrs),
     };
   });
 }
@@ -201,43 +230,67 @@ export function projectFactorySpend(metrics: FactoryRangeMetrics, bundle: Window
   const hourly = metrics.granularity === "hour";
   const window = report?.window;
   const partialWindow = partialCustomSpendWindow(metrics);
-  const buckets = new Map(window?.buckets.map((row) =>
-    [row.bucket.length > 10 ? new Date(spendBucketTime(row.bucket)).toISOString().slice(0, 13) : row.bucket, row]));
+  const start = Date.parse(metrics.from);
+  const end = Date.parse(metrics.to);
+  const cutoff = at === null ? NaN : Date.parse(at);
+  const zone = calendarZone(metrics.timeZone);
+  const buckets = new Map<string, { measured: SpendWindow["buckets"][number]; interval?: SpendInterval } | null>();
+  if (window?.granularity === metrics.granularity && window.tz === metrics.timeZone) {
+    for (const measured of window.buckets) {
+      const labelDay = measured.bucket.slice(0, 10);
+      if (labelDay < window.from_date || labelDay > window.to_date) continue;
+      if (!hourly) {
+        if (measured.bucket.length === 10) buckets.set(measured.bucket, { measured });
+        continue;
+      }
+      if (measured.bucket.length === 10) continue;
+      const interval = selectedSpendHour(measured.bucket, zone);
+      if (!interval || interval.start < start || interval.start > cutoff || interval.start >= end
+        || (measured.partial ? Math.min(cutoff, interval.end) : interval.end) > end) continue;
+      const key = new Date(interval.start).toISOString().slice(0, 13);
+      // Two selected intervals can start within the same UTC hour around an offset change.
+      buckets.set(key, buckets.has(key) ? null : { measured, interval });
+    }
+  }
   const history = new Map((hourly ? report?.buckets.hourly_48h : window?.tz === "UTC" ? report?.buckets.daily_90d : [])
     ?.map((row) => [row.bucket, row]));
   let bucketEstimatedUsd: number | undefined;
   const series = metrics.series.map((row) => {
-    const measured = buckets.get(row.bucket);
+    const point = buckets.get(row.bucket);
+    const measured = point?.measured;
+    const interval = point?.interval;
     if (measured && partialWindow) {
       const { start, end, zone } = partialWindow;
-      const bucketStart = hourly ? spendBucketTime(measured.bucket) : zone.start(measured.bucket);
-      const bucketEnd = hourly ? bucketStart + hourMs : zone.start(offsetDay(measured.bucket, 1));
+      const bucketStart = interval?.start ?? zone.start(measured.bucket);
+      const bucketEnd = interval?.end ?? zone.start(offsetDay(measured.bucket, 1));
       // An aggregate bucket cannot isolate spend across a custom boundary inside it.
       if (bucketStart < start || bucketEnd > end) return row;
     }
     const utc = history.get(row.bucket);
-    const aligned = !hourly || (measured !== undefined && spendBucketTime(measured.bucket) % hourMs === 0);
-    const steps = aligned && utc?.total_tokens === measured?.total_tokens ? utc : undefined;
+    const aligned = !hourly || (interval !== undefined && interval.start % hourMs === 0 && interval.end - interval.start === hourMs);
+    const sameCutoff = !interval || measured?.partial === (cutoff < interval.end);
+    const steps = aligned && sameCutoff && utc?.total_tokens === measured?.total_tokens ? utc : undefined;
     // Selected buckets omit pricing counts. Whole-window counts cannot resolve an ambiguous zero.
     let pricedUsd: number | null = null;
     if (measured) {
       if (isToday) {
-        pricedUsd = todayMeteredUsd(measured, steps?.priced_steps, steps?.unpriced_steps, steps?.unpriced_tokens);
+        pricedUsd = todayMeteredUsd(measured, steps);
       } else {
         const metered = meteredUsd(measured);
-        if (metered > 0 || ((!hourly || steps !== undefined) && hasMeteredSpend(measured, steps?.priced_steps,
-          steps?.unpriced_steps ?? window?.current.unpriced_steps))) pricedUsd = metered;
+        if (metered > 0 || (hourly ? todayMeteredUsd(measured, steps) === 0
+          : hasMeteredSpend(measured, steps?.priced_steps, steps?.unpriced_steps ?? window?.current.unpriced_steps))) pricedUsd = metered;
       }
     }
     if (partialWindow && pricedUsd !== null && measured?.cache_estimated_usd !== undefined) {
       bucketEstimatedUsd = (bucketEstimatedUsd ?? 0) + measured.cache_estimated_usd;
     }
     return {
-      ...row, partial: row.partial || measured?.partial === true,
+      ...row, partial: row.partial || measured?.partial === true || (interval !== undefined && cutoff < interval.end),
+      ...(interval && !aligned && { spendInterval: { from: new Date(interval.start).toISOString(), to: new Date(interval.end).toISOString() } }),
       pricedUsd, spendObservedAt: pricedUsd === null ? null : at,
       pricedSteps: steps?.priced_steps ?? null, unpricedSteps: steps?.unpriced_steps ?? null,
-      costPerGoalDone: pricedUsd === null ? null : ratio(pricedUsd, row.completedGoals),
-      costPerMergedPr: pricedUsd === null ? null : ratio(pricedUsd, row.mergedPrs),
+      costPerGoalDone: pricedUsd === null || !aligned ? null : ratio(pricedUsd, row.completedGoals),
+      costPerMergedPr: pricedUsd === null || !aligned ? null : ratio(pricedUsd, row.mergedPrs),
     };
   });
   const bucketsWithSpend = series.filter(({ pricedUsd }) => pricedUsd !== null).length;
@@ -325,7 +378,8 @@ function todayCacheUnknown(row: TodayCacheCoverage) {
 
 function hasTodayUsage(row: TodayCost) {
   return row.total_tokens > 0 || row.priced_steps > 0 || row.unpriced_steps > 0 || row.unpriced_tokens > 0
-    || row.metered_exact_plus_proxy_usd > 0 || row.antigravity_list_usd > 0 || row.usd_est != null || todayCacheUnknown(row);
+    || row.metered_exact_plus_proxy_usd > 0 || row.exact_plus_proxy_usd > 0 || row.antigravity_list_usd > 0
+    || row.usd_est != null || todayCacheUnknown(row);
 }
 
 function todaySpendAmounts(rows: TodayCost[]): AnalyticsTodaySpend {
@@ -337,8 +391,8 @@ function todaySpendAmounts(rows: TodayCost[]): AnalyticsTodaySpend {
     // Both producer versions exclude unknown-cache midpoints from the metered point.
     const proxy = Math.max(0, row.metered_exact_plus_proxy_usd - row.metered_exact_usd);
     hasUsage ||= hasTodayUsage(row);
-    if (row.metered_exact_usd > 0 || (!partial && proxy === 0 && row.antigravity_list_usd === 0
-      && (row.priced_steps > 0 || row.usd_est === 0))) {
+    if (row.metered_exact_usd > 0 || (!partial && proxy === 0 && row.exact_plus_proxy_usd === 0
+      && row.antigravity_list_usd === 0 && row.usd_est === 0)) {
       exactUsd += row.metered_exact_usd;
       total.exactUsd = exactUsd;
     }

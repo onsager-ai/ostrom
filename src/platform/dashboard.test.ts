@@ -8737,6 +8737,60 @@ test("Analytics Cost shows yesterday’s matching hour and one readable factory 
   assertNoCostJargon(panel);
 });
 
+test("Analytics Today Cost renders local fractional hours and classified spend in the headline, lane and model rows", async (t) => {
+  const now = "2026-12-04T12:00:00Z";
+  const timeZone = "Asia/Kolkata";
+  const { store, responseFor, globals } = analyticsFixture(t, now);
+  store.createLane({ slug: "api-lane", name: "API lane" });
+  store.createLane({ slug: "plan-lane", name: "Plan lane" });
+  const tz = store.readFactoryMetricsForRange({ range: "today", tz: timeZone }).timeZone;
+  const raw = semonSpendV2Fixture(now, { range: "today", granularity: "hour", tz });
+  const metered = { ...raw.window.current, metered_exact_plus_proxy_usd: 6, exact_plus_proxy_usd: 6,
+    antigravity_list_usd: 0, unpriced_steps: 0, unpriced_tokens: 0, cache_unknown_steps: 1, cache_unknown_tokens: 8,
+    cache_unknown_usd_range: [1, 3] };
+  const plan = { ...raw.window.prior_comparable, exact_usd: 0, metered_exact_usd: 0, metered_exact_plus_proxy_usd: 0,
+    exact_plus_proxy_usd: 2, antigravity_list_usd: 2, usd_est: 7 };
+  const report = parseSemonSpendV2({ ...raw, billing_headline: { ...raw.billing_headline,
+    subscription_list_equivalent: [{ route: "antigravity", label: "Antigravity", kind: "point",
+      today_usd: 7, prev_7d_daily_avg_usd: null }],
+  }, window: { ...raw.window,
+    current: { ...metered, antigravity_list_usd: 2, exact_plus_proxy_usd: 8 },
+    by_scope: [
+      { ...raw.window.by_scope[0]!, ...metered, lane: "api-lane" },
+      { ...raw.window.by_scope[0]!, ...plan, lane: "plan-lane" },
+    ],
+    by_harness_model: [
+      { ...raw.window.by_harness_model[0]!, ...metered, cache_unknown: true },
+      { ...raw.window.by_harness_model[0]!, ...plan, harness: "antigravity", model: "gemini-4-carbon" },
+    ],
+    buckets: [{ ...raw.window.buckets[0]!, bucket: "2026-12-04T17:00+05:30", metered_exact_plus_proxy_usd: 6, partial: true }],
+  } });
+  const bundle = { today: report, requested: report };
+  const browser = await previewFunctions(true, (path) => {
+    const url = new URL(path, "https://ostrom.invalid");
+    const options = Object.fromEntries(url.searchParams);
+    if (url.pathname === "/v1/factory") return projectFactorySpend(store.readFactoryMetricsForRange(options), bundle);
+    if (url.pathname === "/v1/analytics/summary") return store.readAnalyticsSummary(options, now, bundle);
+    return responseFor(path);
+  }, { hash: "#analytics/cost?range=today", globals, timeZone, mobile: true });
+  await browserTurn();
+  const panel = analyticsPanelsOf(browser.element("view"))[1]!;
+  const headline = panel.querySelector(".kpi-cell")!;
+  assert.equal(headline.querySelector(".kpi-val")?.textContent, "$4.00");
+  assert.match(previewText(headline), /Partial · Exact subtotal · \$2\.00 known-cache proxy · \$1\.00–\$3\.00 cache range · \$2\.00 plan list estimate/);
+  const drivers = (title: string) => panel.querySelectorAll(".band").find((card) => card.querySelector("h2")?.textContent === title)!
+    .querySelectorAll(".today-spend-row").map(previewText);
+  assert.match(drivers("Spend by Lane")[0]!, /api-lane \$4\.00.*\$2\.00 known-cache proxy/);
+  assert.match(drivers("Spend by Lane")[1]!, /plan-lane Unavailable.*\$2\.00 plan list estimate/);
+  assert.match(drivers("Top Models")[0]!, /example-model · codex \$4\.00.*cache range/);
+  assert.match(drivers("Top Models")[1]!, /gemini-4-carbon · antigravity Unavailable.*\$7\.00 plan list estimate/);
+  const chart = panel.querySelectorAll(".analytics-multiple").find(({ dataset }) => dataset.metric === "pricedUsd")!;
+  const hit = chart.querySelectorAll("rect").filter(({ attrs }) => attrs.get("class") === "analytics-hit").at(-2);
+  hit?.events.get("click")?.();
+  assert.match(previewText(chart.querySelector(".analytics-readout")!), /17:00–18:00 · \$6\.00.*In progress/);
+  assert.match(previewText(panel.querySelector(".analytics-scrub-full")!), /Inspecting 2026-12-04 17:00/);
+});
+
 test("Analytics Cost uses local Today buckets and preserves historical custom ranges", async () => {
   const fixture = operationsFixture();
   const now = Date.parse("2026-12-03T09:00:00Z");
