@@ -10,7 +10,7 @@ import { calendarZone, previousDayWindow, type PlatformStore } from "./store.ts"
 import { dashboardSpendWindows, spendWindow } from "./types.ts";
 import type { AnalyticsCostUnpriced, AnalyticsCostWindowBreakdown, AnalyticsSpendDigest, AnalyticsSummary, AnalyticsTodaySpend,
   AnalyticsTodaySpendBreakdown, AnalyticsWindowModelSpend, AnalyticsWindowRouteSpend,
-  FactoryRangeMetrics, FactorySeriesBucket,
+  FactoryRangeMetrics, FactorySeriesBucket, FactorySpendBucket,
 } from "./types.ts";
 
 const ratio = (numerator: number, denominator: number) => denominator === 0 ? null : numerator / denominator;
@@ -307,9 +307,15 @@ export function projectFactorySpend(metrics: FactoryRangeMetrics, bundle: Window
     return project(row, points?.length === 1 ? points[0] : undefined);
   });
   // Keep split spend intervals out of the UTC activity series, where counts cannot be split.
-  const spendSeries = splitHours ? series.flatMap((row) => {
+  const spendSeries = splitHours ? series.flatMap<FactorySpendBucket>((row) => {
     const points = buckets.get(row.bucket);
-    return points && points.length > 1 ? points.map((point) => project(row, point)) : [row];
+    if (!points || points.length < 2) return [row];
+    return points.map((point) => {
+      const { bucket, label, partial, spendInterval, pricedUsd, spendObservedAt, pricedSteps, unpricedSteps } = project(row, point);
+      return { bucket, label, partial, ...(spendInterval && { spendInterval }), pricedUsd,
+        spendObservedAt: spendObservedAt ?? null, pricedSteps, unpricedSteps,
+        completedGoals: null, mergedPrs: null, costPerGoalDone: null, costPerMergedPr: null };
+    });
   }) : undefined;
   const spendRows = spendSeries ?? series;
   const bucketsWithSpend = spendRows.filter(({ pricedUsd }) => pricedUsd !== null).length;

@@ -752,7 +752,9 @@ export interface CalendarZone {
 }
 
 export type FactorySpendBucket = Pick<FactoryBucket, "bucket" | "label" | "pricedUsd" | "pricedSteps" | "unpricedSteps"
-  | "spendObservedAt" | "completedGoals" | "mergedPrs" | "costPerGoalDone" | "costPerMergedPr"> & {
+  | "spendObservedAt" | "costPerGoalDone" | "costPerMergedPr"> & {
+    completedGoals: number | null;
+    mergedPrs: number | null;
     partial: boolean;
     /** Selected spend interval when it differs from the UTC activity bucket. */
     spendInterval?: { from: string; to: string };

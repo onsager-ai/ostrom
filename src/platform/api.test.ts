@@ -446,6 +446,39 @@ test("Today Factory and Analytics keep cache estimates outside metered unit cost
   });
 });
 
+test("live Factory splits spend without duplicating the UTC hour's activity", async (t) => {
+  const directory = mkdtempSync(join(tmpdir(), "ostrom-split-spend-"));
+  t.after(() => rmSync(directory, { recursive: true, force: true }));
+  const { tokenFile } = semonFixtureToken(directory);
+  const at = "2026-04-04T15:45:00.000Z";
+  const tz = "Australia/Lord_Howe";
+  const report = semonSpendV2Fixture(at, { range: "today", granularity: "hour", tz, windowDay: "2026-04-05" });
+  const bucket = (label: string, usd: number, partial: boolean) => ({
+    ...report.window.buckets[0]!, bucket: label, partial, exact_usd: usd, metered_exact_usd: usd,
+    metered_exact_plus_proxy_usd: usd, exact_plus_proxy_usd: usd, antigravity_list_usd: 0,
+  });
+  report.window.buckets = [
+    bucket("2026-04-05T01:00+10:30", 4, false),
+    bucket("2026-04-05T02:00+10:30", 2, true),
+  ];
+  const { store, client } = await fixture(t, () => at, {
+    OSTROM_SEMON_BASE_URL: semonFixtureUrl, OSTROM_SEMON_TOKEN_FILE: tokenFile,
+  }, undefined, async () => Response.json(report));
+  const lane = store.createLane({ slug: "split", name: "Split" });
+  store.setGoal({ laneId: lane.id, statement: "Ship", metricName: "Releases", metricTarget: 1, weekStart: weekOf(at) });
+  store.completeGoal(lane.id, { metricCurrent: 1 });
+  store.upsertGitHubMergedPrs([{ repository: "example/split", number: 1, mergedAt: "2026-04-04T15:15:00.000Z" }]);
+
+  const factory = await client.request<FactoryRangeMetrics>("GET", `/v1/factory?range=today&tz=${encodeURIComponent(tz)}`);
+  const hour = factory.series.find(({ bucket }) => bucket === "2026-04-04T15");
+  assert.equal(hour?.completedGoals, 1);
+  assert.equal(hour?.mergedPrs, 1);
+  assert.deepEqual(factory.spendSeries?.filter(({ bucket }) => bucket === "2026-04-04T15")
+    .map(({ pricedUsd, completedGoals, mergedPrs }) => [pricedUsd, completedGoals, mergedPrs]), [
+    [4, null, null], [2, null, null],
+  ]);
+});
+
 test("live Factory and Analytics spend respect rolling and custom range boundaries", async (t) => {
   const directory = mkdtempSync(join(tmpdir(), "ostrom-live-range-"));
   t.after(() => rmSync(directory, { recursive: true, force: true }));

@@ -1346,11 +1346,12 @@ function semonFeedbackRows(snapshot: SemonAnalyticsSnapshot | null, key: "attemp
 }
 
 function analyticsCostCompleteDelta(current: FactorySpendBucket[], prior: FactorySpendBucket[], daysBack: number, hourly = false): AnalyticsSummary["cost"]["completeDelta"] {
+  const complete = (day: FactorySpendBucket): day is FactorySpendBucket & Pick<FactoryDay, "completedGoals" | "mergedPrs"> =>
+    !day.partial && day.pricedSteps !== null && day.completedGoals !== null && day.mergedPrs !== null;
   const priorByDay = new Map(prior.map((day) => [day.bucket, day]));
   const pairs = current.flatMap((day, index) => {
     const before = hourly ? prior[index] : priorByDay.get(offsetDay(day.bucket, -daysBack));
-    return day.partial || day.pricedSteps === null || !before || before.partial || before.pricedSteps === null
-      ? [] : [[day, before] as const];
+    return before && complete(day) && complete(before) ? [[day, before] as const] : [];
   });
   if (!pairs.length) return null;
   const total = (index: 0 | 1) => {
