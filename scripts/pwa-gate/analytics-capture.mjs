@@ -20,7 +20,7 @@ try {
       for (const [width, height] of [[390, 844], [728, 900]]) {
         for (const colorScheme of ["light", "dark"]) {
           const viewport = { width, height };
-          const hash = `#analytics/${tab}?range=7d&compare=on`;
+          const hash = `#analytics${tab === "cost" ? "/cost" : ""}?range=7d&compare=on`;
           const name = `${side}/${tab}-${width}-${colorScheme}.png`;
           const context = await browser.newContext({ viewport, colorScheme, timezoneId: timeZone, locale: "en-US", deviceScaleFactor: 1 });
           try {
