@@ -3265,8 +3265,12 @@ test("flexible Factory trends select seven series, retain exact values and persi
     ["Goals done", "PRs merged", "Decision prompts", "Total interactions"]);
   assert.match(previewText(chart), /20% of recorded steps unpriced/);
   assert.match(previewText(chart), /Partial spend history/);
+  const ratioNote = chart.children.at(-1);
+  assert(ratioNote?.hidden);
   toggles[5]?.events.get("click")?.();
   toggles[6]?.events.get("click")?.();
+  assert.equal(ratioNote.hidden, false);
+  assert.equal(ratioNote.textContent, "Window spend ÷ goals finished (not per-output cost).");
   const plot = chart.querySelector(".trend-plot");
   assert(plot);
   assert(plot.querySelectorAll("text").some(({ textContent }) => /^\$[\d.]+$/.test(textContent)),
@@ -8805,8 +8809,10 @@ test("Today Cost keeps measured zero and compares only matching totals", async (
     assert.deepEqual(spend.map((card) => card.querySelector(".kpi-lbl")?.textContent),
       ["Today's spend", "Spend ÷ goals finished", ...(mergedPrs ? ["Spend ÷ PRs merged"] : [])]);
     assert(spend.every((card) => card.querySelector(".kpi-val")?.textContent === "$0.00"));
-    assert.equal(spend[1]?.querySelector(".kpi-foot")?.textContent, "1 goal");
-    if (mergedPrs) assert.equal(spend[2]?.querySelector(".kpi-foot")?.textContent, "1 merged PR");
+    assert.deepEqual(spend[1]?.querySelectorAll(".kpi-foot").map(({ textContent }) => textContent),
+      ["1 goal", "Window spend ÷ goals finished (not per-output cost)."]);
+    if (mergedPrs) assert.deepEqual(spend[2]?.querySelectorAll(".kpi-foot").map(({ textContent }) => textContent),
+      ["1 merged PR", "Window spend ÷ PRs merged (not per-output cost)."]);
     else assert.match(previewText(panel), mergedPrs === 0 ? /unavailable — 0 merged PRs/ : /unavailable — Merge count unavailable/);
     assert(spend.every((card) => !card.querySelector(".pill")));
     assert.doesNotMatch(spend.map(previewText).join(" "), /as of|UTC|Asia\//i);
@@ -8849,6 +8855,9 @@ test("Shanghai Cost keeps prior comparisons on their measured windows", async (t
   const badges = () => kpis().flatMap((cell) => cell.querySelectorAll(".pill"));
   assert.deepEqual(kpis().map((cell) => cell.querySelector(".kpi-lbl")?.textContent),
     ["Spend", "Today's spend", "Spend ÷ goals finished", "Spend ÷ PRs merged"]);
+  const goalRatioChart = cost.querySelectorAll(".analytics-multiple").find(({ dataset }) => dataset.metric === "costPerGoalDone");
+  assert.equal(goalRatioChart?.querySelector("h2")?.textContent, "Spend ÷ goals finished");
+  assert.match(previewText(goalRatioChart!), /Window spend ÷ goals finished \(not per-output cost\)\./);
   assert.deepEqual(badges(), []);
   const topbar = browser.element("analytics-topbar-controls");
   assert.equal(browser.element("snapshot-age").textContent, "2 data sources are delayed");
@@ -10451,7 +10460,7 @@ test("Analytics Health renders distinct cost classes, observations, and the shad
   assert.equal(panel.hidden, false);
   const cards = panel.querySelectorAll(".band");
   assert.deepEqual(cards.map((card) => card.querySelector("h2")?.textContent), [
-    "System Health (Shadow)", "Cost per accepted deliverable", "Quality", "Throughput", "Delivery flow", "Coordination load",
+    "System Health (Shadow)", "Spend ÷ outputs finished", "Quality", "Throughput", "Delivery flow", "Coordination load",
     "Advisory Rules (R1–R6 · Shadow Only)",
   ]);
   assert.match(previewText(cards[0]!), /Shadow mode · Read-only · No actuation.*Known signal gaps.*Per-agent identity.*Semon rework-to-deliverable join/);
@@ -10460,6 +10469,7 @@ test("Analytics Health renders distinct cost classes, observations, and the shad
   assert.match(exact!, /Exact real compute.*\$6\.00\/PR.*live/);
   assert.match(plan!, /Subscription list-price shadow.*\$10\.00\/PR.*partial/);
   assert.equal(proxy, "Proxy & cache-unknown band band held after 3 QA fails on legacy-producer rollups missing");
+  assert.match(previewText(cards[1]!), /Window spend ÷ outputs finished \(not per-output cost\)\./);
   assert.doesNotMatch(previewText(cards[1]!), /\$16\.00\/PR/);
   assert.match(previewText(cards[1]!), /Semon \/api\/analytics\/spend.*observed just now.*fleet-wide accepted-deliverable denominator/);
   const pills = panel.querySelectorAll(".pill");
@@ -10573,7 +10583,7 @@ test("Analytics Health distinguishes uncomputed values from measured zero in all
     "Routine direct", "Mean pickup", "Chief p90 queue wait", "Lane to Chief / Chief to owner", "Queue backlog"]) {
     assert.equal(emptyRows.get(label), "Not computed yet", label);
   }
-  assert.equal(emptyRows.get("Cost denominators (7d)"), "0 PRs · 0 goals");
+  assert.equal(emptyRows.get("Outputs finished (7d)"), "0 PRs · 0 goals");
   assert.match(emptyRows.get("Merged PRs (7d)") ?? "", /^0 · 0 PRs\/day/);
   assert.match(emptyRows.get("Completed goals (7d)") ?? "", /^0 · 0 goals\/day/);
   assert.match(emptyRows.get("Rework") ?? "", /^0 multi-fail/);

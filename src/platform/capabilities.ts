@@ -2,6 +2,7 @@ import { ownerLineRule } from "./checkpoint-validation.ts";
 import { digestWindows } from "./digest.ts";
 import { hayekDeepRequestsPath } from "./hayek-routes.ts";
 import { productItemPath, productsPath } from "./product-read-routes.ts";
+import { weeklyPlanItemPath, weeklyPlanPageLimit, weeklyPlansPath } from "./weekly-plans.ts";
 import {
   announcementPriorities, budgetPeriods, budgetScopes, checkpointKinds, controlModelRuleIds, decisionAuthorities, decisionCategories,
   decisionStatuses, decisionUrgencies, etaWaitReasons, frictionKinds, frictionStatuses, laneHarnesses, laneRoles, laneStatuses, spendSources,
@@ -33,6 +34,7 @@ export const scopedExceptions = {
   E23: { surface: "Roster snapshot transport", reason: "Sync clients use raw HTTP response bytes and conditional reads." },
   E24: { surface: "Manager inbox routing controls", reason: "Pausing and resuming inbox routing require direct operator access to the private socket." },
   E25: { surface: "Dashboard Recent and seen receipts", reason: "Recent is a dashboard view. Seen receipts require a verified same-origin dashboard viewer." },
+  E26: { surface: "Weekly plan drafts", reason: "Draft writes use the private operator socket. Each accepted new draft appends a revision with asserted author attribution as its audit record. Retries and rejected attempts append neither a revision nor a capability audit entry." },
 } as const;
 
 export const callerIdentityFields = ["callerThread", "caller_thread", "decidedBy", "decided_by", "actor"] as const;
@@ -96,7 +98,7 @@ interface HttpCapability {
   path: string;
   altPaths?: readonly string[];
   action?: string;
-  writeAudit?: "advisory_log" | "audit_log";
+  writeAudit?: "advisory_log" | "audit_log" | "revision_history";
 }
 export interface Capability {
   id: CapabilityId;
@@ -663,6 +665,23 @@ export const capabilities: readonly Capability[] = [
   capability("CAP-117", "product_show", "Products", "read", "authenticated_reader",
     "Read a product card by ID.", cli("product show", 1, "", "product show <id>", { remote: true }),
     { method: "GET", path: productItemPath }, plannedUi, schema({ id: str }, ["id"])),
+  capability("CAP-118", "weekly_plan_list", "Weekly Plans", "read", "authenticated_reader",
+    "List weekly lane plan drafts for a UTC week.",
+    cli("plan list", 0, "week lane limit cursor", "plan list --week DATE [--lane SLUG] [--limit N] [--cursor CURSOR]", { remote: true }),
+    { method: "GET", path: weeklyPlansPath }, plannedUi,
+    schema({ week: str, lane: str, limit: { ...positiveInt, maximum: weeklyPlanPageLimit }, cursor: str }, ["week"])),
+  capability("CAP-119", "weekly_plan_show", "Weekly Plans", "read", "authenticated_reader",
+    "Read a weekly lane plan or an exact revision.",
+    cli("plan show", 1, "revision", "plan show <id> [--revision ID]", { remote: true }),
+    { method: "GET", path: weeklyPlanItemPath }, plannedUi, schema({ id: str, revision: str }, ["id"])),
+  capability("CAP-120", "weekly_plan_draft", "Weekly Plans", "write", "operator_socket",
+    "Append a pending weekly lane plan revision.",
+    cli("plan draft", 0, "stdin-json", "plan draft --stdin-json"),
+    { method: "POST", path: weeklyPlansPath, writeAudit: "revision_history" }, plannedUi,
+    schema({ lane: str, weekStart: str, expectedRevisionId: nullable(str), author: str, requestId: str, changeReason: str,
+      objective: str, scopeRefs: list(str), keyResults: list({ type: "object" }) },
+    ["lane", "weekStart", "expectedRevisionId", "author", "requestId", "changeReason", "objective", "keyResults"]),
+    { exception: "E26", reason: scopedExceptions.E26.reason }),
 ];
 
 interface LifecycleCommand {
@@ -842,6 +861,18 @@ export function renderCapabilityReferenceMarkdown() {
     "",
     "`ostrom roster snapshot` writes the raw `ostrom-roster/v1` JSON from the API. It uses a 5-second timeout and accepts up to 40,960 response bytes. Supply `--if-none-match` to revalidate an ETag. The command exits 0 for a snapshot, 3 for an unchanged snapshot, 2 for invalid usage, and 1 for transport or response errors.",
     "Lane slugs are immutable. Use `ostrom lane move` to change ownership. Creating, moving, or changing the status of a lane with the `chief-of-staff` or `coordinator` slug or the `chief_pm` or `coordinator` role requires a verified Cloudflare Access owner assertion on an M4 lane route.",
+    "", "## Weekly lane plan drafts", "",
+    "Use `ostrom plan draft --stdin-json` on the private socket or send the same JSON to `POST /v1/plans` over that socket. Set `lane` to the roster slug and `weekStart` to a Monday UTC date. Pass `expectedRevisionId: null` for a new plan, or the current proposed revision ID for an edit. Supply an `author` label, `requestId`, and `changeReason` with the `objective` and ordered `keyResults`. Optional `scopeRefs` hold commitment or scope references.",
+    "",
+    "The draft write takes a SQLite writer lock with `BEGIN IMMEDIATE` before checking the current revision and appends in the same transaction. A stale predecessor returns HTTP 409, including when a different request has already created the first revision. A retry with the same normalized input and change reason returns the original revision, even if the head has advanced. The pair `(author, requestId)` is shared across plans. The caller supplies `author` for attribution only. Any approval would require separate verified evidence of who approved it.",
+    "",
+    "Each key result has an `id`, `title`, `metricName`, `metricUnit`, numeric `target`, `comparison` (`>=`, `<=`, `=`, `>`, or `<`), and `evidence` definition or source. Use `evidenceCheckDate` for the planned UTC date or null if unknown. Optional `goalId` and `checkpointId` link existing records. A `declaredCurrent` value includes a number in `value`, an `observedAt` timestamp, and a `source` or linked checkpoint. The revision carries the declared value and reports measured progress as unknown.",
+    "",
+    "Drafts stay pending. Use `ostrom plan list --week YYYY-MM-DD` with a Monday UTC date to retrieve plan heads. Pass `nextCursor` to `--cursor` for the next page, and restart the list after a generation conflict. Use `ostrom plan show <id> --revision ID` to retrieve the revision's canonical content, schema version, SHA-256 digest and draft attribution.",
+    "",
+    "Version 1 hashes the UTF-8 bytes of compact, code-ordered JSON from `JSON.stringify` and returns lowercase hexadecimal. Version 1 does not use RFC 8785 (JCS) key sorting. The serializer builds the envelope and nested objects in the field order defined in [weekly-plans.ts](../src/platform/weekly-plans.ts), regardless of input key order. It preserves array order and string content, defaults omitted `scopeRefs` to an empty array, renders missing nullable key-result fields as `null`, normalizes numeric `-0` to `0`, and converts `observedAt` to ISO UTC with milliseconds. The digest covers the normalized content, including the schema version, plan, revision, lane and predecessor IDs. Draft attribution, the request ID, the change reason and the creation timestamp are stored separately.",
+    "",
+    "Schema 59 adds two plan tables. To roll back to a schema 58 daemon and retain draft history, follow the [stopped database-copy procedure](running.md#prepare-a-stopped-rollback-from-schema-58-to-57) with source version 59 and target version 58. Remove only marker 59 from the prepared copy and keep both plan tables, indexes and triggers. Restore that copy using the standard rollback script. Reapplying schema 59 retains the existing plan identities and revisions. Schema 60 adds alert-condition state; roll back to schema 59 with the [schema-60 procedure](running.md#prepare-a-stopped-rollback-from-schema-60-to-59), removing only marker 60 and retaining alert rows. Reapplying schema 60 preserves that state.",
     "",
     "## Shadow identity", "",
     "Register keys on the private socket with `POST /v1/identity/keys`. Supply the lane slug as `lane`, the base64 Ed25519 DER SubjectPublicKeyInfo as `publicKeySpkiB64`, and its lowercase SHA-256 hex digest prefixed with `ed25519-` as `keyId`. The optional `agentId` is reserved for future binding. A lane can have multiple active keys during rotation. Revoke an old key with `POST /v1/identity/keys/:keyId/revoke`. The read endpoint accepts optional `lane` and `status` filters.",

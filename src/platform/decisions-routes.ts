@@ -17,6 +17,7 @@ export function decisionReadRoute(
   route: string,
   query: URLSearchParams,
   readLimit: (query: URLSearchParams) => number | undefined,
+  project?: (decision: ReturnType<PlatformStore["listDecisions"]>[number]) => unknown,
 ): DecisionReadResponse | undefined {
   const ok = (body: unknown): DecisionReadResponse => ({ status: 200, body });
   if (route === "/v1/decisions") {
@@ -25,6 +26,7 @@ export function decisionReadRoute(
     query.delete("ids");
     const filter = { ...Object.fromEntries(query), limit: readLimit(query) } as DecisionFilter;
     const decisions = store.listDecisions(ids.length === 0 ? filter : { ...filter, ids });
+    if (project !== undefined) return ok(decisions.map(project));
     return ok(query.get("view") === "home" ? decisions.map((decision) => ({ ...decision, title: homeDecisionTitle(decision) })) : decisions);
   }
   const auditId = /^\/v1\/decisions\/audit\/([^/]+)$/.exec(route)?.[1];

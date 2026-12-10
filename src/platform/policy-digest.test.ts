@@ -30,7 +30,7 @@ test("the live digest uses Semon's report time and never substitutes an old dige
   const digest = generateOwnerDigest(store, { window: "13:00Z", now,
     liveSpend: { today: report, "7d": weekly, "30d": report } });
   assert.match(digest.markdown, /Team monthly \(30d\) · Estimated USD 126 · as of 2026-11-27T12:00:00.000Z/);
-  assert.match(digest.markdown, /Estimated cost per goal done.*\$4\.00.*2026-11-27T12:05:00.000Z/);
+  assert.match(digest.markdown, /Window spend ÷ goals finished \(not per-output cost\).*\$4\.00.*2026-11-27T12:05:00.000Z/);
   assert.match(digest.markdown, /Google AI Ultra/);
   assert.match(digest.markdown, /direct-api \/ api \$4/);
   assert.match(digest.markdown, /Codex · 50% used/);
@@ -153,7 +153,7 @@ test("the daily digest displays additive estimate views and pricing methods on t
   assert.ok(lines[1]!.includes("Prior 7-day unpriced causes (antigravity\\_unpriced 70 tokens)"));
 });
 
-test("the daily digest leads with billing modes and retains unit costs and quota headroom", (t) => {
+test("the daily digest leads with billing modes and retains spend ratios and quota headroom", (t) => {
   const now = "2026-12-02T13:00:00.000Z";
   const bucketObservedAt = "2026-12-02T11:20:00.000Z";
   const store = PlatformStore.open(":memory:", { now: () => now });
@@ -164,14 +164,14 @@ test("the daily digest leads with billing modes and retains unit costs and quota
   store.recordSemonDigestCost({ ...report, antigravity_quota,
     eod_projection: { ...report.eod_projection, note: "End-of-day cash-burn projection $288 at the current rate." } });
   const digest = () => generateOwnerDigest(store, { window: "13:00Z", now });
-  assert.match(digest().markdown, /\*\*Estimated cost per goal done\*\* · n\/a \(7-day Analytics Cost\) · rollup paused \(no rollup recorded\)/);
+  assert.match(digest().markdown, /\*\*Window spend ÷ goals finished \(not per-output cost\)\*\* · n\/a \(7-day Analytics Cost\) · rollup paused \(no rollup recorded\)/);
 
   store.upsertSpendRollup({ scopeKind: "team", scopeId: null, period: "daily", source: "semon", ...spendWindow("daily", now),
     observedAt: now, sessionCount: 1, unpricedCount: 0, incompleteCount: 0, usdEst: 24,
     sourceReportedUsd: null, billedUsd: null, coverage: "partial", snapshotId: null, asOf: null,
     buckets: [{ bucket: "2026-12-02", granularity: "day", source: "semon", pricedUsd: 24,
       pricedSteps: 1, unpricedSteps: 0, observedAt: bucketObservedAt }] });
-  assert.match(digest().markdown, /\*\*Estimated cost per goal done\*\* · n\/a/);
+  assert.match(digest().markdown, /\*\*Window spend ÷ goals finished \(not per-output cost\)\*\* · n\/a/);
   const lane = store.createLane({ name: "Delivery", slug: "delivery" });
   store.setGoal({ laneId: lane.id, statement: "Ship the API", metricName: "Releases", metricTarget: 1, weeklyPlan: [] });
   store.completeGoal(lane.id);
@@ -182,8 +182,8 @@ test("the daily digest leads with billing modes and retains unit costs and quota
   assert.equal(plans, "- **Subscription plan cost** · Google AI Ultra $250/mo ($8.06/day) · Copilot price not recorded · Kiro price not recorded · Codex price not recorded" + ` · as of ${report.generated_at_utc}, rollup paused`);
   assert.equal(usage, "- **Subscription usage (list-equivalent value)** · Antigravity $135.62 vs $118.25/day · Codex $162.79 vs $150.33/day · Copilot $0 vs unavailable · Kiro $6.77–$110.47" + ` · as of ${report.generated_at_utc}, rollup paused`);
   assert.equal(store.readFactoryMetricsForRange({ range: "7d" }, now).spend.costPerGoalDone, 24);
-  assert.equal(goalCost, "- **Estimated cost per goal done** · $24.00 (7-day Analytics Cost)" + ` · as of ${bucketObservedAt}, rollup paused`);
-  assert.match(markdown, /\*\*Estimated cost per merged PR\*\*/);
+  assert.equal(goalCost, "- **Window spend ÷ goals finished (not per-output cost)** · $24.00 (7-day Analytics Cost)" + ` · as of ${bucketObservedAt}, rollup paused`);
+  assert.match(markdown, /\*\*Window spend ÷ PRs merged \(not per-output cost\)\*\*/);
   assert.ok(markdown.includes("**Quota headroom** · Copilot: 98.1% used (1.9% remaining) until 2027-01-01"
     + " · Kiro: 733.53 / 10,000 credits used (7.3%) until 2027-01-01"
     + " · Antigravity weekly: 35.5% used, 64.5% remaining, resets 2026-12-06T01:30:00Z"));
@@ -570,7 +570,7 @@ test("daily owner digests include one system health line with separate money cla
     window: "13:00Z", now, liveSpend: controlModelSpendFixture(earlier),
   }).markdown);
   assert.match(live, /^- shadow · read-only · no actuation/);
-  assert.match(live, /Cost \/ merged PR \(7d\)\*\* \[partial\] exact real \[live\] \$6\.00\/PR · flat-plan shadow \[partial\] \$10\.00\/PR · proxy & cache-unknown band \[missing\] · band held after 3 QA fails on legacy-producer rollups/);
+  assert.match(live, /Window spend ÷ PRs merged \(not per-output cost\) · 7d\*\* \[partial\] exact real \[live\] \$6\.00\/PR · flat-plan shadow \[partial\] \$10\.00\/PR · proxy & cache-unknown band \[missing\] · band held after 3 QA fails on legacy-producer rollups/);
   assert.doesNotMatch(live, /\$16\.00\/PR/);
   assert.match(live, /Quality\*\* \[partial\].*rework cost missing.*QA first-pass missing.*owner-action SLO/);
   assert.match(live, /Throughput\*\* \[partial\].*PRs\/day.*goals\/day.*tasks/);
@@ -579,7 +579,7 @@ test("daily owner digests include one system health line with separate money cla
   assert.match(live, /Known gaps: per-agent identity, Semon rework-to-deliverable join, synced Semon tasks unavailable, synced communication unavailable/);
   assert.match(live, /Advisory R1–R6 \(shadow, ±10% deadband, 2-window, 0 actuation\): 1 recommend \(R1\), 1 warn \(R3\), 4 hold, 0 no_change/);
   const cold = line(generateOwnerDigest(store, { window: "01:00Z", now }).markdown);
-  assert.match(cold, /Cost \/ merged PR \(7d\)\*\* \[missing\] exact real \[missing\] —\/PR · flat-plan shadow \[missing\] —\/PR · proxy & cache-unknown band \[missing\] · band held after 3 QA fails on legacy-producer rollups/);
+  assert.match(cold, /Window spend ÷ PRs merged \(not per-output cost\) · 7d\*\* \[missing\] exact real \[missing\] —\/PR · flat-plan shadow \[missing\] —\/PR · proxy & cache-unknown band \[missing\] · band held after 3 QA fails on legacy-producer rollups/);
   assert.match(cold, /seven-day Semon spend unavailable/);
   assert.match(cold, /Semon \/api\/analytics\/communication \(synced snapshot\) \+ Ostrom deliverables, unobserved/);
   assert.equal(line(generateOwnerDigest(store, { window: "weekly", now }).markdown), "");
@@ -616,7 +616,7 @@ for (const [status, observedAt, age] of [
     const snapshotObservation = `observed ${observedAt} (${age})`;
     const localObservation = status === "stale" ? snapshotObservation : `observed ${now} (just now)`;
     const measures = [
-      [cost, "Cost / merged PR (7d)", "Semon /api/analytics/spend + Ostrom Factory + synced Semon tasks", snapshotObservation],
+      [cost, "Window spend ÷ PRs merged (not per-output cost) · 7d", "Semon /api/analytics/spend + Ostrom Factory + synced Semon tasks", snapshotObservation],
       [quality, "Quality", "Ostrom PR checks, policy events, friction, and owner-action SLO + host metrics", localObservation],
       [throughput, "Throughput", "Ostrom Factory PRs and goals + synced Semon tasks", localObservation],
       [flow, "Delivery flow", "Ostrom Analytics feedback loops and Factory goal cycle + synced Semon tasks", localObservation],

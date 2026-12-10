@@ -1150,6 +1150,13 @@ test("bounded database reads fit in 20 KiB in text and JSON on a populated platf
   });
   const approved = decisions[0]!;
   store.setGoal({ laneId: lane.id, statement: "Ship bounded reads", metricName: "Done", metricTarget: 1 });
+  const planWeek = "2026-12-07";
+  const plan = store.createWeeklyPlanDraft({
+    lane: lane.slug, weekStart: planWeek, expectedRevisionId: null, author: "fixture-writer",
+    requestId: "bounded-reads", changeReason: "Create the weekly plan", objective: "Ship bounded reads",
+    keyResults: [{ id: "verify", title: "Verify bounded reads", metricName: "Commands checked", metricUnit: "commands",
+      target: 1, comparison: ">=", evidence: "CLI output size" }],
+  });
   store.recordPageViewSnapshots([{
     platform: "vercel", projectSlug: "platform", projectName: "Platform", requestPath: "/",
     snapshotDate: "2026-12-06", capturedAt: "2026-12-06T04:00:00Z",
@@ -1171,6 +1178,7 @@ test("bounded database reads fit in 20 KiB in text and JSON on a populated platf
       "lane show": [lane.slug], "lane detail": [lane.slug],
       "decision show": [approved.id], "decision verify": [approved.id],
       "product show": [productId],
+      "plan list": ["--week", planWeek], "plan show": [plan.content.planId],
       "adoption detail": ["--kind", "page", "--key", "platform:/"],
     };
     const reads = new Set(capabilities.flatMap(({ mode, cli, http }) =>

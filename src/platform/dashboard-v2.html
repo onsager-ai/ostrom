@@ -3523,7 +3523,7 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
     const backfillNote = data.spend?.partialBackfill ? pill("Partial spend history", "warn") : null;
     const spendNote = data.spendSeries ? note(`${dailySpendUtcNote} · see Analytics Cost`) : null;
     const ratioNote = note(goalSpendRatioDescription);
-    root.append(group("div", "inline-header factory-activity-head", el("h2", "Factory Activity"), controls), picker, ...(spendNote ? [spendNote] : []), ...(coverageNote ? [coverageNote] : []), ...(backfillNote ? [backfillNote] : []), legend, ratioNote, plot, inspectNav);
+    root.append(group("div", "inline-header factory-activity-head", el("h2", "Factory Activity"), controls), picker, ...(spendNote ? [spendNote] : []), ...(coverageNote ? [coverageNote] : []), ...(backfillNote ? [backfillNote] : []), legend, plot, inspectNav, ratioNote);
     function draw() {
       const active = trendSeries.filter(({ key }) => trendSelection.has(key));
       ratioNote.hidden = !trendSelection.has("costPerGoalDone");
@@ -5154,7 +5154,7 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
   }
   const analyticsTabs = [
     ["Delivery", "How much are we shipping, and how little does it interrupt me?"],
-    ["Cost", "What are we spending, what drives it, and how much work finished in the same period?"],
+    ["Cost", "What are we spending, what drives it, and how does spend compare with outputs finished?"],
     ["Quality", "Is the factory shipping clean work on the first try, or looping on failures?"],
     ["Adoption", "Are people finding, installing, and reading what we ship?"],
     ["Health", "Whole-system health readout in shadow mode (read-only, no actuation)"],
@@ -5937,7 +5937,7 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
           ? [analyticsInfoCopy(`PRs in the spend comparison ${number(costDelta.mergedPrs)} and ${number(costDelta.priorMergedPrs)}.`)] : []),
       ] : []),
       ...(costDelta?.priorPrCostWindowUnverified ? [analyticsInfoCopy(
-        `Prior ${prSpendRatioLabel.toLowerCase()} unavailable — exact prior spend bounds are unavailable · ${mergeCountLabel(costDelta.priorMergedPrs)}.`)] : []),
+        `Prior spend ÷ PRs merged unavailable — exact prior spend bounds are unavailable · ${mergeCountLabel(costDelta.priorMergedPrs)}.`)] : []),
       ...(hourlySpend ? [analyticsInfoCopy(`Recorded hourly spend sums to ${spendMoney(spendRows.some(({ pricedUsd }) => Number.isFinite(pricedUsd))
         ? spendRows.reduce((sum, { pricedUsd }) => sum + (pricedUsd ?? 0), 0) : null)}. Hours without a value are excluded.`)] : []),
       ...(Number.isFinite(spend.pricedSteps) && Number.isFinite(spend.unpricedSteps) && spend.pricedSteps + spend.unpricedSteps > 0
@@ -6346,13 +6346,14 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
         group("ul", "", ...health.knownGaps.map(({ label, detail }) =>
           group("li", "", el("strong", label), el("span", ` · ${detail}`))))),
       analyticsGrid(
-        card("Cost per accepted deliverable", cost,
+        card("Spend ÷ outputs finished", cost,
+          note("Window spend ÷ outputs finished (not per-output cost)."),
           pricedMoneyRow("Exact real compute", exact.usd7d, exact.usdToday, exact),
           pricedMoneyRow("Subscription list-price shadow", plan.listUsd7d, plan.listUsdToday, plan,
             plan.recordedPlanName ? ` · ${plan.recordedPlanName} ${plan.recordedPlanMonthlyUsd == null ? missing : money(plan.recordedPlanMonthlyUsd)}/month, `
               + `${plan.recordedPlanDailyUsd == null ? missing : money(plan.recordedPlanDailyUsd)}/day` : ""),
           moneyRow("Proxy & cache-unknown band", proxy.gap ?? missing, proxy),
-          row("Cost denominators (7d)", `${number(cost.mergedPrs7d)} PRs · ${number(cost.completedGoals7d)} goals`),
+          row("Outputs finished (7d)", `${number(cost.mergedPrs7d)} PRs · ${number(cost.completedGoals7d)} goals`),
           ...(pricing ? [row("Today's token pricing", `${units(pricing.pricedPct, "%")} priced · ${units(pricing.exactPct, "%")} exact · `
             + `${units(pricing.proxyPct, "%")} proxy · ${units(pricing.rangePct, "%")} range · ${units(pricing.unpricedPct, "%")} unpriced`)] : [])),
         card("Quality", quality,
