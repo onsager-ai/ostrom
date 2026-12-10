@@ -3149,6 +3149,10 @@ test("Today cost ratios and repository counts use the clipped prior local day", 
       { ...priced!, bucket: `${start.slice(0, 13)}:00Z` },
       { ...partial!, bucket: `${at.slice(0, 13)}:00Z` },
     ] };
+    assert.equal(window.start, start);
+    assert.equal(window.end, end);
+    assert.equal("start" in window.prior_comparable, false);
+    assert.equal("end" in window.prior_comparable, false);
     const report = parseSemonSpendV2({ ...fixture, window });
     const summary = store.readAnalyticsSummary(options, at, { today: report, requested: report });
     const prior = summary.delivery.priorRange;
@@ -3167,7 +3171,7 @@ test("Today cost ratios and repository counts use the clipped prior local day", 
     assert.equal(delta.completedGoals, completedGoals);
     assert.equal(delta.costPerGoalDone, costPerGoalDone);
     assert.equal(delta.priorPricedUsd, 3);
-    assert.equal(delta.priorCostPerMergedPr, 3);
+    assert.equal(delta.priorCostPerMergedPr, null);
     assert.equal(delta.priorCostPerGoalDone, null);
     assert.equal(delta.priorCompletedGoals, null);
     assert.equal(delta.priorMergedPrs, 1);
