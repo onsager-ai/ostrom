@@ -294,12 +294,16 @@ test("main freshness and HTTP validators use the first observed landing at the s
   const detail = new URL(`/v1/products/${card.id}`, httpUrl);
   const unknown = await fetch(detail, { headers });
   assert.equal(unknown.status, 200);
-  const unknownCard = await unknown.json() as { stale: boolean; staleReason: string | null };
-  assert.equal(unknownCard.stale, true);
-  assert.match(unknownCard.staleReason, /landing time.*unknown/);
+  const version = { kind: "main" as const, sha: latestCommit };
+  assert.deepEqual(await unknown.json(), {
+    ...storedCard,
+    version,
+    stale: true,
+    staleReason: "The landing time for the first newer main commit is unknown.",
+  });
 
   store.upsertGitHubMergedPrs([{ ...merge, number: 6 }]);
-  const expected = { ...storedCard, version: { kind: "main", sha: latestCommit }, stale: false, staleReason: null };
+  const expected = { ...storedCard, version, stale: false, staleReason: null };
   const validators = new Map<URL, string>();
   for (const [url, body] of [[detail, expected], [new URL("/v1/products", httpUrl), [expected]]] as const) {
     const response = await fetch(url, { headers });
