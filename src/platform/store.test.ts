@@ -3153,6 +3153,80 @@ test("Today cost ratios and repository counts use the clipped prior local day", 
   });
 });
 
+test("Selected Today cost excludes output at and after Semon's cutoff in both periods", (t) => {
+  const tz = "Asia/Shanghai";
+  const at = "2026-12-07T18:30:00.000Z";
+  const asOf = "2026-12-07T18:00:00.000Z";
+  const priorStart = "2026-12-06T16:00:00.000Z";
+  const currentStart = "2026-12-07T16:00:00.000Z";
+  let now = priorStart;
+  const store = memory(t, () => now);
+  const events = [
+    priorStart, "2026-12-06T17:59:59.999Z", "2026-12-06T18:00:00.000Z", "2026-12-06T18:15:00.000Z",
+    currentStart, asOf, "2026-12-07T18:15:00.000Z",
+  ];
+  for (const [index, when] of events.entries()) {
+    now = when;
+    const lane = store.createLane({ slug: `lane-${index}`, name: `Lane ${index}` });
+    store.setGoal({ laneId: lane.id, statement: "Finish a goal", metricName: "Goals", metricTarget: 1 });
+    store.completeGoal(lane.id);
+    store.upsertGitHubMergedPrs([{ repository: "org/example", number: index + 1, mergedAt: when }]);
+  }
+  const raw = semonSpendV2Fixture(asOf, { range: "today", granularity: "hour", tz, windowDay: "2026-12-08" });
+  const options = { range: "today", tz };
+  const read = (window: object) => {
+    const report = parseSemonSpendV2({ ...raw, generated_at: at, snapshot_age_seconds: 1800,
+      window: { ...raw.window, ...window } });
+    return store.readAnalyticsSummary(options, at, { today: report, requested: report, stale: { requested: true } });
+  };
+  const { cost, delivery, spend } = read({});
+  const delta = cost.completeDelta;
+  assert(delta);
+  assert.deepEqual([delta.completedGoals, delta.mergedPrs, delta.costPerGoalDone, delta.costPerMergedPr], [1, 1, 4, 4]);
+  assert.deepEqual([delta.priorCompletedGoals, delta.priorMergedPrs, delta.priorCostPerGoalDone, delta.priorCostPerMergedPr],
+    [2, 2, 1.5, 1.5]);
+  assert.equal(spend.mergedPrs, 3);
+  assert.equal(delivery.priorRange?.series.reduce((sum, row) => sum + row.mergedPrs, 0), 4);
+
+  for (const window of [{ start: undefined }, { end: "bad" }, { end: "2026-12-07T15:59:00Z" }, { end: at }]) {
+    const { completeDelta } = read(window).cost;
+    assert(completeDelta);
+    assert.equal(completeDelta.pricedUsd, 4);
+    assert.deepEqual([completeDelta.completedGoals, completeDelta.mergedPrs, completeDelta.costPerGoalDone, completeDelta.costPerMergedPr],
+      [null, null, null, null]);
+    assert.deepEqual([completeDelta.priorCompletedGoals, completeDelta.priorMergedPrs], [null, null]);
+  }
+
+  const missingPrior = read({ as_of: undefined }).cost.completeDelta;
+  assert(missingPrior);
+  assert.equal(missingPrior.costPerGoalDone, 4);
+  assert.deepEqual([missingPrior.priorCompletedGoals, missingPrior.priorMergedPrs, missingPrior.priorCostPerMergedPr],
+    [null, null, null]);
+
+  const beforeMidnight = "2026-12-07T15:59:00.000Z";
+  const lagged = read({ end: beforeMidnight, as_of: beforeMidnight }).cost.completeDelta;
+  assert(lagged);
+  assert.deepEqual([lagged.completedGoals, lagged.mergedPrs, lagged.priorCompletedGoals, lagged.priorMergedPrs], [0, 0, 0, 0]);
+});
+
+test("Selected historical Cost uses full calendar bounds across the fall DST change", (t) => {
+  const tz = "America/Los_Angeles";
+  const at = "2026-11-03T12:00:00.000Z";
+  const store = memory(t, () => at);
+  store.upsertGitHubMergedPrs([
+    "2026-10-31T06:59:59.999Z", "2026-10-31T07:00:00.000Z", "2026-11-01T06:59:59.999Z",
+    "2026-11-01T07:00:00.000Z", "2026-11-02T07:59:59.999Z", "2026-11-02T08:00:00.000Z",
+  ].map((mergedAt, i) => ({ repository: "org/example", number: i + 1, mergedAt })));
+  const report = parseSemonSpendV2(semonSpendV2Fixture(at, { range: null, tz, windowDay: "2026-11-01" }));
+  const { cost } = store.readAnalyticsSummary({ from: "2026-11-01", to: "2026-11-02", granularity: "day", tz }, at,
+    { today: null, requested: report });
+  assert.equal(cost.completeDelta?.comparisonBasis, "semon_window");
+  assert.equal(cost.completeDelta?.mergedPrs, 2);
+  assert.equal(cost.completeDelta?.priorMergedPrs, 2);
+  assert.equal(cost.completeDelta?.costPerMergedPr, 2);
+  assert.equal(cost.completeDelta?.priorCostPerMergedPr, 1.5);
+});
+
 test("Today projects exact prior hourly spend from the live report and keeps unpriced usage unavailable", (t) => {
   const now = "2026-12-03T03:30:00Z";
   const store = memory(t, () => now);

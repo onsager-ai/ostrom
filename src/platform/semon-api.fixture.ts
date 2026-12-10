@@ -3,6 +3,7 @@ import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { offsetDay } from "./adoption.ts";
 import type { SemonTasksV2 } from "./semon-api.ts";
+import { calendarZone } from "./store.ts";
 
 export const semonFixtureUrl = "https://semon.example.test";
 export const semonFixtureTime = "2026-12-04T12:00:00.000Z";
@@ -99,7 +100,10 @@ export function semonSpendV2Fixture(generated = semonFixtureTime, {
   const methods = { "exact:catalog": detail };
   const pricing = { ...tokenCoverage, priced_pct: 100, exact_pct: 100, exact_tokens: 10,
     proxy_pct: 0, proxy_tokens: 0, range_pct: 0, range_tokens: 0, unpriced_by_cause: {}, by_method: methods };
-  const start = offsetDay(windowDay, range === "today" ? 0 : -6);
+  const days = range === "today" || range === null ? 1 : Number.parseInt(range, 10);
+  const start = offsetDay(windowDay, 1 - days);
+  const zone = calendarZone(tz);
+  const end = Math.min(Date.parse(generated), zone.start(offsetDay(windowDay, 1)));
   const offset = tz === "Asia/Shanghai" ? "+08:00" : "+00:00";
   const pricedKey = granularity === "hour" ? `${windowDay}T14:00${offset}` : offsetDay(windowDay, -1);
   const partialKey = granularity === "hour" ? `${windowDay}T15:00${offset}` : windowDay;
@@ -108,6 +112,7 @@ export function semonSpendV2Fixture(generated = semonFixtureTime, {
     totals: { ...v1.totals, today: cost(todayUsd), same_time_yesterday: cost(2) },
     window: {
       range, tz, granularity, from_date: start, to_date: windowDay,
+      start: new Date(zone.start(start)).toISOString(), end: new Date(end).toISOString(), as_of: generated,
       current: { ...cost(4), total_tokens: 18, unpriced_tokens: 8, unpriced_steps: 2 }, prior_comparable: cost(3),
       by_scope: [{ ...scopeSpend, prior_exact_usd: 3 }], by_harness_model: [{ ...model, prior_exact_usd: 3 }],
       buckets: [

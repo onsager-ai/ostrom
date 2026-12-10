@@ -891,6 +891,8 @@ export interface AnalyticsWindowRouteSpend {
 export interface AnalyticsCostWindowBreakdown {
   comparisonBasis: "same_time_yesterday" | "semon_window";
   timeZone: string;
+  /** Metered spend including cache estimates from Semon's selected window total. */
+  pricedUsd: number | null;
   byLane: AnalyticsWindowLaneSpend[];
   unmapped: AnalyticsWindowLaneSpend;
   byModel: AnalyticsWindowModelSpend[];
@@ -955,9 +957,9 @@ export interface AnalyticsSummary extends Pick<FactoryRangeMetrics, "range" | "f
       completeDays: number;
       completeHours?: number;
       comparisonBasis?: "same_time_yesterday" | "semon_window";
-      completedGoals?: number;
+      completedGoals?: number | null;
       priorCompletedGoals?: number | null;
-      mergedPrs?: number;
+      mergedPrs?: number | null;
       priorMergedPrs?: number | null;
       pricedUsd: number | null;
       priorPricedUsd: number | null;

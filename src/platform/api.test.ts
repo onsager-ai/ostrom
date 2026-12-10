@@ -248,7 +248,8 @@ test("owner spend endpoints share the requested zone and its Today window", asyn
     const { tokenFile } = semonFixtureToken(directory);
     const requests: [string, string][] = [];
     let fail = false;
-    const { store, client } = await fixture(t, () => at, {
+    let clock: string = midnight;
+    const { store, client } = await fixture(t, () => clock, {
       OSTROM_SEMON_BASE_URL: semonFixtureUrl, OSTROM_SEMON_TOKEN_FILE: tokenFile,
     }, undefined, async (url) => {
       const query = new URL(String(url)).searchParams;
@@ -267,6 +268,7 @@ test("owner spend endpoints share the requested zone and its Today window", asyn
     store.createLane({ slug: "gamma", name: "Gamma lane", status: "paused", repositories: [semonFixtureRepo] });
     store.setGoal({ laneId: alpha.id, statement: "Finish a goal", metricName: "Goals", metricTarget: 1 });
     store.completeGoal(alpha.id);
+    clock = at;
     store.upsertGitHubMergedPrs([
       { repository: "org/example", number: 1, mergedAt: midnight },
       { repository: "org/example", number: 2, mergedAt: new Date(Date.parse(midnight) - 86_400_000).toISOString() },
@@ -371,7 +373,8 @@ test("Factory and Analytics include cache estimates in metered spend and unit co
     const directory = mkdtempSync(join(tmpdir(), "ostrom-cache-estimates-"));
     t.after(() => rmSync(directory, { recursive: true, force: true }));
     const { tokenFile } = semonFixtureToken(directory);
-    const { store, client } = await fixture(t, () => at, {
+    let clock = "2026-12-04T15:00:00.000Z";
+    const { store, client } = await fixture(t, () => clock, {
       OSTROM_SEMON_BASE_URL: semonFixtureUrl, OSTROM_SEMON_TOKEN_FILE: tokenFile,
     }, undefined, async (url) => {
       const range = new URL(String(url)).searchParams.get("range")!;
@@ -387,6 +390,7 @@ test("Factory and Analytics include cache estimates in metered spend and unit co
     store.createLane({ slug: "beta", name: "Beta lane" });
     store.setGoal({ laneId: alpha.id, statement: "Ship", metricName: "Releases", metricTarget: 1 });
     store.completeGoal(alpha.id);
+    clock = at;
     store.upsertGitHubMergedPrs([
       { repository: semonFixtureRepo, number: 1, mergedAt: "2026-12-04T15:00:00.000Z" },
       { repository: semonFixtureRepo, number: 2, mergedAt: "2026-12-03T00:00:00.000Z" },
@@ -408,6 +412,8 @@ test("Factory and Analytics include cache estimates in metered spend and unit co
       currentUsd: 10, priorUsd: 5, estimatedUsd: 6, priorEstimatedUsd: 2, mode: "same_time_yesterday",
     });
     assert.equal(completeDelta.pricedUsd, 10);
+    assert.equal(completeDelta.costPerGoalDone, 10);
+    assert.equal(completeDelta.costPerMergedPr, 10);
     assert.equal(completeDelta.priorPricedUsd, 5);
     assert.equal(completeDelta.estimatedUsd, 6);
     assert.equal(completeDelta.priorEstimatedUsd, 2);

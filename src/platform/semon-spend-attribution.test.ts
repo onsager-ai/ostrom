@@ -130,16 +130,53 @@ test("harness routes count cache-unknown calls once and retain unnamed model usa
   ];
 
   const metrics = store.readFactoryMetricsForRange({ range: "today" }, semonFixtureTime);
-  const cost = liveAnalyticsCost(store, { today: report, requested: report }, metrics, undefined);
+  const cost = liveAnalyticsCost(store, { today: report, requested: report }, metrics);
   assert(cost.windowBreakdown && cost.unpriced && cost.completeDelta);
   assert.deepEqual(cost.windowBreakdown.byRoute.map(({ label, calls }) => [label, calls]), [["Codex", 1], ["Claude", 2]]);
   assert.deepEqual(cost.windowBreakdown.byModel.map(({ model }) => model), ["example-model"]);
   assert.equal(cost.unpriced.byHarness[0]?.tokens, cost.unpriced.totalTokens);
   assert.equal(cost.unpriced.byHarness[0]?.harness, "claude");
-  assert.equal(cost.completeDelta.priorCompletedGoals, null);
-  assert.equal(cost.completeDelta.priorMergedPrs, null);
+  assert.equal(cost.completeDelta.priorCompletedGoals, 0);
+  assert.equal(cost.completeDelta.priorMergedPrs, 0);
   assert.equal(cost.completeDelta.priorCostPerGoalDone, null);
   assert.equal(cost.completeDelta.priorCostPerMergedPr, null);
+});
+
+test("Cost breakdown and comparison ratios use the selected Semon window's priced total", (t) => {
+  const mergedAt = "2026-12-04T11:00:00.000Z";
+  const store = PlatformStore.open(":memory:", { now: () => mergedAt });
+  t.after(() => store.close());
+  for (const slug of ["alpha", "beta"]) {
+    const lane = store.createLane({ slug, name: slug });
+    store.setGoal({ laneId: lane.id, statement: "Ship", metricName: "Releases", metricTarget: 1 });
+    store.completeGoal(lane.id);
+  }
+  store.upsertGitHubMergedPrs([1, 2, 3].map((number) => ({ repository: "org/example", number, mergedAt })));
+  const today = parseSemonSpendV2(semonSpendV2Fixture(semonFixtureTime, { range: "today" }));
+  const requested = parseSemonSpendV2(semonSpendV2Fixture(semonFixtureTime, { range: "7d" }));
+  const metrics = store.readFactoryMetricsForRange({ range: "7d" }, semonFixtureTime);
+  Object.assign(metrics.spend, { pricedUsd: 0, costPerGoalDone: 0, costPerMergedPr: 0 });
+  const rangeOnly = {
+    ...requested.window.current, exact_usd: 0, metered_exact_usd: 0,
+    priced_steps: 0, unpriced_steps: 1, total_tokens: 18, unpriced_tokens: 0, cache_range_only_tokens: 18,
+  };
+  const cases = [
+    { current: { ...rangeOnly, cache_estimated_usd: 6, cache_range_only_tokens: 0 }, expected: 6 },
+    { current: rangeOnly, expected: null },
+    { current: { ...rangeOnly, unpriced_tokens: 18, cache_range_only_tokens: 0 }, expected: null },
+    { current: { ...rangeOnly, total_tokens: 0, unpriced_steps: 0, cache_range_only_tokens: 0 }, expected: 0 },
+  ];
+  for (const { current, expected } of cases) {
+    requested.window.current = current;
+    const cost = liveAnalyticsCost(store, { today, requested }, metrics);
+    assert(cost.windowBreakdown && cost.completeDelta);
+    assert.equal(cost.windowBreakdown.pricedUsd, expected);
+    assert.equal(cost.completeDelta.pricedUsd, expected);
+    assert.equal(cost.completeDelta.costPerGoalDone, expected === null ? null : expected / 2);
+    assert.equal(cost.completeDelta.costPerMergedPr, expected === null ? null : expected / 3);
+    assert.equal(cost.todayCompare.currentUsd, 4);
+    assert.equal(cost.windowBreakdown.unmapped.totalUsd, 4);
+  }
 });
 
 test("live lane spend sums scopes, preserves unassigned spend, and records zero for quiet lanes", (t) => {
