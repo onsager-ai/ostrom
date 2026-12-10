@@ -1,0 +1,106 @@
+name: Ostrom UI-29 baseline (report only)
+
+on:
+  push:
+    branches: [qa/ui29-ostrom-baseline-8fabe9f]
+
+permissions:
+  contents: read
+
+env:
+  PRODUCT_SHA: 8fabe9f1ebaf96a3b836d949403f777d8c927ef7
+  HELPER_SHA: d841ade9d716d36858b4b1acca97772558027bb7
+  HELPER_SHA256: 31794c3b70fe4e11994367788ed238e854a7ed687aaad9b2b22efd365809a835
+  FIXTURE_SHA256: 60174b090027b7faa83d21b5114ccb1e6b2a0d1b2cb191bd8dd2c39be4a47d5a
+
+jobs:
+  baseline:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version-file: .node-version
+          cache: npm
+      - name: Verify source pins and the recorded fixture
+        shell: bash
+        run: |
+          test "$(git rev-parse HEAD^)" = "$PRODUCT_SHA"
+          fixture="$PWD/qa/fixtures/recorded-live-v1.json"
+          printf '%s  %s\n' "$FIXTURE_SHA256" "$fixture" | sha256sum --check
+          node scripts/pwa-gate/sanitize-fixture.mjs --check "$fixture"
+          helper="$RUNNER_TEMP/onsager-analytics.mjs"
+          curl --fail --silent --show-error --location \
+            "https://raw.githubusercontent.com/onsager-ai/onsager/$HELPER_SHA/checks/ui/analytics.mjs" -o "$helper"
+          printf '%s  %s\n' "$HELPER_SHA256" "$helper" | sha256sum --check
+          {
+            printf 'PWA_GATE_FIXTURE=%s\n' "$fixture"
+            printf 'PWA_GATE_NOW=%s\n' "$(jq -er '.capturedAt' "$fixture")"
+            printf 'PWA_GATE_UI29_HELPER=%s\n' "$helper"
+          } >> "$GITHUB_ENV"
+          mkdir -p pwa-evidence
+          jq -n --arg product "$PRODUCT_SHA" --arg adapter "$GITHUB_SHA" \
+            --arg helper "$HELPER_SHA" --arg helperSha256 "$HELPER_SHA256" --arg fixtureSha256 "$FIXTURE_SHA256" \
+            '{product: $product, adapter: $adapter, helper: $helper, helperSha256: $helperSha256, fixtureSha256: $fixtureSha256}' \
+            > pwa-evidence/provenance.json
+      - run: npm ci
+      - name: Install Duhem v0.9.7 and its pinned Chromium and WebKit
+        shell: bash
+        run: |
+          install_dir="$RUNNER_TEMP/duhem-0.9.7"
+          mkdir -p "$install_dir"
+          cd "$install_dir"
+          archive=duhem-0.9.7-linux-x64.tar.gz
+          curl --fail --silent --show-error --location --retry 2 \
+            "https://github.com/onsager-ai/duhem/releases/download/v0.9.7/$archive" -o "$archive"
+          printf '%s  %s\n' 17917df93f0a7eccdba393de32e9114a44a854851f7ae0c0b735c4d41b21095a "$archive" | sha256sum --check
+          tar -xzf "$archive" ./duhem
+          echo "$install_dir" >> "$GITHUB_PATH"
+          ./duhem --version | grep -E '^duhem 0[.]9[.]7([+][^ ]+)? [(]schema v0[.]9[.]7[)]$'
+          # Avoid stalls on regional EC2 Ubuntu mirrors during browser dependency installation.
+          for sources in /etc/apt/apt-mirrors.txt /etc/apt/sources.list /etc/apt/sources.list.d/*.list /etc/apt/sources.list.d/*.sources; do
+            if [ -f "$sources" ]; then
+              sudo sed -Ei 's#://[[:alnum:]-]+\.ec2\.archive\.ubuntu\.com/ubuntu#://archive.ubuntu.com/ubuntu#g' "$sources"
+            fi
+          done
+          if [ -f /etc/apt/apt-mirrors.txt ]; then
+            deduped=$(awk '!seen[$0]++' /etc/apt/apt-mirrors.txt)
+            printf '%s\n' "$deduped" | sudo tee /etc/apt/apt-mirrors.txt
+          fi
+          sudo tee /etc/apt/apt.conf.d/99-ci-timeouts >/dev/null <<'EOF'
+          Acquire::Retries "3";
+          Acquire::http::Timeout "15";
+          Acquire::https::Timeout "15";
+          EOF
+          ./duhem browser install --with-deps | tee browser-install.log
+          sidecar=$(sed -n 's/^Sidecar: //p' browser-install.log)
+          test -f "$sidecar/node_modules/playwright/index.mjs"
+          "$sidecar/node_modules/.bin/playwright" install --with-deps webkit
+          printf 'DUHEM_SIDECAR_DIR=%s\n' "$sidecar" >> "$GITHUB_ENV"
+      - name: Check recorded Cost and Delivery at 390 px
+        shell: bash
+        run: |
+          PWA_GATE_PORT=0 node scripts/pwa-gate-preview.ts > "$RUNNER_TEMP/ostrom-preview-origin" 2> pwa-evidence/preview.log &
+          preview_pid=$!
+          trap 'kill "$preview_pid" 2>/dev/null || true; wait "$preview_pid" || true' EXIT
+          for ((attempt = 0; attempt < 60; attempt++)); do
+            kill -0 "$preview_pid"
+            if IFS= read -r origin < "$RUNNER_TEMP/ostrom-preview-origin" &&
+                curl --silent --fail --max-time 1 "$origin/v1/health" | jq -e '.ok == true' >/dev/null; then
+              node scripts/pwa-gate-audit.mjs "$origin" pwa-evidence "$PRODUCT_SHA"
+              exit
+            fi
+            sleep 0.5
+          done
+          cat pwa-evidence/preview.log >&2
+          exit 1
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        if: always()
+        with:
+          name: ostrom-ui29-baseline
+          path: pwa-evidence/
+          if-no-files-found: error

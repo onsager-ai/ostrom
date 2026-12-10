@@ -683,6 +683,29 @@ async function capture(browser, label, url, states, visual = true) {
 const playwright = join(process.env.DUHEM_SIDECAR_DIR, "node_modules/playwright/index.mjs");
 const { chromium, webkit } = await import(pathToFileURL(playwright).href);
 
+if (process.env.PWA_GATE_UI29_HELPER) {
+  const { ui29Journeys } = await import("./pwa-gate/ui29-baseline.mjs");
+  const ui29 = await ui29Journeys(process.env.PWA_GATE_UI29_HELPER);
+  const reports = await Promise.all([chromium, webkit].map(async (type) => {
+    const browserName = type.name();
+    await mkdir(join(output, "journeys", browserName), { recursive: true });
+    let browser;
+    try {
+      browser = await type.launch();
+      return { browserName, journeys: await captureJourneys(browser, candidateUrl, output, {
+        viewport: { width: 390, height: 844 }, now: new Date(now), timeZone, ui29,
+      }) };
+    } catch (error) {
+      return { browserName, status: "setup-error", error: error.message };
+    } finally {
+      await browser?.close();
+    }
+  }));
+  await writeFile(join(output, "ui29-baseline.json"), `${JSON.stringify({ candidateSha, reports }, null, 2)}\n`);
+  process.exit(reports.every(({ journeys }) => journeys?.length === ui29.length &&
+    journeys.every(({ status }) => status === "passed")) ? 0 : 1);
+}
+
 async function runBrowser(type, states, sizes, visual) {
   const empty = { expectedStates: states.length, states: [], errors: [], passed: false };
   let candidate = empty;

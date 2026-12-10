@@ -2012,7 +2012,7 @@ function monitorPollingPayloads(page, origin) {
   };
 }
 
-export async function captureJourneys(browser, candidateUrl, output, { viewport, now, timeZone }) {
+export async function captureJourneys(browser, candidateUrl, output, { viewport, now, timeZone, ui29 }) {
   const results = [];
   const browserName = browser.browserType().name();
   const phone = viewport.width <= 720;
@@ -2023,9 +2023,9 @@ export async function captureJourneys(browser, candidateUrl, output, { viewport,
     timeZone, calendar: "iso8601", year: "numeric", month: "2-digit", day: "2-digit",
   }).format(now);
 
-  const scheduled = [...journeys];
-  if ([390, 1280].includes(viewport.width)) scheduled.push(...ostromOwnerJourneys);
-  if (viewport.width === 390) {
+  const scheduled = ui29 ?? [...journeys];
+  if (!ui29 && [390, 1280].includes(viewport.width)) scheduled.push(...ostromOwnerJourneys);
+  if (!ui29 && viewport.width === 390) {
     scheduled.push(...sharedOwnerJourneys);
     if (browserName === "chromium") {
       scheduled.push(["ostrom-owner-refresh", "#home", ownerRefreshPresentation, {
@@ -2056,6 +2056,8 @@ export async function captureJourneys(browser, candidateUrl, output, { viewport,
         ...(name === "owner-decision-expiry" || check === sourceFreshness || controlledRefresh ? { serviceWorkers: "block" } : {}),
         ...contextOptions,
       });
+      if (ui29) await context.route("**/*", (route) => new URL(route.request().url()).origin === app.origin
+        ? route.continue() : route.abort());
       page = await context.newPage();
       if (ownerRefresh) await emulateOwnerSafeArea(context, page);
       page.setDefaultTimeout(4_000);
@@ -2086,7 +2088,9 @@ export async function captureJourneys(browser, candidateUrl, output, { viewport,
       assert.deepEqual(errors, []);
       state.status = "passed";
     } catch (error) {
-      if (error instanceof FixtureMissing) state.status = "setup-error";
+      if (error instanceof FixtureMissing || (ui29 && (!state.ui29 || state.ui29.helper === "adapter-or-browser-error"))) {
+        state.status = "setup-error";
+      }
       state.error = error.message;
     }
     try {
