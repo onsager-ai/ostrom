@@ -647,7 +647,7 @@ test("whole-system health is read-only and available through the CLI as text and
     return output;
   };
   const summary = await cli();
-  assert.match(summary, /shadow · read-only · no actuation[\s\S]*Cost \/ merged PR \(7d\) \[missing\][\s\S]*proxy & cache-unknown band \[missing\] · band held after 3 QA fails on legacy-producer rollups[\s\S]*Coordination load \[missing\]/);
+  assert.match(summary, /shadow · read-only · no actuation[\s\S]*Window spend ÷ PRs merged \(not per-output cost\) · 7d \[missing\][\s\S]*proxy & cache-unknown band \[missing\] · band held after 3 QA fails on legacy-producer rollups[\s\S]*Coordination load \[missing\]/);
   assert.match(summary, /host metrics · observed \S+ \(just now\)/);
   assert.match(summary, /Advisory Rules \(R1–R6 · Shadow Only\)[\s\S]*R6 · hold · agent_count · 0\/2 .*missing chief_p90_queue_wait/);
   const json = JSON.parse(await cli("--json")) as typeof health;
