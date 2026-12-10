@@ -713,6 +713,7 @@ export const lifecycleCommands: readonly LifecycleCommand[] = [
   { cli: cli("goal-self complete", 1, "thread week current", "goal-self complete <slug> --thread <threadId> [--week YYYY-MM-DD] [--current N]", { remote: true }), capabilityIds: ["CAP-11"] },
   { cli: cli("goal-self --stdin-json", 0, "", "goal-self --stdin-json", { remote: true }), capabilityIds: ["CAP-10", "CAP-11"] },
   { cli: cli("decision-self --stdin-json", 0, "", "decision-self --stdin-json"), capabilityIds: ["CAP-18", "CAP-19"] },
+  { cli: cli("checkpoint show", 1, "", "checkpoint show <id>", { remote: true }), capabilityIds: ["CAP-22"], description: "Read one checkpoint by ID." },
   { cli: cli("checkpoint-self --stdin-json", 0, "", "checkpoint-self --stdin-json"), capabilityIds: ["CAP-23"] },
   { cli: cli("announcement-self --stdin-json", 0, "", "announcement-self --stdin-json"), capabilityIds: ["CAP-24", "CAP-25", "CAP-26"] },
   { cli: cli("connect", 0, "", "connect --help (operator and systemd use only)"), exception: "E08", description: "Pair or renew the outbound connector.", unifiedOnly: true },

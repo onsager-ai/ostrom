@@ -226,6 +226,7 @@ To roll back to a v51 daemon, stop the daemon and back up the database. Run `DEL
 | `goal-self complete <slug> --thread <threadId> [--week YYYY-MM-DD] [--current N]` | Complete goal. | CAP-11 |
 | `goal-self --stdin-json` | Set goal. Complete goal. | CAP-10, CAP-11 |
 | `decision-self --stdin-json` | Create decision. Resolve or retract a lane's own decision. | CAP-18, CAP-19 |
+| `checkpoint show <id>` | Read one checkpoint by ID. | CAP-22 |
 | `checkpoint-self --stdin-json` | Add checkpoint. | CAP-23 |
 | `announcement-self --stdin-json` | List announcements. Publish announcement. Mark announcement read per lane. | CAP-24, CAP-25, CAP-26 |
 | `connect --help (operator and systemd use only)` | Pair or renew the outbound connector. | E08 |
