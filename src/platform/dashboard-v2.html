@@ -5479,8 +5479,8 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
       Number.isFinite(value) && value === costDelta?.[key] && rangeSpend === costDelta.pricedUsd
         ? completeDayBadge(costDelta, key, priorKey, true) : null;
     const todayBadge = !comparing ? null : liveToday
-      ? analyticsDelta(todayBreakdown?.total.exactUsd, todayBreakdown?.priorExactUsd,
-        { lowerIsBetter: true, suffix: " vs same time yesterday" })
+      ? completeDayBadge({ comparisonBasis: "same_time_yesterday",
+        exactUsd: todayBreakdown?.total.exactUsd, priorExactUsd: todayBreakdown?.priorExactUsd }, "exactUsd", "priorExactUsd", true)
       : !today && Number.isFinite(todaySpend) && todaySpend === cost.todayCompare?.currentUsd
         ? todaySpendBadge(cost.todayCompare, todaySpendZone(factory)) : null;
     const spendReason = spend.rollupPaused ? "Spend updates are paused" : "Spend data hasn’t arrived";
@@ -5508,7 +5508,7 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
     const todayDrivers = (entries, name) => (entries ?? []).map((entry) => {
       const { amount, detail } = todaySpendDisplay(entry);
       const row = analyticsRow(name(entry), spendMoney(amount));
-      row.classList.add("today-spend-row");
+      row.classList.toggle("today-spend-row", true);
       if (detail) row.children[1].append(el("small", detail, "muted"));
       return row;
     });
