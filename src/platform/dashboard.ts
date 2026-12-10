@@ -22,6 +22,7 @@ import type { SemonOwnerLogOptions } from "./semon-owner-log-client.ts";
 import { productsPath } from "./product-read-routes.ts";
 import { PlatformStore } from "./store.ts";
 import { telegramDeliveryStatusPath } from "./telegram-protocol.ts";
+import { rosterDisplayQuery, rosterPeersPath } from "./types.ts";
 
 const pwaFiles = [
   ["/manifest.webmanifest", "manifest.webmanifest", "application/manifest+json; charset=utf-8"],
@@ -240,6 +241,9 @@ export async function startPlatformDashboard({
       if (pathname === "/sw.js" || pathname.startsWith(hayekPrefix)) return send(outgoing, 404, "Not found");
     }
     if (pathname === productsPath || pathname.startsWith(`${productsPath}/`)) return send(outgoing, 404, "Not found");
+    if (pathname === rosterPeersPath && new URLSearchParams(path.slice(pathname.length + 1)).has(rosterDisplayQuery)) {
+      return send(outgoing, 404, "Not found");
+    }
     if (isOwnerLogPath(pathname)) {
       const access = await verifyAccess?.(incoming.headersDistinct["cf-access-jwt-assertion"]);
       if (!access || !access.email?.trim() || access.common_name || incoming.headersDistinct.host?.length !== 1 ||

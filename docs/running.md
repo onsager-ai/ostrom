@@ -10,6 +10,28 @@ Each row's `source` describes the matching T3 host and environment. Its status i
 
 For a lookup that requires current T3 evidence, require `source.status === "observed"`, `source.ownerListed === true`, and an observation within the consumer's freshness window. Treat a missing `peers` field, incomplete roster, or insufficient evidence as unavailable. `generatedAt` dates the response. Active-thread refreshes, events, and lane edits do not renew the complete-list timestamp. The T3 supervisor takes complete listings on initial connection and reconnect, so an old observation can coexist with a healthy connection. A freshness requirement shorter than the interval between complete listings may be unmet even when roster reads succeed.
 
+To read optional lane display metadata, request `GET /v1/roster/peers?limit=200&includeDisplay=true`
+directly on the private platform socket or over loopback HTTP with an existing `read` token. Each
+matching row can include `canonicalRepo`, `ownerProjectId`, `logoRepo`, and `logoPath`. The live
+roster supplies lane identity, owner coordinates, `repositories`, and `projectPaths`.
+
+Set `OSTROM_LANE_DISPLAY_FILE` in the platform service environment to the local read-only
+`lanes.yml` supplied by deployment from a reviewed Git commit. Under the top-level `lanes`
+mapping, key entries by frozen lane slug. All four display fields are optional. Use `owner/repo`
+names for repositories and a string for `ownerProjectId`. Set `logoRepo` and the repository-relative
+`logoPath` together. A logo may come from a different repository than `canonicalRepo`.
+
+From the candidate Ostrom checkout with its dependencies installed, validate the file with the
+same loader the platform uses at startup:
+
+```sh
+OSTROM_LANE_DISPLAY_FILE=/path/to/lanes.yml node --input-type=module -e \
+  'import { loadLaneDisplayMetadata } from "./src/platform/config.ts"; await loadLaneDisplayMetadata();'
+```
+
+A missing or invalid configured file fails startup. The platform reads it once per start. Leave
+the variable unset if the deployment has no reviewed file.
+
 ## Current platform deployment
 
 The current production control plane runs as three user units: `ostrom-platform.service`,

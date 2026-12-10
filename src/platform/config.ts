@@ -6,7 +6,7 @@ import { parseEnv } from "node:util";
 
 import type { T3TargetConfig } from "../connectors/t3/index.ts";
 import type { RepoAliases } from "./repo-aliases.ts";
-import type { AdoptionProduct } from "./types.ts";
+import { laneSlugPattern, type AdoptionProduct, type LaneDisplayMetadata } from "./types.ts";
 
 export interface PlatformT3Host extends T3TargetConfig {
   laneSlug?: string;
@@ -177,6 +177,61 @@ function parseConfigJson(encoded: string, field: string): unknown {
 
 function configJson(encoded: string, field: string): Record<string, unknown> {
   return configRecord(parseConfigJson(encoded, field), field);
+}
+
+function displayText(value: unknown): value is string {
+  return typeof value === "string" && value.length > 0 && value === value.trim() && !/\p{Cc}/u.test(value);
+}
+
+export async function loadLaneDisplayMetadata(
+  env: Readonly<Record<string, string | undefined>> = process.env,
+): Promise<ReadonlyMap<string, LaneDisplayMetadata> | undefined> {
+  const field = "OSTROM_LANE_DISPLAY_FILE";
+  const path = env[field]?.trim();
+  if (!path) return undefined;
+  let source: string;
+  try {
+    source = await readFile(path, "utf8");
+  } catch (cause) {
+    throw new Error(`cannot read ${field}: ${path}`, { cause });
+  }
+  const { parseDocument } = await import("yaml");
+  let value: unknown;
+  try {
+    const document = parseDocument(source, { stringKeys: true });
+    if (document.errors.length > 0 || document.warnings.length > 0) throw new Error("invalid YAML document");
+    value = document.toJS({ maxAliasCount: 0 });
+  } catch {
+    throw new Error(`invalid YAML in ${field}`);
+  }
+  const lanes = configRecord(configRecord(value, field)["lanes"], `${field}.lanes`);
+  return new Map(Object.entries(lanes).map(([slug, lane]) => {
+    if (slug !== slug.trim() || !laneSlugPattern.test(slug)) throw new Error(`invalid lane slug in ${field}.lanes`);
+    const entry = `${field}.lanes.${slug}`;
+    const { canonicalRepo, ownerProjectId, logoRepo, logoPath } = configRecord(lane, entry);
+    if (canonicalRepo !== undefined && (!displayText(canonicalRepo) || !isAdoptionRepository(canonicalRepo))) {
+      throw new Error(`invalid ${entry}.canonicalRepo: expected owner/repo`);
+    }
+    if (ownerProjectId !== undefined && !displayText(ownerProjectId)) {
+      throw new Error(`invalid ${entry}.ownerProjectId: expected non-empty text`);
+    }
+    if ((logoRepo === undefined) !== (logoPath === undefined)) {
+      throw new Error(`invalid ${entry}: logoRepo and logoPath must be set together`);
+    }
+    if (logoRepo !== undefined && (!displayText(logoRepo) || !isAdoptionRepository(logoRepo))) {
+      throw new Error(`invalid ${entry}.logoRepo: expected owner/repo`);
+    }
+    if (logoPath !== undefined && (!displayText(logoPath) || logoPath.includes("\\")
+      || logoPath.split("/").some((part) => ["", ".", ".."].includes(part)))) {
+      throw new Error(`invalid ${entry}.logoPath: expected a repository-relative file path`);
+    }
+    return [slug, {
+      ...(canonicalRepo === undefined ? {} : { canonicalRepo }),
+      ...(ownerProjectId === undefined ? {} : { ownerProjectId }),
+      ...(logoRepo === undefined ? {} : { logoRepo }),
+      ...(logoPath === undefined ? {} : { logoPath }),
+    }] as const;
+  }));
 }
 
 export interface PlatformDisplayConfig {

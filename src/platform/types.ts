@@ -16,6 +16,7 @@ export const connectorKinds = ["t3", "semon", "github", "magpie", "kiro", "antig
 export const laneStatuses = ["active", "paused", "archived"] as const;
 export const laneRoles = ["chief_pm", "coordinator", "lane", "observer"] as const;
 export const laneHarnesses = ["claude", "codex", "antigravity"] as const;
+export const laneSlugPattern = /^[a-z0-9](?:[a-z0-9-]{0,62}[a-z0-9])?$/;
 export const checkpointKinds = ["status", "shipped", "eta", "blocked", "ack"] as const;
 export const announcementPriorities = ["info", "action"] as const;
 export const budgetScopes = ["team", "lane", "agent"] as const;
@@ -239,6 +240,8 @@ export interface LaneNudgesResponse {
 }
 
 export const rosterPeersMaxRows = 200;
+export const rosterPeersPath = "/v1/roster/peers";
+export const rosterDisplayQuery = "includeDisplay";
 
 export interface PeersMarkdownResponse {
   generatedAt: string;
@@ -250,7 +253,14 @@ export interface PeersMarkdownResponse {
   truncated: boolean;
 }
 
-export interface RosterPeer {
+export interface LaneDisplayMetadata {
+  readonly canonicalRepo?: string;
+  readonly ownerProjectId?: string;
+  readonly logoRepo?: string;
+  readonly logoPath?: string;
+}
+
+export interface RosterPeer extends LaneDisplayMetadata {
   slug: string;
   name: string;
   host: string | null;
