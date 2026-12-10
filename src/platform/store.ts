@@ -4586,12 +4586,12 @@ export class PlatformStore {
     const merges = new Map(this.factoryMergeBuckets(from, to, 10).map(({ bucket, count }) => [bucket, count]));
     const goals = new Map(this.factoryGoalBuckets(from, to, 10).map(({ bucket, count }) => [bucket, count]));
     const spendRows = new Map(this.factorySpendRows("day", first, last).map((row) => [row.bucket, row]));
-    const series: FactorySpendBucket[] = dayBuckets(Date.parse(from), Date.parse(to), calendarZone()).map(({ bucket, until }) => {
+    const series = dayBuckets(Date.parse(from), Date.parse(to), calendarZone()).map(({ bucket, until }) => {
       const mergedPrs = merges.get(bucket) ?? 0;
       const completedGoals = goals.get(bucket) ?? 0;
       return { bucket, label: bucket.slice(5), partial: until > now, mergedPrs, completedGoals,
         ...factorySpendValues(spendRows.get(bucket), completedGoals, mergedPrs) };
-    });
+    }) satisfies FactorySpendBucket[];
     const observedAt = latestPricedObservation([...spendRows.values()].filter((row) => row.pricedSteps > 0));
     return { series, observedAt };
   }

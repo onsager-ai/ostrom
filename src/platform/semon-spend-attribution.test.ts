@@ -169,7 +169,7 @@ test("Today shows selected-window exact spend, classified estimates, and partial
     { ...rawModel, ...unknown, harness: "claude", unpriced_steps: 0, unpriced_tokens: 1, total_tokens: 1 },
     { ...rawModel, ...empty, harness: "antigravity", antigravity_list_usd: 5, total_tokens: 20, prior_exact_usd: 0 },
   ];
-  const view = (report: SemonSpendV2 | null) => liveAnalyticsCost(store, { today: report, requested: report }, metrics, undefined).todayBreakdown;
+  const view = (report: SemonSpendV2 | null) => liveAnalyticsCost(store, { today: report, requested: report }, metrics, null).todayBreakdown;
   assert.equal(view(null), null);
 
   const reportFor = (combined: boolean) => parseSemonSpendV2({ ...raw, window: { ...window,
@@ -340,7 +340,7 @@ test("Today leaves plan-only spend and unit costs unavailable", (t) => {
   assert.equal(plan?.costPerMergedPr, null);
   assert.equal(spend.pricedUsd, null);
   assert.equal(spend.costPerMergedPr, null);
-  const cost = liveAnalyticsCost(store, bundle, metrics, undefined);
+  const cost = liveAnalyticsCost(store, bundle, metrics, null);
   assert.deepEqual(cost.todayBreakdown?.total, { exactUsd: null, knownCacheProxyUsd: 0, cacheUnknownRange: null,
     antigravityListUsd: 2, partial: false });
   assert.equal(cost.todayCompare.currentUsd, null);
@@ -362,7 +362,7 @@ test("Today omits history-only models and uses classified Carbon fallback only a
     { ...empty, harness: "antigravity", model: "gemini-4-carbon-mixed", total_tokens: 30, priced_steps: 1,
       antigravity_list_usd: 2, exact_plus_proxy_usd: 2, usd_est: 7 },
   ] } });
-  const breakdown = () => liveAnalyticsCost(store, { today: report, requested: report }, metrics, undefined).todayBreakdown;
+  const breakdown = () => liveAnalyticsCost(store, { today: report, requested: report }, metrics, null).todayBreakdown;
   const before = breakdown();
   assert(before);
   assert.deepEqual(before.byModel.map(({ model, exactUsd, antigravityListUsd, partial }) => [model, exactUsd, antigravityListUsd, partial]), [
