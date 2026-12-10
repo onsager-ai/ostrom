@@ -55,6 +55,7 @@ function verifyChecks(repo, sha) {
 
 const userFacingPath = (path) => path === "src/platform/dashboard.ts" ||
   path === "src/platform/dashboard-v2.html" || path === "src/platform/dashboard.html" ||
+  path === "src/platform/dashboard-v2-source.ts" || path.startsWith("src/platform/dashboard-panels/") ||
   path.startsWith("src/platform/pwa/") || path.startsWith("apps/ios/");
 
 const spendConsumerPath = (path) => /^src\/platform\/(?:api|cli|control-model-health|dashboard|digest(?:-cost-lines)?|ostrom-cli|semon-api|semon-spend-[\w-]+|spend-digest-cost|store|types)\.(?:ts|html)$/.test(path) ||

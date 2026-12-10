@@ -17,7 +17,7 @@ import type { AccessClaims, CloudflareAccessOptions } from "./cloudflare-access.
 import { spendMethodShares } from "./dashboard-spend.ts";
 import { ConnectorError, ConnectorHub, parseConnectorListen, startConnectorEdgeServer } from "./connector-edge.ts";
 import { loadOrCreateServerSigningKey, sha256Hex } from "./connector-protocol.ts";
-import { defaultConnectorT3TokenPath } from "./config.ts";
+import { defaultConnectorT3TokenPath, loadLaneDisplayMetadata } from "./config.ts";
 import { defaultLocalT3Url, readPrivateConnectorFile } from "./connector-state.ts";
 import { readControlModelHealth, recordControlModelEvaluation } from "./control-model-health.ts";
 import { controlModelWindowMs } from "./control-model-rules.ts";
@@ -49,6 +49,9 @@ import { createOwnerLogHandler, isOwnerLogPath } from "./owner-log-api.ts";
 import type { SemonOwnerLogOptions } from "./semon-owner-log-client.ts";
 import { readPlatformHealthBase } from "./policy-observer.ts";
 import { qualityAuditsReader } from "./quality-audits.ts";
+import type { readGitHub } from "./github-observer.ts";
+import { productItemPattern, productReadResponse, productsPath } from "./product-read-routes.ts";
+import { projectProductCard } from "./product-reads.ts";
 import { readSemonAnalytics, semonParityFilters, SemonApiUpstreamError, SemonApiValidationError, SemonSyncConfigError, syncSemonAnalytics } from "./semon-api.ts";
 import { createSemonSpendClient, type SemonSpendClient, type SemonSpendOptions } from "./semon-spend-client.ts";
 import { createScopeLaneMapper } from "./semon-spend-attribution.ts";
@@ -63,12 +66,12 @@ import type {
 import { startTelegramLoopback, type TelegramLoopbackOptions } from "./telegram-loopback.ts";
 import { telegramDeliveryStatusPath } from "./telegram-protocol.ts";
 import { T3AdapterError, T3OrchestratorAdapter, T3PairingError } from "./t3-orchestrator-adapter.ts";
-import { controlModelRuleIds, dashboardSpendWindows, rosterPeersMaxRows, spendWindow } from "./types.ts";
+import { controlModelRuleIds, dashboardSpendWindows, rosterDisplayQuery, rosterPeersMaxRows, rosterPeersPath, spendWindow } from "./types.ts";
 import type {
   AdoptionCapture, AdoptionPublishedPostCapture, AnalyticsSummaryResponse, FactoryRangeOptions, FactoryResponse, FrictionKind, FrictionStatus, SpendRollup, SpendSummaryFilter,
   GitHubMergedPrInput, OwnerInteractionRollupInput, SyncDigestRemindersInput, UpdateFrictionInput,
   AddCheckpointInput, CapabilityInterface, CreateAnnouncementInput, EtaDoneInput, EtaEstimateInput, EtaStartInput,
-  IdentityShadowAttribution,
+  IdentityShadowAttribution, LaneDisplayMetadata,
 } from "./types.ts";
 
 const bodyLimit = 1024 * 1024;
@@ -79,6 +82,8 @@ type Readouts = {
   readAvailability: ReturnType<typeof availabilityReader>;
   readHostMetrics: ReturnType<typeof hostMetricsReader>;
   readQualityAudits: ReturnType<typeof qualityAuditsReader>;
+  readProductGitHub?: typeof readGitHub | undefined;
+  laneDisplayMetadata?: ReadonlyMap<string, LaneDisplayMetadata> | undefined;
 };
 const defaultReadouts: Readouts = {
   build: unknownBuild, readAvailability: availabilityReader(), readHostMetrics: hostMetricsReader({}),
@@ -557,6 +562,18 @@ async function dispatch(
   if (get && route === "/v1/identity/keys") {
     return ok(store.listIdentityKeys(query.get("lane"), query.get("status")));
   }
+  if (get) {
+    const product = productItemPattern.exec(route);
+    if (product !== null || route === productsPath) {
+      const now = options.now?.() ?? Date.now();
+      const project = (card: Parameters<typeof projectProductCard>[0]) => projectProductCard(card, now, readouts.readProductGitHub);
+      const condition = options.headers?.["if-none-match"];
+      if (product === null) return productReadResponse(await Promise.all(store.listProductCards().map(project)), condition);
+      const card = store.getProductCard(decodeRouteParam(product[1]!));
+      if (card === null) throw new PlatformNotFoundError("product not found");
+      return productReadResponse(await project(card), condition);
+    }
+  }
   if (get && route === "/v1/identity/shadow") {
     return ok(store.readIdentityShadow(identityAudience(options.instanceId, options.env ?? process.env),
       options.now?.() ?? Date.now()));
@@ -943,7 +960,17 @@ async function dispatch(
     const result = store.readLaneNudgeCandidates(options);
     return ok({ ...result, candidates: result.candidates.slice(0, limit) });
   }
-  if (get && route === "/v1/roster/peers") return ok(store.renderPeersMarkdown(new Date(), readLimit(query, rosterPeersMaxRows)));
+  if (get && route === rosterPeersPath) {
+    const includeDisplay = querySwitch(query, rosterDisplayQuery);
+    const roster = store.renderPeersMarkdown(new Date(), readLimit(query, rosterPeersMaxRows));
+    const metadata = readouts?.laneDisplayMetadata;
+    if (includeDisplay && metadata !== undefined) {
+      roster.peers = roster.peers.map((peer) => ({ ...peer, ...metadata.get(peer.slug) }));
+    }
+    return includeDisplay
+      ? { ...ok(roster), headers: { "cache-control": "private, no-store" } }
+      : ok(roster);
+  }
   if (get && route === "/v1/goals") {
     const slug = query.get("lane");
     if (slug === null) return ok(store.listGoals());
@@ -1210,7 +1237,7 @@ export interface PlatformApiServer {
 
 export async function startPlatformApiServer({
   store, socketPath, env = process.env, fetchAccessJwks, fetchHayekAccessJwks = fetchAccessJwks, now = Date.now,
-  instanceId,
+  instanceId, readProductGitHub,
   connectorListen = env["OSTROM_CONNECTOR_LISTEN"],
   connectorHost = env["OSTROM_CONNECTOR_HOST"], externalInboxTrialOwner, telegramLoopback,
   httpListen, httpTokensFile,
@@ -1224,6 +1251,7 @@ export async function startPlatformApiServer({
   fetchAccessJwks?: CloudflareAccessOptions["fetchJwks"];
   fetchHayekAccessJwks?: CloudflareAccessOptions["fetchJwks"];
   now?: () => number;
+  readProductGitHub?: typeof readGitHub;
   instanceId?: string;
   connectorListen?: string | undefined;
   connectorHost?: string | undefined;
@@ -1239,6 +1267,13 @@ export async function startPlatformApiServer({
   controlModelIntervalMs?: number;
   ownerSubPinPath?: string;
 }): Promise<PlatformApiServer> {
+  let laneDisplayMetadata: Awaited<ReturnType<typeof loadLaneDisplayMetadata>>;
+  try {
+    laneDisplayMetadata = await loadLaneDisplayMetadata(env);
+  } catch {
+    console.error("Lane display metadata disabled because its configuration could not be loaded.");
+    laneDisplayMetadata = undefined;
+  }
   const verifyIdentity = createIdentityShadowVerifier(identityAudience(instanceId, env),
     (keyId) => store.getIdentityKey(keyId), now);
   function shadowRequest(request: IncomingMessage, path: string) {
@@ -1405,6 +1440,7 @@ export async function startPlatformApiServer({
   }
 
   const readouts: Readouts = {
+    readProductGitHub, laneDisplayMetadata,
     build: readPlatformBuild(), readAvailability: availabilityReader(env), readHostMetrics: hostMetricsReader(env),
     readQualityAudits: qualityAuditsReader(env),
   };

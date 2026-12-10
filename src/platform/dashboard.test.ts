@@ -14,6 +14,7 @@ import { createGunzip } from "node:zlib";
 import { adoptionSnapshot, publicationEvent } from "./adoption.fixture.ts";
 import { dispatchPlatformRequest, startPlatformApiServer } from "./api.ts";
 import { renderServiceWorker, startPlatformDashboard } from "./dashboard.ts";
+import { composeDashboardV2, loadDashboardV2 } from "./dashboard-v2-source.ts";
 import { dashboardSpendWindows } from "./types.ts";
 import type { SourceFreshness } from "./freshness.ts";
 import { fixtureAccess, fixturePairCode, fixtureThread, mockT3 } from "./m4-adapter.fixture.ts";
@@ -114,7 +115,9 @@ test("serves the loopback pages and proxies authenticated reads", async () => {
       for (const theme of ["auto", "light", "dark"]) assert(page.body.includes(`data-theme="${theme}"`));
       assert(!page.body.includes("<script>invalid()</script>"));
 
-      const previewHtml = await readFile(new URL("./dashboard-v2.html", import.meta.url), "utf8");
+      const previewHtml = await loadDashboardV2();
+      assert.match(previewHtml, /function decisionsView\(target, \{ itemId, itemKind, entry \} = \{\}\)/);
+      assert.match(previewHtml, /function controlView\(target, \{ tab, entry \}\)/);
       for (const path of ["/", "/preview", "/preview/", "/preview?style=a", "/preview?style=b"]) {
         const preview = await read(url, path);
         assert.equal(preview.status, 200);
@@ -589,11 +592,23 @@ test("public dashboard verifies Access JWTs and refreshes its key cache at a bou
 });
 
 async function dashboardScript(file = "./dashboard.html"): Promise<string> {
-  const html = await readFile(new URL(file, import.meta.url), "utf8");
+  const html = file === "./dashboard-v2.html" ? await loadDashboardV2() : await readFile(new URL(file, import.meta.url), "utf8");
   const script = /<script type="module">([\s\S]*?)<\/script>/.exec(html)?.[1];
   assert(script);
   return script;
 }
+
+test("dashboard source composer replaces one fixed slot literally", () => {
+  const source = "<script>\n/* @dashboard-panel:decisions */\n/* @dashboard-panel:control */\n</script>";
+  const composed = composeDashboardV2(source, { decisions: "const marker = '$&';", control: "function controlView() {}" });
+  assert.equal(composed, "<script>\nconst marker = '$&';\nfunction controlView() {}\n</script>");
+  assert.throws(() => composeDashboardV2(source.replace("@dashboard-panel:decisions", "missing"), {
+    decisions: "", control: "",
+  }), /exactly one decisions panel slot/);
+  assert.throws(() => composeDashboardV2(source + "\n/* @dashboard-panel:control */", {
+    decisions: "", control: "",
+  }), /exactly one control panel slot/);
+});
 
 test("legacy dashboard reads linked PRs beyond the first page", async () => {
   const script = await dashboardScript();
@@ -991,21 +1006,27 @@ test("serves installable dashboard assets before loopback bearer authorization",
   assert.equal((await read(url, "/v1/hosts")).status, 401);
 });
 
-test("changing dashboard HTML bytes changes the served service worker's shell cache version", async (t) => {
+test("changing a dashboard panel source changes the served service worker's shell cache version", async (t) => {
   const directory = await mkdtemp(join(tmpdir(), "ostrom-shell-version-"));
   t.after(() => rm(directory, { recursive: true, force: true }));
   const dashboard = await startPlatformDashboard({ socketPath: join(directory, "api.sock") });
   t.after(() => dashboard.close());
   const url = new URL(dashboard.url);
-  const [served, html, template, ...assets] = await Promise.all([
+  const [served, html, template, decisions, control, ...assets] = await Promise.all([
     read(url, "/sw.js"),
-    readFile(new URL("./dashboard-v2.html", import.meta.url)),
+    loadDashboardV2().then((html) => Buffer.from(html)),
     readFile(new URL("./pwa/sw.js", import.meta.url)),
+    readFile(new URL("./dashboard-panels/decisions.js", import.meta.url), "utf8"),
+    readFile(new URL("./dashboard-panels/control.js", import.meta.url), "utf8"),
     ...["manifest.webmanifest", ...pwaIcons.slice(0, -1).map(([path]) => path.split("/").at(-1))]
       .map((file) => readFile(new URL("./pwa/" + file, import.meta.url))),
   ]);
   const original = renderServiceWorker(template, [html, ...assets]);
-  const changed = renderServiceWorker(template, [Buffer.concat([html, Buffer.from("\n")]), ...assets]);
+  const panelChange = composeDashboardV2(
+    await readFile(new URL("./dashboard-v2.html", import.meta.url), "utf8"),
+    { decisions: decisions + "\n// panel-only cache fixture\n", control },
+  );
+  const changed = renderServiceWorker(template, [Buffer.from(panelChange), ...assets]);
   assert.equal(served.body, original.body.toString());
   assert.equal(served.headers["cache-control"], "no-cache, no-store, must-revalidate");
   assert.notEqual(changed.version, original.version);
@@ -1015,7 +1036,7 @@ test("changing dashboard HTML bytes changes the served service worker's shell ca
 });
 
 test("preview uses the calm shell and the official monochrome mark with no unsafe DOM sinks", async () => {
-  const html = await readFile(new URL("./dashboard-v2.html", import.meta.url), "utf8");
+  const html = await loadDashboardV2();
   assert.match(html, /\.rec-strip p \{[^}]*overflow-wrap: anywhere/);
   assert.match(html, /\.topbar\s*\{[^}]*padding: max\(env\(safe-area-inset-top, 0px\), 10px\)/);
   assert.match(html, /color-scheme:\s*light dark/);
@@ -8459,6 +8480,46 @@ test("Cost omits daily digest breakdowns when window breakdowns are missing", as
   assert.doesNotMatch(previewText(cost), /fixture-model|fixture · subscription/);
 });
 
+test("Analytics Cost sparks only finite hourly observations and keeps the freshness control separate", async (t) => {
+  const now = "2026-12-03T15:30:00.000Z";
+  const observedAt = "2026-12-03T14:10:00.000Z";
+  for (const { name, observations, total, commands } of [
+    { name: "no observations", observations: [], total: "Unavailable", commands: undefined },
+    { name: "one zero observation", observations: [[11, 0]], total: "$0.00", commands: undefined },
+    { name: "two consecutive observations including zero", observations: [[11, 0], [12, 2]], total: "$2.00", commands: ["M", "L"] },
+    { name: "two isolated observations including zero", observations: [[11, 0], [14, 2]], total: "$2.00", commands: ["M", "L"] },
+    { name: "a missing hour connects recorded observations", observations: [[11, 0], [13, 2], [14, 1]], total: "$3.00", commands: ["M", "L", "L"] },
+  ] as const) await t.test(name, async (t) => {
+    const { store, globals, responseFor } = analyticsFixture(t, now);
+    if (observations.length) {
+      const pricedUsd = observations.reduce<number>((sum, [, usd]) => sum + usd, 0);
+      store.upsertSpendRollup({ scopeKind: "team", scopeId: null, period: "daily", source: "semon",
+        since: "2026-12-03T00:00:00.000Z", until: observedAt, observedAt,
+        sessionCount: observations.length, unpricedCount: 0, incompleteCount: 0, usdEst: pricedUsd, sourceReportedUsd: null,
+        billedUsd: null, preferredUsd: pricedUsd, coverage: "partial", snapshotId: null, asOf: null,
+        buckets: observations.map(([hour, usd]) => ({ granularity: "hour", bucket: `2026-12-03T${hour}`,
+          source: "semon", pricedSteps: 1, unpricedSteps: 0, pricedUsd: usd, observedAt })),
+      });
+    }
+    const browser = await previewFunctions(true, responseFor, { hash: "#analytics/cost?range=today", globals, timeZone: "UTC" });
+    await browserTurn();
+    const panel = analyticsPanelsOf(browser.element("view"))[1]!;
+    const card = panel.querySelectorAll(".kpi-cell").find(({ dataset }) => dataset.drillTarget === "spend");
+    assert(card);
+    assert.equal(card.querySelector(".kpi-lbl")?.textContent, "Today's spend");
+    assert.equal(card.querySelector(".kpi-val")?.textContent, total);
+    const spark = card.querySelector(".pulse-spark");
+    const path = spark?.querySelector("path")?.attrs.get("d");
+    assert.deepEqual(path?.match(/[MLh]/g), commands);
+    if (commands) assert.equal(spark?.attrs.get("aria-hidden"), "true");
+    else assert.equal(spark, undefined);
+    if (observations.length) {
+      assert.equal(panel.dataset.freshnessState, "stale");
+      assert.match(card.querySelector(".stale-dot-btn")?.attrs.get("aria-label") ?? "", /^Spend data is .* old$/);
+    }
+  });
+});
+
 test("Analytics Cost shows yesterday’s matching hour and one readable factory error", async (t) => {
   const now = "2026-12-03T15:30:00Z";
   const fixture = analyticsFixture(t, now);
@@ -8487,10 +8548,14 @@ test("Analytics Cost shows yesterday’s matching hour and one readable factory 
   assert.equal(panel.querySelector(".load-error"), undefined);
   assert.equal(panel.querySelector(".kpi-val")?.textContent, "$4.00");
   const chart = panel.querySelectorAll(".analytics-multiple").find(({ dataset }) => dataset.metric === "pricedUsd")!;
+  assert.deepEqual(chart.querySelectorAll(".analytics-compare-item").map(previewText), ["Today", "Yesterday"]);
+  assert(chart.querySelectorAll("rect").some(({ attrs }) => attrs.get("fill") === "var(--trend-spend)"));
+  assert(chart.querySelectorAll("rect").some(({ attrs }) =>
+    attrs.get("fill") === "transparent" && attrs.get("stroke") === "var(--trend-spend)"));
   const hit = chart.querySelectorAll("rect").filter(({ attrs }) => attrs.get("class") === "analytics-hit").at(-2);
   hit?.events.get("click")?.();
   assert.match(previewText(chart.querySelector(".analytics-readout")!), /\$4\.00.*vs \$3\.00.*\+33\.3%/);
-  assert(chart.querySelectorAll("rect").some(({ attrs }) => attrs.get("stroke") === "var(--series-baseline)"));
+  assert(chart.querySelectorAll("rect").some(({ attrs }) => attrs.get("stroke") === "var(--trend-spend)"));
   assertNoCostJargon(panel);
 });
 

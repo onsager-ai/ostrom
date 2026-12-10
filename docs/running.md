@@ -10,6 +10,36 @@ Each row's `source` describes the matching T3 host and environment. Its status i
 
 For a lookup that requires current T3 evidence, require `source.status === "observed"`, `source.ownerListed === true`, and an observation within the consumer's freshness window. Treat a missing `peers` field, incomplete roster, or insufficient evidence as unavailable. `generatedAt` dates the response. Active-thread refreshes, events, and lane edits do not renew the complete-list timestamp. The T3 supervisor takes complete listings on initial connection and reconnect, so an old observation can coexist with a healthy connection. A freshness requirement shorter than the interval between complete listings may be unmet even when roster reads succeed.
 
+To read optional lane display metadata, request `GET /v1/roster/peers?limit=200&includeDisplay=true`
+directly on the private platform socket or over loopback HTTP with an existing `read` token. The
+public dashboard proxy removes every `includeDisplay` query parameter after preview path
+normalization and forwards the ordinary roster request, preserving other query values. Status MCP
+does not expose this opt-in metadata. A matching configured row can add `canonicalRepo`,
+`ownerProjectId`, `logoRepo`, and `logoPath`; missing optional fields are omitted. The live roster
+supplies lane identity, owner coordinates, `repositories`, and `projectPaths`.
+
+Set `OSTROM_LANE_DISPLAY_FILE` in the platform service environment to the local read-only
+`lanes.yml` supplied by deployment from a reviewed Git commit. Under the top-level `lanes`
+mapping, key entries by frozen lane slug. All four display fields are optional, and pending keys
+must be omitted. Use `owner/repo` names for repositories and a string for `ownerProjectId`. Display
+strings must be non-empty and at most 256 characters; the T3 project identifier is limited to 128.
+Set both `logoRepo` and the repository-relative `logoPath` together; both are required when
+configuring a logo. A logo may come from a different repository than `canonicalRepo`. Repository
+values are normalized to lowercase. The local YAML file is limited to 64 KiB.
+
+From the candidate Ostrom checkout with its dependencies installed, validate the file with the
+same loader the platform uses at startup:
+
+```sh
+OSTROM_LANE_DISPLAY_FILE=/path/to/lanes.yml node --input-type=module -e \
+  'import { loadLaneDisplayMetadata } from "./src/platform/config.ts"; await loadLaneDisplayMetadata();'
+```
+
+A missing or invalid configured file fails this validation command. At daemon startup, a bad
+optional file is logged and ignored so core platform routes remain available without decoration.
+The platform reads it once per start. Leave the variable unset if the deployment has no reviewed
+file.
+
 ## Current platform deployment
 
 The current production control plane runs as three user units: `ostrom-platform.service`,
@@ -208,6 +238,48 @@ executable `--restart-cmd`. This uses the local checkout and database and runs t
 script after fast-forwarding to the verified SHA. If a real rollout fails after changing a
 checkout, use the printed rollback SHA and database backup with the command below.
 
+### Check Cost after an approved promotion
+
+When the approved plan calls for a Cost smoke, run this separately on the platform host after
+promotion has verified `/v1/health` and the selected units. Use a checkout containing the smoke
+script. The production app can stay on the exact revision named in the plan.
+
+```sh
+socket="${XDG_RUNTIME_DIR:-$HOME/.local/state}/ostrom/platform.sock"
+evidence_dir=$(mktemp -d "${XDG_STATE_HOME:-$HOME/.local/state}/ostrom/cost-smoke.XXXXXXXX") &&
+  node scripts/smoke-cost-promotion.mjs --socket "$socket" --evidence "$evidence_dir/summary.json"
+```
+
+Use `/run/ostrom/platform.sock` for a system service. Run as an operator with permission to read
+the socket. The command only reads the Cost summary on that socket. An exit of zero confirms a
+complete Shanghai Today hourly series with at least one finite numeric row price, a priced bucket
+count that matches the rows, and matching finite prices in the two Today totals. A numeric zero
+counts as priced. Both Semon observations must be at most 30 minutes old, the documented
+[live Semon freshness default](platform.md).
+Observation age is measured at the socket read. A fresh observation may predate the restart.
+
+An initial HTTP 200 with an hourly series of null prices, zero priced buckets, null totals and
+null observations can occur while the upstream read completes. Only this response shape is
+retried, with a one-second delay and a four-second limit per socket read. Socket reads and retry
+waits share a 35-second probe budget. A response with a fresh observation and zero priced buckets
+fails immediately. Wrong window, stale or invalid observation, malformed responses and socket
+errors also fail immediately. An exhausted cold read exits nonzero without establishing the cause.
+
+The command records `probeElapsedMs` when probing ends, then encodes exact body bytes as base64,
+serializes the evidence with attempt timings and HTTP status, and writes and closes the new
+mode-`0600` file. Keep this file and any decoded contents on the operator host, outside Git and CI
+artifacts.
+
+The original Semon `GET /api/analytics/spend?range=today&granularity=hour&tz=Asia%2FShanghai`
+HTTP status, latency and body acceptance or rejection are hidden by the pinned app. Its existing
+`GET /v1/semon/analytics?tz=Asia%2FShanghai` read can show the accepted Today snapshot if one is
+available. It uses the same cache and can refresh other windows, so it cannot recover the original
+failure. The sync command fetches an unparameterized report and writes snapshots. The plan can
+accept the socket-only evidence or separately authorize one bounded request to the exact Semon URL
+through the existing read-only client and credential path. That later request would be independent
+evidence about Semon at the time of the check. Follow the approved plan on a nonzero exit. Serving,
+initial readiness and rollback remain under the existing promotion and rollback commands.
+
 ### Roll back a release
 
 Run the script from a separate checkout. Use the previous full SHA printed by promotion, or
@@ -228,6 +300,13 @@ database writes made since cutover; those writes remain in the mode-`0600`
 have no zero-data-loss live rollback after post-cutover writes have occurred. Prefer rolling
 forward when those writes must be kept. The script prints the safety snapshot path and the
 former SHA.
+
+Schema 57 adds the product-card table. To roll back a release that first introduces schema 57,
+use the existing promotion backup from immediately before that release with
+`scripts/rollback-ostrom.mjs --sha <previous-sha> --backup <pre-release-backup>`. The restore
+returns the database to schema 56, so product-card writes made after promotion are discarded;
+the rollback script retains its own pre-rollback safety copy. Do not remove the schema marker
+or drop the table by hand. See the [approved product-card design](https://github.com/onsager-ai/brooks/blob/401a4e3208c1e9120fc0760cad6d592d3a116b51/reviews/2026-12-08-product-cards-design.md).
 
 The script verifies a clean `main` and the target commit’s membership in `origin/main` history.
 It stops the three Ostrom user units, resets the checkout, and applies the staged database if

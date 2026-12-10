@@ -29,6 +29,7 @@ import { ackLaneInboxMessage as ackInboxRow, enqueueLaneInboxMessage as enqueueI
 import { SYSTEM_DECISION_OUTBOX_SENDER_SLUG } from "./lane-inbox.ts";
 import type { EnqueueLaneInboxInput, EnqueueLaneInboxResult, EnqueueSystemDecisionNoticeInput, LaneInboxLeaseKey, LaneInboxMessage, LeaseLaneInboxInput, ListLaneInboxFilter } from "./lane-inbox.ts";
 import { isAdoptionPackage, isAdoptionRepository, isAdoptionRequestPath, isAdoptionSlug, isBlueskyActor, isBlueskyHandle, isBlueskyPostUri, isTrackedRepository, loadPlatformDisplayConfig, type PlatformDisplayConfig } from "./config.ts";
+import { ProductCardStore } from "./product-card-store.ts";
 import { CONNECTOR_DAY_MS, CONNECTOR_MAX_TTL_DAYS, CONNECTOR_MIN_TTL_DAYS, sha256Hex } from "./connector-protocol.ts";
 import { capOutboundConnectorTokenExpiry, readM4ControlSettings, updateM4CredentialTtlSettings } from "./m4-settings-store.ts";
 import type { M4ControlSettings } from "./m4-settings-store.ts";
@@ -63,7 +64,7 @@ import { TelegramStore, type TelegramDeliveryStatus } from "./telegram-store.ts"
 import {
   adoptionDeltaFields, adoptionPageViewDeltaFields, adoptionPostDeltaFields, agentRoles, agentStatuses, budgetPeriods, budgetScopes, connectorKinds, decisionAuthorities,
   decisionCategories, decisionQuickActions, decisionStatuses, decisionUrgencies, factoryGranularities, factoryRanges, frictionKinds, frictionStatuses,
-  dashboardSpendWindows, isSemonKey, laneHarnesses, laneRoles, laneStatuses, runStatuses, spendSources, spendWindow,
+  dashboardSpendWindows, isSemonKey, laneHarnesses, laneRoles, laneSlugPattern, laneStatuses, runStatuses, spendSources, spendWindow,
   announcementPriorities, checkpointKinds, controlModelRuleIds, etaBasis, etaWaitReasons,
   identityShadowStatuses, rosterPeersMaxRows,
 } from "./types.ts";
@@ -1396,6 +1397,14 @@ export class PlatformStore {
   private inbox: ExternalInboxStore | undefined;
 
   readonly displayConfig: Readonly<PlatformDisplayConfig>;
+
+  getProductCard(id: string) {
+    return new ProductCardStore(this.db).get(id);
+  }
+
+  listProductCards() {
+    return new ProductCardStore(this.db).list();
+  }
 
   private constructor(db: DatabaseSync, clock: () => Date | string, displayConfig: Partial<PlatformDisplayConfig> = {}) {
     this.displayConfig = { ...loadPlatformDisplayConfig({}), ...displayConfig };
@@ -2922,7 +2931,7 @@ export class PlatformStore {
 
   createLane(input: CreateLaneInput, actor?: VerifiedOwnerActor, caller?: LaneGroupCaller): Lane {
     if (typeof input.slug !== "string" || input.slug !== input.slug.trim()
-      || !/^[a-z0-9](?:[a-z0-9-]{0,62}[a-z0-9])?$/.test(input.slug)) {
+      || !laneSlugPattern.test(input.slug)) {
       throw new PlatformValidationError("lane slug must be 1 to 64 lowercase letters, digits or hyphens and start and end with a letter or digit");
     }
     if (input.slug === "checkin" || input.slug === "nudges") {

@@ -322,7 +322,8 @@ test("dry-run resolves main and checks the exact run attempts without changing t
 
 test("Duhem UX gate refuses changed UI paths without an attestation", (t) => {
   const target = fixture(t);
-  for (const changed of ["src/platform/dashboard-v2.html", "src/platform/pwa/sw.js"]) {
+  for (const changed of ["src/platform/dashboard-v2.html", "src/platform/pwa/sw.js",
+    "src/platform/dashboard-panels/decisions.js", "src/platform/dashboard-v2-source.ts"]) {
     const result = target.run({ changedPaths: [changed] });
     assert.equal(result.status, 1, result.stderr);
     assert.match(result.stderr, /--duhem-pass <file> is required per the standing Duhem UX gate/);

@@ -60,6 +60,7 @@ printf '%s  %s\n' \
 export PWA_GATE_NOW
 PWA_GATE_NOW=$(jq -er '.capturedAt' "$PWA_GATE_FIXTURE")
 visual_files=$(git diff --name-only "$base_sha" "$candidate_sha" -- src/platform/dashboard.ts src/platform/pwa/ \
+  src/platform/dashboard-v2-source.ts src/platform/dashboard-panels/ \
   ':(glob)src/platform/**/*.css' ':(glob)src/platform/**/*.html' \
   ':(glob)src/platform/**/assets/**' ':(glob)src/platform/**/static/**')
 if [[ -n "$visual_files" ]]; then

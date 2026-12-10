@@ -11,6 +11,7 @@ import { dirname, join, resolve } from "node:path";
 
 import { cloudflareAccessVerifier } from "./cloudflare-access.ts";
 import type { CloudflareAccessOptions } from "./cloudflare-access.ts";
+import { loadDashboardV2 } from "./dashboard-v2-source.ts";
 import {
   hayekAssertionHeader, hayekDecisionActionAllowed, hayekDeepRequestPath, hayekDeepRequestsPath, hayekPrefix,
   hayekRequestIdHeader, hayekRouteMethod, hayekServiceAssertionHeader, hayekServiceIdentity, hayekWriteBodyLimit,
@@ -18,8 +19,10 @@ import {
 import { dashboardOriginHeader, decisionRequestOrigin, isM4DecisionWritePath, isM4WriteRoute, isOwnerDecisionWrite } from "./m4-control.ts";
 import { createOwnerLogHandler, isOwnerLogPath, ownerLogError } from "./owner-log-api.ts";
 import type { SemonOwnerLogOptions } from "./semon-owner-log-client.ts";
+import { productsPath } from "./product-read-routes.ts";
 import { PlatformStore } from "./store.ts";
 import { telegramDeliveryStatusPath } from "./telegram-protocol.ts";
+import { rosterDisplayQuery, rosterPeersPath } from "./types.ts";
 
 const pwaFiles = [
   ["/manifest.webmanifest", "manifest.webmanifest", "application/manifest+json; charset=utf-8"],
@@ -103,7 +106,9 @@ export async function startPlatformDashboard({
     return supplied !== undefined && expectedToken !== undefined && timingSafeEqual(Buffer.from(supplied), expectedToken);
   };
   async function readPage(file: string): Promise<Buffer> {
-    const page = await readFile(new URL(file, import.meta.url));
+    const page = file === "./dashboard-v2.html"
+      ? Buffer.from(await loadDashboardV2())
+      : await readFile(new URL(file, import.meta.url));
     if (publicOrigin === undefined && !readOnly) return page;
     const html = page.toString("utf8");
     const root = '<html lang="en">';
@@ -234,6 +239,16 @@ export async function startPlatformDashboard({
         return send(outgoing, 403, "Read-only preview");
       }
       if (pathname === "/sw.js" || pathname.startsWith(hayekPrefix)) return send(outgoing, 404, "Not found");
+    }
+    if (pathname === productsPath || pathname.startsWith(`${productsPath}/`)) return send(outgoing, 404, "Not found");
+    if (pathname === rosterPeersPath) {
+      const queryAt = path.indexOf("?");
+      if (queryAt !== -1) {
+        const query = new URLSearchParams(path.slice(queryAt + 1));
+        query.delete(rosterDisplayQuery);
+        const encoded = query.toString();
+        path = encoded ? `${pathname}?${encoded}` : pathname;
+      }
     }
     if (isOwnerLogPath(pathname)) {
       const access = await verifyAccess?.(incoming.headersDistinct["cf-access-jwt-assertion"]);
