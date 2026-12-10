@@ -1388,7 +1388,11 @@ test("Factory GET validates range, granularity and custom UTC boundaries", async
   const summary = await getAnalytics("?from=2026-11-02T10:15%2B08:00&to=2026-11-02T04:30Z&granularity=hour");
   assert.equal(summary.from, custom.from);
   assert.equal(summary.to, custom.to);
-  assert.deepEqual(summary.delivery, { priorRange: null, completeDelta: null, mergedPrsByRepo: [] });
+  const { currentRange, ...delivery } = summary.delivery;
+  assert.equal(currentRange?.countedThrough, custom.to);
+  assert.deepEqual(summary.series, custom.series);
+  assert.deepEqual(delivery, { priorRange: null, completeDelta: null, mergedPrsByRepo: [],
+    repositoryWindow: { current: { from: custom.from, to: custom.to, total: 0 }, prior: null } });
   assert.deepEqual(summary.cost, { digest: null, completeDelta: null,
     todayCompare: { currentUsd: null, priorUsd: null, mode: "yesterday" } });
   const emptyStats = { sampleCount: 0, medianMinutes: null, p90Minutes: null };

@@ -2778,7 +2778,11 @@ test("Analytics compares complete daily buckets at matching indices and ranks tr
   assert.equal(clipped.delivery.completeDelta, null);
   assert(clipped.delivery.priorRange?.series.every(({ partial }) => partial));
   const hourly = store.readAnalyticsSummary({ from: "2026-12-04T11:00:00Z", to: "2026-12-04T12:00:00Z" });
-  assert.deepEqual(hourly.delivery, { priorRange: null, completeDelta: null, mergedPrsByRepo: [{ repository: "org/a", current: 1, prior: 0 }] });
+  const { currentRange, ...hourlyDelivery } = hourly.delivery;
+  assert.equal(currentRange?.ownerInteractionsPerUnit.mergedPrs, 1);
+  assert.equal(hourly.series?.[0]?.mergedPrs, 1);
+  assert.deepEqual(hourlyDelivery, { priorRange: null, completeDelta: null, mergedPrsByRepo: [{ repository: "org/a", current: 1, prior: 0 }],
+    repositoryWindow: { current: { from: hourly.from, to: hourly.to, total: 1 }, prior: null } });
 });
 
 test("Analytics projects the latest stored Semon digest and omits unusable optional fields or rows", (t): void => {
@@ -3134,7 +3138,9 @@ test("Today cost ratios and repository counts use the clipped prior local day", 
     }
     const options = { range: "today", ...(tz === "UTC" ? {} : { tz }) };
     const day = calendarZone(tz).day(Date.parse(at));
-    const report = parseSemonSpendV2(semonSpendV2Fixture(at, { range: "today", granularity: "hour", tz, windowDay: day, todayUsd: 17 }));
+    const fixture = semonSpendV2Fixture(at, { range: "today", granularity: "hour", tz, windowDay: day, todayUsd: 17 });
+    const end = new Date(Date.parse(at) + 1).toISOString();
+    const report = parseSemonSpendV2({ ...fixture, window: { ...fixture.window, start, end, as_of: end } });
     const summary = store.readAnalyticsSummary(options, at, { today: report, requested: report });
     const prior = summary.delivery.priorRange;
     assert(prior);
@@ -3145,11 +3151,19 @@ test("Today cost ratios and repository counts use the clipped prior local day", 
     assert.equal(prior.series.reduce((sum, bucket) => sum + bucket.completedGoals, 0), 1);
     assert.deepEqual(summary.cost.todayCompare, { currentUsd: 4, priorUsd: 3, mode: "same_time_yesterday" });
     assert.equal(summary.cost.completeDelta?.priorCostPerMergedPr, 3);
-    assert.equal(summary.cost.completeDelta?.priorCostPerGoalDone, 3);
-    assert.equal(summary.cost.completeDelta?.priorCompletedGoals, 1);
+    assert.equal(summary.cost.completeDelta?.costPerGoalDone, 4);
+    assert.equal(summary.cost.completeDelta?.completedGoals, 1);
+    assert.equal(summary.cost.completeDelta?.priorCostPerGoalDone, null);
+    assert.equal(summary.cost.completeDelta?.priorCompletedGoals, null);
     assert.equal(summary.cost.completeDelta?.priorMergedPrs, 1);
     assert.equal(summary.delivery.mergedPrsByRepo.find(({ repository }) => repository === "org/before")?.prior, 1);
     assert.equal(summary.delivery.mergedPrsByRepo.find(({ repository }) => repository === "org/boundary")?.prior ?? 0, 0);
+    const earlier = parseSemonSpendV2({ ...fixture, window: { ...fixture.window, start,
+      end: new Date(Date.parse(at) - 60_000).toISOString(), as_of: end } });
+    const unmatched = store.readAnalyticsSummary(options, at, { today: earlier, requested: earlier });
+    assert.equal(unmatched.spend.completedGoals, 1);
+    assert.equal(unmatched.spend.costPerGoalDone, null);
+    assert.equal(unmatched.spend.goalCostWindowUnverified, true);
   });
 });
 

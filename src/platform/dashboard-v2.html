@@ -1078,7 +1078,7 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
   .analytics-menu button[aria-current="true"]::after,
   .analytics-menu [aria-checked="true"]::after { content: "✓" }
   .analytics-info-popover { display: grid; gap: 4px; inset-inline-start: max(12px, env(safe-area-inset-left, 0px)); padding: 8px 12px; font-size: 15px }
-  .analytics-info-popover .analytics-meta-note { font-size: 15px }
+  .analytics-info-popover :is(.analytics-meta-note, .analytics-info-copy) { font-size: 15px }
   .analytics-info-popover .card-freshness { margin-inline: 0; font-size: 15px }
 }
 @media (min-width: 1080px) {
@@ -3425,6 +3425,10 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
   // The Activity note names the hourly granularity, so the range label stays short enough for a phone row.
   const ranges = [["24h", "24h"], ["7d", "7d"], ["14d", "14d"], ["30d", "30d"], ["custom", "Custom"]];
   const factoryPath = (options) => viewerPath("/v1/factory", options);
+  const goalSpendRatioLabel = "Spend ÷ goals finished";
+  const prSpendRatioLabel = "Spend ÷ PRs merged";
+  const goalSpendRatioDescription = "Window spend ÷ goals finished (not per-output cost).";
+  const prSpendRatioDescription = "Window spend ÷ PRs merged (not per-output cost).";
   const trendSeries = [
     { key: "completedGoals", label: "Goals done", color: "var(--trend-goals)", axis: "Count", bar: true },
     { key: "mergedPrs", label: "PRs merged", color: "var(--trend-prs)", axis: "Count", bar: true },
@@ -3432,7 +3436,7 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
     { key: "decisionPrompts", label: "Decision prompts", color: "var(--trend-prompts)", axis: "Count" },
     { key: "ownerInteractions", label: "Total interactions", color: "var(--trend-interactions)", axis: "Count" },
     { key: "pricedUsd", label: "Spend", color: "var(--trend-spend)", axis: "USD" },
-    { key: "costPerGoalDone", label: "Cost per goal done", color: "var(--trend-unit)", axis: "USD" },
+    { key: "costPerGoalDone", label: goalSpendRatioLabel, color: "var(--trend-unit)", axis: "USD" },
   ];
   const trendSeriesKey = "ostrom-preview-trends-series";
   const trendNormalizedKey = "ostrom-preview-trends-normalized";
@@ -3518,9 +3522,11 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
     const coverageNote = coverage == null ? null : note(`${percent(coverage)} of recorded steps unpriced`);
     const backfillNote = data.spend?.partialBackfill ? pill("Partial spend history", "warn") : null;
     const spendNote = data.spendSeries ? note(`${dailySpendUtcNote} · see Analytics Cost`) : null;
-    root.append(group("div", "inline-header factory-activity-head", el("h2", "Factory Activity"), controls), picker, ...(spendNote ? [spendNote] : []), ...(coverageNote ? [coverageNote] : []), ...(backfillNote ? [backfillNote] : []), legend, plot, inspectNav);
+    const ratioNote = note(goalSpendRatioDescription);
+    root.append(group("div", "inline-header factory-activity-head", el("h2", "Factory Activity"), controls), picker, ...(spendNote ? [spendNote] : []), ...(coverageNote ? [coverageNote] : []), ...(backfillNote ? [backfillNote] : []), legend, ratioNote, plot, inspectNav);
     function draw() {
       const active = trendSeries.filter(({ key }) => trendSelection.has(key));
+      ratioNote.hidden = !trendSelection.has("costPerGoalDone");
       pickerButton.textContent = `Series (${active.length})`;
       normalizedButton.setAttribute("aria-pressed", String(normalized));
       picker.replaceChildren(...trendSeries.map((series) => {
@@ -5148,7 +5154,7 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
   }
   const analyticsTabs = [
     ["Delivery", "How much are we shipping, and how little does it interrupt me?"],
-    ["Cost", "What are we spending, what drives it, and is cost per goal done falling?"],
+    ["Cost", "What are we spending, what drives it, and how much work finished in the same period?"],
     ["Quality", "Is the factory shipping clean work on the first try, or looping on failures?"],
     ["Adoption", "Are people finding, installing, and reading what we ship?"],
     ["Health", "Whole-system health readout in shadow mode (read-only, no actuation)"],
@@ -5164,7 +5170,7 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
   ];
   const costSeries = [
     { key: "pricedUsd", label: "Daily spend", color: "--trend-spend", bars: true, format: money },
-    { key: "costPerGoalDone", label: "Cost per goal done", color: "--trend-unit", format: money },
+    { key: "costPerGoalDone", label: goalSpendRatioLabel, description: goalSpendRatioDescription, color: "--trend-unit", format: money },
   ];
   const trafficSeries = [
     { key: "views", label: "Daily GitHub Repo Views", color: "--series-blue", bars: true },
@@ -5338,9 +5344,10 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
       }
     });
   }
-  function analyticsChart({ key, label, color, bars, hourlySpendComparison, format = number }, rows, prior, select, baseline, timeZone, defaultIndex, baselineLabel, breakdown) {
+  function analyticsChart({ key, label, description, color, bars, hourlySpendComparison, format = number }, rows, prior, select, baseline, timeZone, defaultIndex, baselineLabel, breakdown) {
     const card = group("section", "band analytics-multiple", el("h2", label));
     card.dataset.metric = key;
+    if (description) card.append(note(description));
     if (!rows.length) {
       card.append(note("No buckets recorded."));
       return { card, inspect: () => {} };
@@ -5816,24 +5823,25 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
     const unitNotes = [];
     const goalCount = Number.isSafeInteger(spend.completedGoals) && spend.completedGoals >= 0 ? spend.completedGoals : null;
     const goalDetail = goalCount === null ? "Goal count unavailable" : `${number(goalCount)} ${goalCount === 1 ? "goal" : "goals"}`;
-    if (Number.isFinite(spend.costPerGoalDone) && Number.isFinite(rangeSpend) && goalCount !== 0) {
-      unitCosts.push(kpi("Cost per goal done", spendMoney(spend.costPerGoalDone), goalDetail, {
+    if (!spend.goalCostWindowUnverified && Number.isFinite(spend.costPerGoalDone) && Number.isFinite(rangeSpend) && goalCount !== 0) {
+      unitCosts.push(kpi(goalSpendRatioLabel, spendMoney(spend.costPerGoalDone), goalDetail, {
+        description: goalSpendRatioDescription,
         target: "cost-per-goal", badge: periodBadge(spend.costPerGoalDone, "costPerGoalDone", "priorCostPerGoalDone"),
       }));
     } else if (Number.isFinite(rangeSpend) || Number.isFinite(spend.costPerMergedPr)) {
-      const reason = spend.goalCostWindowUnverified ? "spend and goal counts don’t have matching verified time bounds"
+      const reason = spend.goalCostWindowUnverified ? `spend and goal counts don’t have matching verified time bounds · ${goalDetail}`
         : goalCount === 0 ? "no goals completed in this period · 0 goals"
         : !Number.isFinite(rangeSpend) ? `${spendReason} · ${goalDetail}` : goalDetail;
-      unitNotes.push(el("p", `Cost per goal done unavailable — ${reason}`, "muted cost-unit-note"));
+      unitNotes.push(el("p", `${goalSpendRatioLabel} unavailable — ${reason}`, "muted cost-unit-note"));
     }
     if (Number.isFinite(spend.costPerMergedPr)) {
-      unitCosts.push(kpi("Cost per merged PR", spendMoney(spend.costPerMergedPr), "", {
+      unitCosts.push(kpi(prSpendRatioLabel, spendMoney(spend.costPerMergedPr), prSpendRatioDescription, {
         target: "cost-per-merge", badge: periodBadge(spend.costPerMergedPr, "costPerMergedPr", "priorCostPerMergedPr"),
       }));
     } else if (Number.isFinite(rangeSpend)) {
-      unitNotes.push(el("p", "Cost per merged PR unavailable — no merged PRs in this period", "muted cost-unit-note"));
+      unitNotes.push(el("p", `${prSpendRatioLabel} unavailable — no merged PRs in this period`, "muted cost-unit-note"));
     } else {
-      unitNotes.push(el("p", `Cost per goal done and Cost per merged PR unavailable — ${spendReason.toLowerCase()} · ${goalDetail}`,
+      unitNotes.push(el("p", `Spend ratios unavailable — ${spendReason.toLowerCase()} · ${goalDetail}`,
         "muted cost-unit-note"));
     }
     const hourlySpend = today && granularity === "hour" && spendRows[0]?.bucket.length === 13;
@@ -5847,7 +5855,7 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
     const laneScope = bounds
       ? `Semon reporting period (${window.timeZone}) · ${bounds.start} to ${bounds.end} (end excluded) · As of ${bounds.asOf}`
       : `Semon reporting period · ${window?.timeZone} · Exact bounds unavailable from this spend response`;
-    const lanePrior = comparing ? "Prior lane spend is unavailable. Semon doesn’t say what dates or activity the prior lane totals cover." : "";
+    const lanePrior = comparing ? "Prior lane spend is unavailable. Semon does not report the prior cutoff or which usage was priced by lane." : "";
     const laneContext = lanes.length ? `Semon reports totals for the selected reporting period. ${laneScope}.`
       : range === "24h" ? "Lane totals are unavailable for the rolling 24-hour period."
       : "No lane totals are available for this reporting period.";
@@ -5927,7 +5935,7 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
         ? [analyticsMultiples(costCharts, spendRows, prior, selection, { ...factory, timeZone: spendTimeZone, showZone: false,
           breakdownFor: (key) => key === "pricedUsd" ? laneSpend : { name: "Lane", unavailable: "no goal counts by lane" } })] : []),
       analyticsGrid(
-        windowDrivers("Spend by Lane", window ? window.byLane.filter((row) => row.status === "active" || hasWindowActivity(row) || row.priorTotalUsd > 0)
+        windowDrivers("Spend by Lane", window ? window.byLane.filter((row) => row.status === "active" || hasWindowActivity(row))
           .concat(lanes.includes(window.unmapped) ? [window.unmapped] : []) : [], ({ name }) => name, digest?.byLane, ({ lane }) => lane),
         windowDrivers("Top Models", window?.byModel.slice(0, 10), ({ model, harness }) => `${model} · ${harness}`,
           digest?.byModel, ({ model, harness }) => `${model} · ${harness}`),
@@ -6691,7 +6699,7 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
     const deliveryBuckets = (rows) => rows.map(({ bucket, partial, completedGoals, mergedPrs, ownerInteractions, typedMessages, decisionPrompts }) =>
       ({ bucket, partial, completedGoals, mergedPrs, ownerInteractions, typedMessages, decisionPrompts }));
     const costBuckets = (rows) => rows.map(({ bucket, partial, pricedUsd, costPerGoalDone, spendObservedAt, pricedSteps, unpricedSteps }) =>
-      ({ bucket, partial, pricedUsd, costPerGoalDone, spendObservedAt, pricedSteps, unpricedSteps }));
+      ({ bucket, partial, pricedUsd, costPerGoalDone: partial ? null : costPerGoalDone, spendObservedAt, pricedSteps, unpricedSteps }));
     const semonFields = (result, key) => {
       const { data, ...status } = result;
       return { ...status, data: data && {
@@ -6706,21 +6714,30 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
       const [factory, summary, dashboard, weeks] = await Promise.all([
         factoryRead(reads, signal), summaryRead(reads, signal), dashboardRead(reads, signal), history,
       ]);
+      const { currentRange, priorRange, completeDelta, mergedPrsByRepo, repositoryWindow } = summary.delivery;
+      const current = currentRange && summary.series ? { ...summary, ...currentRange } : factory;
       const { ownerInteractionsPerUnit, weeklyGoalsHit, goalCycleTime, s5BaselineLabel, s5BaselinePerDay, s5BaselinePerBucket,
-        hourlyAvailable, sourceFreshness } = factory;
-      const { priorRange, completeDelta, mergedPrsByRepo, repositoryWindow } = summary.delivery;
-      const asOf = Date.parse(factory.countedThrough ?? dashboard.generatedAt);
-      const rows = deliveryBuckets(analyticsBuckets(factory, dashboard.generatedAt));
+        hourlyAvailable } = current;
+      const asOf = Date.parse(current.countedThrough ?? dashboard.generatedAt);
+      const observedEnd = isoTime(Math.min(Date.parse(current.to), asOf));
+      const rows = deliveryBuckets(analyticsBuckets(current, observedEnd));
       const prior = deliveryBuckets(priorRange?.series ?? []);
-      const sameWindow = factory.from === summary.from && factory.to === summary.to && factory.timeZone === summary.timeZone;
+      const sameWindow = current.from === summary.from && current.to === summary.to && current.timeZone === summary.timeZone
+        && current.granularity === summary.granularity;
+      const currentRepo = repositoryWindow?.current;
+      const priorRepo = repositoryWindow?.prior;
+      const validCurrent = sameWindow && currentRepo && currentRepo.from === current.from && currentRepo.to === current.countedThrough
+        && currentRepo.total === ownerInteractionsPerUnit.mergedPrs && currentRepo.total === deliveryCount(rows);
+      const validPrior = priorRange && priorRepo && priorRepo.from === priorRange.from && priorRepo.to === priorRange.to
+        && priorRepo.total === deliveryCount(prior);
       const delta = completeDelta && (({ pricedUsd, priorPricedUsd, costPerGoalDone, priorCostPerGoalDone,
         costPerMergedPr, priorCostPerMergedPr, ...delivery }) => delivery)(completeDelta);
       return { panelFreshness: [factory, dashboard],
-        factory: { ...rangeFields(factory), from: factory.from, to: factory.to, observedEnd: isoTime(Math.min(Date.parse(factory.to), asOf)), ownerInteractionsPerUnit, weeklyGoalsHit, goalCycleTime, s5BaselineLabel,
-          s5BaselinePerDay, s5BaselinePerBucket, hourlyAvailable, sourceFreshness },
-        delivery: { completeDelta: delta, mergedPrsByRepo, repositoryWindow: sameWindow ? repositoryWindow : null,
-          priorWeek: Number.isFinite(asOf) ? priorDeliveryWeek(weeks, factory, asOf) : null },
-        rows, comparable: comparison(factory, summary), prior,
+        factory: { ...rangeFields(current), from: current.from, to: current.to, observedEnd, ownerInteractionsPerUnit, weeklyGoalsHit, goalCycleTime, s5BaselineLabel,
+          s5BaselinePerDay, s5BaselinePerBucket, hourlyAvailable, sourceFreshness: factory.sourceFreshness },
+        delivery: { completeDelta: delta, mergedPrsByRepo, repositoryWindow: validCurrent ? { current: currentRepo, prior: validPrior ? priorRepo : null } : null,
+          priorWeek: Number.isFinite(asOf) ? priorDeliveryWeek(weeks, current, asOf) : null },
+        rows, comparable: comparison(current, summary), prior,
       };
     });
     const reloadCost = registerPanelLoad(costPanel, rangeKey, async (reads, signal) => {

@@ -480,7 +480,12 @@ async function inspectAnalyticsParity(page, tab) {
   await chart.locator(".analytics-hit").nth(5).click();
   if (tab === "cost") {
     await chart.locator(".analytics-unpriced").first().waitFor({ state: "attached" });
-    await panel.locator('[data-metric="costPerGoalDone"] .analytics-breakdown-limit').waitFor();
+    const ratioChart = panel.locator('[data-metric="costPerGoalDone"]');
+    await ratioChart.locator(".analytics-breakdown-limit").waitFor();
+    await ratioChart.getByText("Window spend ÷ goals finished (not per-output cost).", { exact: true }).waitFor();
+    await panel.locator('[data-drill-target="cost-per-goal"]').getByText("Window spend ÷ goals finished (not per-output cost).", { exact: true }).waitFor();
+    await panel.locator('[data-drill-target="cost-per-merge"]').getByText("Window spend ÷ PRs merged (not per-output cost).", { exact: true }).waitFor();
+    await status.filter({ hasText: /Semon does not report the prior cutoff or which usage was priced by lane/ }).waitFor();
   } else {
     const repository = "example-org/release";
     const row = chart.getByRole("button", { name: `${repository} · 15 PR merges`, exact: true });
@@ -568,7 +573,7 @@ async function inspectCostPricing(page, screenshot) {
   await page.route(factoryUrl, async (route) => {
     const response = await route.fetch();
     const json = await response.json();
-    json.spend = { ...json.spend, completedGoals: 1, costPerGoalDone: json.spend.pricedUsd };
+    json.spend = { ...json.spend, completedGoals: 1, costPerGoalDone: null, goalCostWindowUnverified: true };
     await route.fulfill({ response, json });
   });
   await page.route(summaryUrl, async (route) => {
@@ -584,10 +589,8 @@ async function inspectCostPricing(page, screenshot) {
   });
   await page.goto(new URL("#analytics/cost?range=7d&compare=on", page.url()).href);
   await page.reload();
-  const kpi = panel.locator('[data-drill-target="cost-per-goal"]');
-  await kpi.locator('.kpi-foot:text-is("1 goal")').waitFor();
-  const values = await panel.locator('[data-drill-target="spend"] .kpi-val, [data-drill-target="cost-per-goal"] .kpi-val').allTextContents();
-  if (values.length !== 2 || values[0] !== values[1]) throw new Error("One goal must preserve the selected spend as the ratio");
+  await panel.getByText(/Spend ÷ goals finished unavailable .* matching verified time bounds · 1 goal/).waitFor();
+  if (await panel.locator('[data-drill-target="cost-per-goal"]').count()) throw new Error("A ratio appeared without a verified spend window");
   for (const title of ["Spend by Lane", "Top Models"]) {
     const card = panel.locator(".band").filter({ has: page.getByRole("heading", { name: title, exact: true }) });
     for (const [name, , value, explanation] of entries) {
@@ -1007,11 +1010,15 @@ async function runBrowser(type, states, sizes, visual) {
 }
 
 async function writePairingManifest(candidate, base) {
+  const renamedRatios = new Map([["Cost per goal done", "Spend ÷ goals finished"], ["Cost per merged PR", "Spend ÷ PRs merged"]]);
   const pairs = chromiumStates.map(({ flow, width, height, colorScheme }, index) => {
     const after = candidate.states[index];
     const before = base?.states[index];
     const ordinary = after?.ordinary;
     const baseline = before?.ordinary;
+    const rename = (labels) => labels.map((label) => renamedRatios.get(label) ?? label);
+    const expected = flow === "analytics-ordinary-cost" && baseline
+      ? { ...baseline, headings: rename(baseline.headings), values: rename(baseline.values) } : baseline;
     return {
       flow, width, height, colorScheme,
       candidate: after?.screenshot ?? null,
@@ -1020,8 +1027,9 @@ async function writePairingManifest(candidate, base) {
         actualViewport: { candidate: ordinary?.viewport ?? null, base: baseline?.viewport ?? null },
         state: ordinary && { route: ordinary.route, range: ordinary.range, compare: ordinary.compare === "true", infoClosed: ordinary.infoClosed },
         comparison: ordinary && baseline
-          ? JSON.stringify(baseline) === JSON.stringify(ordinary) ? "same block order and KPI values" : "different Analytics state, block order, KPI values or viewport"
+          ? JSON.stringify(expected) === JSON.stringify(ordinary) ? "same block order and KPI values" : "different Analytics state, block order, KPI values or viewport"
           : "unpaired",
+        ...(flow === "analytics-ordinary-cost" && { intentionalLabelChanges: Object.fromEntries(renamedRatios) }),
         capture: "full page",
       } : {}),
       ...(flow === "analytics" && width === 390 ? {

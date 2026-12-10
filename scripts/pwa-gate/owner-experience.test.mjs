@@ -77,7 +77,7 @@ test("metric bindings reject duplicate Today totals and allow distinct KPIs with
   assert.deepEqual(duplicateMetricFindings([spend, { ...spend, name: "Metered Spend" }]),
     ["duplicate metric today-spend: Today's spend, Metered Spend"]);
   assert.deepEqual(duplicateMetricFindings([
-    spend, { metric: "cost-per-goal", name: "Cost per goal done", value: "$61.68" },
+    spend, { metric: "cost-per-goal", name: "Spend ÷ goals finished", value: "$61.68" },
   ]), []);
   for (const value of ["0", "1", "—"]) {
     assert.deepEqual(duplicateMetricFindings([{ ...spend, value }, { metric: "goals", name: "Goals done", value }]), []);

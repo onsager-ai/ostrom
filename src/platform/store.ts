@@ -4608,6 +4608,8 @@ export class PlatformStore {
       const bucketsWithSpend = spendBuckets.filter((item) => item.pricedSteps !== null).length;
       const bucketsMissingSpend = spendBuckets.length - bucketsWithSpend;
       const pricedUsd = spendBuckets.some((item) => item.pricedUsd !== null) ? sumSpend("pricedUsd") : null;
+      const goalsWithoutMatchingSpend = spendBuckets.some(({ completedGoals, pricedUsd, partial }) =>
+        completedGoals > 0 && (pricedUsd === null || partial));
       const pricedBuckets = new Set(series.filter((item) => item.pricedUsd !== null).map((item) => item.bucket));
       const observedAt = pricedUsd === null ? null : utcSpend ? utcSpend.observedAt
         : latestPricedObservation(spendRows.filter((row) =>
@@ -4642,6 +4644,7 @@ export class PlatformStore {
         s5BaselinePerBucket: promptBaseline === null ? null : hourly ? round1(promptBaseline.perDay / 24) : promptBaseline.perDay,
         spend: { rollupPaused: includeRollupSpend && spendRollupPaused(), observedAt, todayObservedAt, pricedUsd, pricedSteps, unpricedSteps, unpricedShare: ratio(unpricedSteps, pricedSteps + unpricedSteps),
           completedGoals: spendGoals, mergedPrs: spendMergedPrs,
+          ...(pricedUsd !== null && goalsWithoutMatchingSpend && { goalCostWindowUnverified: true }),
           costPerGoalDone: pricedUsd === null ? null : ratio(pricedUsd, spendGoals),
           costPerMergedPr: pricedUsd === null ? null : ratio(pricedUsd, spendMergedPrs),
           bucketsWithSpend, bucketsMissingSpend, partialBackfill: bucketsWithSpend > 0 && bucketsMissingSpend > 0,
@@ -4727,6 +4730,10 @@ export class PlatformStore {
         prior: prior?.from === priorFrom && prior.countedThrough === priorTo
           ? { from: priorFrom, to: priorTo, total: prior.ownerInteractionsPerUnit.mergedPrs } : null,
       };
+      const { countedThrough, ownerInteractionsPerUnit, weeklyGoalsHit, goalCycleTime, s5BaselineLabel,
+        s5BaselinePerDay, s5BaselinePerBucket, hourlyAvailable } = current;
+      const currentRange = { countedThrough, ownerInteractionsPerUnit, weeklyGoalsHit, goalCycleTime, s5BaselineLabel,
+        s5BaselinePerDay, s5BaselinePerBucket, hourlyAvailable };
       const digest = includeRollupSpend
         ? this.get<{ payload_json: string }>("SELECT payload_json FROM spend_digest_readout ORDER BY date_utc DESC LIMIT 1") : null;
       return {
@@ -4736,8 +4743,9 @@ export class PlatformStore {
           ...(current.spend.completedGoals !== undefined && { completedGoals: current.spend.completedGoals }),
           ...(current.spend.mergedPrs !== undefined && { mergedPrs: current.spend.mergedPrs }),
         } : current.spend,
-        ...(!includeRollupSpend && { todayPricedUsd: current.todayPricedUsd, series: current.series }),
-        delivery: { priorRange, completeDelta, mergedPrsByRepo, repositoryWindow },
+        series: current.series,
+        ...(!includeRollupSpend && { todayPricedUsd: current.todayPricedUsd }),
+        delivery: { currentRange, priorRange, completeDelta, mergedPrsByRepo, repositoryWindow },
         cost: liveSpend !== undefined ? liveAnalyticsCost(this, liveSpend, current, priorRange?.series) : {
           digest: digest === null ? null : analyticsSpendDigest(parseSemonDigestCost(JSON.parse(digest.payload_json))),
           completeDelta: costDelta, todayCompare: this.analyticsTodaySpend(now, zone) },

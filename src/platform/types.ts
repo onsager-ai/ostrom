@@ -938,6 +938,8 @@ export interface AnalyticsSummary extends Pick<FactoryRangeMetrics, "range" | "f
   Partial<Pick<FactoryRangeMetrics, "todayPricedUsd" | "series" | "spendSeries">> {
   spend: Pick<FactoryRangeMetrics["spend"], "rollupPaused" | "observedAt"> & Partial<FactoryRangeMetrics["spend"]>;
   delivery: {
+    currentRange?: Pick<FactoryRangeMetrics, "countedThrough" | "ownerInteractionsPerUnit" | "weeklyGoalsHit" | "goalCycleTime"
+      | "s5BaselineLabel" | "s5BaselinePerDay" | "s5BaselinePerBucket" | "hourlyAvailable">;
     priorRange: { from: string; to: string; series: FactorySeriesBucket[]; spendTimeZone?: string } | null;
     completeDelta: {
       completeDays: number;

@@ -289,7 +289,13 @@ const feedbackLoop = (source) => ({
 });
 const analytics = {
   ...rangeInfo,
+  series: [bucket],
   delivery: {
+    currentRange: {
+      countedThrough: date, ownerInteractionsPerUnit: factory.ownerInteractionsPerUnit,
+      weeklyGoalsHit: factory.weeklyGoalsHit, goalCycleTime: factory.goalCycleTime,
+      ...fields("s5BaselinePerDay s5BaselinePerBucket", count), s5BaselineLabel: factory.s5BaselineLabel, hourlyAvailable: flag,
+    },
     priorRange: { from: date, to: date, series: [bucket], spendTimeZone: choices("UTC", timeZone) },
     completeDelta: { ...comparison,
       ...fields("mergedPrs priorMergedPrs completedGoals priorCompletedGoals ownerInteractions priorOwnerInteractions decisionPrompts priorDecisionPrompts interactionsPerMergedPr priorInteractionsPerMergedPr", count) },

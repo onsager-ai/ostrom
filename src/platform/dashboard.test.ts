@@ -2696,7 +2696,7 @@ test("Analytics switches between five accessible panels with shared range contro
   assert.equal(browser.focused, tabs[1]);
   assert.equal(cost.querySelector(".analytics-controls"), rangeControls);
   assert.deepEqual(cost.querySelectorAll(".analytics-multiple").map(({ dataset }) => dataset.metric), []);
-  assert.match(previewText(cost), /Spend Unavailable.*Cost per goal done and Cost per merged PR unavailable — spend data hasn’t arrived/);
+  assert.match(previewText(cost), /Spend Unavailable.*Spend ratios unavailable — spend data hasn’t arrived/);
   assert.doesNotMatch(previewText(cost), /Drivers|Overview|Normalized/);
   for (const index of [2, 3, 4, 0]) {
     tabs[index]?.events.get("click")?.();
@@ -3279,7 +3279,7 @@ test("flexible Factory trends select seven series, retain exact values and persi
   assert.equal(spendPoints.length, 1, "unavailable spend leaves a gap");
   chart.children[6]?.children[0]?.events.get("click")?.();
   assert.match(previewText(chart), /Spend: \$12\.50/);
-  assert.match(previewText(chart), /Cost per goal done: \$12\.50/);
+  assert.match(previewText(chart), /Spend ÷ goals finished: \$12\.50/);
   assert.equal(storage.get("ostrom-preview-trends-normalized"), "true");
   assert.deepEqual(JSON.parse(storage.get("ostrom-preview-trends-series") ?? "[]"),
     ["completedGoals", "mergedPrs", "decisionPrompts", "ownerInteractions", "pricedUsd", "costPerGoalDone"]);
@@ -3894,7 +3894,7 @@ test("Analytics panels load independently and Cost retains only the current quer
   refresh();
   await browserTurn();
   assert.deepEqual(values(), ["$24.00", "$8.00", "$6.00"]);
-  assert.match(previewText(body), /Cost per goal done unavailable — no goals completed in this period/);
+  assert.match(previewText(body), /Spend ÷ goals finished unavailable — no goals completed in this period/);
   assert.doesNotMatch(previewText(cost), /Spend is out of date/);
   assert.equal(panelCounts(panels).cost, good.cost! + 1);
 
@@ -8334,7 +8334,7 @@ test("Analytics Cost shows one Today spend total with comparison dates in Info",
     assert.equal(spendCards[0]?.querySelector(".kpi-val")?.textContent, "$4.00");
     assert.equal(spendCards[0]?.dataset.drillTarget, "spend");
     assert.match(spendCards[0]?.querySelector(".pill")?.textContent ?? "", /^[+-]\d/);
-    assert.match(previewText(panel), /Cost per goal done unavailable — spend and goal counts don’t have matching verified time bounds/);
+    assert.match(previewText(panel), /Spend ÷ goals finished unavailable — spend and goal counts don’t have matching verified time bounds/);
     assert(!panel.querySelectorAll(".analytics-multiple").some(({ dataset }) => dataset.metric === "costPerGoalDone"));
     assertNoCostJargon(panel);
     assert.doesNotMatch(previewText(spendCards[0]!), /as of|updated|synced|UTC|Asia\//i);
@@ -8462,7 +8462,7 @@ test("System Data Health keeps rollups and freshness, and Adoption keeps its dri
   const [, spend, quality] = analyticsPanelsOf(view);
   assert(spend && quality);
   tabs[1]?.events.get("click")?.();
-  assert.match(previewText(spend), /Spend Unavailable.*Cost per goal done and Cost per merged PR unavailable/);
+  assert.match(previewText(spend), /Spend Unavailable.*Spend ratios unavailable/);
   assert.match(previewText(spend), /Plan allocation No plan allocation reported\./);
   assertNoCostJargon(spend);
   assert.match(previewText(quality), /CI-Verified Merges.*CI Failure Rate/);
@@ -8654,7 +8654,7 @@ test("Analytics Cost shows yesterday’s matching hour and one readable factory 
   await browserTurn();
   assert.equal(panel.querySelector(".load-error"), undefined);
   assert.equal(panel.querySelector(".kpi-val")?.textContent, "$4.00");
-  assert.match(previewText(panel), /Cost per goal done unavailable — spend and goal counts don’t have matching verified time bounds/);
+  assert.match(previewText(panel), /Spend ÷ goals finished unavailable — spend and goal counts don’t have matching verified time bounds/);
   assert(!panel.querySelectorAll(".kpi-cell").some(({ dataset }) => dataset.drillTarget === "cost-per-goal"));
   const chart = panel.querySelectorAll(".analytics-multiple").find(({ dataset }) => dataset.metric === "pricedUsd")!;
   assert.deepEqual(chart.querySelectorAll(".analytics-compare-item").map(previewText), ["Today", "Yesterday"]);
@@ -8805,7 +8805,7 @@ test("Today Cost keeps measured zero and compares only matching totals", async (
     await browserTurn();
     const spend = analyticsPanelsOf(browser.element("view"))[1]!.querySelector(".kpi-grid")!.children.slice(0, 4);
     assert.deepEqual(spend.map((card) => card.querySelector(".kpi-lbl")?.textContent),
-      ["Today's spend", "Cost per goal done", "Cost per merged PR"]);
+      ["Today's spend", "Spend ÷ goals finished", "Spend ÷ PRs merged"]);
     assert(spend.every((card) => card.querySelector(".kpi-val")?.textContent === "$0.00"));
     assert.equal(spend[1]?.querySelector(".kpi-foot")?.textContent, "1 goal");
     assert(spend.every((card) => !card.querySelector(".pill")));
@@ -8848,7 +8848,7 @@ test("Shanghai Cost keeps prior comparisons on their measured windows", async (t
   const kpis = () => cost.querySelector(".kpi-grid")!.children;
   const badges = () => kpis().flatMap((cell) => cell.querySelectorAll(".pill"));
   assert.deepEqual(kpis().map((cell) => cell.querySelector(".kpi-lbl")?.textContent),
-    ["Spend", "Today's spend", "Cost per goal done", "Cost per merged PR"]);
+    ["Spend", "Today's spend", "Spend ÷ goals finished", "Spend ÷ PRs merged"]);
   assert.deepEqual(badges(), []);
   const topbar = browser.element("analytics-topbar-controls");
   assert.equal(browser.element("snapshot-age").textContent, "2 data sources are delayed");
@@ -10396,7 +10396,7 @@ test("spend views preserve each backing source's observation time and availabili
           assert.equal(kpis.filter((cell) => /spend$/i.test(cell.querySelector(".kpi-lbl")?.textContent ?? "")).length, 1);
           assert.doesNotMatch(previewText(cost.querySelector(".panel-body")!), /as of|synced/i);
           if (!unequal) {
-            assert.match(previewText(cost), /Cost per goal done and Cost per merged PR unavailable — spend updates are paused/);
+            assert.match(previewText(cost), /Spend ratios unavailable — spend updates are paused/);
             assert.equal(cost.querySelectorAll(".analytics-multiple").length, 0);
           }
           browser.navigate("#system?tab=data-health");
