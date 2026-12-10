@@ -1,12 +1,15 @@
 {
   "purpose": "Public synthetic agreement fixture for Phase 1. Never use these identities or keys in a deployment.",
   "conventions": {
-    "clock": "Integer Unix seconds. All cases use now unless explicitly overridden.",
+    "clock": "Integer Unix seconds except clockMs, list generation and generated_at, and the corresponding persisted generation floors, which are integer Unix milliseconds. All cases use now unless explicitly overridden.",
     "keys": "Public Ed25519 JWKs from publicly known RFC 8032 section 7.1 test seeds (TEST 1, 2 and 3).",
     "tokens": "Compact JWTs. The failing HS256 case uses the decoded issuer public x coordinate as the HMAC key.",
-    "lists": "Fixture-only representation. Verify the detached Ed25519 signature on the literal UTF-8 payloadUtf8 bytes using kid and decode signatureBase64Url without padding. Parse the payload as JSON after verification. These field encodings and envelope do not define the production wire format.",
+    "lists": "Compact JWS strings. Signatures cover the ASCII bytes of the first two segments joined by a period. Decode the protected header and select the fixture public key by kid. Decode the JSON payload for policy checks.",
     "verifierCases": "Resolve token, list and previouslyAcceptedList by name and jwks by kid. Overlay each case input on verifierDefaults. null list is absent. reject-list tests list acceptance on refresh and do not decide whether a prior valid cached list can still be used. reason labels identify cases and do not prescribe API errors.",
-    "issuerCases": "Overlay input on the defaults for its operation, recursively for objects and replacing arrays. Signature and passkey booleans are inputs from the cryptographic verification boundary. Digests are opaque synthetic values, independent of production canonicalization."
+    "issuerCases": "Overlay input on the defaults for its operation, recursively for objects and replacing arrays. Resolve request and expected list by name. Passkey booleans and digest inputs to attestation are results from the WebAuthn verification boundary.",
+    "requests": "Compact JWS strings signed by the fixture lane key. The request payload is the complete request, with the lane key ID in the protected kid.",
+    "digests": "canonicalUtf8 is the literal UTF-8 of the RFC 8785 serialization. sha256Hex is SHA-256 of those bytes, in lowercase hexadecimal.",
+    "ownerChallenges": "canonicalUtf8 is the literal UTF-8 of the RFC 8785 challenge object. challengeBase64Url is unpadded base64url of its raw SHA-256. Fixed nonces are fixture-only."
   },
   "now": 2000000000,
   "publicKeys": {
@@ -43,60 +46,76 @@
     "invalidSignature": "eyJhbGciOiJFZERTQSIsImtpZCI6ImZpeHR1cmUtaXNzdWVyLWtleSJ9.eyJpc3MiOiJodHRwczovL2lzc3Vlci5leGFtcGxlLnRlc3QiLCJzdWIiOiJmaXh0dXJlLWxhbmUiLCJhdWQiOiJodHRwczovL3Byb2R1Y3QuZXhhbXBsZS50ZXN0IiwiYWN0IjpbImZpeHR1cmU6cmVhZCJdLCJpYXQiOjE5OTk5OTk5ODAsImV4cCI6MjAwMDAwMDg4MCwianRpIjoiZml4dHVyZS10b2tlbi12YWxpZCIsInJldiI6NywibGtpZCI6ImZpeHR1cmUtbGFuZS1rZXkiLCJnaWQiOiJmaXh0dXJlLWdyYW50In0.UzwIPi9WOQDWYeHNd-4oo3eJOIOElcdnxF1xoGcHyIclJasPFunhWNtLr8rDUht-cjSh_rf9Vl_8SdrvGlSYCg"
   },
   "lists": {
-    "fresh": {
-      "kid": "fixture-issuer-key",
-      "payloadUtf8": "{\"rev\":7,\"generation\":8,\"generated_at\":1999999996,\"entries\":[]}",
-      "signatureBase64Url": "tnU9bZwrSy1OF1fi97LD3fi9mfJGYkU-bSStSqsyTaYXKkbEaRZj9OwbGlfH43Ce9w5x4uKo_4xQqqs8LopDAA"
+    "fresh": "eyJhbGciOiJFZERTQSIsImtpZCI6ImZpeHR1cmUtaXNzdWVyLWtleSJ9.eyJyZXYiOjcsImdlbmVyYXRpb24iOjE5OTk5OTk5OTYwMDAsImdlbmVyYXRlZF9hdCI6MTk5OTk5OTk5NjAwMCwiZW50cmllcyI6W119.oCnwJS5lw8ChOlU09VQ9byMoP8RK11my5ck4HCwN3ZoUJKbLJZDYqRoT253KmIaeok5jtouF4G-BivucfNC4BQ",
+    "fiveMinutesOld": "eyJhbGciOiJFZERTQSIsImtpZCI6ImZpeHR1cmUtaXNzdWVyLWtleSJ9.eyJyZXYiOjcsImdlbmVyYXRpb24iOjE5OTk5OTk3MDAwMDAsImdlbmVyYXRlZF9hdCI6MTk5OTk5OTcwMDAwMCwiZW50cmllcyI6W119.hqJNoAUwmXIzmoa1hG_-dvQRHI0d5T7C0cF6IBqOKab4LFQB4lddXBqRys8wngE-KrYxouL_kuMPYwhWog3-CQ",
+    "stale": "eyJhbGciOiJFZERTQSIsImtpZCI6ImZpeHR1cmUtaXNzdWVyLWtleSJ9.eyJyZXYiOjcsImdlbmVyYXRpb24iOjE5OTk5OTk2OTkwMDAsImdlbmVyYXRlZF9hdCI6MTk5OTk5OTY5OTAwMCwiZW50cmllcyI6W119.isqu4EtgbbMgAy6anS9XKmVF-BFgjuvExH1d7dztzfA-0ak3sDnDg9hc-nL8mS7myWvvLJcXV_K-qcGPJqaDBg",
+    "lowerGeneration": "eyJhbGciOiJFZERTQSIsImtpZCI6ImZpeHR1cmUtaXNzdWVyLWtleSJ9.eyJyZXYiOjcsImdlbmVyYXRpb24iOjE5OTk5OTk5OTQwMDAsImdlbmVyYXRlZF9hdCI6MTk5OTk5OTk5NDAwMCwiZW50cmllcyI6W119.nHXGSQj9V55OUQeb3IpwrltnzNQbhYw5Vnp9RxmGRpZIH91JIrxgJR2ewJPNUXBCL0fJ4r2QZXoWVB7Wae6nAg",
+    "olderGenerationTime": "eyJhbGciOiJFZERTQSIsImtpZCI6ImZpeHR1cmUtaXNzdWVyLWtleSJ9.eyJyZXYiOjcsImdlbmVyYXRpb24iOjE5OTk5OTk5OTcwMDAsImdlbmVyYXRlZF9hdCI6MTk5OTk5OTk5NTAwMCwiZW50cmllcyI6W119._X65ThAkTE3IT_-ZQ1LU0P-2r7c4yOw4qT3RiKAvh9Kvz78lof8dv7yVfGyeskP8cnhRdz1rOlBNozwhS2gaAQ",
+    "laneRevoked": "eyJhbGciOiJFZERTQSIsImtpZCI6ImZpeHR1cmUtaXNzdWVyLWtleSJ9.eyJyZXYiOjcsImdlbmVyYXRpb24iOjE5OTk5OTk5OTYwMDAsImdlbmVyYXRlZF9hdCI6MTk5OTk5OTk5NjAwMCwiZW50cmllcyI6W3sidHlwZSI6InN1YiIsImlkIjoiZml4dHVyZS1sYW5lIiwicmV2b2tlZF9hdCI6MTk5OTk5OTk5MH1dfQ.rczFZpGt902aGwBFYl8XgQjsdwXA3RkR4c7cy_DG_yK7arzRjQ_pAKP5areFRTAyu3qkdpocGXIqts_KmxXDDA",
+    "laneKeyRevoked": "eyJhbGciOiJFZERTQSIsImtpZCI6ImZpeHR1cmUtaXNzdWVyLWtleSJ9.eyJyZXYiOjcsImdlbmVyYXRpb24iOjE5OTk5OTk5OTYwMDAsImdlbmVyYXRlZF9hdCI6MTk5OTk5OTk5NjAwMCwiZW50cmllcyI6W3sidHlwZSI6ImxraWQiLCJpZCI6ImZpeHR1cmUtbGFuZS1rZXkiLCJyZXZva2VkX2F0IjoxOTk5OTk5OTkwfV19.8NS6tE3N7PmDCBTqX3vXRnhLfIg-RZqDtwS1O-DCccJq2cgFqo9p1K8ycgm7b9zFEfln42nQZWyVb2LSY1e4Aw",
+    "grantRevoked": "eyJhbGciOiJFZERTQSIsImtpZCI6ImZpeHR1cmUtaXNzdWVyLWtleSJ9.eyJyZXYiOjcsImdlbmVyYXRpb24iOjE5OTk5OTk5OTYwMDAsImdlbmVyYXRlZF9hdCI6MTk5OTk5OTk5NjAwMCwiZW50cmllcyI6W3sidHlwZSI6ImdpZCIsImlkIjoiZml4dHVyZS1ncmFudCIsInJldm9rZWRfYXQiOjE5OTk5OTk5OTB9XX0.haIAR3gdjD2cts6oqqQMfCr22dQgt1tobrAxLo4wdQsWa32sOVcEWPEq1vjZjNPAIVkYNgMoJjfJMtyowV2cAQ",
+    "tokenRevoked": "eyJhbGciOiJFZERTQSIsImtpZCI6ImZpeHR1cmUtaXNzdWVyLWtleSJ9.eyJyZXYiOjcsImdlbmVyYXRpb24iOjE5OTk5OTk5OTYwMDAsImdlbmVyYXRlZF9hdCI6MTk5OTk5OTk5NjAwMCwiZW50cmllcyI6W3sidHlwZSI6Imp0aSIsImlkIjoiZml4dHVyZS10b2tlbi1hZnRlci1yZXZvY2F0aW9uIiwicmV2b2tlZF9hdCI6MTk5OTk5OTk5MH1dfQ.-YSJ4zwMdlMRbiOkS3ABQj49W6xgSNNDB1C0r7hvn_1D1b2XQ6ZB1pedeOZ_BRAvBUflquBHCgEP5omgpk9hDw",
+    "secondSigner": "eyJhbGciOiJFZERTQSIsImtpZCI6ImZpeHR1cmUtc2Vjb25kLWlzc3Vlci1rZXkifQ.eyJyZXYiOjcsImdlbmVyYXRpb24iOjE5OTk5OTk5OTYwMDAsImdlbmVyYXRlZF9hdCI6MTk5OTk5OTk5NjAwMCwiZW50cmllcyI6W119.N8jDaJrClNNfRJD6KO-DdDyXtWyNMwlQ_xHqtyLphwBebB-s3PQJYpQIcSBxG4aap7tZn4teqJhH_zVa6gakCQ",
+    "invalidSignature": "eyJhbGciOiJFZERTQSIsImtpZCI6ImZpeHR1cmUtaXNzdWVyLWtleSJ9.eyJyZXYiOjcsImdlbmVyYXRpb24iOjE5OTk5OTk5OTYwMDAsImdlbmVyYXRlZF9hdCI6MTk5OTk5OTk5NjAwMCwiZW50cmllcyI6W119.oSnwJS5lw8ChOlU09VQ9byMoP8RK11my5ck4HCwN3ZoUJKbLJZDYqRoT253KmIaeok5jtouF4G-BivucfNC4BQ"
+  },
+  "requests": {
+    "valid": "eyJhbGciOiJFZERTQSIsImtpZCI6ImZpeHR1cmUtbGFuZS1rZXkifQ.eyJ2IjoxLCJvcCI6Imlzc3VlIiwiaXNzdWVyIjoiaHR0cHM6Ly9pc3N1ZXIuZXhhbXBsZS50ZXN0IiwibGFuZSI6ImZpeHR1cmUtbGFuZSIsImF1ZGllbmNlIjoiaHR0cHM6Ly9wcm9kdWN0LmV4YW1wbGUudGVzdCIsImFjdGlvbnMiOlsiZml4dHVyZTpyZWFkIl0sInRpbWVzdGFtcCI6MjAwMDAwMDAwMCwibm9uY2UiOiJmaXh0dXJlLW5vbmNlIn0.7N5c9Mncs--e8VIRs-3qZkaRiUxCW-KkEXsm9-piZyamr1_H33rsmFUI4WQzdhobsQIe8ZsOQcIrhv26jit3BA",
+    "wrongAction": "eyJhbGciOiJFZERTQSIsImtpZCI6ImZpeHR1cmUtbGFuZS1rZXkifQ.eyJ2IjoxLCJvcCI6Imlzc3VlIiwiaXNzdWVyIjoiaHR0cHM6Ly9pc3N1ZXIuZXhhbXBsZS50ZXN0IiwibGFuZSI6ImZpeHR1cmUtbGFuZSIsImF1ZGllbmNlIjoiaHR0cHM6Ly9wcm9kdWN0LmV4YW1wbGUudGVzdCIsImFjdGlvbnMiOlsiZml4dHVyZTp3cml0ZSJdLCJ0aW1lc3RhbXAiOjIwMDAwMDAwMDAsIm5vbmNlIjoiZml4dHVyZS1ub25jZSJ9.syfhBhRJlksRLbmttmqLddZeydYv7_APiJdOPbSEhCNY6O9H4DbRetQQ9r69aiPKi9GJLYCUGbYjoLYdVgxhBw",
+    "minus60": "eyJhbGciOiJFZERTQSIsImtpZCI6ImZpeHR1cmUtbGFuZS1rZXkifQ.eyJ2IjoxLCJvcCI6Imlzc3VlIiwiaXNzdWVyIjoiaHR0cHM6Ly9pc3N1ZXIuZXhhbXBsZS50ZXN0IiwibGFuZSI6ImZpeHR1cmUtbGFuZSIsImF1ZGllbmNlIjoiaHR0cHM6Ly9wcm9kdWN0LmV4YW1wbGUudGVzdCIsImFjdGlvbnMiOlsiZml4dHVyZTpyZWFkIl0sInRpbWVzdGFtcCI6MTk5OTk5OTk0MCwibm9uY2UiOiJmaXh0dXJlLW5vbmNlIn0.AFnpZfpprqxNQMIaCpwJg3FLZ6ur_txrcnzaizBJKvqubZyYlMLcKojSd0FODwpUtwQR5FDgzu3-qCBHBQbNDw",
+    "plus60": "eyJhbGciOiJFZERTQSIsImtpZCI6ImZpeHR1cmUtbGFuZS1rZXkifQ.eyJ2IjoxLCJvcCI6Imlzc3VlIiwiaXNzdWVyIjoiaHR0cHM6Ly9pc3N1ZXIuZXhhbXBsZS50ZXN0IiwibGFuZSI6ImZpeHR1cmUtbGFuZSIsImF1ZGllbmNlIjoiaHR0cHM6Ly9wcm9kdWN0LmV4YW1wbGUudGVzdCIsImFjdGlvbnMiOlsiZml4dHVyZTpyZWFkIl0sInRpbWVzdGFtcCI6MjAwMDAwMDA2MCwibm9uY2UiOiJmaXh0dXJlLW5vbmNlIn0.2m1_rGZPuCoNOn_DCDIvuAhH8es0yTiW5OHcM_JQu42Ll0DsGcBJfhPqmT8W1bRV-9h9jDM3sAX5zU4DqiarCQ",
+    "minus61": "eyJhbGciOiJFZERTQSIsImtpZCI6ImZpeHR1cmUtbGFuZS1rZXkifQ.eyJ2IjoxLCJvcCI6Imlzc3VlIiwiaXNzdWVyIjoiaHR0cHM6Ly9pc3N1ZXIuZXhhbXBsZS50ZXN0IiwibGFuZSI6ImZpeHR1cmUtbGFuZSIsImF1ZGllbmNlIjoiaHR0cHM6Ly9wcm9kdWN0LmV4YW1wbGUudGVzdCIsImFjdGlvbnMiOlsiZml4dHVyZTpyZWFkIl0sInRpbWVzdGFtcCI6MTk5OTk5OTkzOSwibm9uY2UiOiJmaXh0dXJlLW5vbmNlIn0.pxQ5QYa92XNeK2Od1ZRRHj8JHdBc3eiEwDkYeAfK_oepxBtwZXXhoWt8wc8Ex5RrRUDLUah5m1qAiDVEBZzZCQ",
+    "plus61": "eyJhbGciOiJFZERTQSIsImtpZCI6ImZpeHR1cmUtbGFuZS1rZXkifQ.eyJ2IjoxLCJvcCI6Imlzc3VlIiwiaXNzdWVyIjoiaHR0cHM6Ly9pc3N1ZXIuZXhhbXBsZS50ZXN0IiwibGFuZSI6ImZpeHR1cmUtbGFuZSIsImF1ZGllbmNlIjoiaHR0cHM6Ly9wcm9kdWN0LmV4YW1wbGUudGVzdCIsImFjdGlvbnMiOlsiZml4dHVyZTpyZWFkIl0sInRpbWVzdGFtcCI6MjAwMDAwMDA2MSwibm9uY2UiOiJmaXh0dXJlLW5vbmNlIn0.4xutgX4MMl_jXG96p9gBit9mp4NE5tO_3nV0x9zwvyRajVU6nmla8Tg9bHtWILaSX7gwyiKEk8_SNC3D-qblAg"
+  },
+  "digests": {
+    "activeRevision": {
+      "canonicalUtf8": "{\"grants\":[{\"actions\":[\"fixture:read\"],\"audience\":\"https://product.example.test\",\"expiry\":2000001200,\"id\":\"fixture-grant\",\"lane\":\"fixture-lane\",\"laneKeyId\":\"fixture-lane-key\"}],\"rev\":7}",
+      "sha256Hex": "2643c617b3e343cf809e7de9b968ed5c06399a55838b3f16e48a03b739126d67"
     },
-    "fiveMinutesOld": {
-      "kid": "fixture-issuer-key",
-      "payloadUtf8": "{\"rev\":7,\"generation\":1,\"generated_at\":1999999700,\"entries\":[]}",
-      "signatureBase64Url": "uc16ZD7f1gZvpO2wXrxUjUAaaqMDOiwArwDtIrr5bTtynOB6sBvGhl5K5caOOw3hBEwNB89r5jwSsd_IJXPmDA"
+    "backupRevision": {
+      "canonicalUtf8": "{\"grants\":[{\"actions\":[\"fixture:read\"],\"audience\":\"https://product.example.test\",\"expiry\":2000001200,\"id\":\"fixture-grant\",\"lane\":\"fixture-lane\",\"laneKeyId\":\"fixture-lane-key\"}],\"rev\":6}",
+      "sha256Hex": "55f0c17572ed3fc6d991f8bb9a41887bf0a789180b7496b5f0d53be4cf4a9401"
     },
-    "stale": {
-      "kid": "fixture-issuer-key",
-      "payloadUtf8": "{\"rev\":7,\"generation\":1,\"generated_at\":1999999699,\"entries\":[]}",
-      "signatureBase64Url": "hAFSEuLUhNouu0l7C3AI4nZpo9dDLziWlzLtasB_J0JPmOqvf5rc0RJmdEuxD39uLg-COyN495VCnGBV8txABA"
+    "nextRevision": {
+      "canonicalUtf8": "{\"grants\":[{\"actions\":[\"fixture:read\"],\"audience\":\"https://product.example.test\",\"expiry\":2000001200,\"id\":\"fixture-grant\",\"lane\":\"fixture-lane\",\"laneKeyId\":\"fixture-lane-key\"}],\"rev\":8}",
+      "sha256Hex": "7f29cff09fb561d2f3280fba5cb6cf8d97849394790515563a5939a6d7e8392c"
     },
-    "lowerGeneration": {
-      "kid": "fixture-issuer-key",
-      "payloadUtf8": "{\"rev\":7,\"generation\":7,\"generated_at\":1999999998,\"entries\":[]}",
-      "signatureBase64Url": "R9mgt7EMbygYfZTZ1eTZy7evkVmGld6u-T5D8_GLWlzPDB2U_5DnL4uVCq8b9qjaGqOKG2-yaWdrNKmuIOldCw"
+    "conflictingRevision": {
+      "canonicalUtf8": "{\"grants\":[],\"rev\":7}",
+      "sha256Hex": "a71b987693e8ab23f8d48ec22c95e4af2ca640374c14d49612f1640b1e1fe189"
     },
-    "olderGenerationTime": {
-      "kid": "fixture-issuer-key",
-      "payloadUtf8": "{\"rev\":7,\"generation\":9,\"generated_at\":1999999995,\"entries\":[]}",
-      "signatureBase64Url": "jbBO02dxrAYczvD--29qmynzyxln9my2kqjq3X58P9E7SkjvETieZeyQ0vgDXHMOTzZRdsO4Tqu-9BCwrhoCAA"
+    "revocationTarget": {
+      "canonicalUtf8": "{\"id\":\"fixture-grant\",\"type\":\"gid\"}",
+      "sha256Hex": "b42aff06f504ca5762428a76119a12f93178543e8fc1a5d2595a05f1236103d6"
     },
-    "laneRevoked": {
-      "kid": "fixture-issuer-key",
-      "payloadUtf8": "{\"rev\":7,\"generation\":8,\"generated_at\":1999999996,\"entries\":[{\"type\":\"sub\",\"id\":\"fixture-lane\",\"revoked_at\":1999999990}]}",
-      "signatureBase64Url": "DmsxhoYsM10E_iWeiUPowTExORe3OokgVuMr1Jo2vWK2QrjVRGYWDT2ybxzU4zRtkInRzQevb_nGBfnocPMXBA"
+    "revocationSet": {
+      "canonicalUtf8": "{\"entries\":[{\"id\":\"fixture-grant\",\"revoked_at\":1999999000,\"type\":\"gid\"}]}",
+      "sha256Hex": "ea38b27c4dfe921e16b866928a4758cdbeb576fb16614091b1cf0396f240c3bc"
     },
-    "laneKeyRevoked": {
-      "kid": "fixture-issuer-key",
-      "payloadUtf8": "{\"rev\":7,\"generation\":8,\"generated_at\":1999999996,\"entries\":[{\"type\":\"lkid\",\"id\":\"fixture-lane-key\",\"revoked_at\":1999999990}]}",
-      "signatureBase64Url": "C9MO1aw62wf_EJxbqe1FY1bYpqqQ5-E7pnbqHRt3rU_rKSZZykRmMnaUZ6EzAVSOIQ2ezFLv47YHZtC1_zUICg"
+    "emptyRevocationSet": {
+      "canonicalUtf8": "{\"entries\":[]}",
+      "sha256Hex": "d801aa1fb7ddcc330a5e3173372ea6af4a3d08ec58074478e85aa5603e926658"
     },
-    "grantRevoked": {
-      "kid": "fixture-issuer-key",
-      "payloadUtf8": "{\"rev\":7,\"generation\":8,\"generated_at\":1999999996,\"entries\":[{\"type\":\"gid\",\"id\":\"fixture-grant\",\"revoked_at\":1999999990}]}",
-      "signatureBase64Url": "JvuBElqFXXjQfH6PH-ms3QdSJzeyKi5tXButt1MtxWcIVCAgpA7nau0t5RjQ5BBH6zMYWMhaE9OJONY5y09fAA"
+    "freshList": {
+      "canonicalUtf8": "{\"entries\":[],\"generated_at\":1999999996000,\"generation\":1999999996000,\"rev\":7}",
+      "sha256Hex": "e938bfc50b18800c03cd4f66057ad436549d1602d066099882ee9d2d793eb209"
     },
-    "tokenRevoked": {
-      "kid": "fixture-issuer-key",
-      "payloadUtf8": "{\"rev\":7,\"generation\":8,\"generated_at\":1999999996,\"entries\":[{\"type\":\"jti\",\"id\":\"fixture-token-after-revocation\",\"revoked_at\":1999999990}]}",
-      "signatureBase64Url": "7TuxuyfKrcg6PFf219FDpXVhhLNHEn0SqVK6cfxGBBolS88bnH6lSq2XOuy3RE7aPa6Ch5ZrVraiDrO-Jqs1Aw"
+    "recoveryState": {
+      "canonicalUtf8": "{\"revisionDigest\":\"2643c617b3e343cf809e7de9b968ed5c06399a55838b3f16e48a03b739126d67\",\"revocationSetDigest\":\"ea38b27c4dfe921e16b866928a4758cdbeb576fb16614091b1cf0396f240c3bc\"}",
+      "sha256Hex": "b2f72df59dcdc0fcfacc39b8ea94d59438c4d3b20838b3ecc72f0526fc093050"
+    }
+  },
+  "ownerChallenges": {
+    "activateRevision": {
+      "canonicalUtf8": "{\"digest\":\"7f29cff09fb561d2f3280fba5cb6cf8d97849394790515563a5939a6d7e8392c\",\"issuer\":\"https://issuer.example.test\",\"nonce\":\"AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE\",\"operation\":\"activate-revision\",\"v\":1}",
+      "challengeBase64Url": "95V3fxF5McS8BsJ7x56uckyefAsMX2s8i1BYCpQZL_A"
     },
-    "secondSigner": {
-      "kid": "fixture-second-issuer-key",
-      "payloadUtf8": "{\"rev\":7,\"generation\":8,\"generated_at\":1999999996,\"entries\":[]}",
-      "signatureBase64Url": "BCtLA8QbDwsEiRQxlIG1gqhDtAPQY9tymuztnqvB06yIvRs6o1TxtJdklDuImnj8dOKdOF719TO00Mj4vnvNDQ"
+    "revoke": {
+      "canonicalUtf8": "{\"digest\":\"b42aff06f504ca5762428a76119a12f93178543e8fc1a5d2595a05f1236103d6\",\"issuer\":\"https://issuer.example.test\",\"nonce\":\"AgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgI\",\"operation\":\"revoke\",\"v\":1}",
+      "challengeBase64Url": "UzrurGYNIoG4IuP-W7vPGrrM0OsZ7ED7yeijBislMSQ"
     },
-    "invalidSignature": {
-      "kid": "fixture-issuer-key",
-      "payloadUtf8": "{\"rev\":7,\"generation\":8,\"generated_at\":1999999996,\"entries\":[]}",
-      "signatureBase64Url": "t3U9bZwrSy1OF1fi97LD3fi9mfJGYkU-bSStSqsyTaYXKkbEaRZj9OwbGlfH43Ce9w5x4uKo_4xQqqs8LopDAA"
+    "restoreIssuer": {
+      "canonicalUtf8": "{\"digest\":\"b2f72df59dcdc0fcfacc39b8ea94d59438c4d3b20838b3ecc72f0526fc093050\",\"issuer\":\"https://issuer.example.test\",\"nonce\":\"AwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwM\",\"operation\":\"restore-issuer\",\"v\":1}",
+      "challengeBase64Url": "k4lvNH2UO-9OP2jnNSt4t-ySbeulQ5ir3QRMUO5tVY8"
     }
   },
   "verifierDefaults": {
@@ -274,7 +293,7 @@
       "id": "lower-generation-after-restart",
       "input": {
         "list": "lowerGeneration",
-        "persistedHighestGeneration": 8
+        "persistedHighestGeneration": 1999999996000
       },
       "expected": {
         "decision": "reject-list",
@@ -286,11 +305,11 @@
       "input": {
         "list": "olderGenerationTime",
         "previouslyAcceptedList": "fresh",
-        "persistedHighestGeneration": 8
+        "persistedHighestGeneration": 1999999996000
       },
       "expected": {
         "decision": "reject-list",
-        "reason": "older-generation-time"
+        "reason": "generation-time-mismatch"
       }
     },
     {
@@ -405,18 +424,7 @@
   ],
   "issuerDefaults": {
     "issue": {
-      "request": {
-        "issuer": "https://issuer.example.test",
-        "lane": "fixture-lane",
-        "laneKeyId": "fixture-lane-key",
-        "audience": "https://product.example.test",
-        "actions": [
-          "fixture:read"
-        ],
-        "timestamp": 2000000000,
-        "nonce": "fixture-nonce",
-        "laneSignatureValid": true
-      },
+      "request": "valid",
       "grant": {
         "id": "fixture-grant",
         "lane": "fixture-lane",
@@ -429,7 +437,7 @@
       },
       "activeRevision": {
         "rev": 7,
-        "digest": "6a489f7eda8e0dd310bb3b44365dfa97026abeb46687f160d85809dc32c5b4ab"
+        "digest": "2643c617b3e343cf809e7de9b968ed5c06399a55838b3f16e48a03b739126d67"
       },
       "revocations": [],
       "consumedNonces": [],
@@ -439,34 +447,37 @@
     "activate-revision": {
       "activeRevision": {
         "rev": 7,
-        "digest": "6a489f7eda8e0dd310bb3b44365dfa97026abeb46687f160d85809dc32c5b4ab"
+        "digest": "2643c617b3e343cf809e7de9b968ed5c06399a55838b3f16e48a03b739126d67"
       },
-      "passkeyApprovalValid": true
+      "passkeyApprovalValid": true,
+      "localFsyncSucceeded": true,
+      "ledgerDeliverySucceeded": true
     },
     "restore-issuer": {
       "backupRevision": {
         "rev": 6,
-        "digest": "1b5ae06a7c78bb7da5714e4ebe0e736ed0a79c92d7dc6f86d417a8996c596488"
+        "digest": "55f0c17572ed3fc6d991f8bb9a41887bf0a789180b7496b5f0d53be4cf4a9401"
       },
       "backupRevocations": [],
       "ledgerReconciliationSucceeded": true,
       "ledger": {
         "revision": {
           "rev": 7,
-          "digest": "6a489f7eda8e0dd310bb3b44365dfa97026abeb46687f160d85809dc32c5b4ab"
+          "digest": "2643c617b3e343cf809e7de9b968ed5c06399a55838b3f16e48a03b739126d67"
         },
-        "revocationSetDigest": "b25efec0f393d5eeaa2e0adfca20eee6974d4ddbb10bb6610d3d1b0f08d0186e",
+        "revocationSetDigest": "ea38b27c4dfe921e16b866928a4758cdbeb576fb16614091b1cf0396f240c3bc",
         "revocations": [
           {
             "type": "gid",
             "id": "fixture-grant",
             "revoked_at": 1999999000
           }
-        ]
+        ],
+        "highestGeneration": 1999999996000
       },
       "attestation": {
-        "revisionDigest": "6a489f7eda8e0dd310bb3b44365dfa97026abeb46687f160d85809dc32c5b4ab",
-        "revocationSetDigest": "b25efec0f393d5eeaa2e0adfca20eee6974d4ddbb10bb6610d3d1b0f08d0186e",
+        "revisionDigest": "2643c617b3e343cf809e7de9b968ed5c06399a55838b3f16e48a03b739126d67",
+        "revocationSetDigest": "ea38b27c4dfe921e16b866928a4758cdbeb576fb16614091b1cf0396f240c3bc",
         "passkeyAssertionValid": true
       }
     }
@@ -499,11 +510,7 @@
       "id": "action-outside-row",
       "operation": "issue",
       "input": {
-        "request": {
-          "actions": [
-            "fixture:write"
-          ]
-        }
+        "request": "wrongAction"
       },
       "expected": {
         "decision": "deny",
@@ -528,9 +535,7 @@
       "id": "timestamp-at-minus-60",
       "operation": "issue",
       "input": {
-        "request": {
-          "timestamp": 1999999940
-        }
+        "request": "minus60"
       },
       "expected": {
         "decision": "issue",
@@ -542,9 +547,7 @@
       "id": "timestamp-at-plus-60",
       "operation": "issue",
       "input": {
-        "request": {
-          "timestamp": 2000000060
-        }
+        "request": "plus60"
       },
       "expected": {
         "decision": "issue",
@@ -556,9 +559,7 @@
       "id": "timestamp-beyond-minus-60",
       "operation": "issue",
       "input": {
-        "request": {
-          "timestamp": 1999999939
-        }
+        "request": "minus61"
       },
       "expected": {
         "decision": "deny",
@@ -569,9 +570,7 @@
       "id": "timestamp-beyond-plus-60",
       "operation": "issue",
       "input": {
-        "request": {
-          "timestamp": 2000000061
-        }
+        "request": "plus61"
       },
       "expected": {
         "decision": "deny",
@@ -599,9 +598,7 @@
       "id": "replayed-nonce-at-last-valid-second-after-restart",
       "operation": "issue",
       "input": {
-        "request": {
-          "timestamp": 1999999940
-        },
+        "request": "minus60",
         "restarted": true,
         "consumedNonces": [
           {
@@ -681,7 +678,7 @@
       "input": {
         "candidateRevision": {
           "rev": 8,
-          "digest": "80d45340a31202acba287ba0c79692e3933d2a07ac3db6e551dba94ecf521082"
+          "digest": "7f29cff09fb561d2f3280fba5cb6cf8d97849394790515563a5939a6d7e8392c"
         },
         "passkeyApprovalValid": false
       },
@@ -696,7 +693,7 @@
       "input": {
         "candidateRevision": {
           "rev": 6,
-          "digest": "1b5ae06a7c78bb7da5714e4ebe0e736ed0a79c92d7dc6f86d417a8996c596488"
+          "digest": "55f0c17572ed3fc6d991f8bb9a41887bf0a789180b7496b5f0d53be4cf4a9401"
         },
         "restarted": true
       },
@@ -711,7 +708,7 @@
       "input": {
         "candidateRevision": {
           "rev": 7,
-          "digest": "4b8bf87f35b859a5b487492e719e1272f2a98bf47cde800dfab617383631e7bc"
+          "digest": "a71b987693e8ab23f8d48ec22c95e4af2ca640374c14d49612f1640b1e1fe189"
         }
       },
       "expected": {
@@ -725,7 +722,7 @@
       "input": {
         "candidateRevision": {
           "rev": 7,
-          "digest": "6a489f7eda8e0dd310bb3b44365dfa97026abeb46687f160d85809dc32c5b4ab"
+          "digest": "2643c617b3e343cf809e7de9b968ed5c06399a55838b3f16e48a03b739126d67"
         }
       },
       "expected": {
@@ -747,7 +744,7 @@
       "operation": "restore-issuer",
       "input": {
         "attestation": {
-          "revisionDigest": "1b5ae06a7c78bb7da5714e4ebe0e736ed0a79c92d7dc6f86d417a8996c596488"
+          "revisionDigest": "55f0c17572ed3fc6d991f8bb9a41887bf0a789180b7496b5f0d53be4cf4a9401"
         }
       },
       "expected": {
@@ -760,7 +757,7 @@
       "operation": "restore-issuer",
       "input": {
         "attestation": {
-          "revocationSetDigest": "b32b127bcd9956c4d84767e7ecf8226ea9c1b4f93e2b11866f9aa2d04e748e54"
+          "revocationSetDigest": "d801aa1fb7ddcc330a5e3173372ea6af4a3d08ec58074478e85aa5603e926658"
         }
       },
       "expected": {
@@ -843,7 +840,7 @@
       }
     },
     {
-      "id": "revocation-acknowledges-before-ledger-delivery",
+      "id": "revocation-effective-before-ledger-acknowledgement",
       "operation": "revoke",
       "input": {
         "target": {
@@ -856,9 +853,10 @@
         "ledgerDeliverySucceeded": false
       },
       "expected": {
-        "acknowledge": true,
+        "acknowledge": false,
         "ledgerRetry": true,
-        "backlogAlert": true
+        "backlogAlert": true,
+        "denyAffectedIssuance": true
       }
     },
     {
@@ -896,6 +894,111 @@
       },
       "expected": {
         "included": []
+      }
+    },
+    {
+      "id": "activation-unconfirmed-without-ledger-acknowledgement",
+      "operation": "activate-revision",
+      "input": {
+        "candidateRevision": {
+          "rev": 8,
+          "digest": "7f29cff09fb561d2f3280fba5cb6cf8d97849394790515563a5939a6d7e8392c"
+        },
+        "ledgerDeliverySucceeded": false
+      },
+      "expected": {
+        "decision": "keep-active-revision",
+        "acknowledge": false,
+        "ledgerRetry": true,
+        "backlogAlert": true
+      }
+    },
+    {
+      "id": "activation-confirmed-after-ledger-acknowledgement",
+      "operation": "activate-revision",
+      "input": {
+        "candidateRevision": {
+          "rev": 8,
+          "digest": "7f29cff09fb561d2f3280fba5cb6cf8d97849394790515563a5939a6d7e8392c"
+        }
+      },
+      "expected": {
+        "decision": "activate",
+        "acknowledge": true
+      }
+    },
+    {
+      "id": "revocation-confirmed-after-ledger-acknowledgement",
+      "operation": "revoke",
+      "input": {
+        "target": {
+          "type": "gid",
+          "id": "fixture-grant",
+          "revoked_at": 2000000000
+        },
+        "passkeyApprovalValid": true,
+        "localFsyncSucceeded": true,
+        "ledgerDeliverySucceeded": true
+      },
+      "expected": {
+        "acknowledge": true,
+        "denyAffectedIssuance": true
+      }
+    },
+    {
+      "id": "publish-refuses-clock-at-ledger-generation",
+      "operation": "publish-revocations",
+      "input": {
+        "clockMs": 2000000000000,
+        "ledgerHighestGeneration": 2000000000000
+      },
+      "expected": {
+        "publish": false,
+        "reason": "clock-not-later-than-generation"
+      }
+    },
+    {
+      "id": "publish-refuses-clock-before-local-generation",
+      "operation": "publish-revocations",
+      "input": {
+        "clockMs": 2000000000000,
+        "lastPublishedGeneration": 2000000000001
+      },
+      "expected": {
+        "publish": false,
+        "reason": "clock-not-later-than-generation"
+      }
+    },
+    {
+      "id": "publish-above-ledger-generation-after-restore",
+      "operation": "publish-revocations",
+      "input": {
+        "clockMs": 1999999996000,
+        "ledgerHighestGeneration": 1999999995999,
+        "ledgerDeliverySucceeded": true,
+        "rev": 7,
+        "revocations": []
+      },
+      "expected": {
+        "publish": true,
+        "list": "fresh",
+        "generation": 1999999996000,
+        "digest": "e938bfc50b18800c03cd4f66057ad436549d1602d066099882ee9d2d793eb209"
+      }
+    },
+    {
+      "id": "publish-waits-for-ledger-acknowledgement",
+      "operation": "publish-revocations",
+      "input": {
+        "clockMs": 1999999996000,
+        "ledgerHighestGeneration": 1999999995999,
+        "ledgerDeliverySucceeded": false,
+        "rev": 7,
+        "revocations": []
+      },
+      "expected": {
+        "publish": false,
+        "reason": "generation-not-durable-in-ledger"
       }
     }
   ]

@@ -1,6 +1,6 @@
 # Phase 1 issuer and lane keys
 
-**Status** — Proposed design incorporating architecture review before implementation. Based on the reviewed
+**Status** — Design incorporating architecture review and decision 3751. Based on the reviewed
 “Phase 1 spec for Ostrom” and “Revoke and expiry” in *Key model for the agent org*.
 
 Ostrom's [shadow identity](platform-capabilities.md#shadow-identity) records attribution while
@@ -14,9 +14,9 @@ migration, lane isolation, the GitHub App, and infrastructure provisioning are o
 ## Authority and issuer custody
 
 - **Owner approval.** The issuer pins the owner's passkey public key. Each `grants.yaml`
-  revision requires one verified passkey assertion bound to the exact revision digest. Bind
-  approval to the issuer and the grant approval operation. The issuer checks the expected
-  WebAuthn challenge, relying party, origin, and user verification. A Git merge or a write to
+  revision requires one verified passkey assertion bound to the exact revision digest, issuer
+  and grant approval operation. The issuer checks the expected WebAuthn challenge, relying
+  party, origin, and user verification. A Git merge or a write to
   the shadow key registry supplies no grant authority. Rows expire after 30 days, and renewal
   requires a new approved revision.
 - **Rollback protection.** Bind revision order to the signed digest. Persist the highest
@@ -39,11 +39,10 @@ migration, lane isolation, the GitHub App, and infrastructure provisioning are o
 
 ## Issuance and verification
 
-1. **Sign the issuance request.** For `POST /token`, the Ed25519 lane signature binds a versioned issuance
+1. **Sign the issuance request.** For `POST /token`, the compact JWS lane signature binds a versioned issuance
    operation to its issuer, lane, optional class, requested product audience and actions,
    timestamp, nonce and lane key identifier. Verify against the key authorized for that
-   principal. Ostrom's shadow signatures already bind an operation to its request bytes,
-   timestamp and nonce. Issuance needs a documented signing format shared by both libraries.
+   principal using the request format below.
    Accept request timestamps within ±60 seconds of the issuer clock, including both endpoints.
    Atomically consume each key and nonce pair across concurrent requests and retain it for two
    minutes across restarts, through the inclusive end of the request's acceptance window.
@@ -69,7 +68,7 @@ migration, lane isolation, the GitHub App, and infrastructure provisioning are o
    Both libraries agree on validation and denial behavior.
 4. **Enforce revocation.** The issuer verifies an owner passkey revocation against its target,
    durably records it, and immediately denies affected issuance. `GET /revoked` serves a signed list
-   carrying the active grants `rev`, generation time, a monotonic generation and entries
+   carrying the active grants `rev`, the signed generation time in Unix milliseconds and entries
    of the form `{type: sub|lkid|gid|jti, id, revoked_at}`. A matching `sub`, `lkid` or `gid`
    denies the token when `revoked_at >= iat`. A matching `jti` always denies. Keep an entry
    on the list for 15 minutes and 30 seconds after `revoked_at`. The issuer continues to
@@ -78,18 +77,23 @@ migration, lane isolation, the GitHub App, and infrastructure provisioning are o
    to mint another token through a revoked lane, lane key or grant row.
 5. **Refresh revocation state.** Products fetch the signed list every 30 seconds and enforce
    a revocation within 60 seconds when they can reach the issuer. Verify the list signature,
-   check its generation time and persist the highest accepted generation across restarts to
-   reject lower generations. A fetch cannot renew the age of the list or replace a more
-   recent accepted list with an older one. Deny on missing or invalid revocation state, missing
-   or stale JWKS, unknown `kid` after refresh, or any failed token check. When refresh fails,
-   the last valid list can be used through five minutes of age, measured from its signed
+   check that `generation` equals `generated_at` and persist the highest accepted generation
+   and its payload digest across restarts. Reject lower generations and a different payload
+   at the same generation. Fetching the same list again leaves its age unchanged.
+   Deny on missing or invalid revocation state, missing or stale JWKS, unknown `kid` after
+   refresh, or any failed token check. If the product cannot obtain a current list, it can
+   use the last valid list through five minutes of age, measured from its signed
    generation time. Beyond five minutes, deny all tokens for that issuer. Show the age of
    the last valid list on product health.
 
-Append every issuance, denial and revocation to a local append-only log. Before acknowledging
-a revoke, make its local record durable with `fsync`. Before returning a token, append the
-issuance record locally and fail closed if the append fails. Deliver local records to Ostrom's
-ledger asynchronously with retry and alert on a delivery backlog. Record the time, operation,
+Append every issuance, denial, activation and revocation to a local append-only log.
+Before returning a token, append the issuance record locally and fail closed if the append
+fails. Deliver issuance and denial records to Ostrom's ledger asynchronously with retry.
+For owner-initiated activations and revocations, confirm success to the owner only after
+both local `fsync` and a durable ledger acknowledgement. Activate a new revision after both
+writes succeed. Apply a revocation to local issuance immediately after the local write.
+If local persistence fails, fail closed on affected issuance. If ledger delivery fails,
+keep the operation unconfirmed and retry delivery. Alert on a backlog. Record the time, operation,
 outcome, bounded reason and relevant verified principal, audience,
 revision and key or token identifiers. Keep bearer values, private keys, passkey assertions,
 signed requests and raw authorization headers out of logs, traces and errors.
@@ -120,28 +124,68 @@ signed requests and raw authorization headers out of logs, traces and errors.
   hold. Restore reviewed software by digest only if it enforces the current trust rules and
   preserves the active revision floor and revocations. After a whole-host restore, keep
   issuance disabled until the owner supplies a verified passkey assertion attesting both
-  the current revision digest and revocation-set digest reconciled from Ostrom's ledger
-  copy. If reconciliation or attestation fails, issuance stays disabled.
+  the current revision digest and full revocation-set digest reconciled from Ostrom's ledger.
+  Every owner-confirmed activation and revocation is already durable there. After restoring,
+  retry unconfirmed owner actions, including revocations, through the owner operation.
+  Tokens minted before a host loss still carry their original expiry. If reconciliation or
+  attestation fails, issuance stays disabled.
 
-## Signing formats to pin before implementation
+## Signing formats
 
-The design defines the fields an issuance request, a signed revoked list and a passkey
-approval or recovery assertion must bind. The canonical issuance bytes, list encoding and
-signature envelope, grant and revocation-set digest inputs, and passkey challenge encodings
-still need to be pinned before implementations can exchange messages. Recovery also needs
-to establish how the issuer detects a ledger copy that missed locally durable revocations
-or activations before a whole-host loss, and how it resumes list publication above the
-previous generation. Keep issuance disabled if current state cannot be established.
+The issuance request body, revoked list response body and access token all use compact JWS
+([RFC 7515](https://www.rfc-editor.org/rfc/rfc7515)) with EdDSA pinned to Ed25519. The
+protected header is the UTF-8 JSON object `{"alg":"EdDSA","kid":"<key id>"}`. Encode
+that header and the UTF-8 JSON payload as unpadded base64url segments. The signing input is
+the exact ASCII bytes of those two transmitted segments joined by `.`. The last segment
+is the unpadded base64url of the 64-byte Ed25519 signature. Verify the transmitted bytes,
+then validate the payload for its intended operation.
+
+- **Issuance request.** The lane key signs `{v, op, issuer, lane, class?, audience, actions,
+  timestamp, nonce}` with `v: 1` and `op: "issue"`. Omit `class` for a lane request.
+  The protected `kid` carries the lane key ID. `timestamp` is an integer Unix second.
+- **Revoked list.** The issuer signs `{rev, generation, generated_at, entries}`. Both
+  generation fields carry the same integer Unix millisecond. Each `revoked_at` is an
+  integer Unix second so it can be compared to token `iat`. The issuer serializes publications
+  and refuses to publish unless its clock is strictly later than the last publication and
+  the highest generation recorded in the ledger. Record the generation and list payload
+  digest durably in the ledger before serving the list so recovery can enforce that floor.
+  If a new publication fails, the previous list retains its original freshness deadline.
+- **Access token.** The issuer signs the JWT claims defined above. `iat` and `exp` are
+  integer Unix seconds.
+
+### Object digests and owner challenges
+
+Compute each object digest as SHA-256 of the UTF-8 [RFC 8785 JCS](https://www.rfc-editor.org/rfc/rfc8785)
+bytes. Represent digest fields as 64 lowercase hexadecimal characters.
+
+| Digest | Canonical input |
+| --- | --- |
+| Grant revision | The complete validated JSON object represented by `grants.yaml`, including `rev` and the `grants` array in document order |
+| Revocation target | `{type, id}` for the owner-authorized target. The issuer assigns `revoked_at` when applying the revoke |
+| Revocation set | `{entries}` with all durable issuance revocations and token revocations retained in the ledger snapshot, including entries aged out of the published list. Order by `type`, then `id` (both by UTF-16 code units), then numeric `revoked_at` |
+| Recovery state | `{revisionDigest, revocationSetDigest}` for the reconciled ledger state |
+| Published list | The complete decoded list payload, including its signed generation fields |
+
+Use the raw 32 bytes of SHA-256 over the JCS object `{v, issuer, operation, digest, nonce}`
+as the WebAuthn challenge. Set `v` to 1, and `operation` to `activate-revision`, `revoke` or
+`restore-issuer` with the corresponding revision, target or recovery digest. The issuer
+supplies a fresh unpredictable nonce as unpadded base64url, records the pending operation
+and challenge, and accepts it only once for that operation. WebAuthn represents the challenge
+as unpadded base64url in `clientDataJSON`. The signed assertion must match the issuer's
+pending challenge and pass the owner credential, relying party, origin and user verification checks.
 
 ## Pinned agreement fixtures
 
-The [shared JSON fixture](fixtures/issuer-lane-key-phase-1.json) contains fixed synthetic
-public keys, a clock, compact JWTs, signed example list bytes and named expected outcomes
-for TypeScript and Rust. List signatures cover the fixture's literal UTF-8 payload bytes.
-The list envelope and field encodings in the fixture are examples for checking signatures
-and verifier decisions while the wire format is open. Issuer vectors supply structured
-inputs at the issuance, grant activation, recovery and audit boundaries. They use expected
-signature and assertion verification results where the signable encoding is still open.
+The [shared JSON fixture](fixtures/issuer-lane-key-phase-1.json) pins synthetic public
+keys, a clock, compact JWS strings for tokens, lists and requests, canonical digest and
+challenge bytes, and expected outcomes for TypeScript and Rust. Cryptographic validity
+is independent of the decision in a case. For example, a valid signature can cover an
+expired token or a request outside the timestamp window. The **Issuer fixture signatures**
+CI job verifies the 24 valid Ed25519 signatures, rejects two damaged signatures and
+checks the two unsupported algorithm examples.
+Passkey results in the issuer cases are inputs from the WebAuthn verification boundary.
+Fixture signatures use publicly known test seeds. All identities, keys, nonces and
+challenge examples are for fixtures only.
 
 The original nine denial classes are covered alongside the review cases.
 
