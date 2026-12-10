@@ -2800,8 +2800,11 @@ test("phone Analytics shows a single title and shares range and comparison setti
   assert.equal(range.getAttribute("aria-label"), "Today · UTC, Compare prior period off");
   assert(browser.calls.some(({ path }) => path === "/v1/factory?range=today"));
   assert.equal(compare.hidden, false);
-  assert.equal(cost.querySelector(".analytics-compare-note"), undefined);
+  assert.equal(cost.querySelector(".analytics-comparison-note"), undefined);
   assert.doesNotMatch(previewText(delivery), /vs same time yesterday/);
+  browser.element("analytics-topbar-view").querySelector(".analytics-info-btn")?.events.get("click")?.();
+  assert.doesNotMatch(previewText(browser.element("analytics-topbar-view").querySelector(".analytics-info-popover")!), /Comparison basis:/);
+  browser.element("analytics-topbar-view").querySelector(".analytics-info-btn")?.events.get("click")?.();
   range.events.get("click")?.();
   rangeItems[1]?.events.get("click")?.();
   await browserTurn();
@@ -8234,7 +8237,7 @@ test("Analytics Cost shows one Today spend total and keeps timestamps in System 
     assert.equal(spendCards[0]?.querySelector(".kpi-val")?.textContent, "$4.00");
     assert.equal(spendCards[0]?.dataset.drillTarget, "spend");
     assert.doesNotMatch(previewText(spendCards[0]!), /vs same time yesterday/);
-    assert.match(spendCards[0]?.querySelector(".pill")?.textContent ?? "", /^\+\d+%$/);
+    assert.equal(spendCards[0]?.querySelector(".pill")?.textContent, "+33.3%");
     assert.match(previewText(panel), /Cost per goal done unavailable — no goals completed in this period/);
     assert(!panel.querySelectorAll(".analytics-multiple").some(({ dataset }) => dataset.metric === "costPerGoalDone"));
     assertNoCostJargon(panel);

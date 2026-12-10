@@ -339,6 +339,8 @@ async function inspectAnalyticsTabs(page, state, label, visual) {
     }
     await range.getByRole("button", { name, exact: true }).click();
   };
+  const info = page.getByRole("button", { name: "About this tab", exact: true });
+  const infoPanel = page.locator("#analytics-info");
   if (mobile) {
     if (label === "candidate") {
       const rangeButton = page.locator(".analytics-range-btn");
@@ -347,25 +349,53 @@ async function inspectAnalyticsTabs(page, state, label, visual) {
       const wasChecked = await compare.getAttribute("aria-checked");
       await compare.click();
       if (await compare.getAttribute("aria-checked") === wasChecked) throw new Error("Compare prior period did not toggle");
+      await rangeButton.click();
+      await page.getByRole("button", { name: "About this tab", exact: true }).click();
+      if (/Comparison basis:/.test(await page.locator("#analytics-info").innerText())) {
+        throw new Error("Comparison basis should be absent when compare is off");
+      }
+      await page.getByRole("button", { name: "About this tab", exact: true }).click();
+      await rangeButton.click();
       await compare.click();
       await rangeButton.click();
     }
-    const info = page.getByRole("button", { name: "About this tab" });
-    await info.click();
-    await inspectTab("Delivery · tab information");
-    await info.click();
   }
   await selectRange("Custom");
   await inspectTab("Delivery · custom range");
   await selectRange("7d");
+  await info.click();
+  await infoPanel.getByText(/How much are we shipping/).waitFor();
+  await inspectTab("Delivery · tab information");
+  if (state.width === 390 && label === "candidate" && visual) {
+    await page.screenshot({ path: join(output, `candidate/analytics-delivery-390-${state.colorScheme}.png`), animations: "disabled" });
+  }
+  await info.click();
   if (label === "candidate" && fixture) {
-    const comparison = page.locator("#analytics-delivery .analytics-compare-note");
-    const daily = comparison.filter({ hasText: "Comparing 6 complete days vs prior 6" });
-    await daily.waitFor();
+    const comparison = page.locator("#analytics-delivery .analytics-comparison-note");
+    await comparison.waitFor({ state: "attached" });
+    if (await comparison.isVisible()) throw new Error("Delivery comparison basis should be behind About this tab");
+    if (/Comparing 6 complete days|Comparison basis:/.test(await page.locator("#analytics-delivery").innerText())) {
+      throw new Error("Delivery repeats the comparison explanation on the face");
+    }
+    await page.locator("#analytics-delivery .pill").filter({ hasText: /^[+-]\d+(?:\.\d+)?%$/ }).first().waitFor();
+    if (/\bvs\b/.test(await page.locator("#analytics-delivery .analytics-scrub-label").innerText())) {
+      throw new Error("Delivery chart header should not repeat the prior comparison date");
+    }
+    await info.click();
+    await infoPanel.getByText(/Comparison basis: 6 complete days before this range/).waitFor();
+    await info.click();
     await selectRange("Today");
-    await comparison.filter({ hasText: "22 complete hours so far" }).waitFor();
+    await comparison.filter({ hasText: /same elapsed time yesterday.*22 complete hours; partial hour excluded/ })
+      .waitFor({ state: "attached" });
+    await info.click();
+    await infoPanel.getByText(/Comparison basis: same elapsed time yesterday.*22 complete hours; partial hour excluded/).waitFor();
+    await info.click();
     await selectRange("7d");
-    await daily.waitFor();
+    await comparison.filter({ hasText: /Comparison basis: 6 complete days before this range/ })
+      .waitFor({ state: "attached" });
+    await info.click();
+    await infoPanel.getByText(/Comparison basis: 6 complete days before this range/).waitFor();
+    await info.click();
   }
   for (const name of ["Cost", "Quality", "Adoption", ...(label === "candidate" ? ["Health"] : [])]) {
     if (mobile) {
@@ -402,12 +432,18 @@ async function inspectAnalyticsTabs(page, state, label, visual) {
       if (await cost.locator(".data-health, .live-semon-spend").count()) {
         throw new Error("Spend diagnostics belong in System Data Health");
       }
-      if (mobile) {
-        const info = page.getByRole("button", { name: "About this tab", exact: true });
-        await info.click();
-        if (copy.test(await page.locator("#analytics-mobile-info").innerText())) throw new Error("Cost info contains technical pricing copy");
-        await info.click();
+      await info.click();
+      if (copy.test(await infoPanel.innerText())) throw new Error("Cost info contains technical pricing copy");
+      if (await cost.locator(".analytics-comparison-note").isVisible()) throw new Error("Cost comparison basis should be behind About this tab");
+      if (/Comparison basis:/.test(await cost.innerText())) throw new Error("Cost repeats its comparison explanation on the face");
+      if (await cost.locator(".analytics-scrub-label").count()
+        && /\bvs\b/.test(await cost.locator(".analytics-scrub-label").innerText())) {
+        throw new Error("Cost chart header should not repeat the prior comparison date");
       }
+      if (state.width === 390 && label === "candidate" && visual) {
+        await page.screenshot({ path: join(output, `candidate/analytics-cost-390-${state.colorScheme}.png`), animations: "disabled" });
+      }
+      await info.click();
     }
     if (name === "Quality") {
       const breakdown = page.locator("#analytics-quality .dated-quality-audit summary");

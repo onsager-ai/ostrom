@@ -1779,7 +1779,7 @@ async function costEmptyAndUnavailable(page, { phone }) {
   await assertCostCopy(page);
   if (phone) {
     await button(page, "About this tab").click();
-    const info = page.locator("#analytics-mobile-info");
+    const info = page.locator("#analytics-info");
     await info.waitFor();
     assert.doesNotMatch(await info.innerText(), costJargon);
   }
