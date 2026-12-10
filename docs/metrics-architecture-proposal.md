@@ -336,21 +336,37 @@ required fields below. These are typed reporting settings consumed by Ostrom and
 typed `when` and `decide` rules govern agent actions. The accounting document has one selected
 revision per reporting scope, with no defaults, includes, or implicit overrides.
 
+The approved reporting policy is represented by this v1 document:
+
+```yaml
+kind: ostrom.metrics.accounting
+version: 1
+id: ostrom.accounting.output-spend
+outputs:
+  merge: verified-merge
+  goal: verified-goal-rollup
+  task: accepted-task
+coordination: separate-overhead
+attribution: single-primary-output
+correctionWindow: "P30D"
+headline: finalized-with-excluded-counts
+fixedBillingCalendar: utc-service-day
+```
+
 | Field | Type and required behavior |
 | --- | --- |
-| `outputs` | Closed mapping of `merge`, `goal`, and `task` to string IDs of source-typed delivery criteria. A verified forge merge qualifies as a standalone output at `merged_at`. A verified goal qualifies at accepted `verified_at` and rolls up its owned work. A standalone task qualifies only at a recorded acceptance event for its deliverable. Task closure by itself measures flow. |
-| `coordination` | Closed string enum. Show evidenced coordination and administrative work separately as unallocated overhead. Include direct review when evidence binds it to the output. |
-| `attribution` | Closed string enum. Assign at most one evidenced primary output per canonical event and accounting basis. Report ambiguous or indivisible shared work as unassigned, with its reason. |
+| `outputs` | Closed mapping to delivery criteria. `verified-merge` requires a verified forge merge at `merged_at`. `verified-goal-rollup` requires accepted `verified_at` and includes the goal's owned work. `accepted-task` requires a recorded acceptance event for the deliverable. Task closure by itself measures flow. |
+| `coordination` | Closed string enum. `separate-overhead` keeps evidenced coordination and administrative work unallocated. Include direct review when evidence binds it to the output. |
+| `attribution` | Closed string enum. `single-primary-output` assigns at most one evidenced primary output per canonical event and accounting basis. Report ambiguous or indivisible shared work as unassigned, with its reason. |
 | `correctionWindow` | Required ISO 8601 duration string in positive whole days, within the retained detail horizon. Measure it from accepted delivery time. The lifetime is provisional through the open correction window and finalized at its end. |
-| `headline` | Closed string enum. Compute the headline from complete finalized lifetimes and display finalized and excluded counts adjacent to every headline. |
-| `fixedBillingCalendar` | String ID of a registered service-day calendar defining half-open days for fixed cash allocation. Resolve midnight boundaries independently of the viewer's timezone. |
+| `headline` | Closed string enum. `finalized-with-excluded-counts` computes the headline from complete finalized lifetimes and displays finalized and excluded counts beside each headline. |
+| `fixedBillingCalendar` | String ID of a registered service-day calendar for fixed cash allocation. `utc-service-day` uses half-open intervals between consecutive UTC midnights, independently of the viewer's timezone. |
 
 Validate criterion, mode, and calendar IDs against the supported v1 values. A criterion must
 resolve to the named output type and its authoritative delivery timestamp and evidence. Reject missing fields,
-unknown IDs, incompatible contracts, and durations outside the retention bound. The public
-proposal defines field types and reporting behavior. The operator supplies the selected values
-in private configuration when implementation is ready. Retain the source revision and field
-locations alongside the normalized hash. Semon and Ostrom pin the same policy hash and
+unknown IDs, incompatible contracts, and durations outside the retention bound. The operator
+activates a reviewed revision in private configuration when implementation is ready. Retain the
+source revision and field locations alongside the normalized hash. Semon and Ostrom pin the same policy hash and
 reporting scope with classifications and derived results. Review the effective scope, input
 revisions, and adapter capabilities with the candidate before activation.
 
