@@ -1547,7 +1547,7 @@ test("Desktop breadcrumb ancestors link to parents and current labels follow loa
   assert.match(html, /id="crumb-current" class="crumb-current" aria-current="page"/);
   assert.match(html, /@media \(min-width: 721px\) \{\s*#back-btn, #inspector-back/s);
   assert.match(html, /\.topbar:has\(#back-btn:not\(\[hidden\]\)\) \.topbar-left \{[^}]*flex-direction: column/);
-  assert.match(html, /\.topbar:has\(#back-btn:not\(\[hidden\]\)\) #page-title \{[^}]*white-space: normal/);
+  assert.match(html, /\.topbar:has\(#back-btn:not\(\[hidden\]\)\):not\(:has\(\.analytics-page-picker\)\) #page-title \{[^}]*white-space: normal/);
 });
 
 test("Control tab switches and desktop Settings sections replace history", async () => {
