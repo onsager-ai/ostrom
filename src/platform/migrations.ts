@@ -1521,6 +1521,48 @@ ${operatorAuditIndexesAndTriggers}
       ) STRICT, WITHOUT ROWID;
     `);
   },
+  `
+    CREATE TABLE IF NOT EXISTS weekly_plan (
+      id TEXT PRIMARY KEY,
+      lane_id TEXT NOT NULL REFERENCES lane(id),
+      week_start TEXT NOT NULL,
+      UNIQUE (lane_id, week_start)
+    ) STRICT, WITHOUT ROWID;
+    CREATE INDEX IF NOT EXISTS weekly_plan_by_week ON weekly_plan(week_start, id);
+    CREATE TRIGGER IF NOT EXISTS weekly_plan_no_update BEFORE UPDATE ON weekly_plan
+      BEGIN SELECT RAISE(ABORT, 'weekly plan identity is immutable'); END;
+    CREATE TRIGGER IF NOT EXISTS weekly_plan_no_replace BEFORE INSERT ON weekly_plan
+      WHEN EXISTS (SELECT 1 FROM weekly_plan
+        WHERE id = NEW.id OR (lane_id = NEW.lane_id AND week_start = NEW.week_start))
+      BEGIN SELECT RAISE(ABORT, 'weekly plan identity is immutable'); END;
+
+    -- The immutable revision is also the append-only record of the draft write.
+    CREATE TABLE IF NOT EXISTS weekly_plan_revision (
+      sequence INTEGER PRIMARY KEY,
+      id TEXT NOT NULL UNIQUE,
+      plan_id TEXT NOT NULL REFERENCES weekly_plan(id),
+      predecessor_id TEXT,
+      schema_version INTEGER NOT NULL,
+      digest TEXT NOT NULL,
+      canonical_json TEXT NOT NULL CHECK (json_valid(canonical_json)),
+      author TEXT NOT NULL,
+      request_id TEXT NOT NULL,
+      change_reason TEXT NOT NULL,
+      created_at TEXT NOT NULL,
+      UNIQUE (author, request_id),
+      UNIQUE (plan_id, id),
+      FOREIGN KEY (plan_id, predecessor_id) REFERENCES weekly_plan_revision(plan_id, id)
+    ) STRICT;
+    CREATE INDEX IF NOT EXISTS weekly_plan_revision_by_plan ON weekly_plan_revision(plan_id, sequence DESC);
+    CREATE TRIGGER IF NOT EXISTS weekly_plan_revision_no_update BEFORE UPDATE ON weekly_plan_revision
+      BEGIN SELECT RAISE(ABORT, 'weekly plan revisions are append-only'); END;
+    CREATE TRIGGER IF NOT EXISTS weekly_plan_revision_no_delete BEFORE DELETE ON weekly_plan_revision
+      BEGIN SELECT RAISE(ABORT, 'weekly plan revisions are append-only'); END;
+    CREATE TRIGGER IF NOT EXISTS weekly_plan_revision_no_replace BEFORE INSERT ON weekly_plan_revision
+      WHEN EXISTS (SELECT 1 FROM weekly_plan_revision
+        WHERE sequence = NEW.sequence OR id = NEW.id OR (author = NEW.author AND request_id = NEW.request_id))
+      BEGIN SELECT RAISE(ABORT, 'weekly plan revisions are append-only'); END;
+  `,
 ];
 
 export const latestPlatformSchemaVersion = migrations.length;

@@ -10,7 +10,7 @@ import { availabilityReader } from "./availability.ts";
 import { spendRollupPaused } from "./spend-rollup-status.ts";
 import { readBudgetsAndSpend, readSpendSummary } from "./budget-observer.ts";
 import { readPlatformBuild, unknownBuild, type PlatformBuild } from "./build.ts";
-import { callerIdentityFields, matchCapabilityWrite } from "./capabilities.ts";
+import { callerIdentityFields, matchCapabilityWrite, routePattern } from "./capabilities.ts";
 import type { CapabilityMethod as Method } from "./capabilities.ts";
 import { cloudflareAccessVerifier } from "./cloudflare-access.ts";
 import type { AccessClaims, CloudflareAccessOptions } from "./cloudflare-access.ts";
@@ -55,6 +55,7 @@ import { markRecent, readRecent, recentHistoryMs, recentMaxItems,
 import type { readGitHub } from "./github-observer.ts";
 import { productItemPattern, productReadResponse, productsPath } from "./product-read-routes.ts";
 import { projectProductCard } from "./product-reads.ts";
+import { weeklyPlanItemPath, weeklyPlanPageLimit, weeklyPlansPath } from "./weekly-plans.ts";
 import { readSemonAnalytics, semonParityFilters, SemonApiUpstreamError, SemonApiValidationError, SemonSyncConfigError, syncSemonAnalytics } from "./semon-api.ts";
 import { createSemonSpendClient, type SemonSpendClient, type SemonSpendOptions } from "./semon-spend-client.ts";
 import { createScopeLaneMapper } from "./semon-spend-attribution.ts";
@@ -216,7 +217,7 @@ type PlatformResponse = { status: number; body: unknown; headers?: Record<string
 async function auditCapabilityWrite(store: PlatformStore, method: string | undefined, path: string,
   identity: RequestIdentity, operation: () => Promise<PlatformResponse>): Promise<PlatformResponse> {
   const capability = matchCapabilityWrite(method, path);
-  if (capability === undefined || capability.writeAudit === "advisory_log") return operation();
+  if (capability === undefined || capability.writeAudit === "advisory_log" || capability.writeAudit === "revision_history") return operation();
   function append(outcome: "succeeded" | "failed", errorCode: string | null, result?: unknown) {
     const payload = record(identity.payload);
     const match = matchCapabilityWrite(method, path, payload?.action)!;
@@ -492,6 +493,8 @@ export async function dispatchPlatformRequest(
   });
 }
 
+const weeklyPlanItemPattern = routePattern(weeklyPlanItemPath);
+
 async function dispatch(
   store: PlatformStore, method: string | undefined, path: string, readBody: (allowEmpty?: boolean) => Promise<unknown>,
   m4: M4Dispatch | undefined, readouts: Readouts, identity: RequestIdentity, options: PlatformRequestOptions,
@@ -507,6 +510,21 @@ async function dispatch(
   const ok = (body: unknown) => ({ status: 200, body });
   const created = (body: unknown) => ({ status: 201, body });
   const body = async <T extends object>() => objectBody<T>(await readBody());
+  if (get && route === weeklyPlansPath) {
+    return { ...ok(store.listWeeklyPlans(query.get("week"), query.get("lane"),
+      readLimit(query, weeklyPlanPageLimit) ?? 20, query.get("cursor"))), headers: { "cache-control": "no-store" } };
+  }
+  const weeklyPlan = get ? weeklyPlanItemPattern.exec(route) : null;
+  if (weeklyPlan !== null) {
+    return { ...ok(store.showWeeklyPlan(decodeRouteParam(weeklyPlan[1]!), query.get("revision"))),
+      headers: { "cache-control": "no-store" } };
+  }
+  if (post && route === weeklyPlansPath) {
+    if (identity.interface === "mcp" || options.httpToken !== undefined) {
+      throw new PlatformForbiddenError("weekly plan drafts require the private platform socket");
+    }
+    return created(store.createWeeklyPlanDraft(await readBody()));
+  }
   if (get && route === recentPath) {
     const now = options.now?.() ?? Date.now();
     const hostId = query.get("hostIncident");

@@ -2,6 +2,7 @@ import { ownerLineRule } from "./checkpoint-validation.ts";
 import { digestWindows } from "./digest.ts";
 import { hayekDeepRequestsPath } from "./hayek-routes.ts";
 import { productItemPath, productsPath } from "./product-read-routes.ts";
+import { weeklyPlanItemPath, weeklyPlanPageLimit, weeklyPlansPath } from "./weekly-plans.ts";
 import {
   announcementPriorities, budgetPeriods, budgetScopes, checkpointKinds, controlModelRuleIds, decisionAuthorities, decisionCategories,
   decisionStatuses, decisionUrgencies, etaWaitReasons, frictionKinds, frictionStatuses, laneHarnesses, laneRoles, laneStatuses, spendSources,
@@ -33,6 +34,7 @@ export const scopedExceptions = {
   E23: { surface: "Roster snapshot transport", reason: "Sync clients use raw HTTP response bytes and conditional reads." },
   E24: { surface: "Manager inbox routing controls", reason: "Pausing and resuming inbox routing require direct operator access to the private socket." },
   E25: { surface: "Dashboard Recent and seen receipts", reason: "Recent is a dashboard view. Seen receipts require a verified same-origin dashboard viewer." },
+  E26: { surface: "Weekly plan drafts", reason: "Draft writes use the private operator socket and record asserted author attribution." },
 } as const;
 
 export const callerIdentityFields = ["callerThread", "caller_thread", "decidedBy", "decided_by", "actor"] as const;
@@ -96,7 +98,7 @@ interface HttpCapability {
   path: string;
   altPaths?: readonly string[];
   action?: string;
-  writeAudit?: "advisory_log" | "audit_log";
+  writeAudit?: "advisory_log" | "audit_log" | "revision_history";
 }
 export interface Capability {
   id: CapabilityId;
@@ -663,6 +665,23 @@ export const capabilities: readonly Capability[] = [
   capability("CAP-117", "product_show", "Products", "read", "authenticated_reader",
     "Read a product card by ID.", cli("product show", 1, "", "product show <id>", { remote: true }),
     { method: "GET", path: productItemPath }, plannedUi, schema({ id: str }, ["id"])),
+  capability("CAP-118", "weekly_plan_list", "Weekly Plans", "read", "authenticated_reader",
+    "List weekly lane plan drafts for a UTC week.",
+    cli("plan list", 0, "week lane limit cursor", "plan list --week DATE [--lane SLUG] [--limit N] [--cursor CURSOR]", { remote: true }),
+    { method: "GET", path: weeklyPlansPath }, plannedUi,
+    schema({ week: str, lane: str, limit: { ...positiveInt, maximum: weeklyPlanPageLimit }, cursor: str }, ["week"])),
+  capability("CAP-119", "weekly_plan_show", "Weekly Plans", "read", "authenticated_reader",
+    "Read a weekly lane plan or an exact revision.",
+    cli("plan show", 1, "revision", "plan show <id> [--revision ID]", { remote: true }),
+    { method: "GET", path: weeklyPlanItemPath }, plannedUi, schema({ id: str, revision: str }, ["id"])),
+  capability("CAP-120", "weekly_plan_draft", "Weekly Plans", "write", "operator_socket",
+    "Append a pending weekly lane plan revision.",
+    cli("plan draft", 0, "stdin-json", "plan draft --stdin-json"),
+    { method: "POST", path: weeklyPlansPath, writeAudit: "revision_history" }, plannedUi,
+    schema({ lane: str, weekStart: str, expectedRevisionId: nullable(str), author: str, requestId: str, changeReason: str,
+      objective: str, scopeRefs: list(str), keyResults: list({ type: "object" }) },
+    ["lane", "weekStart", "expectedRevisionId", "author", "requestId", "changeReason", "objective", "keyResults"]),
+    { exception: "E26", reason: scopedExceptions.E26.reason }),
 ];
 
 interface LifecycleCommand {
@@ -842,6 +861,12 @@ export function renderCapabilityReferenceMarkdown() {
     "",
     "`ostrom roster snapshot` writes the raw `ostrom-roster/v1` JSON from the API. It uses a 5-second timeout and accepts up to 40,960 response bytes. Supply `--if-none-match` to revalidate an ETag. The command exits 0 for a snapshot, 3 for an unchanged snapshot, 2 for invalid usage, and 1 for transport or response errors.",
     "Lane slugs are immutable. Use `ostrom lane move` to change ownership. Creating, moving, or changing the status of a lane with the `chief-of-staff` or `coordinator` slug or the `chief_pm` or `coordinator` role requires a verified Cloudflare Access owner assertion on an M4 lane route.",
+    "", "## Weekly lane plan drafts", "",
+    "Use `ostrom plan draft --stdin-json` on the private socket or send the same JSON to `POST /v1/plans` over that socket. Set `lane` to the roster slug and `weekStart` to a Monday UTC date. Pass `expectedRevisionId: null` for a new plan, or the current proposed revision ID for an edit. Supply an `author` label, `requestId`, and `changeReason` with the `objective` and ordered `keyResults`. Optional `scopeRefs` hold commitment or scope references. Repeating the same normalized request for an author and request ID returns the original revision.",
+    "",
+    "Each key result has an `id`, `title`, `metricName`, `metricUnit`, numeric `target`, `comparison` (`>=`, `<=`, `=`, `>`, or `<`), and `evidence` definition or source. Use `evidenceCheckDate` for the planned UTC date or null if unknown. Optional `goalId` and `checkpointId` link existing records. A `declaredCurrent` value includes a number in `value`, an `observedAt` timestamp, and a `source` or linked checkpoint. The revision carries the declared value and reports measured progress as unknown.",
+    "",
+    "Drafts stay pending. The private list returns plan heads and a `nextCursor` when more are available. Restart the list after a generation conflict. Show a revision by ID to retrieve its canonical content, schema version, SHA-256 digest and draft attribution.",
     "",
     "## Shadow identity", "",
     "Register keys on the private socket with `POST /v1/identity/keys`. Supply the lane slug as `lane`, the base64 Ed25519 DER SubjectPublicKeyInfo as `publicKeySpkiB64`, and its lowercase SHA-256 hex digest prefixed with `ed25519-` as `keyId`. The optional `agentId` is reserved for future binding. A lane can have multiple active keys during rotation. Revoke an old key with `POST /v1/identity/keys/:keyId/revoke`. The read endpoint accepts optional `lane` and `status` filters.",

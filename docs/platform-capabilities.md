@@ -6,10 +6,10 @@ Generated from `src/platform/capabilities.ts` by `npm run docs:capabilities`.
 
 | Interface | Coverage | Scoped rows |
 | --- | ---: | ---: |
-| CLI | 77/77 | 40 |
-| Operator MCP | 64/64 | 53 |
-| HTTP API | 114/114 | 3 |
-| UI | 54/100 | 17 |
+| CLI | 80/80 | 40 |
+| Operator MCP | 66/66 | 54 |
+| HTTP API | 117/117 | 3 |
+| UI | 54/103 | 17 |
 
 The external OAuth MCP listener serves five sanitized, read-only tools. The operator MCP uses the private socket, an explicit database, the configured SSH transport, or authenticated loopback HTTP.
 Operator MCP serves read-only tools by default and gates write tools behind `OSTROM_MCP_WRITES=1` until verified Manager identity is in place.
@@ -29,6 +29,14 @@ The `ostrom.eta/v1` report flags tasks past 1.5 times their initial estimate and
 
 `ostrom roster snapshot` writes the raw `ostrom-roster/v1` JSON from the API. It uses a 5-second timeout and accepts up to 40,960 response bytes. Supply `--if-none-match` to revalidate an ETag. The command exits 0 for a snapshot, 3 for an unchanged snapshot, 2 for invalid usage, and 1 for transport or response errors.
 Lane slugs are immutable. Use `ostrom lane move` to change ownership. Creating, moving, or changing the status of a lane with the `chief-of-staff` or `coordinator` slug or the `chief_pm` or `coordinator` role requires a verified Cloudflare Access owner assertion on an M4 lane route.
+
+## Weekly lane plan drafts
+
+Use `ostrom plan draft --stdin-json` on the private socket or send the same JSON to `POST /v1/plans` over that socket. Set `lane` to the roster slug and `weekStart` to a Monday UTC date. Pass `expectedRevisionId: null` for a new plan, or the current proposed revision ID for an edit. Supply an `author` label, `requestId`, and `changeReason` with the `objective` and ordered `keyResults`. Optional `scopeRefs` hold commitment or scope references. Repeating the same normalized request for an author and request ID returns the original revision.
+
+Each key result has an `id`, `title`, `metricName`, `metricUnit`, numeric `target`, `comparison` (`>=`, `<=`, `=`, `>`, or `<`), and `evidence` definition or source. Use `evidenceCheckDate` for the planned UTC date or null if unknown. Optional `goalId` and `checkpointId` link existing records. A `declaredCurrent` value includes a number in `value`, an `observedAt` timestamp, and a `source` or linked checkpoint. The revision carries the declared value and reports measured progress as unknown.
+
+Drafts stay pending. The private list returns plan heads and a `nextCursor` when more are available. Restart the list after a generation conflict. Show a revision by ID to retrieve its canonical content, schema version, SHA-256 digest and draft attribution.
 
 ## Shadow identity
 
@@ -175,6 +183,9 @@ To roll back to a v51 daemon, stop the daemon and back up the database. Run `DEL
 | CAP-115 | Messages | `manager_resume` | write | `operator_socket` | Resume inbox routing for a lane. | `manager resume <slug> [--json]` | E24 | `POST /v1/managers/:slug/resume` | planned_p2 |
 | CAP-116 | Products | `product_list` | read | `authenticated_reader` | List product cards. | `product list` | `product_list` | `GET /v1/products` | planned_p2 |
 | CAP-117 | Products | `product_show` | read | `authenticated_reader` | Read a product card by ID. | `product show <id>` | `product_show` | `GET /v1/products/:id` | planned_p2 |
+| CAP-118 | Weekly Plans | `weekly_plan_list` | read | `authenticated_reader` | List weekly lane plan drafts for a UTC week. | `plan list --week DATE [--lane SLUG] [--limit N] [--cursor CURSOR]` | `weekly_plan_list` | `GET /v1/plans` | planned_p2 |
+| CAP-119 | Weekly Plans | `weekly_plan_show` | read | `authenticated_reader` | Read a weekly lane plan or an exact revision. | `plan show <id> [--revision ID]` | `weekly_plan_show` | `GET /v1/plans/:id` | planned_p2 |
+| CAP-120 | Weekly Plans | `weekly_plan_draft` | write | `operator_socket` | Append a pending weekly lane plan revision. | `plan draft --stdin-json` | E26 | `POST /v1/plans` | planned_p2 |
 
 ## External OAuth MCP tools
 
@@ -245,3 +256,4 @@ To roll back to a v51 daemon, stop the daemon and back up the database. Run `DEL
 | E23 | Roster snapshot transport | Sync clients use raw HTTP response bytes and conditional reads. |
 | E24 | Manager inbox routing controls | Pausing and resuming inbox routing require direct operator access to the private socket. |
 | E25 | Dashboard Recent and seen receipts | Recent is a dashboard view. Seen receipts require a verified same-origin dashboard viewer. |
+| E26 | Weekly plan drafts | Draft writes use the private operator socket and record asserted author attribution. |
