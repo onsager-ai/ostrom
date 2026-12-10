@@ -1521,6 +1521,25 @@ ${operatorAuditIndexesAndTriggers}
       ) STRICT, WITHOUT ROWID;
     `);
   },
+  `
+    CREATE TABLE IF NOT EXISTS alert_condition (
+      source TEXT NOT NULL,
+      condition_key TEXT NOT NULL,
+      starts_at TEXT NOT NULL,
+      count INTEGER NOT NULL DEFAULT 0,
+      last_seen TEXT,
+      resolved_at TEXT,
+      annotations_json TEXT,
+      PRIMARY KEY (source, condition_key)
+    ) STRICT, WITHOUT ROWID;
+    CREATE TABLE IF NOT EXISTS alert_condition_evidence (
+      source TEXT NOT NULL,
+      condition_key TEXT NOT NULL,
+      evidence_key TEXT NOT NULL,
+      PRIMARY KEY (source, condition_key, evidence_key),
+      FOREIGN KEY (source, condition_key) REFERENCES alert_condition (source, condition_key) ON DELETE CASCADE
+    ) STRICT, WITHOUT ROWID;
+  `,
 ];
 
 export const latestPlatformSchemaVersion = migrations.length;
