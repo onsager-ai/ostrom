@@ -20,7 +20,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          fetch-depth: 2
+          fetch-depth: 3
           persist-credentials: false
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
@@ -29,7 +29,7 @@ jobs:
       - name: Verify source pins and the recorded fixture
         shell: bash
         run: |
-          test "$(git rev-parse HEAD^)" = "$PRODUCT_SHA"
+          test "$(git rev-parse HEAD~2)" = "$PRODUCT_SHA"
           fixture="$PWD/qa/fixtures/recorded-live-v1.json"
           printf '%s  %s\n' "$FIXTURE_SHA256" "$fixture" | sha256sum --check
           node scripts/pwa-gate/sanitize-fixture.mjs --check "$fixture"
@@ -91,7 +91,7 @@ jobs:
             kill -0 "$preview_pid"
             if IFS= read -r origin < "$RUNNER_TEMP/ostrom-preview-origin" &&
                 curl --silent --fail --max-time 1 "$origin/v1/health" | jq -e '.ok == true' >/dev/null; then
-              node scripts/pwa-gate-audit.mjs "$origin" pwa-evidence "$PRODUCT_SHA"
+              node scripts/pwa-gate-audit.mjs "$origin" pwa-evidence "$PRODUCT_SHA" d6f6b9271eade85e66ce27225a9e01911bdac418
               exit
             fi
             sleep 0.5
