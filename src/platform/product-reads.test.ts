@@ -294,7 +294,7 @@ test("main freshness and HTTP validators use the first observed landing at the s
   const detail = new URL(`/v1/products/${card.id}`, httpUrl);
   const unknown = await fetch(detail, { headers });
   assert.equal(unknown.status, 200);
-  const unknownCard = await unknown.json();
+  const unknownCard = await unknown.json() as { stale: boolean; staleReason: string | null };
   assert.equal(unknownCard.stale, true);
   assert.match(unknownCard.staleReason, /landing time.*unknown/);
 
