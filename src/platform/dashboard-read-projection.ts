@@ -70,9 +70,11 @@ export function projectDashboardPr({ hostId, threadId, repository, number, title
     url: `https://github.com/${repository}/pull/${number}` };
 }
 
-function projectDashboardPolicy({ id, ruleCode, laneId, summary, detail, createdAt }: PolicyEvent) {
-  return { id, ruleCode, laneId, summary, createdAt,
-    detail: displayFields(detail, ["ownerPage", "repository", "number", "isDraft", "laneSlug", "agentId", "level", "dueDate"]) };
+function projectDashboardPolicies(alerts: readonly PolicyEvent[]) {
+  return alerts.filter(isOwnerPageAlert).map(({ id, ruleCode, laneId, summary, detail, createdAt }) => ({
+    id, ruleCode, laneId, summary, createdAt,
+    detail: displayFields(detail, ["ownerPage", "repository", "number", "isDraft", "laneSlug", "agentId", "level", "dueDate"]),
+  }));
 }
 
 function projectDashboardRun({ id, agentId, laneId, hostId, status, model, startedAt, completedAt, failureCount, updatedAt }: Run) {
@@ -97,7 +99,7 @@ export function projectDashboardHealth(health: Omit<ReturnType<typeof readPlatfo
       consecutiveFailures, lastCheckedAt, mergedCheckedAt }) => ({ repository, number, isDraft, rollupState, totalChecks,
       failedChecks, failureStreak, consecutiveFailures, lastCheckedAt, mergedCheckedAt })),
     mergedPrsToday: health.mergedPrsToday,
-    policyAlerts: health.policyAlerts.map(projectDashboardPolicy),
+    policyAlerts: projectDashboardPolicies(health.policyAlerts),
     waits: health.waits.map(({ hostId, threadId, kind, occurredAt }) => ({ hostId, threadId, kind, occurredAt })),
     pendingOwnerDecisions: health.pendingOwnerDecisions.map(projectDashboardDecision),
   };
@@ -121,7 +123,7 @@ export function projectDashboardLaneTimeline({ goals, decisions, alerts, prs }: 
   return laneTimeline({
     goals: goals.map(projectDashboardGoal),
     decisions: decisions.map(projectDashboardDecision),
-    alerts: alerts.filter(isOwnerPageAlert).map(projectDashboardPolicy),
+    alerts: projectDashboardPolicies(alerts),
     prs: prs.map(projectLanePr),
   });
 }
@@ -134,7 +136,7 @@ export function projectDashboardLaneDetail(detail: ReturnType<typeof readLaneDet
     prs: detail.prs.map(projectLanePr),
     activeRuns: detail.activeRuns, recentAgents: detail.recentAgents, spend: detail.spend,
     decisions: detail.decisions.map(projectDashboardDecision),
-    alerts: detail.alerts.map(projectDashboardPolicy), alertSourceStatus: detail.alertSourceStatus, timeline: detail.timeline,
+    alerts: projectDashboardPolicies(detail.alerts), alertSourceStatus: detail.alertSourceStatus, timeline: detail.timeline,
   };
 }
 

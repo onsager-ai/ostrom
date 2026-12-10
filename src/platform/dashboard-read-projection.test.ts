@@ -173,6 +173,19 @@ test("restricted lane detail builds activity from approved display fields before
   assert.equal(limited.status, 200);
   assert.deepEqual((limited.body as { timeline: unknown[] }).timeline, timeline.slice(0, 1));
 
+  for (const endpoint of ["/v1/dashboard", "/v1/health/summary"]) {
+    const restricted = await read("GET", endpoint);
+    assert.equal(restricted.status, 200, endpoint);
+    assert.doesNotMatch(JSON.stringify(restricted.body), /private-(?:open-alert|alert-evidence)/, endpoint);
+    const { policyAlerts } = restricted.body as { policyAlerts: { summary: string }[] };
+    assert.deepEqual(policyAlerts.map(({ summary }) => summary), ["Release checks failed"], endpoint);
+
+    const trusted = await dispatchPlatformRequest(store, "GET", endpoint, async () => undefined);
+    assert.equal(trusted.status, 200, endpoint);
+    assert.match(JSON.stringify(trusted.body), /private-open-alert/, endpoint);
+    assert.match(JSON.stringify(trusted.body), /private-alert-evidence/, endpoint);
+  }
+
   const owner = await dispatchPlatformRequest(store, "GET", path, async () => undefined);
   const ownerTimeline = JSON.stringify((owner.body as { timeline: unknown[] }).timeline);
   for (const marker of ["decision-title", "research-title", "resolved-alert", "open-alert", "wake-outcome"]) {
