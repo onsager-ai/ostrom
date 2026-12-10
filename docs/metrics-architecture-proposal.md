@@ -40,7 +40,7 @@ the same typed envelope.
 | Auth | Local readers use the existing service's read scope. Network readers use a scoped read credential from the service's credential file or secret mount, restricted to its service identity (for a local file, mode `0600`). Configuration carries references only. Use TLS and authorization headers for remote pull. Keep token values out of environment variables, URLs, fixtures, logs, and records. A metrics credential confers no dashboard, intake, or source-write authority. |
 | Request and page | Read by stream, half-open UTC bounds `[from,to)`, and optional opaque page cursor. Return schema version, records, next cursor, snapshot ID, source watermark `asOf`, generated time, covered ranges, gaps/reasons, and the bounded backfill horizon. Every page uses the same snapshot. The reader records its poll time separately. |
 | Observation | Stable source key, source revision, optional tombstone, time instant or interval, typed fields, units and temporality, canonical dimensions, and access-scoped evidence reference. Amounts retain currency and valuation basis. Source IDs and timestamps come from the source. Unavailable fields carry a reason and have no numeric value. |
-| Identity and revisions | Upsert by configured instance + stream + stable source key. An event uses its provider ID. A bucket uses the provider's stable series key and its original time bounds. A billing allocation uses the charge ID and allocation date. Keep revision and value out of the identity. A replay of a revision is a no-op, a newer revision supersedes it, an older revision cannot overwrite it, and a conflicting payload for the same revision fails validation. An explicit tombstone removes the observation from current results. For a correction to a key-defining field, the source withdraws the old key and supplies the replacement. |
+| Identity and revisions | Upsert by configured instance + stream + stable source key. An event uses its provider ID. A bucket uses the provider's stable series key and its original time bounds. Billing keys and invoice replacement are defined below. Keep revision and value out of the identity. A replay of a revision is a no-op, a newer revision supersedes it, an older revision cannot overwrite it, and a conflicting payload for the same revision fails validation. An explicit tombstone removes the observation from current results. For a correction to a key-defining field, the source withdraws the old key and supplies the replacement. |
 | Schedule and recovery | Proposed start: use each published source's cadence and watermark (for example five minutes for canonical Semon spend), daily for adoption and billing, and existing monitoring cadence for optional Prometheus. Serialize polls per instance/stream. Resume an interrupted snapshot or reread its bounded range. Advance the durable cursor/watermark only after a complete validated batch is visible. Reprocess affected rollups after corrections. An omitted interval is missing coverage unless the stream explicitly attests to its completeness. |
 | Health and replay | Report last attempt/success, last complete watermark, age against source limit, covered ranges, lag, rejected records/schema errors, and whether a query is using a prior snapshot. Replays use pinned source snapshots and definition revisions within the retention limits below. Keep the last valid view on a rejected batch and report the error. A mapping for an existing snapshot API declares the guarantees that source actually supplies. |
 | Transport | Start with an in-process reader and scoped HTTPS JSON pull from owner-published sources, with bounded pagination. PromQL runs in its adapter when configured. A later push transport would need a separate decision on sender authentication, allowed streams, and acknowledgement/replay semantics. |
@@ -54,10 +54,12 @@ selector. Report matched and eligible record counts or interval durations for ea
 dimension, including combinations. Recompute coverage after filtering. Keep source-specific
 labels on an allowlist to bound cardinality and prevent exposing private IDs as chart labels.
 
-Key a point sample by series and original sample time, a window by series and original bounds,
-and a billing line by its account-scoped source identity. If the provider omits a point sample
-time, the adapter may assign it once at collection and persist it with that observation. Where
-the provider has no ordered revisions, the adapter must persist ordered corrections for the
+Key a point sample by series and original sample time and a window by series and original bounds.
+Use the source's sample time when available. If the provider omits it, the stream contract may
+allow the adapter to assign collection time once to an independently identified point sample.
+Persist that time with its adapter-assigned provenance and reuse it on replay. Billing dates,
+service bounds, and finality require source evidence. Where the provider has no ordered
+revisions, the adapter must persist ordered corrections for the
 same key before publishing them. A new poll or page generation alone creates neither a charge
 nor a correction. Track freshness for a series or interval by its data time, separately from
 poll and page generation times. Replayed samples retain their original freshness, and a missing
@@ -210,45 +212,80 @@ evidence link only where the viewer can read it.
 
 ### Billing observations and cost ownership
 
-The billing producer would read provider APIs and publish provider-native observations through a
-registered connector consumed by Semon. Register the account scope, allowed stream and schema
-versions, billing windows, granularity, lookback, and read scope. Each page carries the snapshot
-and watermark, covered account periods and classes, and gaps with reasons such as unsupported API
-history, late invoices, or unavailable accounts. Records carry stable charge IDs and available
-corrections, service and posting bounds, charge class, signed native amount and currency, and
-scoped references to the source. Provider payloads and credentials stay at the source. Existing
-billing preparation covers an inventory and synthetic API example. A live provider API feed
-with verified scopes, charge IDs, and history remains unconfirmed.
+The proposed billing producer publishes provider-native observations through a registered
+connector consumed by Semon. Register the account scope, schema versions, billing windows,
+granularity, lookback, and read scope. Each page carries a snapshot and watermark. Records carry
+the available source identity and revisions, service and posting bounds, charge class, signed
+native amount and currency, and scoped evidence references. Provider payloads and credentials
+stay at the source.
 
 The [published Semon spend contract](https://github.com/onsager-ai/semon/blob/2946b6522fe9300ee9a18cf1f6722dcca735f4c2/docs/reference/analytics-spend.md)
 already describes usage counts, pricing coverage, exact metered spend, estimates, and plan
-valuations. Its `combined_usd` combines verified and estimated token spend. The authoritative
-all-in USD total for the same defined scope, including provider infrastructure and distinct token
-cash charges, needs a **new Semon contract**. Delivery depends on agreement with the billing
-producer and Semon on source scope, feed capabilities, and the published schema.
+valuations. Its `combined_usd` combines verified and estimated token spend. Semon would own
+a **new normalized cash contract** for all-in cost. All-in includes only distinct, reconciled
+paid charges with source evidence, including evidenced refunds and credits as signed adjustments.
+Reconcile cross-feed duplicates to the same paid charge and count it once. Exact metered spend
+and `combined_usd` measure usage valuation and cannot establish that a separate charge was paid.
+For example, a paid subscription counts once, and the list-price valuation of its included
+tokens stays in the usage view. Semon retains the signed native amount and currency and pins
+the conversion rate, effective time, source, and rate-table revision for any USD conversion.
+An unavailable approved conversion leaves USD coverage incomplete.
 
-In the proposed contract Semon publishes the USD total, fixed and variable components, and
-normalized counts with explicit scope, half-open bounds, accounting basis, snapshot ID, source
-pins, and watermark. For each expected source and charge class it reports covered windows,
-missing reasons, and available components, including how much token usage is eligible and priced.
-Semon retains native currency and amounts, and publishes the conversion rate, effective time,
-source and rate-table revision for any conversion. Unsupported currency or an unavailable
-approved rate leaves USD coverage incomplete. Unpriced usage and estimates remain visible
-in their own valuation classes.
+**Identity and correction.** Key a charge by provider, source, account, and source charge ID.
+Use invoice ID plus line ID when a line ID is local to an invoice. Key an allocation by parent
+charge, accounting basis, and canonical allocation period. Key a total by canonical scope,
+half-open bounds, currency, and accounting basis. Immutable snapshot IDs, source pins, and
+adapter revisions record provenance separately from those fact keys. A source correction
+that changes service bounds tombstones obsolete allocation keys and republishes affected
+allocations and totals together in one atomic snapshot, withdrawing any obsolete totals.
+Replays of accepted revisions are idempotent, and older revisions cannot revive withdrawn
+keys or overwrite replacements.
 
-Semon resolves duplicate charge IDs within source/account scope, applies corrections once, and
-selects either posted invoice lines or their service-period allocations for a given basis.
-Cross-feed reconciliation uses source evidence of the same charge or of distinct cash charges.
-For example, a subscription invoice and a list-price valuation of its included tokens describe
-one cash obligation. An unresolved overlap leaves the total incomplete and the components
-labeled separately. A complete USD total requires coverage of the expected sources for that
-scope. Any published subtotal of known components carries its own coverage and subtotal label.
+When stable line IDs are absent, the only replacement unit is a complete, reconciled,
+versioned invoice snapshot. Scope it to provider, source, account, and invoice ID, with an
+ordered adapter revision for that invoice. Require all pages and verify that the signed
+line totals and any separately documented header adjustments reconcile to the invoice header
+amount before replacing the prior snapshot. Retain identical rows with their multiplicity.
+Use snapshot-local row identities for their allocations. Replace the invoice's entire
+contribution and its affected allocations and totals atomically, withdrawing obsolete keys.
+Preserve the assigned revision on replay. The adapter must establish snapshot supersession
+before assigning a new revision. Fetch time alone establishes freshness of the read.
+A partial fetch, unreconciled invoice, or stale revision cannot replace the accepted snapshot.
+The public Vultr invoice item shape has no stable line ID. Real Vultr line ingestion is
+pending review of the adapter contract and fixture, including proof of snapshot completeness,
+header reconciliation, and revision ordering. [Vultr invoice and item schemas](https://github.com/vultr/govultr/blob/2ce9f8a13a66e1d4bc99a8d0a83c384f25082627/billing.go)
 
-Ostrom's registered reader caches Semon's published facts under their immutable snapshot and
-scope for display and replay. The local observation store has no independent billing ledger
-or authoritative USD calculation. `cost.total_usd` reads the published value at the requested
-grain and basis, and the query service computes ratios from same-cohort operands. If Semon has
-yet to publish that scope or grain, Ostrom shows available labeled slices and a missing total.
+**Coverage and finality.** Pin a versioned roster of expected provider, account, and charge
+class combinations for each canonical scope, with effective bounds. For each expected class
+in each window, report covered bounds, finality, and any gap reason. Final coverage requires
+evidence for final paid charges, a covered-empty window, or charges included elsewhere with
+a reference to the reconciled component. An omitted class supplies no evidence of zero.
+Cash coverage and finality are independent of eligible/priced token counts and fetch times.
+A pending invoice, uncertain scope attribution, or unresolved overlap yields a labeled
+subtotal of confirmed, attributable, nonoverlapping components, with the reason and affected
+class or bounds. With no usable components, return a missing value. A subtotal with
+unresolved signed adjustments has no guaranteed direction relative to the final total.
+
+**Time and allocation.** Propose a fixed UTC service-day calendar with half-open midnight
+boundaries, independent of display timezone. Keep source service, posting, and payment
+dates distinct. The posted-invoice basis groups reconciled paid charges by posting period.
+The service-period basis groups those charges by their supported service period or by
+explicitly agreed allocations, counted once per basis. Use equal daily allocation only for
+a charge whose source and accounting policy support spreading over a whole number of
+canonical days. In native signed minor units, divide the absolute amount by the full
+service-period day count, assign one extra unit to each of the earliest days up to the
+remainder, then restore the original sign. For three UTC days, a synthetic 100-cent fixed
+charge allocates 34, 33, and 33 cents, summing to 100. A separate −5-cent credit allocates
+−2, −2, and −1, summing to −5. The exact signed daily net is 32, 31, and 32 cents, summing
+to 95. Materialize the full allocation before filtering. Corrections use the same rule
+over the corrected full period, independent of query bounds and correction arrival order.
+An unsupported source period or grain provides no implicit proration.
+
+Semon publishes totals and components only for agreed combinations of scope, grain, and
+basis, including their coverage and pins. Ostrom caches the published facts by canonical
+key and immutable snapshot and computes ratios from same-cohort operands. A request that
+cannot use a compatible pinned fact returns a missing total with the specific mismatch
+(scope, window/grain, currency, or basis), plus any available labeled slices.
 
 ### Semon handoff and elapsed-stage accounting
 
@@ -284,16 +321,23 @@ as task-hours, and let the viewer drill into the recorded intervals.
 ## Seeded cases and display
 
 Use the existing fixture clock, public synthetic identifiers, and seeded API entry points.
-The billing fixture supplies synthetic provider API records for a USD 31 fixed charge for
-December's 31-day UTC service period and a USD 2.50 metered charge for December 10 UTC.
-Keep service-period and billing-period bounds separate. Simulate Semon materializing the USD 1
-daily allocations once and exposing a pinned fact for the December 10 accrual of USD 3.50,
-with complete coverage for that day and zero distinct token charges.
-December has USD 33.50 in known invoice charges with partial metered coverage. Its fixed daily
-allocations reconcile to USD 31 and add nothing to that invoice sum. Identical replay preserves
-both values and coverage. An older replay after a correction preserves the corrected value.
-Ostrom renders the pinned fixture facts and computes the ratio. Allocation ownership and the
-producer handoff require confirmation with both source owners before a live contract.
+The billing fixture supplies synthetic reconciled paid charges of USD 31 fixed for December's
+31-day UTC service period and USD 2.50 metered for December 10 UTC, both posted in December.
+The fixture roster covers
+fixed infrastructure, metered infrastructure, and distinct token cash charges. December 10
+has final daily coverage in all three classes, including an explicit covered-empty attestation
+for token cash charges. Simulate Semon publishing the pinned December 10 service-period fact
+of USD 3.50 after materializing the USD 1 daily fixed allocations once. The December
+posted-invoice subtotal is USD 33.50 with partial metered coverage because other invoice
+windows are pending. The fixed daily allocations sum to USD 31 on the service-period basis.
+The invoice basis counts the original fixed charge once.
+
+Seed an invoice snapshot with two identical line rows. Reconcile both against the header
+and preserve both through replay and whole-invoice replacement. Move a service period in a
+new revision, then verify the old allocation disappears, the replacement and affected totals
+appear together, and a stale replay cannot restore the old value. Ostrom renders the pinned
+fixture facts and computes the ratio. The producer handoff and allocation rules require
+confirmation with both source owners.
 
 Keep `adoption_snapshot`, `adoption_traffic_daily`, `adoption_publication_event`, and
 `adoption_page_view` as sources where their keys and windows fit. For cumulative stock, use an
@@ -419,9 +463,11 @@ viewer. Restricted evidence is withheld under the existing authorization rules.
    to let Ostrom own the all-in USD aggregation from provider and Semon inputs. That alternative
    is outside this proposal's scope.
 4. **Headline metric meanings.** Resolve verification and correction evidence, which actions
-   count as owner interactions, reporting timezone, and cash inclusion and allocation for shared
-   infrastructure and subscriptions. Keep cost per verified goal time-only until a common
-   allocation supports finer attribution.
+   count as owner interactions, and confirm the proposed UTC service-day calendar separately
+   from the display timezone. Review which source periods support daily allocation and which
+   stay at invoice or native service-period grain, including shared infrastructure and
+   subscriptions. Keep cost per verified goal time-only until a common allocation supports
+   finer attribution.
 5. **Live source access.** Source owners confirm fields, evidence scope, and supported dimensions.
    Each live connector requires separate authorization for its permitted data and credentials.
    Private billing awaits provider design and explicit owner authorization.
