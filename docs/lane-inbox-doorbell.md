@@ -1,13 +1,16 @@
 # Lane inbox and doorbell
 
-Design for review. Start with one Coordinator lane and verify that batching reduces turns
-while preserving sender controls and making it clear which messages the receiver handled.
-**A, the Ostrom lane inbox**, reuses send and acknowledgment and needs new sender controls.
-**B, the T3 queue**, is the preferred candidate if T3 can supply the native queue contract
-below. Both require the same atomic native wake and an authorized caller. No existing
-authorized path for that wake is verified. Manual T3 delivery remains in use until the
-required native contracts are verified and the wake actor is authorized. Each route has one
-pending peer message store. A doorbell asks the recipient to check for work and carries no body.
+The operator selected **B, the T3 queue**, as the sole pending peer-message store for
+the Coordinator pilot. Start with one lane and verify that batching reduces turns while
+preserving sender controls and making it clear which messages the receiver handled.
+**A, the Ostrom lane inbox, was rejected.** It would reuse send and acknowledgment, but
+would require new sender controls and a safe handoff to T3 for promotion. It would still
+need the same native wake contract. The comparison below records that tradeoff.
+
+Keep manual T3 delivery under existing queue rules until the native contracts are
+verified and the owner separately authorizes the wake actor and its credentials. A
+doorbell asks the recipient to check for work and carries no body. AWB owns any upstream
+filing to request native T3 support.
 
 ## Current behavior
 
@@ -41,9 +44,6 @@ pending peer message store. A doorbell asks the recipient to check for work and 
 - The current check-then-send pattern reads thread and pending-request state, then calls
   `t3_thread_send` separately. A turn, question, or competing doorbell can arrive between
   those calls. That race rules out check-then-send for either pilot option.
-- Alertmanager groups by alert name and host, applies inhibition and emits resolutions. The
-  current bridge formats critical groups and attempts T3 and Telegram delivery. Its source
-  has no per-condition acknowledgment or hourly send limit.
 
 ## Sender and receiver parity
 
@@ -53,7 +53,7 @@ reply reference alone is insufficient. Both participants see the same accepted t
 with the same `WB_MSG` ID. The acknowledged version is final. A later correction uses a
 new message ID and references the original.
 
-| Action | A · Ostrom lane inbox | B · T3 queue |
+| Action | A · Ostrom lane inbox (rejected) | B · T3 queue (selected) |
 | --- | --- | --- |
 | Send and inspect in order | Reuse send and recipient list. Add a sender-scoped pending view and mutable order, checked against enrolled identities. Define normalization at submit and preserve the accepted text on every read. | Require a complete native snapshot in queue order, with full accepted bodies, supported attachments, authenticated sender and routing metadata. Enforce participant access to individual entries without granting broader thread access. |
 | Edit unread in place | Add sender-only edit of the pending row. Keep ID, order and routing fields. Advance the revision even if an edit restores the original text. | Preserve the native queue ID, order, attachment references, authenticated sender and `WB_MSG` ID across edits, including footer edits. Advance the native revision on every accepted edit, including A → B → A content changes. |
@@ -67,27 +67,24 @@ recipient cannot be recalled. Recheck the current version before an irreversible
 
 ## AWB turn and wake contract
 
-1. **Submit.** The sender uses the selected store with verified identity and existing routing
-   policy. Each entry carries sender, kind, optional `re`, stable `WB_MSG` ID and verbatim
-   accepted body. In B the queued run ID is the queue handle. The footer carries correlation
+1. **Submit.** The sender uses the native T3 queue with verified identity and existing
+   routing policy. Each entry carries sender, kind, optional `re`, stable `WB_MSG` ID and
+   verbatim accepted body. The queued run ID is the queue handle. The footer carries correlation
    and display data. Authority comes from the verified sender and routing contract. The owner
    and Chief of Staff may bypass batching through explicit native steer under existing safeguards.
    That steer follows native delivery without triggering a second batch in the same turn.
-2. **Coalesce.** Once the selected store accepts a send, the intake path records wake intent
-   in Ostrom. A already has the accepted inbox write. In B, AWB needs a verified native
-   acceptance signal and records the intent from its receipt without copying the body. Ostrom
-   holds at most one pending wake intent per lane. Give the first ordinary
-   arrival about 60 seconds while idle so other entries can join. Further arrivals do not
+2. **Coalesce.** After a verified native acceptance, AWB records a body-free wake intent
+   in Ostrom from the T3 receipt. Ostrom holds at most one pending wake intent per lane. Give
+   the first ordinary arrival about 60 seconds while idle so other entries can join. Further arrivals do not
    indefinitely extend the window. Busy lanes wait for the next eligible turn. Recheck that
    the target is still enrolled and has pending work. A manual turn that acquires a snapshot
    can serve the intent. Arrivals outside its snapshot remain pending. An unchanged unhandled
    item stays available without starting repeated turns. New work, revised content, increased
    priority or a wake that could not be delivered can make the lane eligible again.
 3. **Start.** With an authenticated native turn ID, the AWB hook acquires at most one
-   consistent snapshot of the whole pending inbox per eligible turn. In B, native hold must
+   consistent snapshot of the whole pending queue per eligible turn. Native hold must
    retain all entries across doorbell dispatch, including the head. Held entries cannot start
-   follow-up turns on their own. The hook reads the native queue in B and reads open alert
-   records separately from Ostrom. Inject the complete ordered entries as message data with
+   follow-up turns on their own. Inject the complete ordered entries as message data with
    sender, kind, `re`, `WB_MSG` ID, attachments and the entry ID and revision for acknowledgment.
    If the full batch cannot be read or fit into supported context, surface the failure and
    leave the items pending. A repeated prompt-submit in the same turn cannot acquire or inject
@@ -99,8 +96,9 @@ recipient cannot be recalled. Recheck the current version before an irreversible
    recipient explicitly reported handled. Message text, a read,
    a stop event alone, a reply reference and a blanket ack convey no authority to remove an
    item. Unhandled items, failed or interrupted turns, open questions, or lost turn state
-   leave affected entries pending. Keep a body-free receipt with `WB_MSG` ID, revision,
-   authenticated turn ID and outcome, which survives native cancel. Preserve that correlation
+   leave affected entries pending. Discard the turn-scoped state after settlement. The
+   approved receipt lives in AWB's bounded audit log and survives native cancel. It contains
+   only the `WB_MSG` ID, revision, authenticated turn ID and outcome. Preserve that correlation
    before cancel and record a confirmed outcome only from authoritative evidence. After a
    lost cancel reply, retry only against the same pending revision with the same precondition.
    A superseded or departed entry is left alone. Absence only establishes that the entry left
@@ -112,8 +110,9 @@ recipient cannot be recalled. Recheck the current version before an irreversible
    the body-free wake and a deduplicated receipt keyed to that recipient and intent. Unknown
    eligibility defers the wake. Retrying the same intent returns its committed receipt without
    starting another turn. Doorbells cannot steer, interrupt, restart or answer a question.
-   A manual turn can still start under native rules. Actor authorization and this T3 contract
-   are required for either option.
+   A manual turn can still start under native rules. Once T3 enforces this contract on the
+   pilot build, the owner must approve the actor's recipient scope, wake permission and
+   credentials before any automated wake. Receipt approval grants only the bounded audit record.
 
 | Race | Result |
 | --- | --- |
@@ -125,107 +124,65 @@ recipient cannot be recalled. Recheck the current version before an irreversible
 
 ## Availability and responsibilities
 
-Ostrom owns message state in A. In B, T3 is the sole store for peer messages and Ostrom owns
-coalesced wake intent and alert state. AWB owns idle-side wake execution if authorized, native
-hook execution and policy checks. T3 owns run state, the atomic wake operation, native message
-order and queue mutation. Ostrom background workflows cannot autonomously send, steer, launch,
-stop or otherwise control T3. Owner-clicked M4 routes retain their separate scope and verified
-Access identity.
+T3 is the sole store for pending peer messages. It owns run state, atomic wake, native
+message order and queue mutation. Ostrom owns coalesced wake intent. AWB owns native hook
+execution, policy checks and the bounded audit log. The proposed idle-side actor would
+run in AWB after separate authorization. Ostrom background workflows cannot autonomously
+send, steer, launch, stop or otherwise control T3. Owner-clicked M4 routes retain their
+separate scope and verified Access identity.
 
-If Ostrom is unreachable, use manual T3 delivery under existing send rules and record a batching
-miss. This can use native delivery timing. In A, fall back only on definite failure to accept or an
-authorized lookup that proves the original request was not accepted. Reconcile an ambiguous
-timeout using the same request ID first. Once Ostrom is reachable, record the miss through
-operational logging with the message ID and reason and keep the fallback body in T3. In B, if
-T3 accepted the held entry before wake registration failed, the entry stays held in T3 for an
-eligible turn or later reconciliation. Retrying intake requires the original request identity
-and verified server-side deduplication.
+If Ostrom is unreachable, use manual T3 delivery under existing send rules for messages
+T3 has yet to accept. Record the batching miss. If T3 already accepted a held entry when
+wake registration failed, the entry stays in T3 for an eligible turn or later reconciliation.
+Resolve uncertain acceptance against T3 before using manual delivery. Retrying intake
+requires the original request identity and verified server-side deduplication. If T3 is unreachable,
+the sender retains the original for any unsent or uncertain delivery and checks authoritative
+state before retrying with the same identity. An unavailable or ambiguous wake, ack or steer
+is never treated as handled.
 
-If T3 is unreachable, accepted A messages stay pending. In B, the sender retains the original
-for any unsent or uncertain delivery and checks authoritative state before retrying with the
-same identity. An unavailable or ambiguous wake, ack or steer is never treated as handled.
-Alert state and a critical page through existing notification delivery can still work during
-a T3 outage.
-
-## Alert bridge transition
-
-Until cutover, the existing bridge continues its direct T3 and Telegram sends under current
-behavior and authority. For the proposed pilot, Ostrom owns alert condition state. It deduplicates
-Alertmanager updates, exposes open alert records through recipient-authorized read APIs, and
-publishes wake intents without sending T3 messages. The AWB idle-side actor uses the same native
-wake contract for those intents. The AWB hook reads open alert records from Ostrom and pending
-peer messages from their selected store, which is the native queue in B. One canonical record
-represents each alert condition. There is no second copy in the peer message store.
-
-Keep Alertmanager grouping, inhibition and resolved notifications. Use each alert's source
-fingerprint or stable label identity within its source. Keep one open item per alert key
-with current details, severity, count and `lastSeen`. Updates amend that item and exact
-webhook retries are idempotent. Resolve closes the current occurrence. Only a later new
-occurrence can reopen it. Preserve each alert's identity and occurrence time inside grouped
-webhooks so an old or duplicate update cannot reopen it or inflate the count. Count only
-distinct observations the source can establish. Repeated delivery alone cannot establish
-another observation.
-
-Host down, T3 down, security, critical queue and budget-cap conditions request an immediate
-wake when safe, or take highest priority at the next eligible turn. Ordinary alerts use
-the coalescing window. Include active alerts ahead of routine work, preserving the peer
-queue's native order. Resolve is independent of the receiver handling the alert notice.
-
-Keep the existing critical-only, owner-only Telegram policy. Limit it to one page
-attempt per condition in a rolling hour across retries, restarts and resolve/reopen. Reserve
-the attempt before sending so an ambiguous response cannot produce a duplicate page. Surface
-failed and ambiguous attempts in delivery status. Acknowledge Alertmanager on acceptance of
-condition state and track wake and Telegram outcomes independently. At cutover, disable legacy
-direct T3 sends and switch covered conditions from legacy paging to pilot paging without overlap.
-If the wake contract, actor authorization or hourly page limit is unavailable, defer the alert
-cutover and keep existing delivery.
+[Alert condition handling and paging](alert-condition-delivery.md) can be evaluated on the
+existing monitoring path. The later key-based alert wake and hook delivery depend on the
+native contracts below.
 
 ## Feasibility, pilot and rollback
 
-Keep the design in review. Get a written architecture review and verify the native contracts
-with the AWB and T3 maintainers against the actual pilot harness and T3 build. Present a store
-choice to the owner only after review, with verified capabilities and any remaining dependencies.
-Keep manual delivery while either the relevant contracts or wake actor authorization remain open.
+Verify the native contracts with AWB and T3 maintainers against the actual pilot harness
+and T3 build. Keep manual delivery while any applicable native contract or wake actor
+authorization remains open.
 
-- **Both options.** Native eligible-idle wake, intent deduplication and authorization of the
-  recipient-bound AWB idle actor are unresolved. Verify native turn identity, one injection per
-  eligible turn, a trusted steer signal that suppresses acknowledgment of a raced snapshot,
-  authenticated handled tuples and successful completion on each pilot harness. An Ostrom
-  wake-intent record or a check-then-send caller cannot close the native wake race.
-- **B.** Verify native hold from enqueue through dispatch, consistent full reads in queue order,
-  stable identity, authenticated sender, participant permissions and atomic expected-revision
-  cancel and promote, including edit back to identical text. The exposed tools leave these
-  requirements unresolved. Reading immediately before ID-only cancel can still delete an
-  intervening edit.
-- **A.** Conditional acknowledgment can live in Ostrom. Verify the new sender controls and
-  a safe native promotion handoff as well as the shared dependencies above.
-- **Alerts.** Verify grouped retry and resolve traces, occurrence identity, and the single
-  owner of paging using the existing authorized path before changing delivery.
+- **Wake and turn lifecycle.** Verify native eligible-idle wake, intent deduplication, native
+  turn identity, one injection per eligible turn, a trusted steer signal that suppresses
+  acknowledgment of a raced snapshot, authenticated handled tuples and successful completion
+  on each pilot harness. An Ostrom wake-intent record or a check-then-send caller cannot
+  close the native wake race.
+- **Held T3 queue.** Verify native hold from enqueue through dispatch, including the head,
+  consistent full reads in queue order, stable identity, authenticated sender, participant
+  permissions and atomic expected-revision cancel and promote, including edit back to
+  identical text. The exposed tools leave these requirements unresolved. Reading immediately
+  before ID-only cancel can still delete an intervening edit.
+- **Wake actor approval.** Bring the verified native enforcement, proposed per-recipient
+  permission scope and credentials to the owner for approval before enabling the actor.
 
 Settle pre-cutover items in their original store before changing routes. Begin with bounded
-Coordinator traffic. Compare native queue state and turn receipts, Ostrom delivery outcomes
-and condition state, and Alertmanager and Telegram results. These signals show whether the
-pilot saved turns and where each item landed. Exercise concurrent edits and lost replies
-explicitly because normal receipts cannot prove the ordering under those races.
+Coordinator traffic. Compare native queue state and AWB turn receipts alongside Ostrom
+wake-intent outcomes to see whether the pilot saved turns and where each item landed.
+Exercise concurrent edits and lost replies explicitly because normal receipts cannot prove
+the ordering under those races.
 
 | Acceptance check | Pass condition |
 | --- | --- |
 | Ordered intake and sender controls | Both sides read the same long and multiline bodies and supported attachments. Exercise edit, reorder, retract, promote and edit after ack. Deny unauthorized cross-lane operations. Several messages produce one ordinary wake. |
 | Partial handling and cancellation | Only selected revisions leave pending state. Race edit, edit back to the old text and retract against ack. Verify partial cancel failure, body-free receipts after cancel, turn-state loss, interruption and open-question behavior. |
 | Safe delivery and recovery | Race a manual turn, new question and competing wake against a due intent. Race privileged steer against snapshot acquisition and handling. Verify repeated prompt-submit cannot inject twice, and held entries survive wake dispatch. Exercise reused request IDs, lost replies, deferred wake, manual fallback and T3 outage and recovery. |
-| Alert behavior | Replay a grouped webhook, update and resolve one key, send an old update, and reopen. Verify one open item, immediate safe wake or next-turn priority and hourly critical paging during T3 failure. |
-| Rollback | Disable pilot wake, injection and automatic ack. Settle in-flight operations, restore manual T3 intake, and retain manual access to outstanding items in their authoritative store. Clear only reconciled pilot wake intent. Restore the previous alert route after disabling pilot paging. Verify pending bodies and alert updates survive without duplicate wake or page. |
+| Rollback | Disable pilot wake, injection and automatic ack. Settle in-flight operations, restore manual T3 intake, and retain manual access to outstanding items in their authoritative store. Clear only reconciled pilot wake intent. Verify pending bodies survive without a duplicate wake. |
 
 Pause and roll back on a lost or duplicated message, a wake that overrides a pending question,
-a stale cancellation or a duplicate owner page. Expand after pilot acceptance and rollback
-checks pass. Public repository checks run on GitHub-hosted CI.
+or a stale cancellation. Expand after pilot acceptance and rollback checks pass. Public repository checks run on GitHub-hosted CI.
 
 | Stage | Estimated elapsed hours once inputs are available |
 | --- | ---: |
-| Initial design review and AWB/T3 capability assessment | 3–6 hours plus reviewer availability |
-| B integration, after all shared and B-specific capabilities and authorization are in place | 6–10 hours |
-| A implementation, after shared capabilities, safe native promotion and authorization are in place | 12–20 hours |
-| Alert integration and paging cutover for the selected option | 4–8 hours |
+| AWB/T3 capability assessment | 3–6 hours plus reviewer availability |
+| T3 queue integration, after native verification and owner authorization | 6–10 hours |
 | Coordinator acceptance, rollback rehearsal and review | 4–8 hours plus reviewer availability |
 
 These are conditional effort ranges for review and pilot work. There is no reliable delivery
