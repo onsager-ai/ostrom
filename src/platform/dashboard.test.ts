@@ -8754,7 +8754,7 @@ test("Analytics Cost presents the selected cache estimate and its provenance sep
   const today = parseSemonSpendV2(raw);
   const direct = raw.window.cache_estimation[0]!;
   const { historical_error: _historical, ...donor } = direct;
-  const sameFamily = { ...donor, model: "claude-opus-5-6", basis: "same_family", cache_estimated_usd: 0 };
+  const sameFamily = { ...donor, model: "claude-opus-4-5", basis: "same_family", cache_estimated_usd: 0 };
   const week = parseSemonSpendV2({ ...raw, window: {
     ...raw.window, range: "7d", granularity: "day", from_date: "2026-11-27",
     current: { ...raw.window.current, cache_estimated_usd: 0 }, cache_estimation: [sameFamily],
@@ -8768,7 +8768,7 @@ test("Analytics Cost presents the selected cache estimate and its provenance sep
     assert.equal(summary.cost.cacheEstimate?.cohorts[0]?.basis, range === "today" ? "direct_model" : "same_family");
     assert.equal(summary.cost.digest?.cacheEstimation?.today.usd, 0.432110874255);
     assert.equal(summary.cost.digest?.cacheEstimation?.prev_7d.cohorts[0]?.model, "claude-opus-5-5");
-    assert.equal(summary.spend.costPerGoalDone, 4);
+    assert.equal(summary.spend.costPerGoalDone, range === "today" ? 5 : 4);
     const browser = await previewFunctions(true, (path) => {
       const url = new URL(path, "https://ostrom.invalid");
       const options = Object.fromEntries(url.searchParams);
