@@ -490,6 +490,53 @@ async function costFromHome(page, { phone }) {
   await at(page, "#home");
 }
 
+async function analyticsBreakdownLayout(page) {
+  const assertLayout = async (panel, scrollTarget, notices, chooser) => {
+    await scrollTarget.locator(".analytics-plot").scrollIntoViewIfNeeded();
+    for (const [metric, reason] of Object.entries(notices)) {
+      const card = panel.locator(`[data-metric="${metric}"]`);
+      const notice = card.locator(".analytics-breakdown-limit");
+      await notice.waitFor();
+      assert.equal(await notice.innerText(), `Total only. The source has ${reason}.`, metric);
+      assert.equal(await card.getByRole("combobox").count(), 0, metric);
+    }
+    await panel.getByRole("combobox", { name: chooser, exact: true }).waitFor();
+    const layout = await panel.evaluate((panel) => {
+      const overflow = [];
+      for (const card of panel.querySelectorAll(".analytics-multiple")) {
+        const { left, right } = card.getBoundingClientRect();
+        for (const node of [card, ...card.querySelectorAll(".analytics-breakdown, .analytics-breakdown-limit, label, select")]) {
+          const bounds = node.getBoundingClientRect();
+          if (bounds.left < left - 1 || bounds.right > right + 1 || bounds.left < -1
+            || bounds.right > innerWidth + 1 || node.scrollWidth > node.clientWidth + 1) {
+            overflow.push(`${card.dataset.metric} ${node.tagName}: ${bounds.left}–${bounds.right}, ${node.scrollWidth}/${node.clientWidth}px`);
+          }
+        }
+      }
+      return { width: innerWidth, height: innerHeight, scrolled: scrollY > 0, documentWidth: document.documentElement.scrollWidth, overflow };
+    });
+    assert.deepEqual(layout, { width: 390, height: 844, scrolled: true, documentWidth: 390, overflow: [] });
+  };
+
+  const delivery = page.locator("#analytics-delivery");
+  await assertLayout(delivery, delivery.locator('[data-metric="interactionsPerMergedPr"]'), {
+    completedGoals: "no goal counts by lane",
+    interactionsPerMergedPr: "no interaction and merge counts by lane",
+    ownerInteractions: "no interaction counts by lane",
+    typedMessages: "no message counts by lane",
+    decisionPrompts: "no prompt counts by lane",
+  }, "PRs merged breakdown");
+  assert.match(await delivery.locator(".analytics-scrub-short").getAttribute("title"), /Inspecting \d{4}-\d{2}-\d{2} vs \d{4}-\d{2}-\d{2}/);
+  assert.equal(await page.locator(".analytics-toggle").getAttribute("aria-pressed"), "true");
+
+  const costHash = "#analytics/cost?range=7d&compare=on";
+  await page.goto(`/${costHash}`);
+  await at(page, costHash, "analytics");
+  const cost = page.locator("#analytics-cost");
+  await assertLayout(cost, cost.locator('[data-metric="costPerGoalDone"]'),
+    { costPerGoalDone: "no goal counts by lane" }, "Daily spend breakdown");
+}
+
 async function lanesAndWorkers(page, { phone }) {
   await pick(page, "Lane filter", "All lanes");
   const idle = button(page, /^Idle \(/);
@@ -1322,7 +1369,7 @@ async function filterPersistence(page, { phone }) {
   assert.equal(await page.evaluate(() => localStorage.getItem("ostrom-filter-v1:decisions")), null);
 
   if (!phone || page.viewportSize().width !== 390) return;
-  const clearRange = page.locator("#analytics-mobile-ranges").getByRole("menuitem", { name: "Clear", exact: true });
+  const clearRange = page.locator("#analytics-mobile-ranges").getByRole("menuitem", { name: "Clear range", exact: true });
   const range = (value) => mobileAnalyticsRange(page, value);
   const analyticsTab = async (name) => {
     await page.locator("#analytics-topbar-view .analytics-picker-btn").click();
@@ -1769,13 +1816,13 @@ async function costEmptyAndUnavailable(page, { phone }) {
     const withoutUnitCosts = (row) => ({ ...row, completedGoals: 0, mergedPrs: 0, costPerGoalDone: null, costPerMergedPr: null });
     json.series = json.series.map(withoutUnitCosts);
     if (json.spendSeries) json.spendSeries = json.spendSeries.map(withoutUnitCosts);
-    json.spend = { ...json.spend, costPerGoalDone: null, costPerMergedPr: null };
+    json.spend = withoutUnitCosts(json.spend);
     json.ownerInteractionsPerUnit = { ...json.ownerInteractionsPerUnit, completedGoals: 0, mergedPrs: 0 };
     await route.fulfill({ response, json });
   };
   await page.route(factory, emptyUnits);
   await page.reload();
-  await page.locator("#analytics-cost .cost-unit-note").getByText(/unavailable — no goals completed or merged PRs/).waitFor();
+  await page.locator("#analytics-cost .cost-unit-note").getByText(/unavailable — no goals completed in this period · 0 goals/).waitFor();
   assert.equal(await page.locator('#analytics-cost [data-metric="costPerGoalDone"]').count(), 0);
   await assertCostCopy(page);
   if (phone) {
@@ -2095,6 +2142,61 @@ const ostromOwnerJourneys = [
   ["ostrom-owner-spend-context", "#home", ownerSpendContext],
 ];
 
+async function analyticsRangeClear(page, { phone }) {
+  const menu = page.locator("#analytics-mobile-ranges");
+  const desktop = page.locator(".analytics-range");
+  const clear = phone ? menu.getByRole("menuitem", { name: "Clear range", exact: true }) : button(desktop, "Clear range");
+  const compare = phone ? menu.getByRole("menuitemcheckbox", { name: "Compare prior period", exact: true }) : button(desktop, "Compare prior");
+  const compareState = phone ? "aria-checked" : "aria-pressed";
+  const range = page.getByRole("group", { name: "Analytics time range", exact: true });
+  const openRange = async (name) => {
+    if (phone) await mobileAnalyticsRange(page, name).click();
+  };
+  const enter = async (hash) => {
+    await page.evaluate((hash) => { location.hash = hash; }, hash);
+    await at(page, hash, "analytics");
+  };
+  const merged = kpi(page, "delivery", "PRs merged");
+  const pref = "ostrom-analytics-compare";
+  await page.evaluate((key) => localStorage.setItem(key, "off"), pref);
+  await enter("#analytics?compare=on");
+  await openRange("7d");
+  assert.equal(await compare.getAttribute(compareState), "true");
+  assert.equal(await clear.isVisible(), false, "A comparison override alone must not show Clear range");
+  await (phone ? menu.getByRole("menuitem", { name: "30d", exact: true }) : button(range, "30d")).click();
+  await at(page, "#analytics?compare=on&range=30d", "analytics");
+  await merged.getByText("41", { exact: true }).waitFor();
+  await openRange("30d");
+  const bounds = await clear.boundingBox();
+  assert(bounds?.width >= 44 && bounds?.height >= 44, "Clear range should be a 44 px target");
+  assert.equal(await desktop.locator("summary").count(), 0);
+  if (phone) {
+    await assertFeedLayout(page, "#analytics-mobile-ranges", "button");
+    await page.keyboard.press("End");
+    assert.equal(await clear.evaluate((node) => node === document.activeElement), true);
+  }
+  await clear.press("Enter");
+  await page.waitForURL((url) => url.hash === "#analytics");
+  const defaultRange = phone ? mobileAnalyticsRange(page, "7d") : range.getByRole("button", { name: "7d", exact: true, pressed: true });
+  await defaultRange.waitFor();
+  assert.equal(await defaultRange.evaluate((node) => node === document.activeElement), true);
+  await merged.getByText("20", { exact: true }).waitFor();
+  await openRange("7d");
+  assert.equal(await compare.getAttribute(compareState), "false");
+  assert.equal(await page.evaluate((key) => localStorage.getItem(key), pref), "off");
+  assert.equal(await clear.isVisible(), false);
+
+  await enter("#analytics/quality?range=custom&from=2026-12-02&to=2026-12-05&compare=on&filter=failing&target=failing-prs");
+  await page.getByLabel("From", { exact: true }).waitFor();
+  await openRange("Custom");
+  await clear.click();
+  await page.waitForURL((url) => url.hash === "#analytics/quality?filter=failing");
+  await heading(page.locator("#analytics-quality"), "Failing Open PRs").waitFor();
+  await page.getByLabel("From", { exact: true }).waitFor({ state: "hidden" });
+  await openRange("7d");
+  assert.equal(await clear.isVisible(), false, "A Quality filter alone must not show Clear range");
+}
+
 const journeys = [
   ["filter-persistence", "#home", filterPersistence],
   ["ui-28-pulse-alert-sheet", "#home", pulseAlertSheet],
@@ -2164,9 +2266,15 @@ export async function captureJourneys(browser, candidateUrl, output, { viewport,
   }).format(now);
 
   const scheduled = [...journeys];
-  if ([390, 1280].includes(viewport.width)) scheduled.push(...ostromOwnerJourneys);
+  if ([390, 1280].includes(viewport.width)) {
+    scheduled.push(["analytics-range-clear", "#analytics", analyticsRangeClear], ...ostromOwnerJourneys);
+  }
   if (viewport.width === 390) {
     scheduled.push(...sharedOwnerJourneys);
+    for (const colorScheme of ["light", "dark"]) {
+      scheduled.push([`analytics-breakdown-layout-${colorScheme}`, "#analytics?range=7d&compare=on",
+        analyticsBreakdownLayout, { colorScheme, isMobile: true, hasTouch: true }]);
+    }
     if (browserName === "chromium") {
       scheduled.push(["ostrom-owner-refresh", "#home", ownerRefreshPresentation, {
         isMobile: true, hasTouch: true, reducedMotion: "no-preference",

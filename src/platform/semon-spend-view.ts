@@ -17,6 +17,14 @@ const ratio = (numerator: number, denominator: number) => denominator === 0 ? nu
 const dayMs = 86_400_000;
 const hourMs = 3_600_000;
 
+function windowRatios(pricedUsd: number | null, matched: boolean, { completedGoals, mergedPrs }: Pick<FactorySeriesBucket, "completedGoals" | "mergedPrs">) {
+  const spend = matched ? pricedUsd : null;
+  return {
+    costPerGoalDone: spend === null ? null : ratio(spend, completedGoals),
+    costPerMergedPr: spend === null ? null : ratio(spend, mergedPrs),
+  };
+}
+
 export function factorySpendQuery(
   { range, from, to, granularity }: Pick<FactoryRangeMetrics, "range" | "from" | "to" | "granularity">, tz: string,
 ): SemonSpendQuery | null {
@@ -212,8 +220,7 @@ export function projectPriorHourlySpend(prior: FactoryRangeMetrics, { requested,
     const pricedUsd = todayMeteredUsd(measured, measured);
     return { ...row, pricedUsd, spendObservedAt: pricedUsd === null ? null : report.generated_at_utc,
       pricedSteps: measured.priced_steps, unpricedSteps: measured.unpriced_steps,
-      costPerGoalDone: pricedUsd === null ? null : ratio(pricedUsd, row.completedGoals),
-      costPerMergedPr: pricedUsd === null ? null : ratio(pricedUsd, row.mergedPrs),
+      ...windowRatios(pricedUsd, !row.partial, row),
     };
   });
 }
@@ -228,6 +235,13 @@ function partialCustomSpendWindow({ range, from, to, timeZone }: FactoryRangeMet
 
 function selectedSpendReport({ requested, today }: WindowedSpend, range: FactoryRangeMetrics["range"]) {
   return requested ?? (range === "today" ? today : null);
+}
+
+function verifiedSpendBounds(window: SpendWindow | undefined) {
+  const { start, end, as_of: asOf } = window ?? {};
+  if (start && end && asOf && Date.parse(start) < Date.parse(end) && Date.parse(end) <= Date.parse(asOf)) {
+    return { start, end, asOf };
+  }
 }
 
 export function projectFactorySpend(metrics: FactoryRangeMetrics, bundle: WindowedSpend): FactoryRangeMetrics {
@@ -262,6 +276,12 @@ export function projectFactorySpend(metrics: FactoryRangeMetrics, bundle: Window
       else buckets.set(key, [{ measured, interval }]);
     }
   }
+  const bounds = verifiedSpendBounds(window);
+  const verifiedStart = Date.parse(bounds?.start ?? "");
+  const verifiedEnd = Date.parse(bounds?.end ?? "");
+  const sameZone = window?.tz === metrics.timeZone;
+  const matchedTotal = sameZone && metrics.range !== "24h" && !partialWindow
+    && verifiedStart === start && verifiedEnd === Date.parse(metrics.countedThrough);
   const history = new Map((hourly ? report?.buckets.hourly_48h : window?.tz === "UTC" ? report?.buckets.daily_90d : [])
     ?.map((row) => [row.bucket, row]));
   let bucketEstimatedUsd: number | undefined;
@@ -273,7 +293,7 @@ export function projectFactorySpend(metrics: FactoryRangeMetrics, bundle: Window
       const bucketStart = interval?.start ?? zone.start(measured.bucket);
       const bucketEnd = interval?.end ?? zone.start(offsetDay(measured.bucket, 1));
       // An aggregate bucket cannot isolate spend across a custom boundary inside it.
-      if (bucketStart < start || bucketEnd > end) return row;
+      if (bucketStart < start || bucketEnd > end) return { ...row, ...windowRatios(null, false, row) };
     }
     const utc = history.get(row.bucket);
     const aligned = !hourly || (interval !== undefined && interval.start % hourMs === 0 && interval.end - interval.start === hourMs);
@@ -293,14 +313,17 @@ export function projectFactorySpend(metrics: FactoryRangeMetrics, bundle: Window
     if (partialWindow && measured?.cache_estimated_usd !== undefined) {
       bucketEstimatedUsd = (bucketEstimatedUsd ?? 0) + measured.cache_estimated_usd;
     }
+    const bucketStart = hourly ? Date.parse(`${row.bucket}:00:00Z`) : zone.start(row.bucket);
+    const bucketEnd = hourly ? bucketStart + hourMs : zone.start(offsetDay(row.bucket, 1));
+    const matchedBucket = measured !== undefined && sameZone && aligned && !row.partial && !measured.partial
+      && bucketStart >= verifiedStart && bucketEnd <= verifiedEnd;
     return {
       ...row, partial: ((interval === undefined || aligned) && row.partial) || measured?.partial === true
         || (interval !== undefined && cutoff < interval.end),
       ...(interval && !aligned && { spendInterval: { from: new Date(interval.start).toISOString(), to: new Date(interval.end).toISOString() } }),
       pricedUsd, spendObservedAt: pricedUsd === null ? null : at,
       pricedSteps: steps?.priced_steps ?? null, unpricedSteps: steps?.unpriced_steps ?? null,
-      costPerGoalDone: pricedUsd === null || !aligned ? null : ratio(pricedUsd, row.completedGoals),
-      costPerMergedPr: pricedUsd === null || !aligned ? null : ratio(pricedUsd, row.mergedPrs),
+      ...windowRatios(pricedUsd, matchedBucket, row),
     };
   };
   const splitHours = [...buckets.values()].some((points) => points.length > 1);
@@ -350,8 +373,8 @@ export function projectFactorySpend(metrics: FactoryRangeMetrics, bundle: Window
       todayStale: stale?.today === true, completedGoals, mergedPrs,
       unpricedShare: ratio(unpricedSteps, pricedSteps + unpricedSteps), bucketsWithSpend, bucketsMissingSpend,
       partialBackfill: bucketsWithSpend > 0 && bucketsMissingSpend > 0,
-      costPerGoalDone: pricedUsd === null ? null : ratio(pricedUsd, completedGoals),
-      costPerMergedPr: pricedUsd === null ? null : ratio(pricedUsd, mergedPrs),
+      ...(pricedUsd !== null && !matchedTotal && { goalCostWindowUnverified: true, prCostWindowUnverified: true }),
+      ...windowRatios(pricedUsd, matchedTotal, { completedGoals, mergedPrs }),
       ...(pricedUsd === null ? { missingReason: "Unavailable", missingSince: null } : {}),
     },
   };
@@ -542,7 +565,8 @@ function windowModels(rows: WindowModelRow[]): AnalyticsWindowModelSpend[] {
     byModel.set(key, total);
   }
   return [...byModel.values()].filter((row) =>
-    row.totalUsd > 0 || row.priorTotalUsd > 0 || row.antigravityListUsd > 0 || row.totalTokens > 0 || row.totalUnpricedTokens > 0)
+    row.totalUsd > 0 || row.priorTotalUsd > 0 || row.antigravityListUsd > 0 || row.totalTokens > 0
+    || row.totalUnpricedTokens > 0 || (row.pricedSteps ?? 0) > 0 || (row.unpricedSteps ?? 0) > 0)
     .sort((a, b) => {
       const spend = a.totalUsd > 0 || b.totalUsd > 0
         ? b.totalUsd - a.totalUsd
@@ -624,12 +648,13 @@ function windowHarnessRoutes(rows: WindowModelRow[]): AnalyticsWindowRouteSpend[
 
 export function liveAnalyticsCost(
   store: PlatformStore, bundle: WindowedSpend, metrics: FactoryRangeMetrics,
-  priorSeries: FactorySeriesBucket[] | undefined,
+  priorMergedPrs: number | null,
 ): AnalyticsSummary["cost"] {
   const { today } = bundle;
   const activeReport = selectedSpendReport(bundle, metrics.range);
   const window = activeReport?.window;
   const activeWindow = window && metrics.range !== "24h" && !partialCustomSpendWindow(metrics) ? window : undefined;
+  const bounds = verifiedSpendBounds(activeWindow);
   const todayWindow = today?.window;
   const models = windowModelRows(activeWindow);
   const comparisonBasis: AnalyticsCostWindowBreakdown["comparisonBasis"] =
@@ -658,6 +683,7 @@ export function liveAnalyticsCost(
       : todayWindow ? windowUnpriced(todayWindow.current, windowModelRows(todayWindow)) : null,
     windowBreakdown: activeWindow && mapper ? {
       comparisonBasis, timeZone: activeWindow.tz, ...aggregateWindowLaneSpend(activeWindow.by_scope, lanes, mapper),
+      ...(bounds && { bounds }),
       byModel: windowModels(models),
       byRoute: activeWindow.by_route === undefined ? windowHarnessRoutes(models) : windowRoutes(activeWindow.by_route),
     } : null,
@@ -668,25 +694,22 @@ export function liveAnalyticsCost(
   };
   if (!activeWindow) return { ...cost, completeDelta: null };
   const { current, prior_comparable: prior, from_date, to_date, buckets, granularity } = activeWindow;
-  const priorCount = (field: "completedGoals" | "mergedPrs") =>
-    priorSeries?.reduce((total, row) => total + row[field], 0) ?? null;
   const { completedGoals, mergedPrs } = metrics.ownerInteractionsPerUnit;
-  const priorCompletedGoals = priorCount("completedGoals");
-  const priorMergedPrs = priorCount("mergedPrs");
   const compareUsd = isToday ? todayComparableUsd : comparableUsd;
   const priorUsd = compareUsd(prior);
   return {
     ...cost,
     completeDelta: {
-      comparisonBasis, completedGoals, priorCompletedGoals, mergedPrs, priorMergedPrs,
+      comparisonBasis, ...(!metrics.spend.goalCostWindowUnverified && { completedGoals }),
+      priorCompletedGoals: null, mergedPrs, priorMergedPrs,
       completeDays: (Date.parse(to_date) - Date.parse(from_date)) / dayMs + 1,
       ...(granularity === "hour" && { completeHours: buckets.filter(({ partial }) => !partial).length }),
       pricedUsd: compareUsd(current), priorPricedUsd: priorUsd,
       ...(!isToday && current.cache_estimated_usd !== undefined && { estimatedUsd: current.cache_estimated_usd }),
       ...(!isToday && prior.cache_estimated_usd !== undefined && { priorEstimatedUsd: prior.cache_estimated_usd }),
       costPerGoalDone: metrics.spend.costPerGoalDone, costPerMergedPr: metrics.spend.costPerMergedPr,
-      priorCostPerGoalDone: priorUsd === null || priorCompletedGoals === null ? null : ratio(priorUsd, priorCompletedGoals),
-      priorCostPerMergedPr: priorUsd === null || priorMergedPrs === null ? null : ratio(priorUsd, priorMergedPrs),
+      // Semon supplies exact bounds for the current window only.
+      priorPrCostWindowUnverified: true, priorCostPerGoalDone: null, priorCostPerMergedPr: null,
       pricedShare: ratio(current.priced_steps, current.priced_steps + current.unpriced_steps),
       priorPricedShare: ratio(prior.priced_steps, prior.priced_steps + prior.unpriced_steps),
     },

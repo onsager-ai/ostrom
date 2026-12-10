@@ -142,7 +142,8 @@ export const trulyUnpricedTokens = (row: CacheTokenCounts & { unpriced_tokens: n
 export function emptyWindowSpend(): AnalyticsWindowSpend {
   return {
     exactUsd: 0, estimatedUsd: 0, totalUsd: 0, priorExactUsd: 0, priorEstimatedUsd: 0, priorTotalUsd: 0,
-    usdEstimated: false, antigravityListUsd: 0, totalTokens: 0, unpricedTokens: 0, cacheUnknownTokens: 0,
+    usdEstimated: false, antigravityListUsd: 0, totalTokens: 0, pricedSteps: 0, unpricedSteps: 0,
+    unpricedTokens: 0, cacheUnknownTokens: 0,
     cacheRangeOnlyTokens: 0, totalUnpricedTokens: 0, cacheUnknownRange: null,
   };
 }
@@ -173,7 +174,7 @@ export function mergeEstimateSources(
 export function addWindowSpend(
   total: AnalyticsWindowSpend, row: Pick<SemonSpendV2["window"]["by_scope"][number],
     "exact_usd" | "cache_estimated_usd" | "prior_exact_usd" | "prior_cache_estimated_usd" |
-    "antigravity_list_usd" | "total_tokens" | "unpriced_tokens" | "cache_estimate_sources"> & CacheTokenCounts,
+    "antigravity_list_usd" | "total_tokens" | "priced_steps" | "unpriced_steps" | "unpriced_tokens" | "cache_estimate_sources"> & CacheTokenCounts,
   range: [number, number] | null | undefined,
 ) {
   const rangeOnlyTokens = unestimatedCacheTokens(row);
@@ -186,6 +187,8 @@ export function addWindowSpend(
   total.usdEstimated = total.estimatedUsd > 0;
   total.antigravityListUsd += row.antigravity_list_usd;
   total.totalTokens += row.total_tokens;
+  total.pricedSteps = (total.pricedSteps ?? 0) + row.priced_steps;
+  total.unpricedSteps = (total.unpricedSteps ?? 0) + row.unpriced_steps;
   total.unpricedTokens += row.unpriced_tokens;
   total.cacheUnknownTokens += row.cache_unknown_tokens ?? 0;
   total.cacheRangeOnlyTokens += rangeOnlyTokens;

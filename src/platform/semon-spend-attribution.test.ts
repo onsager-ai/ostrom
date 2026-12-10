@@ -83,6 +83,9 @@ test("window lane totals use unique roster labels and reconcile with the current
   [["alpha", "Alpha lane", "active", 3, 0, null], ["beta", "Beta lane", "paused", 0, 12, [1, 2]]]);
   assert.equal(byLane.at(-1)?.lane, "delta");
   assert.equal(byLane.at(-1)?.totalTokens, 0);
+  assert.deepEqual(byLane.slice(0, 2).map(({ pricedSteps, unpricedSteps }) => [pricedSteps, unpricedSteps]), [[3, 0], [0, 2]]);
+  assert.equal(byLane.at(-1)?.pricedSteps, 0);
+  assert.equal(byLane.at(-1)?.unpricedSteps, 0);
   assert.equal(unmapped.lane, "unassigned");
   assert.equal(unmapped.name, "Other / unmapped");
   assert.equal(unmapped.status, "unmapped");
@@ -130,7 +133,7 @@ test("harness routes count cache-unknown calls once and retain unnamed model usa
   ];
 
   const metrics = store.readFactoryMetricsForRange({ range: "today" }, semonFixtureTime);
-  const cost = liveAnalyticsCost(store, { today: report, requested: report }, metrics, undefined);
+  const cost = liveAnalyticsCost(store, { today: report, requested: report }, metrics, null);
   assert(cost.windowBreakdown && cost.unpriced && cost.completeDelta);
   assert.deepEqual(cost.windowBreakdown.byRoute.map(({ label, calls }) => [label, calls]), [["Codex", 1], ["Claude", 2]]);
   assert.deepEqual(cost.windowBreakdown.byModel.map(({ model }) => model), ["example-model"]);

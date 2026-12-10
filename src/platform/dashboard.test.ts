@@ -2696,7 +2696,7 @@ test("Analytics switches between five accessible panels with shared range contro
   assert.equal(browser.focused, tabs[1]);
   assert.equal(cost.querySelector(".analytics-controls"), rangeControls);
   assert.deepEqual(cost.querySelectorAll(".analytics-multiple").map(({ dataset }) => dataset.metric), []);
-  assert.match(previewText(cost), /Spend Unavailable.*Spend ÷ goals finished and Spend ÷ PRs merged unavailable — spend data hasn’t arrived/);
+  assert.match(previewText(cost), /Spend Unavailable.*Spend ratios unavailable — spend data hasn’t arrived/);
   assert.doesNotMatch(previewText(cost), /Drivers|Overview|Normalized/);
   for (const index of [2, 3, 4, 0]) {
     tabs[index]?.events.get("click")?.();
@@ -2715,14 +2715,20 @@ test("Analytics switches between five accessible panels with shared range contro
   assert.match(html, /\.topbar \.analytics-picker-btn \{ font-size: 18px; font-weight: 700/);
 });
 
-function analyticsFixture(t: TestContext, now = "2026-12-03T09:00:00.000Z") {
+function analyticsFixture(t: TestContext, now = "2026-12-03T09:00:00.000Z", {
+  currentMerges = true, fixedPromptBaseline = true,
+} = {}) {
   class FixedDate extends Date {
     static override now() { return Date.parse(now); }
   }
-  const store = PlatformStore.open(":memory:", { now: () => now, promptBaseline: { perDay: 53, label: "Nov", source: null } });
+  const store = PlatformStore.open(":memory:", {
+    now: () => now, promptBaseline: fixedPromptBaseline ? { perDay: 53, label: "Nov", source: null } : null,
+  });
   t.after(() => store.close());
   const repository = "org/a-long-repository-name-for-the-mobile-layout";
-  store.upsertGitHubMergedPrs(["2026-11-21", "2026-11-22", "2026-11-28", "2026-11-29", "2026-12-03"]
+  const mergeDays = ["2026-11-21", "2026-11-22"];
+  if (currentMerges) mergeDays.push("2026-11-28", "2026-11-29", "2026-12-03");
+  store.upsertGitHubMergedPrs(mergeDays
     .map((day, index) => ({ number: index + 1, repository, mergedAt: `${day}T03:00:00.000Z` })));
   store.upsertOwnerInteractionRollup({ hostId: "example", coverageStartAt: "2026-11-20T00:00:00.000Z",
     days: ([
@@ -2772,15 +2778,12 @@ test("Delivery marks the 08 hour unavailable when one of three hosts last synced
 
 test("local seven-day Delivery shows the observed-through hour when hourly coverage is unavailable", async (t) => {
   const fixture = analyticsFixture(t);
-  const browser = await previewFunctions(true, (path) => {
-    const data = fixture.responseFor(path);
-    if (!path.startsWith("/v1/factory?")) return data;
-    const factory = Object(data);
-    return { ...factory, hourlyAvailable: undefined, ownerInteractionsPerUnit: {
-      ...factory.ownerInteractionsPerUnit, ownerInteractions: 10, decisionPrompts: 5,
-      decisionPromptsPerDay: 5, value: 2, interactionsPerMergedPr: 2, observedThroughAt: "2026-12-03T08:00:00.000Z",
-    } };
-  }, { hash: "#analytics", timeZone: "Asia/Shanghai", globals: fixture.globals });
+  fixture.store.upsertOwnerInteractionRollup({ hostId: "example", coverageStartAt: "2026-11-20T00:00:00.000Z", days: [], hours: [
+    { hourUtc: "2026-12-03T07", typedMessages: 1, cardAnswers: 1, secretPrompts: 0, secretSaved: 0 },
+  ] });
+  const browser = await previewFunctions(true, fixture.responseFor, {
+    hash: "#analytics", timeZone: "Asia/Shanghai", globals: fixture.globals,
+  });
   await browserTurn();
   const delivery = analyticsPanelsOf(browser.element("view"))[0]!;
   assert.match(previewText(delivery), /Fixed Nov baseline · 53\/day · through 2026-12-03 16:00 UTC\+8/);
@@ -2810,7 +2813,7 @@ test("phone Analytics shows a single title and shares range and comparison setti
   const [delivery, cost, quality, adoption] = analyticsPanelsOf(view);
   assert(picker && range && about && info && tabControl && rangeControl && tabs && ranges && delivery && cost && quality && adoption);
   const tabItems = tabs.querySelectorAll("button");
-  const rangeItems = ranges.children.filter((item) => item.getAttribute("role") === "menuitem" && item.textContent !== "Clear");
+  const rangeItems = ranges.children.filter((item) => item.getAttribute("role") === "menuitem" && item.textContent !== "Clear range");
   const compare = ranges.children.find((item) => item.getAttribute("role") === "menuitemcheckbox");
   assert(compare);
   assert.deepEqual(rangeItems.map(({ textContent }) => textContent), ["Today", "24h", "7d", "30d", "Custom"]);
@@ -2892,7 +2895,7 @@ test("phone Analytics shows a single title and shares range and comparison setti
   assert.equal(compare.hidden, true);
   assert.equal(range.getAttribute("aria-label"), null);
   Reflect.apply(range.events.get("keydown")!, null, [{ key: "ArrowUp", target: range, preventDefault() {} }]);
-  assert.equal(browser.focused?.textContent, "Clear");
+  assert.equal(browser.focused?.textContent, "Clear range");
   picker.events.get("click")?.();
   tabItems[3]?.events.get("click")?.();
   assert.equal(adoption.hidden, false);
@@ -2910,7 +2913,7 @@ test("Analytics range, tab, and Quality filter each own their Clear", async (t) 
   await browserTurn();
   const controls = browser.element("analytics-topbar-controls");
   const menu = controls.querySelector(".analytics-menu")!;
-  const clear = controlTestButton(menu, "Clear");
+  const clear = controlTestButton(menu, "Clear range");
   const range = controls.querySelector(".analytics-range-btn")!;
   const quality = analyticsPanelsOf(browser.element("view"))[2]!;
   const qualityMenu = previewNodes(quality).find(({ id }) => id === "analytics-quality-filter-menu")!;
@@ -3060,14 +3063,8 @@ test("phone title menus contain only the views of their own page", async () => {
 });
 
 test("Analytics KPI cards explain unavailable values", async (t) => {
-  const fixture = analyticsFixture(t);
-  const browser = await previewFunctions(true, (path) => {
-    const result = fixture.responseFor(path);
-    if (!path.startsWith("/v1/factory?")) return result;
-    const factory = Object(result);
-    return { ...factory, ownerInteractionsPerUnit: { ...factory.ownerInteractionsPerUnit,
-      mergedPrs: 0, interactionsPerMergedPr: null, value: null, missingReason: "No merged PRs in this range" } };
-  }, { hash: "#analytics", globals: fixture.globals });
+  const fixture = analyticsFixture(t, undefined, { currentMerges: false });
+  const browser = await previewFunctions(true, fixture.responseFor, { hash: "#analytics", globals: fixture.globals });
   await browserTurn();
   const panels = analyticsPanelsOf(browser.element("view"));
   const missing = panels.flatMap((panel) => panel.querySelectorAll(".kpi-cell"))
@@ -3242,9 +3239,9 @@ test("Analytics draws partial bars and lines and only compares complete days in 
   assert(line?.querySelectorAll("circle").some(({ attrs }) => attrs.get("fill") === "var(--surface)"));
   const headlines = delivery.querySelectorAll(".kpi-cell").map(previewText);
   assert.equal(headlines[0], "Goals done 0");
-  assert.match(headlines[1] ?? "", /PRs merged 0% vs prior 6d 3/);
-  assert.match(headlines[2] ?? "", /Interactions \/ merged PR -25% vs prior 6d/);
-  assert.match(headlines[3] ?? "", /Decision Prompts 0% vs prior 6d.*\/ day.*Fixed Nov baseline · 53\/day/);
+  assert.match(headlines[1] ?? "", /PRs merged \+0% 3/);
+  assert.match(headlines[2] ?? "", /Interactions \/ merged PR -25%/);
+  assert.match(headlines[3] ?? "", /Decision Prompts \+0%.*\/ day.*Fixed Nov baseline · 53\/day/);
   assert.match(previewText(delivery), /Comparing 6 complete days vs prior 6 in UTC · today excluded/);
 });
 
@@ -3274,14 +3271,17 @@ test("flexible Factory trends select seven series, retain exact values and persi
   toggles[6]?.events.get("click")?.();
   assert.equal(ratioNote.hidden, false);
   assert.equal(ratioNote.textContent, "Window spend ÷ goals finished (not per-output cost).");
-  assert.match(previewText(chart.children[5]!), /\$[\d.]+/, "the USD axis appears for dollar series");
+  const plot = chart.querySelector(".trend-plot");
+  assert(plot);
+  assert(plot.querySelectorAll("text").some(({ textContent }) => /^\$[\d.]+$/.test(textContent)),
+    "the USD axis appears for dollar series");
   const normalized = previewNodes(chart).find((node) => node.tag === "button" && node.textContent === "Normalized");
   normalized?.events.get("click")?.();
   assert.equal(normalized?.attrs.get("aria-pressed"), "true");
   assert.match(previewText(chart), /100%/);
-  const spendPoints = previewNodes(chart.children[5]!).filter((node) => node.tag === "circle" && node.attrs.get("stroke") === "var(--trend-spend)");
+  const spendPoints = plot.querySelectorAll("circle").filter((node) => node.attrs.get("stroke") === "var(--trend-spend)");
   assert.equal(spendPoints.length, 1, "unavailable spend leaves a gap");
-  chart.children[6]?.children[0]?.events.get("click")?.();
+  chart.querySelector(".trend-inspect-nav")?.children[0]?.events.get("click")?.();
   assert.match(previewText(chart), /Spend: \$12\.50/);
   assert.match(previewText(chart), /Spend ÷ goals finished: \$12\.50/);
   assert.equal(storage.get("ostrom-preview-trends-normalized"), "true");
@@ -3826,6 +3826,7 @@ test("Analytics panels load independently and Cost retains only the current quer
       const result = { ...factory, todayPricedUsd: 8, todayTimeZone: "UTC", todaySpendDate: now.slice(0, 10),
         ownerInteractionsPerUnit: { ...ownerInteractionsPerUnit, completedGoals: mode === "no goals" ? 0 : ownerInteractionsPerUnit.completedGoals },
         spend: { ...spend, todayObservedAt: now, observedAt: now, pricedUsd,
+          completedGoals: mode === "no goals" ? 0 : 2, mergedPrs: 4,
           costPerGoalDone: mode === "priced" ? factoryAmount / 2 : null, costPerMergedPr: pricedUsd === null ? null : pricedUsd / 4,
           missingReason: mode === "degraded" ? "Unavailable" : mode === "no goals" ? "No goals done in this range" : undefined },
       };
@@ -3865,6 +3866,8 @@ test("Analytics panels load independently and Cost retains only the current quer
   await browserTurn();
   initial = false;
   assert.deepEqual(values(), ["$24.00", "$8.00", "$12.00", "$6.00"]);
+  assert.equal(body.querySelectorAll(".kpi-cell").find(({ dataset }) => dataset.drillTarget === "cost-per-goal")
+    ?.querySelector(".kpi-foot")?.textContent, "2 goals");
   assert.equal(browser.focused, date);
   assert.equal(date.value, "2026-11-24");
   assert.equal(date.isConnected, true);
@@ -4089,11 +4092,8 @@ test("Analytics Quality preserves cached checkpoints during an isolated feed out
 });
 
 test("an unconfigured Semon integration shows optional states and generic plan allocation", async (t) => {
-  const fixture = analyticsFixture(t);
+  const fixture = analyticsFixture(t, undefined, { fixedPromptBaseline: false });
   const browser = await previewFunctions(true, (path) => {
-    if (path.startsWith("/v1/factory?")) return fixture.store.readFactoryMetricsForRange(
-      Object.fromEntries(new URL(path, "https://ostrom.invalid").searchParams), undefined, null,
-    );
     if (path === "/v1/semon/analytics") return { snapshots: [], spend: null, checkpoints: null, tasks: null };
     if (path === "/v1/dashboard" || path === "/v1/health/summary") {
       return { ...Object(fixture.responseFor(path)), hasSemonDigest: false, sourceFreshness: [] };
@@ -7791,7 +7791,7 @@ test("clearing and reopening a custom range leaves Analytics and Factory ready f
     const trigger = controls.find(({ attrs }) => attrs.get("aria-controls") === menuId);
     assert(menu && trigger);
     trigger.events.get("click")?.();
-    const clear = controlTestButton(menu, "Clear");
+    const clear = controlTestButton(menu, surface === "analytics" ? "Clear range" : "Clear");
     assert.equal(clear.hidden, false);
     clear.events.get("click")?.();
     assert.equal(form.hidden, true);
@@ -8308,7 +8308,7 @@ test("System Data Health flags spend observations over 30 minutes old", async ()
   }
 });
 
-test("Analytics Cost shows one Today spend total and keeps timestamps in System Data Health", async (t) => {
+test("Analytics Cost shows one Today spend total with comparison dates in Info", async (t) => {
   const cases = [
     ["Asia/Shanghai", "2026-12-07T18:30:00Z", "2026-12-07T18:12:00Z", "2026-12-08", "2026-12-08 02:12 UTC+8"],
     ["America/Los_Angeles", "2026-12-08T04:30:00Z", "2026-12-08T04:12:00Z", "2026-12-07", "2026-12-07 20:12 UTC-8"],
@@ -8351,7 +8351,7 @@ test("Analytics Cost shows one Today spend total and keeps timestamps in System 
     assert.equal(spendCards[0]?.querySelector(".kpi-val")?.textContent, "$4.00");
     assert.equal(spendCards[0]?.dataset.drillTarget, "spend");
     assert.match(previewText(spendCards[0]!), /Partial · Exact subtotal/);
-    assert.doesNotMatch(previewText(spendCards[0]!), /vs same time yesterday/);
+    assert.equal(spendCards[0]?.querySelector(".comparison-badge"), undefined);
     const models = panel.querySelectorAll(".today-spend-row").map(previewText);
     assert(models.some((row) => /example-model · codex .*\$4\.00.*Partial.*\$2\.00 known-cache proxy.*\$0\.50 estimated \(cache split from backtest\)/.test(row)));
     const modelCache = panel.querySelectorAll(".today-spend-row").map((row) => row.querySelector("details")).find(Boolean);
@@ -8359,7 +8359,7 @@ test("Analytics Cost shows one Today spend total and keeps timestamps in System 
     assert.match(previewText(modelCache!), /\$1\.00–\$2\.00 cache range/);
     assert(models.some((row) => /example-model · antigravity Unavailable \$2\.00 plan list estimate/.test(row)));
     assert(models.some((row) => /gemini-4-carbon · antigravity Unavailable <\$0\.01 plan list estimate/.test(row)));
-    assert.match(previewText(panel), /Spend ÷ goals finished unavailable — no goals completed in this period/);
+    assert.match(previewText(panel), /Spend ÷ goals finished unavailable — spend and goal counts don’t have matching verified time bounds/);
     assert(!panel.querySelectorAll(".analytics-multiple").some(({ dataset }) => dataset.metric === "costPerGoalDone"));
     assertNoCostJargon(panel);
     const routeCard = panel.querySelectorAll(".band").find((card) => previewText(card).startsWith("By Route & Access"))!;
@@ -8535,7 +8535,7 @@ test("System Data Health keeps rollups and freshness, and Adoption keeps its dri
   const [, spend, quality] = analyticsPanelsOf(view);
   assert(spend && quality);
   tabs[1]?.events.get("click")?.();
-  assert.match(previewText(spend), /Spend Unavailable.*Spend ÷ goals finished and Spend ÷ PRs merged unavailable/);
+  assert.match(previewText(spend), /Spend Unavailable.*Spend ratios unavailable/);
   assert.match(previewText(spend), /Plan allocation No plan allocation reported\./);
   assertNoCostJargon(spend);
   assert.match(previewText(quality), /CI-Verified Merges.*CI Failure Rate/);
@@ -8703,16 +8703,19 @@ test("Analytics Cost sparks only finite hourly observations and keeps the freshn
 test("Analytics Cost shows yesterday’s matching hour and one readable factory error", async (t) => {
   const now = "2026-12-03T15:30:00Z";
   const fixture = analyticsFixture(t, now);
+  const laneId = fixture.store.createLane({ slug: "release", name: "Release Engineering" }).id;
+  fixture.store.setGoal({ laneId, statement: "Ship the candidate", metricName: "Releases", metricTarget: 1 });
+  fixture.store.completeGoal(laneId);
   const raw = semonSpendV2Fixture(now, { range: "today", granularity: "hour" });
   const covered = { cache_unknown_steps: 0, cache_unknown_tokens: 0, unpriced_steps: 0, unpriced_tokens: 0, antigravity_list_usd: 0 };
   const yesterday = { ...raw.window.prior_comparable, ...covered, metered_exact_plus_proxy_usd: 3, exact_plus_proxy_usd: 3 };
   const report = parseSemonSpendV2({ ...raw, buckets: { ...raw.buckets,
     hourly_48h: [{ bucket: "2026-12-02T14", ...yesterday }] },
-    window: { ...raw.window,
+    window: { ...raw.window, start: "2026-12-03T00:00:00Z", end: "2026-12-03T15:20:30Z", as_of: "2026-12-03T15:20:30Z",
       current: { ...raw.window.current, ...covered, metered_exact_plus_proxy_usd: 4 },
       prior_comparable: yesterday,
       by_harness_model: raw.window.by_harness_model.map((row) => ({ ...row, ...covered, metered_exact_plus_proxy_usd: 4 })),
-      by_scope: raw.window.by_scope.map((row) => ({ ...row, ...covered, metered_exact_plus_proxy_usd: 4 })),
+      by_scope: raw.window.by_scope.map((row) => ({ ...row, ...covered, lane: "Release Engineering", metered_exact_plus_proxy_usd: 4 })),
       buckets: [{ ...raw.window.buckets[0]!, bucket: "2026-12-03T14:00Z", partial: false }],
     } });
   const bundle = { today: report, requested: report };
@@ -8735,10 +8738,16 @@ test("Analytics Cost shows yesterday’s matching hour and one readable factory 
   await browserTurn();
   assert.equal(panel.querySelector(".load-error"), undefined);
   assert.equal(panel.querySelector(".kpi-val")?.textContent, "$4.00");
-  assert.match(previewText(panel.querySelector(".kpi-cell")!), /\+33\.3% vs same time yesterday/);
+  assert.equal(panel.querySelector(".kpi-cell .comparison-badge")?.textContent, "+33.3%");
+  browser.element("analytics-topbar-view").querySelector(".analytics-info-btn")?.events.get("click")?.();
+  const info = previewText(browser.element("analytics-topbar-view").querySelector(".analytics-info-popover")!);
+  assert.match(info, /Today's spend \$4\.00 and \$3\.00 on 2026-12-03 and 2026-12-02 \(UTC\)\. Same elapsed time both days/);
+  assert.match(info, /Prior spend ÷ PRs merged unavailable — exact prior spend bounds are unavailable/);
   const drivers = panel.querySelectorAll(".today-spend-row");
   assert.equal(drivers.length, 2);
-  assert.deepEqual(drivers.map(previewText), ["unassigned $4.00", "example-model · codex $4.00"]);
+  assert.deepEqual(drivers.map(previewText), ["release $4.00", "example-model · codex $4.00"]);
+  assert.match(previewText(panel), /Spend ÷ goals finished unavailable — spend and goal counts don’t have matching verified time bounds/);
+  assert(!panel.querySelectorAll(".kpi-cell").some(({ dataset }) => dataset.drillTarget === "cost-per-goal"));
   const chart = panel.querySelectorAll(".analytics-multiple").find(({ dataset }) => dataset.metric === "pricedUsd")!;
   assert.deepEqual(chart.querySelectorAll(".analytics-compare-item").map(previewText), ["Today", "Yesterday"]);
   assert(chart.querySelectorAll("rect").some(({ attrs }) => attrs.get("fill") === "var(--trend-spend)"));
@@ -8748,6 +8757,22 @@ test("Analytics Cost shows yesterday’s matching hour and one readable factory 
   hit?.events.get("click")?.();
   assert.match(previewText(chart.querySelector(".analytics-readout")!), /\$4\.00.*vs \$3\.00.*\+33\.3%/);
   assert(chart.querySelectorAll("rect").some(({ attrs }) => attrs.get("stroke") === "var(--trend-spend)"));
+  const selector = chart.querySelector("select")!;
+  selector.value = "Lane";
+  selector.events.get("change")?.();
+  const breakdown = chart.querySelector(".analytics-breakdown")!;
+  assert.match(previewText(breakdown), /Lane values are unavailable.*Semon reports totals for the selected reporting period/);
+  const lane = previewNodes(breakdown).find(({ dataset }) => dataset.lane);
+  assert(lane, "Real Semon window attribution supplies a drill");
+  assert.equal(lane.dataset.lane, "release");
+  const inspected = chart.dataset.selected;
+  lane.events.get("click")?.();
+  assert.match(previewText(breakdown), /Semon reporting period \(UTC\).*2026-12-03T00:00:00Z to 2026-12-03T15:20:30Z \(end excluded\) · As of 2026-12-03T15:20:30Z.*Recorded spend \$4\.00/);
+  assert.match(previewText(breakdown), /Prior lane spend is unavailable/);
+  previewNodes(breakdown).find(({ textContent }) => textContent === "Back to chart")?.events.get("click")?.();
+  assert.equal(selector.value, "Lane");
+  assert.equal(chart.dataset.selected, inspected);
+  assert.equal(previewNodes(breakdown).find(({ dataset }) => dataset.lane)?.getAttribute("aria-current"), "true");
   assertNoCostJargon(panel);
 });
 
@@ -8755,7 +8780,9 @@ test("Analytics Cost presents the selected cache estimate and its provenance sep
   const raw = semonSpendCacheCohortFixture();
   const now = raw.generated_at_utc;
   const { store, responseFor, globals } = analyticsFixture(t, now);
-  const today = parseSemonSpendV2(raw);
+  const { from, countedThrough } = store.readFactoryMetricsForRange({ range: "today" });
+  const todayWindow = { ...raw.window, start: from, end: countedThrough, as_of: countedThrough };
+  const today = parseSemonSpendV2({ ...raw, window: todayWindow });
   const direct = raw.window.cache_estimation[0]!;
   const { historical_error: _historical, ...donor } = direct;
   const sameFamily = { ...donor, model: "claude-opus-4-5", basis: "same_family", cache_estimated_usd: 0 };
@@ -8763,7 +8790,7 @@ test("Analytics Cost presents the selected cache estimate and its provenance sep
     ...raw.window, range: "7d", granularity: "day", from_date: "2026-11-27",
     current: { ...raw.window.current, cache_estimated_usd: 0 }, cache_estimation: [sameFamily],
   } });
-  const below = parseSemonSpendV2({ ...raw, window: { ...raw.window, cache_estimation: [
+  const below = parseSemonSpendV2({ ...raw, window: { ...todayWindow, cache_estimation: [
     { ...direct, historical_error: { ...direct.historical_error, observed_signed_pct: -20.7 } },
   ] } });
   const legacy = semonSpendV2Fixture(now);
@@ -8787,7 +8814,7 @@ test("Analytics Cost presents the selected cache estimate and its provenance sep
     assert.equal(summary.cost.cacheEstimate?.cohorts[0]?.basis, basis);
     assert.equal(summary.cost.digest?.cacheEstimation?.today.usd, 0.432110874255);
     assert.equal(summary.cost.digest?.cacheEstimation?.prev_7d.cohorts[0]?.model, "claude-opus-5-5");
-    assert.equal(summary.spend.costPerGoalDone, !point ? null : range === "today" ? 5 : 4);
+    assert.equal(summary.spend.costPerGoalDone, range === "today" ? 5 : null);
     const browser = await previewFunctions(true, (path) => {
       const url = new URL(path, "https://ostrom.invalid");
       const options = Object.fromEntries(url.searchParams);
@@ -9018,11 +9045,11 @@ test("Analytics Cost uses local Today buckets and preserves historical custom ra
 
 test("Today Cost keeps measured zero and compares only matching totals", async (t) => {
   const fixture = analyticsFixture(t, "2026-12-03T17:00:00Z");
-  for (const { todayObservedAt, observedAt, completeDays, summarySpend } of [
-    { todayObservedAt: "2026-12-03T10:00:00Z", observedAt: "2026-12-03T10:15:00Z", completeDays: 0, summarySpend: 0 },
-    { todayObservedAt: "2026-12-03T16:45:00Z", observedAt: "2026-12-03T16:50:00Z", completeDays: 0, summarySpend: 0 },
-    { todayObservedAt: "2026-12-03T16:45:00Z", observedAt: "2026-12-03T16:50:00Z", completeDays: 1, summarySpend: 61.68 },
-    { todayObservedAt: "2026-12-03T10:00:00Z", observedAt: "2026-12-03T16:50:00Z", completeDays: 0, summarySpend: 0 },
+  for (const { todayObservedAt, observedAt, completeDays, summarySpend, mergedPrs } of [
+    { todayObservedAt: "2026-12-03T10:00:00Z", observedAt: "2026-12-03T10:15:00Z", completeDays: 0, summarySpend: 0, mergedPrs: 1 },
+    { todayObservedAt: "2026-12-03T16:45:00Z", observedAt: "2026-12-03T16:50:00Z", completeDays: 0, summarySpend: 0, mergedPrs: 0 },
+    { todayObservedAt: "2026-12-03T16:45:00Z", observedAt: "2026-12-03T16:50:00Z", completeDays: 1, summarySpend: 61.68, mergedPrs: 1 },
+    { todayObservedAt: "2026-12-03T10:00:00Z", observedAt: "2026-12-03T16:50:00Z", completeDays: 0, summarySpend: 0, mergedPrs: undefined },
   ]) {
     const browser = await previewFunctions(true, (path) => {
       const result = fixture.responseFor(path);
@@ -9030,7 +9057,7 @@ test("Today Cost keeps measured zero and compares only matching totals", async (
         const factory = Object(result);
         return { ...factory, todayPricedUsd: 0, todaySpendDate: "2026-12-04", todayTimeZone: "Asia/Shanghai",
           spend: { ...factory.spend, rollupPaused: false, todayObservedAt, observedAt,
-            pricedUsd: 0, costPerGoalDone: 0, costPerMergedPr: 0 } };
+            pricedUsd: 0, completedGoals: 1, mergedPrs, costPerGoalDone: 0, costPerMergedPr: 0 } };
       }
       if (/^\/v1\/dashboard(?:\?|$)/.test(path)) {
         return { ...Object(result), spend: { ...Object(result).spend, observedAt: "2026-12-03T16:55:00Z" } };
@@ -9044,12 +9071,16 @@ test("Today Cost keeps measured zero and compares only matching totals", async (
       return result;
     }, { hash: "#analytics/cost?range=today", mobile: true, timeZone: "Asia/Shanghai", globals: fixture.globals });
     await browserTurn();
-    const spend = analyticsPanelsOf(browser.element("view"))[1]!.querySelector(".kpi-grid")!.children.slice(0, 4);
+    const panel = analyticsPanelsOf(browser.element("view"))[1]!;
+    const spend = panel.querySelector(".kpi-grid")!.children.slice(0, 4);
     assert.deepEqual(spend.map((card) => card.querySelector(".kpi-lbl")?.textContent),
-      ["Today's spend", "Spend ÷ goals finished", "Spend ÷ PRs merged"]);
-    assert.deepEqual(spend.slice(1).map((card) => card.querySelector(".kpi-foot")?.textContent),
-      ["Window spend ÷ goals finished (not per-output cost).", "Window spend ÷ PRs merged (not per-output cost)."]);
+      ["Today's spend", "Spend ÷ goals finished", ...(mergedPrs ? ["Spend ÷ PRs merged"] : [])]);
     assert(spend.every((card) => card.querySelector(".kpi-val")?.textContent === "$0.00"));
+    assert.deepEqual(spend[1]?.querySelectorAll(".kpi-foot").map(({ textContent }) => textContent),
+      ["1 goal", "Window spend ÷ goals finished (not per-output cost)."]);
+    if (mergedPrs) assert.deepEqual(spend[2]?.querySelectorAll(".kpi-foot").map(({ textContent }) => textContent),
+      ["1 merged PR", "Window spend ÷ PRs merged (not per-output cost)."]);
+    else assert.match(previewText(panel), mergedPrs === 0 ? /unavailable — 0 merged PRs/ : /unavailable — Merge count unavailable/);
     assert(spend.every((card) => !card.querySelector(".pill")));
     assert.doesNotMatch(spend.map(previewText).join(" "), /as of|UTC|Asia\//i);
   }
@@ -10641,7 +10672,7 @@ test("spend views preserve each backing source's observation time and availabili
           assert.equal(kpis.filter((cell) => /spend$/i.test(cell.querySelector(".kpi-lbl")?.textContent ?? "")).length, 1);
           assert.doesNotMatch(previewText(cost.querySelector(".panel-body")!), /as of|synced/i);
           if (!unequal) {
-            assert.match(previewText(cost), /Spend ÷ goals finished and Spend ÷ PRs merged unavailable — spend updates are paused/);
+            assert.match(previewText(cost), /Spend ratios unavailable — spend updates are paused/);
             assert.equal(cost.querySelectorAll(".analytics-multiple").length, 0);
           }
           browser.navigate("#system?tab=data-health");

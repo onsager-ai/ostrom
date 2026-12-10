@@ -250,11 +250,13 @@ const rangeInfo = {
 };
 const factory = {
   ...rangeInfo, ...fields("s5BaselinePerDay s5BaselinePerBucket", count), s5BaselineLabel: literal("Nov"),
+  countedThrough: date,
   hourlyAvailable: flag, series: [bucket], spendSeries: [bucket],
   todayPricedUsd: count, todayTimeZone: choices("UTC", timeZone), todaySpendDate: date, sourceFreshness: [freshness],
   spend: {
-    ...fields("pricedUsd pricedSteps unpricedSteps unpricedShare costPerGoalDone costPerMergedPr bucketsWithSpend bucketsMissingSpend", count),
+    ...fields("pricedUsd pricedSteps unpricedSteps unpricedShare completedGoals mergedPrs costPerGoalDone costPerMergedPr bucketsWithSpend bucketsMissingSpend", count),
     rollupPaused: flag, observedAt: date, todayObservedAt: date, partialBackfill: flag, stale: flag, todayStale: flag,
+    goalCostWindowUnverified: flag, prCostWindowUnverified: flag,
     missingReason: literal("Unavailable", "No goals done in this range · not measured yet: Ostrom measuring by 2026-12-08"),
     missingSince: date,
   },
@@ -288,11 +290,21 @@ const feedbackLoop = (source) => ({
 });
 const analytics = {
   ...rangeInfo,
+  series: [bucket],
   delivery: {
+    currentRange: {
+      countedThrough: date, ownerInteractionsPerUnit: factory.ownerInteractionsPerUnit,
+      weeklyGoalsHit: factory.weeklyGoalsHit, goalCycleTime: factory.goalCycleTime,
+      ...fields("s5BaselinePerDay s5BaselinePerBucket", count), s5BaselineLabel: factory.s5BaselineLabel, hourlyAvailable: flag,
+    },
     priorRange: { from: date, to: date, series: [bucket], spendTimeZone: choices("UTC", timeZone) },
     completeDelta: { ...comparison,
       ...fields("mergedPrs priorMergedPrs completedGoals priorCompletedGoals ownerInteractions priorOwnerInteractions decisionPrompts priorDecisionPrompts interactionsPerMergedPr priorInteractionsPerMergedPr", count) },
     mergedPrsByRepo: [{ repository, current: count, prior: count }],
+    repositoryWindow: {
+      current: { from: date, to: date, total: count },
+      prior: { from: date, to: date, total: count },
+    },
   },
   cost: {
     digest: {
@@ -304,7 +316,7 @@ const analytics = {
       byRoute: [{ route: literal("direct-api"), access: choices("api", "login"), calls: count, todayUsd: count }],
       antigravityQuota: { quotaPct: count, limitHits24h: count, nextWeeklyResetUtc: date },
     },
-    completeDelta: comparison,
+    completeDelta: { ...comparison, ...fields("mergedPrs priorMergedPrs", count), priorPrCostWindowUnverified: flag },
     todayCompare: { currentUsd: count, priorUsd: count, mode: choices("same_time_yesterday", "yesterday") },
   },
   quality: {
