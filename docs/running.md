@@ -376,6 +376,24 @@ append shipped checkpoints during the rollback period. Those rows use the legacy
 fallback after v58 returns. Reapplying v58 preserves the retained owner lines, merge metadata,
 incidents and seen receipts.
 
+#### Prepare a stopped rollback from schema 59 to 58
+
+The alert-condition persistence migration in #1139 adds schema 59. For rollback specifically
+to a schema 58 binary, use the same stopped online-backup and marker-only procedure above:
+keep Ostrom and other platform database writers stopped, back up the live database through
+SQLite's online backup API, verify its current marker is 59, and remove only marker 59 from
+the copy. Retain the alert-condition tables and their rows in the backup; the older binary
+ignores them, and reapplying the migration can use the retained records. Do not remove the
+tables or receipts by hand. Pass the prepared backup to the standard rollback script, with a
+schema-58 commit on `origin/main` as the target.
+
+This procedure applies only when schema 59 is the sole migration after schema 58. Pull
+requests #1137 and #1139 currently both propose migration 59 from schema 58. Whichever
+migration lands second must reconcile its migration ID and rollback versions before merge;
+after that change lands, update this procedure to the actual schema IDs. The restored backup
+retains the alert rows, but restoring it also discards all database writes made after that
+backup was taken. The rollback script keeps its own pre-rollback safety copy.
+
 ## Dashboard decision delivery
 
 On the platform service host, run `ostrom decision outbox-auth`, open the printed URL, and choose
