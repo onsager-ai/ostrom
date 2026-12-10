@@ -8489,6 +8489,7 @@ test("Analytics Cost draws Today's spend from recorded hours and keeps the fresh
     { name: "no observations", observations: [], total: "Unavailable", commands: undefined },
     { name: "one zero observation", observations: [[11, 0]], total: "$0.00", commands: undefined },
     { name: "two consecutive observations including zero", observations: [[11, 0], [12, 2]], total: "$2.00", commands: ["M", "L"] },
+    { name: "two isolated observations including zero", observations: [[11, 0], [14, 2]], total: "$2.00", commands: ["M", "L"] },
     { name: "a missing hour breaks the line", observations: [[11, 0], [13, 2], [14, 1]], total: "$3.00", commands: ["M", "h", "M", "L"] },
   ] as const) await t.test(name, async (t) => {
     const { store, globals, responseFor } = analyticsFixture(t, now);

@@ -5512,8 +5512,8 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
     const spendBadge = periodBadge(total, "pricedUsd", "priorPricedUsd") ?? (today ? todayBadge : null);
     const spendCard = kpi(today ? "Today's spend" : "Spend", spendMoney(total), explainSpend(total), { target: "spend", badge: spendBadge });
     if (hourlySpend) {
-      const hourlyValues = spendRows.map(({ pricedUsd }) => pricedUsd);
-      if (hourlyValues.filter(Number.isFinite).length >= 2) spendCard.append(pulseSpark(hourlyValues));
+      const hourlyValues = spendRows.map(({ pricedUsd }) => pricedUsd).filter(Number.isFinite);
+      if (hourlyValues.length >= 2) spendCard.append(pulseSpark(hourlyValues));
     }
     return [
       analyticsKpis(spendCard,
