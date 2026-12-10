@@ -1000,7 +1000,8 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
   .analytics-scrub-label { flex: 1 1 auto; min-width: 0; white-space: nowrap }
   .analytics-scrub-short { display: block; overflow: hidden; text-overflow: ellipsis }
   .analytics-scrub-nav { flex: none }
-  .topbar:not(:has(#back-btn:not([hidden]))):has(:is(.system-picker, .analytics-page-picker)) #page-title {
+  .topbar:has(.analytics-page-picker) #page-title,
+  .topbar:not(:has(#back-btn:not([hidden]))):has(.system-picker) #page-title {
     position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%);
   }
   .topbar .analytics-topbar-view { min-width: 0; max-width: 100% }
@@ -1012,7 +1013,7 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
   .analytics-picker-btn, .analytics-range-btn {
     display: inline-flex; align-items: center; gap: 4px; padding-inline: 6px; white-space: nowrap;
   }
-  .topbar .analytics-picker-btn { font-size: 18px; font-weight: 700; min-width: 0; max-width: 100%; overflow: hidden }
+  .topbar .analytics-picker-btn { font-size: 18px; font-weight: 700; max-width: 100%; overflow: hidden }
   .topbar .system-picker .analytics-picker-btn { font-size: 16px; padding-inline: 3px }
   .topbar .analytics-picker-btn > span:first-child { min-width: 0; overflow: hidden; text-overflow: ellipsis }
   .analytics-range-btn, .analytics-info-btn { color: var(--muted) }
@@ -1264,7 +1265,7 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
   }
   .topbar:has(#back-btn:not([hidden])) .topbar-heading { flex-wrap: wrap; flex-shrink: 1 }
   .topbar:has(#back-btn:not([hidden])) .brand-mark { display: none }
-  .topbar:has(#back-btn:not([hidden])) #page-title {
+  .topbar:has(#back-btn:not([hidden])):not(:has(.analytics-page-picker)) #page-title {
     flex: 0 1 auto; overflow: visible; white-space: normal; overflow-wrap: anywhere;
   }
   .topbar :is(.analytics-range-btn, .analytics-info-btn, #back-btn) {
@@ -9684,7 +9685,8 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
     if (focus) {
       window.scrollTo(0, entry.y);
       pageTitle.tabIndex = -1;
-      const title = Boolean(phoneQuery?.matches) && backButton.hidden && analyticsTopbar?.trigger ? analyticsTopbar.trigger : pageTitle;
+      const picker = analyticsTopbar?.trigger;
+      const title = phoneQuery?.matches && picker && (backButton.hidden || picker.closest(".analytics-page-picker")) ? picker : pageTitle;
       if (!restoreAnchor(opener)) title.focus({ preventScroll: true });
     }
     if (activeView) {

@@ -7,6 +7,7 @@ import {
   alertFindings, amberPaint, decisionEmptyFindings, duplicateMetricFindings,
   freshnessFindings, freshnessTextFindings, ownerContentFindings, spacingFindings,
 } from "./owner-experience.mjs";
+import { inspectVisibleIconNames } from "./visible-icon-names.mjs";
 
 const MAX_POLLING_PAYLOAD_BYTES = 500_000;
 const internalTitle = "Approve the mobile release";
@@ -914,27 +915,59 @@ async function v32Surfaces(page, { phone }) {
   await layout(".system-hosts");
 }
 
-async function assertDrillHeader(page, parent, title) {
+async function assertPhoneTitle(page, { title, picker, parent, leadingX, showHeading = true, geometry = false } = {}) {
+  const topbar = page.locator(".topbar");
+  const semantic = topbar.getByRole("heading", { level: 1 });
+  assert.equal(await semantic.count(), 1, `Expected one accessible page heading at ${page.url()}`);
+  const headingText = (await semantic.innerText()).trim().replace(/\s+/g, " ");
+  if (title) assert.equal(headingText, title);
+  assert(headingText && headingText !== parent, `Expected a named page heading at ${page.url()}`);
+  assert.equal(await topbar.getByRole("heading", { level: 1, name: headingText, exact: true }).count(), 1);
+
+  for (const colorScheme of ["light", "dark"]) {
+    await page.emulateMedia({ colorScheme });
+    const { labels, back } = await topbar.evaluate((bar) => {
+      const bounds = bar.getBoundingClientRect();
+      const back = bar.querySelector("#back-btn").getBoundingClientRect().toJSON();
+      const labels = [...bar.querySelectorAll("#page-title, .analytics-picker-btn > span:first-child")].flatMap((node) => {
+        if (!node.checkVisibility({ checkOpacity: true, checkVisibilityCSS: true }) || getComputedStyle(node).clipPath !== "none") return [];
+        const range = document.createRange();
+        range.selectNodeContents(node);
+        const text = range.getBoundingClientRect();
+        const box = node.getBoundingClientRect();
+        return [{
+          label: node.innerText.trim().replace(/\s+/g, " "),
+          x: text.left,
+          y: text.top,
+          clipped: !text.width || !text.height || text.left < box.left - 1 || text.right > box.right + 1
+            || text.right > bounds.right + 1 || text.bottom > bounds.bottom + 1
+            || node.scrollWidth > node.clientWidth + 1 || node.scrollHeight > node.clientHeight + 1,
+        }];
+      });
+      return { labels, back };
+    });
+    const where = `${page.viewportSize().width}px (${colorScheme}): ${page.url()}`;
+    assert.deepEqual(labels.map(({ label }) => label), [
+      ...(showHeading ? [headingText] : []), ...(picker ? [picker] : []),
+    ], `Rendered header titles at ${where}: expected ${JSON.stringify([
+      ...(showHeading ? [headingText] : []), ...(picker ? [picker] : []),
+    ])}, found ${JSON.stringify({ labels, back })}`);
+    assert(labels.every(({ clipped }) => !clipped), `Header title should fit at ${where}`);
+    if (geometry && parent) {
+      assert(back.width >= 44 && back.height >= 44, `Back needs a 44px target at ${where}`);
+      assert(labels.every(({ y }) => y >= back.bottom - 1) && Math.abs(labels[0].x - back.left) <= 1,
+        `Visible title should align below Back at ${where} (${JSON.stringify({ labels, back })})`);
+    } else if (geometry && leadingX !== undefined) {
+      assert(Math.abs(labels[0].x - leadingX) <= 1, `Title should start within 1px of x=${leadingX} at ${where} (got ${labels[0].x})`);
+    }
+  }
+}
+
+async function assertDrillHeader(page, parent, title, picker, showHeading, geometry = false) {
   const back = page.locator("#back-btn");
   assert.equal(await back.getAttribute("aria-label"), `Back to ${parent}`);
   assert.equal(await back.innerText(), `‹ ${parent}`);
-  for (const colorScheme of ["light", "dark"]) {
-    await page.emulateMedia({ colorScheme });
-    const layout = await page.locator("#page-title").evaluate((node) => {
-      const back = document.querySelector("#back-btn").getBoundingClientRect();
-      const bar = node.closest(".topbar").getBoundingClientRect();
-      const rect = node.getBoundingClientRect();
-      return {
-        text: node.innerText.trim().replace(/\s+/g, " "),
-        clipped: !rect.width || node.scrollWidth > node.clientWidth + 1 || node.scrollHeight > node.clientHeight + 1,
-        fits: back.width >= 44 && back.height >= 44 && rect.top >= back.bottom - 1 && rect.right <= bar.right,
-      };
-    });
-    if (title) assert.equal(layout.text, title);
-    assert(layout.text && layout.text !== parent && !/…|\.\.\./.test(layout.text), `Full title expected at ${page.url()}`);
-    assert(!layout.clipped && layout.fits,
-      `Title should fit below Back at ${page.viewportSize().width}px (${colorScheme}): ${page.url()}`);
-  }
+  await assertPhoneTitle(page, { title, picker, parent, showHeading, geometry });
 }
 
 async function textGeometry(locator) {
@@ -954,10 +987,11 @@ async function textGeometry(locator) {
 
 async function navigationRule(page, { phone }) {
   const roots = [
-    ["#home", "Home"], ["#lanes", "Lanes"], ["#analytics", "Analytics", "Delivery"],
-    ["#system", "System & Health"], ["#decisions", "Decisions"], ["#orchestration", "Orchestration"],
-    ["#control", "Control"], ["#control/pairing", "Control"], ["#control/audit", "Control"],
-    ["#settings", "Settings"],
+    ["#home", "Home"], ["#lanes", "Lanes"], ["#analytics", "Analytics", "Delivery", false],
+    ["#system", "System & Health", "System & Health · Hosts", false], ["#decisions", "Decisions"], ["#orchestration", "Orchestration"],
+    ["#control", "Control", "Threads", true], ["#control/pairing", "Control", "Machine Pairing", true],
+    ["#control/audit", "Control", "Audit Trail", true],
+    ["#settings", "Settings"], ["#owner-log", "Owner Log"],
   ];
   const drills = [
     ["#decisions/decision/decision-1", "decisions", "#decisions", "Decisions"],
@@ -965,18 +999,21 @@ async function navigationRule(page, { phone }) {
     ["#lane/release-engineering", "lane-detail", "#lanes", "Lanes"],
     ["#lane/release-engineering/workers", "lane-detail", "#lanes", "Lanes"],
     ["#lane/release-engineering/session/fixture-session", "lane-detail", "#lanes", "Lanes"],
+    ["#lanes/topology", "lanes", "#lanes", "Lanes"],
     ["#lanes/topology/release-engineering", "lanes", "#lanes", "Lanes"],
-    ["#analytics/cost", "analytics", "#analytics", "Analytics"],
-    ["#analytics/quality", "analytics", "#analytics", "Analytics"],
-    ["#analytics/adoption", "analytics", "#analytics", "Analytics"],
-    ["#analytics/health", "analytics", "#analytics", "Analytics"],
+    ["#analytics/cost", "analytics", "#analytics", "Analytics", "cost", "Cost", false],
+    ["#analytics/quality", "analytics", "#analytics", "Analytics", "quality", "Quality", false],
+    ["#analytics/adoption", "analytics", "#analytics", "Analytics", "adoption", "Adoption", false],
+    ["#analytics/health", "analytics", "#analytics", "Analytics", "health", "Health", false],
     ["#factory", "factory", "#analytics", "Analytics"],
-    ["#adoption", "adoption", "#analytics", "Analytics"],
-    ["#adoption/product", "adoption", "#analytics", "Analytics"],
-    ["#adoption/post", "adoption", "#analytics", "Analytics"],
-    ["#adoption/publication", "adoption", "#analytics", "Analytics"],
-    ["#adoption/page", "adoption", "#analytics", "Analytics"],
-    ["#adoption/product/release-kit", "adoption-detail", "#adoption/product", "Open-Source"],
+    ["#adoption", "adoption", "#analytics", "Analytics", "Open-Source", "Open-Source", false],
+    ["#adoption/product", "adoption", "#analytics", "Analytics", "Open-Source", "Open-Source", false],
+    ["#adoption/post", "adoption", "#analytics", "Analytics", "Published Posts", "Published Posts", false],
+    ["#adoption/publication", "adoption", "#analytics", "Analytics", "Publications", "Publications", false],
+    ["#adoption/page", "adoption", "#analytics", "Analytics", "Blog Views", "Blog Views", false],
+    ["#adoption/product/release-kit", "adoption-detail", "#adoption/product", "Open-Source", undefined, undefined, true],
+    ["#owner-log/gaps", "owner-log", "#owner-log", "Owner Log"],
+    ["#owner-log/ol_000000000000000000000001", "owner-log", "#owner-log", "Owner Log"],
     ["#settings/appearance", "settings", "#settings", "Settings"],
     ["#settings/health", "settings", "#settings", "Settings"],
     ["#settings/session", "settings", "#settings", "Settings"],
@@ -1022,22 +1059,18 @@ async function navigationRule(page, { phone }) {
       assert.equal(overflow, undefined, `Horizontal overflow (${overflow}) at ${new URL(page.url()).hash} (${colorScheme})`);
     }
   }
-  for (const [hash, title, phoneTitle = title] of [...roots.slice(1), roots[0]]) {
+  for (const [hash, title, picker, showHeading] of [...roots.slice(1), roots[0]]) {
     await enter(hash, hash.slice(1).split("/")[0]);
     await back.waitFor({ state: "hidden" });
     await breadcrumbs.waitFor({ state: phone ? "hidden" : "visible" });
     if (!phone) assert.equal(await current.innerText(), title);
-    else if (page.viewportSize().width === 390) {
-      const leading = await page.evaluate(() => {
-        const label = document.querySelector(".topbar :is(.analytics-page-picker, .system-picker) .analytics-picker-btn span")
-          ?? document.querySelector("#page-title");
-        const range = document.createRange();
-        range.selectNodeContents(label);
-        return { x: range.getBoundingClientRect().left, text: label.textContent };
+    else {
+      const leadingX = page.viewportSize().width === 390 ? 32 : undefined;
+      await assertPhoneTitle(page, {
+        title, picker, leadingX, showHeading,
+        geometry: hash.startsWith("#analytics") || hash.startsWith("#adoption") || hash.startsWith("#system"),
       });
-      assert(Math.abs(leading.x - 32) <= 1, `${hash} title should start within 1 px of x=32 (got ${leading.x})`);
-      assert(leading.text.startsWith(phoneTitle));
-      if (hash === "#control/pairing") {
+      if (leadingX !== undefined && hash === "#control/pairing") {
         const card = page.locator(".control-card").filter({ has: heading(page, "Pair new machine") });
         const pair = button(card, /^(Pair machine|Start pairing)$/);
         await pair.scrollIntoViewIfNeeded();
@@ -1046,6 +1079,25 @@ async function navigationRule(page, { phone }) {
       }
     }
     await layout();
+  }
+  if (phone) {
+    const leadingX = page.viewportSize().width === 390 ? 32 : undefined;
+    for (const [tab, label] of [["activity", "Activity"], ["digest", "Digest"], ["data-health", "Data Health"]]) {
+      await enter(`#system?tab=${tab}`, "system");
+      await back.waitFor({ state: "hidden" });
+      await assertPhoneTitle(page, { title: "System & Health", picker: `System & Health · ${label}`, leadingX, showHeading: false, geometry: true });
+    }
+    await enter("#system?tab=alerts", "system");
+    await back.waitFor({ state: "hidden" });
+    await assertPhoneTitle(page, { title: "Alerts", picker: "Alerts", leadingX, showHeading: false, geometry: true });
+    const alerts = button(page.locator(".topbar"), "Alerts");
+    await alerts.click();
+    const hosts = page.locator("#system-mobile-sections").getByRole("menuitem", { name: /^Hosts\b/ });
+    const bounds = await alerts.boundingBox();
+    assert(bounds?.width >= 44 && bounds?.height >= 44, "Alerts needs a 44px target");
+    await hosts.click();
+    await page.locator("#system-hosts").waitFor();
+    await assertPhoneTitle(page, { title: "System & Health", picker: "System & Health · Hosts", leadingX, showHeading: false, geometry: true });
   }
   const gaps = [];
   const firstCard = ".pulse-hero, .pulse-stats, .inbox-head, .inbox-list, .fleet-section.card, .lane-detail-head, .card, .band";
@@ -1064,7 +1116,7 @@ async function navigationRule(page, { phone }) {
   const spacingIssues = spacingFindings(gaps.map(([page, top]) => ({ page, top })));
   assert.equal(spacingIssues.length, 0, spacingIssues.join("\n"));
   const url = new URL(page.url());
-  for (const [hash, key, parent, title] of drills) {
+  for (const [hash, key, parent, title, semanticTitle, picker, showHeading] of drills) {
     for (const direct of phone ? [true, false] : [true]) {
       if (direct) {
         const directUrl = new URL(hash, url);
@@ -1076,7 +1128,9 @@ async function navigationRule(page, { phone }) {
         await enter(hash, key);
       }
       await back.waitFor({ state: phone ? "visible" : "hidden" });
-      if (phone) await assertDrillHeader(page, title);
+      if (phone) await assertDrillHeader(page, title, semanticTitle, picker,
+        showHeading ?? !picker,
+        hash.startsWith("#analytics/") || hash.startsWith("#adoption"));
       else {
         const ancestor = breadcrumbs.locator(`a[href="${parent}"]`);
         await ancestor.waitFor();
@@ -1088,6 +1142,13 @@ async function navigationRule(page, { phone }) {
       await pressBack(page, "app", title);
       await at(page, parent, parent.startsWith("#adoption/") ? "adoption" : undefined);
     }
+  }
+  if (phone) {
+    await enter("#analytics/cost", "analytics");
+    await button(page.locator(".topbar"), "Cost").and(page.locator(":focus")).waitFor();
+    await pick(page, "Cost", "Health");
+    await at(page, "#analytics/health", "analytics");
+    await assertDrillHeader(page, "Analytics", "health", "Health", false, true);
   }
   await enter("#lane/release-engineering/workers", "lane-detail");
   const history = page.locator("section.band-group").filter({ has: page.getByRole("heading", { name: "Session History", exact: true }) });
@@ -1445,6 +1506,8 @@ async function homeDrillins(page, { phone }) {
     assert(position.end <= position.bottom + 1 || position.end - position.y > position.bottom - position.top,
       `Target ${id} should fit above the bottom tabs when possible`);
     assert.equal(position.outline, "none");
+    if (phone && id === "spend") await assertDrillHeader(page, "Home", "cost", "Cost", false, true);
+    if (phone && id === "uptime") await assertDrillHeader(page, "Home", "System & Health", "System & Health · Hosts", true, true);
     await pressBack(page, kind, "Home");
     await at(page, "#home");
     await page.waitForFunction((offset) => window.scrollY === offset, y);
@@ -1955,6 +2018,28 @@ const ostromOwnerJourneys = [
   ["ostrom-owner-spend-context", "#home", ownerSpendContext],
 ];
 
+async function visibleIconNames(page, _settings, state) {
+  // Synthetic case to exercise the browser rule. The dashboard uses inline SVGs.
+  await page.setContent(`
+    <p id="literal-copy">arrow_back</p>
+    <button aria-label="Back" style="width: 44px; height: 44px">
+      <svg aria-hidden="true" width="20" height="20" viewBox="0 0 20 20">
+        <title>arrow_back</title><path d="m9 4-6 6 6 6m-6-6h14" fill="none" stroke="currentColor"/>
+      </svg>
+    </button>
+    <span class="material-icons" hidden>expand_more</span>
+    <span class="material-symbols-outlined" aria-hidden="true"
+      style="font-family: 'Material Symbols Outlined', sans-serif">arrow_back</span>
+  `);
+  await page.locator("#literal-copy").waitFor();
+  await button(page, "Back").locator("svg").waitFor();
+  await page.evaluate(() => document.fonts.ready.then(() => undefined));
+  state.findings = await page.evaluate(inspectVisibleIconNames);
+  assert.deepEqual(state.findings, [{ rule: "visible-icon-name", label: "arrow_back" }]);
+  await page.locator(".material-symbols-outlined").evaluate((node) => node.remove());
+  assert.deepEqual(await page.evaluate(inspectVisibleIconNames), []);
+}
+
 const journeys = [
   ["filter-persistence", "#home", filterPersistence],
   ["ui-28-pulse-alert-sheet", "#home", pulseAlertSheet],
@@ -2027,6 +2112,7 @@ export async function captureJourneys(browser, candidateUrl, output, { viewport,
   if ([390, 1280].includes(viewport.width)) scheduled.push(...ostromOwnerJourneys);
   if (viewport.width === 390) {
     scheduled.push(...sharedOwnerJourneys);
+    scheduled.push(["visible-icon-names", "#home", visibleIconNames]);
     if (browserName === "chromium") {
       scheduled.push(["ostrom-owner-refresh", "#home", ownerRefreshPresentation, {
         isMobile: true, hasTouch: true, reducedMotion: "no-preference",
