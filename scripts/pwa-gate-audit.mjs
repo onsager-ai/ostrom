@@ -414,7 +414,7 @@ async function inspectAnalyticsTabs(page, state, label, visual) {
       const cost = page.locator("#analytics-cost");
       const chart = cost.locator('[data-metric="pricedUsd"]');
       await chart.waitFor();
-      const freshness = cost.locator(".stale-dot-btn");
+      const freshness = cost.locator(".stale-dot-btn:visible");
       if (await freshness.count() && (!(await freshness.first().isEnabled())
         || !(await freshness.first().getAttribute("aria-label")))) {
         throw new Error("Cost Today must keep a rendered freshness control accessible");
