@@ -2715,14 +2715,20 @@ test("Analytics switches between five accessible panels with shared range contro
   assert.match(html, /\.topbar \.analytics-picker-btn \{ font-size: 18px; font-weight: 700/);
 });
 
-function analyticsFixture(t: TestContext, now = "2026-12-03T09:00:00.000Z") {
+function analyticsFixture(t: TestContext, now = "2026-12-03T09:00:00.000Z", {
+  currentMerges = true, fixedPromptBaseline = true,
+} = {}) {
   class FixedDate extends Date {
     static override now() { return Date.parse(now); }
   }
-  const store = PlatformStore.open(":memory:", { now: () => now, promptBaseline: { perDay: 53, label: "Nov", source: null } });
+  const store = PlatformStore.open(":memory:", {
+    now: () => now, promptBaseline: fixedPromptBaseline ? { perDay: 53, label: "Nov", source: null } : null,
+  });
   t.after(() => store.close());
   const repository = "org/a-long-repository-name-for-the-mobile-layout";
-  store.upsertGitHubMergedPrs(["2026-11-21", "2026-11-22", "2026-11-28", "2026-11-29", "2026-12-03"]
+  const mergeDays = ["2026-11-21", "2026-11-22"];
+  if (currentMerges) mergeDays.push("2026-11-28", "2026-11-29", "2026-12-03");
+  store.upsertGitHubMergedPrs(mergeDays
     .map((day, index) => ({ number: index + 1, repository, mergedAt: `${day}T03:00:00.000Z` })));
   store.upsertOwnerInteractionRollup({ hostId: "example", coverageStartAt: "2026-11-20T00:00:00.000Z",
     days: ([
@@ -2772,15 +2778,12 @@ test("Delivery marks the 08 hour unavailable when one of three hosts last synced
 
 test("local seven-day Delivery shows the observed-through hour when hourly coverage is unavailable", async (t) => {
   const fixture = analyticsFixture(t);
-  const browser = await previewFunctions(true, (path) => {
-    const data = fixture.responseFor(path);
-    if (!path.startsWith("/v1/factory?")) return data;
-    const factory = Object(data);
-    return { ...factory, hourlyAvailable: undefined, ownerInteractionsPerUnit: {
-      ...factory.ownerInteractionsPerUnit, ownerInteractions: 10, decisionPrompts: 5,
-      decisionPromptsPerDay: 5, value: 2, interactionsPerMergedPr: 2, observedThroughAt: "2026-12-03T08:00:00.000Z",
-    } };
-  }, { hash: "#analytics", timeZone: "Asia/Shanghai", globals: fixture.globals });
+  fixture.store.upsertOwnerInteractionRollup({ hostId: "example", coverageStartAt: "2026-11-20T00:00:00.000Z", days: [], hours: [
+    { hourUtc: "2026-12-03T07", typedMessages: 1, cardAnswers: 1, secretPrompts: 0, secretSaved: 0 },
+  ] });
+  const browser = await previewFunctions(true, fixture.responseFor, {
+    hash: "#analytics", timeZone: "Asia/Shanghai", globals: fixture.globals,
+  });
   await browserTurn();
   const delivery = analyticsPanelsOf(browser.element("view"))[0]!;
   assert.match(previewText(delivery), /Fixed Nov baseline · 53\/day · through 2026-12-03 16:00 UTC\+8/);
@@ -3060,14 +3063,8 @@ test("phone title menus contain only the views of their own page", async () => {
 });
 
 test("Analytics KPI cards explain unavailable values", async (t) => {
-  const fixture = analyticsFixture(t);
-  const browser = await previewFunctions(true, (path) => {
-    const result = fixture.responseFor(path);
-    if (!path.startsWith("/v1/factory?")) return result;
-    const factory = Object(result);
-    return { ...factory, ownerInteractionsPerUnit: { ...factory.ownerInteractionsPerUnit,
-      mergedPrs: 0, interactionsPerMergedPr: null, value: null, missingReason: "No merged PRs in this range" } };
-  }, { hash: "#analytics", globals: fixture.globals });
+  const fixture = analyticsFixture(t, undefined, { currentMerges: false });
+  const browser = await previewFunctions(true, fixture.responseFor, { hash: "#analytics", globals: fixture.globals });
   await browserTurn();
   const panels = analyticsPanelsOf(browser.element("view"));
   const missing = panels.flatMap((panel) => panel.querySelectorAll(".kpi-cell"))
@@ -3270,14 +3267,17 @@ test("flexible Factory trends select seven series, retain exact values and persi
   assert.match(previewText(chart), /Partial spend history/);
   toggles[5]?.events.get("click")?.();
   toggles[6]?.events.get("click")?.();
-  assert.match(previewText(chart.children[5]!), /\$[\d.]+/, "the USD axis appears for dollar series");
+  const plot = chart.querySelector(".trend-plot");
+  assert(plot);
+  assert(plot.querySelectorAll("text").some(({ textContent }) => /^\$[\d.]+$/.test(textContent)),
+    "the USD axis appears for dollar series");
   const normalized = previewNodes(chart).find((node) => node.tag === "button" && node.textContent === "Normalized");
   normalized?.events.get("click")?.();
   assert.equal(normalized?.attrs.get("aria-pressed"), "true");
   assert.match(previewText(chart), /100%/);
-  const spendPoints = previewNodes(chart.children[5]!).filter((node) => node.tag === "circle" && node.attrs.get("stroke") === "var(--trend-spend)");
+  const spendPoints = plot.querySelectorAll("circle").filter((node) => node.attrs.get("stroke") === "var(--trend-spend)");
   assert.equal(spendPoints.length, 1, "unavailable spend leaves a gap");
-  chart.children[6]?.children[0]?.events.get("click")?.();
+  chart.querySelector(".trend-inspect-nav")?.children[0]?.events.get("click")?.();
   assert.match(previewText(chart), /Spend: \$12\.50/);
   assert.match(previewText(chart), /Spend ÷ goals finished: \$12\.50/);
   assert.equal(storage.get("ostrom-preview-trends-normalized"), "true");
@@ -4088,11 +4088,8 @@ test("Analytics Quality preserves cached checkpoints during an isolated feed out
 });
 
 test("an unconfigured Semon integration shows optional states and generic plan allocation", async (t) => {
-  const fixture = analyticsFixture(t);
+  const fixture = analyticsFixture(t, undefined, { fixedPromptBaseline: false });
   const browser = await previewFunctions(true, (path) => {
-    if (path.startsWith("/v1/factory?")) return fixture.store.readFactoryMetricsForRange(
-      Object.fromEntries(new URL(path, "https://ostrom.invalid").searchParams), undefined, null,
-    );
     if (path === "/v1/semon/analytics") return { snapshots: [], spend: null, checkpoints: null, tasks: null };
     if (path === "/v1/dashboard" || path === "/v1/health/summary") {
       return { ...Object(fixture.responseFor(path)), hasSemonDigest: false, sourceFreshness: [] };
