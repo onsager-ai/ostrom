@@ -303,7 +303,7 @@ for (const browserType of [chromium, webkit]) {
           const trigger = page.locator(`[aria-controls="${menuId}"]`);
           const menu = page.locator(`#${menuId}`);
           await trigger.click();
-          await menu.getByRole("menuitem", { name: "Clear", exact: true }).click();
+          await menu.getByRole("menuitem", { name: surface === "analytics" ? "Clear range" : "Clear", exact: true }).click();
           await field.waitFor({ state: "hidden" });
           await trigger.click();
           await menu.getByRole("menuitem", { name: "Custom", exact: true }).click();
