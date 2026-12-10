@@ -1833,7 +1833,7 @@ test("Duhem #9 preview pins opaque mobile chrome and reserves the iOS safe areas
   assert.doesNotMatch(css, /(?:^|\n)\s*(?:html|body|#app)\s*\{[^}]*backdrop-filter/);
   assert.match(css, /\.app > div \{[^}]*--topbar-height: calc\(env\(safe-area-inset-top, 0px\) \+ var\(--topbar-content-height\) \+ 12px\);\s*padding-top: var\(--topbar-height\)/);
   assert.match(css, /#page-title \{ font-size: 18px; line-height: 1\.15; font-weight: 700 \}/);
-  assert.match(css, /\.topbar:has\(#back-btn:not\(\[hidden\]\)\) #page-title \{[^}]*overflow: visible; white-space: normal/);
+  assert.match(css, /\.topbar:has\(#back-btn:not\(\[hidden\]\)\):not\(:has\(\.analytics-page-picker\)\) #page-title \{[^}]*overflow: visible; white-space: normal/);
   assert.match(css, /\.page-title \{[^}]*text-overflow: ellipsis; white-space: nowrap/);
   assert.match(css, /\.brand-mark \{ width: 22px; height: 22px/);
   assert.match(html, /<div class="topbar-left">[\s\S]*?<svg class="brand-mark"[\s\S]*?<h1 id="page-title"/);
@@ -2742,7 +2742,7 @@ test("phone Analytics shows a single title and shares range and comparison setti
   assert.deepEqual(rangeItems.map(({ textContent }) => textContent), ["Today", "24h", "7d", "30d", "Custom"]);
   assert.equal(browser.element("page-title").textContent, "Analytics");
   assert.equal(previewText(picker), "Delivery ▾");
-  assert.match(html, /\.topbar:not\(:has\(#back-btn:not\(\[hidden\]\)\)\):has\(:is\(\.system-picker, \.analytics-page-picker\)\) #page-title \{\s*position: absolute/);
+  assert.match(html, /\.topbar:has\(\.analytics-page-picker\) #page-title,\s*\.topbar:not\(:has\(#back-btn:not\(\[hidden\]\)\)\):has\(\.system-picker\) #page-title \{\s*position: absolute/);
   assert.doesNotMatch(html, /analytics-compare-mobile/);
   assert.equal(previewText(range), "7d ▾");
   assert.equal(range.getAttribute("aria-label"), "7d, Compare prior period on");

@@ -4,6 +4,7 @@ import { pathToFileURL } from "node:url";
 
 import { captureJourneys } from "./pwa-gate/journeys.mjs";
 import { validateSanitizedFixture } from "./pwa-gate/sanitize-fixture.mjs";
+import { inspectVisibleIconNames } from "./pwa-gate/visible-icon-names.mjs";
 
 const [, , candidateUrl, output, candidateSha, baseSha, baseUrl] = process.argv;
 const fixture = process.env.PWA_GATE_FIXTURE
@@ -315,7 +316,15 @@ function statesFor(selectedFlows, widths) {
     return colorSchemes.map((colorScheme) => ({ flow, hash, settle, width, height, colorScheme }));
   }));
 }
-const chromiumStates = statesFor(flows, viewports);
+const headerFlows = [
+  ["header-cost", "#analytics/cost?range=today", async (page) => {
+    await page.locator('#view[data-view-ready="analytics"] #analytics-cost').waitFor();
+  }],
+  ["header-lane-detail", releaseRoute, async (page) => {
+    await page.locator('.topbar #page-title:text-is("Release Engineering")').waitFor();
+  }],
+];
+const chromiumStates = [...statesFor(flows, viewports), ...statesFor(headerFlows, [[390, 844]])];
 const webkitStates = statesFor(flows.filter(([flow]) => ["home", "lanes", "analytics"].includes(flow)), journeyViewports);
 
 // Earlier dashboard versions have one scrolling page. Their Analytics sample is already complete.
@@ -633,9 +642,11 @@ async function capture(browser, label, url, states, visual = true) {
           throw new Error("Missing audit coverage for the expected viewport");
         }
       }
+      state.issues.push(...await page.evaluate(inspectVisibleIconNames));
       const screenshot = `${folder}/${flow}-${width}-${colorScheme}.png`;
       const path = join(output, screenshot);
-      await page.screenshot({ path, fullPage: true, animations: "disabled" });
+      if (flow.startsWith("header-")) await page.locator(".topbar").screenshot({ path, animations: "disabled" });
+      else await page.screenshot({ path, fullPage: true, animations: "disabled" });
       if (!(await stat(path)).size) throw new Error("Audit screenshot is empty");
       state.screenshot = screenshot;
       if (flow === "home") {
