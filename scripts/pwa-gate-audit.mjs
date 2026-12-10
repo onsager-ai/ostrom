@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { mkdir, readFile, stat, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
@@ -6,9 +7,8 @@ import { captureJourneys } from "./pwa-gate/journeys.mjs";
 import { validateSanitizedFixture } from "./pwa-gate/sanitize-fixture.mjs";
 
 const [, , candidateUrl, output, candidateSha, baseSha, baseUrl] = process.argv;
-const fixture = process.env.PWA_GATE_FIXTURE
-  ? validateSanitizedFixture(JSON.parse(await readFile(process.env.PWA_GATE_FIXTURE, "utf8")))
-  : undefined;
+const fixtureBytes = process.env.PWA_GATE_FIXTURE ? await readFile(process.env.PWA_GATE_FIXTURE) : undefined;
+const fixture = fixtureBytes && validateSanitizedFixture(JSON.parse(fixtureBytes.toString("utf8")));
 const now = Date.parse(process.env.PWA_GATE_NOW ?? fixture?.capturedAt ?? new Date().toISOString());
 if (!Number.isFinite(now) || (fixture && now !== Date.parse(fixture.capturedAt))) {
   throw new Error("The audit clock must match the fixture capture time");
@@ -101,6 +101,38 @@ const flows = [
     if (fixture && label === "candidate") {
       await page.locator('#analytics-delivery[data-freshness-state="stale"] .stale-dot-btn').waitFor();
     }
+  }],
+  ["analytics-cost", "#analytics/cost?range=today&compare=on", async (page, label) => {
+    const panel = page.locator("#analytics-cost");
+    const spend = panel.locator('[data-drill-target="spend"]');
+    await spend.locator('.kpi-lbl:text-is("Today\'s spend")').waitFor();
+    await spend.locator(".kpi-val").waitFor();
+    const heading = page.locator("#page-title");
+    await heading.waitFor();
+    const picker = page.locator("#analytics-topbar-view").getByRole("button", { name: "Cost", exact: true });
+    await picker.waitFor();
+    if ((await picker.locator("span").first().innerText()).trim() !== "Cost") {
+      throw new Error("The Cost picker label must read Cost");
+    }
+    const generatedTitleText = await page.locator("#page-title, #analytics-topbar-view .analytics-picker-btn, #analytics-topbar-view .analytics-picker-btn > span:first-child")
+      .evaluateAll((nodes) => nodes.flatMap((node) => ["::before", "::after"].map((pseudo) => getComputedStyle(node, pseudo).content))
+        .filter((content) => !["none", "normal", '""'].includes(content)));
+    if (generatedTitleText.length) throw new Error("The Cost title includes generated text");
+    if (label === "base") return;
+    const accessibleHeading = heading.and(page.getByRole("heading", { name: "Cost", exact: true }));
+    if (!(await accessibleHeading.count()) || (await heading.innerText()).trim() !== "Cost") {
+      throw new Error("The Cost heading and picker label must read Cost");
+    }
+    const chart = panel.locator('[data-metric="pricedUsd"]');
+    await chart.getByRole("heading", { name: "Hourly spend", exact: true }).waitFor();
+    await chart.locator(".analytics-compare-legend").waitFor();
+    const legend = await chart.locator(".analytics-compare-item").allInnerTexts();
+    if (legend.join(",") !== "Today,Yesterday"
+      || !(await chart.locator('rect[fill="var(--trend-spend)"]').count())
+      || !(await chart.locator('rect[fill="transparent"][stroke="var(--trend-spend)"]').count())) {
+      throw new Error("The hourly Cost comparison must label its filled Today bars and outlined Yesterday bars");
+    }
+    await spend.locator('.pulse-spark path[d*="L"]').waitFor();
   }],
   ["lane-detail", releaseRoute, async (page, label) => {
     await page.getByRole("heading", { name: "This week", exact: true }).waitFor();
@@ -235,6 +267,24 @@ function inspectPage() {
   for (let text = walker.nextNode(); text; text = walker.nextNode()) {
     const label = text.textContent.trim();
     const element = text.parentElement;
+    if (/^(?:cost|home|search|settings|menu|close|refresh)$/.test(label)
+      && element instanceof HTMLElement && element.childNodes.length === 1
+      && [...element.classList].some((name) => /^(?:material-icons|material-symbols|icon-font)(?:-[\w-]+)?$/.test(name))
+      && participates(element) && !element.closest(".sr-only") && rgba(style(element).color)[3] > 0) {
+      range.selectNodeContents(text);
+      const { width, height } = range.getBoundingClientRect();
+      if (width > 0 && height > 0) {
+        // A working icon font shapes the token into a glyph. Fallback text keeps its
+        // width when ligatures are disabled.
+        const inlineStyle = element.getAttribute("style");
+        element.style.setProperty("font-variant-ligatures", "none", "important");
+        element.style.setProperty("font-feature-settings", '"liga" 0', "important");
+        const unligatedWidth = range.getBoundingClientRect().width;
+        if (inlineStyle === null) element.removeAttribute("style");
+        else element.setAttribute("style", inlineStyle);
+        if (Math.abs(width - unligatedWidth) < 0.5) issues.push({ rule: "visible-icon-name", token: label });
+      }
+    }
     if (!label || element.closest("script, style, textarea, select, [aria-hidden=true]:not(svg), .sr-only") || !participates(element)) continue;
     range.selectNodeContents(text);
     if (![...range.getClientRects()].some(({ width, height }) => width > 0 && height > 0)) continue;
@@ -311,6 +361,7 @@ const journeySizes = [...journeyViewports, [1440, 900]];
 const colorSchemes = ["light", "dark"];
 function statesFor(selectedFlows, widths) {
   return selectedFlows.flatMap(([flow, hash, settle]) => widths.flatMap(([width, height]) => {
+    if (flow === "analytics-cost") return width === 390 ? [{ flow, hash, settle, width, height, colorScheme: "dark" }] : [];
     if (["decisions", "system", "orchestration"].includes(flow) && width !== 390 && width !== 1280) return [];
     return colorSchemes.map((colorScheme) => ({ flow, hash, settle, width, height, colorScheme }));
   }));
@@ -396,6 +447,9 @@ async function inspectAnalyticsTabs(page, state, label, visual) {
     }
     if (name === "Cost" && label === "candidate") {
       const cost = page.locator("#analytics-cost");
+      if (!mobile && (await tabList.getByRole("tab", { name: "Cost", exact: true }).innerText()).trim() !== "Cost") {
+        throw new Error("The visible Cost tab label must match its accessible name");
+      }
       await cost.locator('[data-drill-target="spend"] .kpi-val').waitFor();
       const copy = /\b(?:exact[\s\p{Pd}]*priced|source[\s\p{Pd}]*reported|coverage|metered|digest[\s\p{Pd}]*tokens)\b/iu;
       if (copy.test(await cost.innerText())) throw new Error("Cost contains technical pricing copy");
@@ -589,6 +643,34 @@ async function systemFreshness(page) {
   }
 }
 
+async function verifySyntheticIconName(page) {
+  const clean = (await page.evaluate(inspectPage)).issues.filter(({ rule }) => rule === "visible-icon-name");
+  if (clean.length) throw new Error("The unmodified Cost view has a visible icon name");
+  const samples = await page.locator("#page-title").evaluateHandle((heading) => {
+    const samples = document.createElement("span");
+    samples.dataset.syntheticIconNameProbe = "";
+    samples.setAttribute("aria-hidden", "true");
+    // Simulate a missing icon font and include ordinary text, an SVG and hidden tokens.
+    samples.innerHTML = '<span class="material-symbols-outlined" style="font-family:sans-serif">cost</span> '
+      + '<span>cost</span> <span class="material-symbols-outlined">Cost</span> '
+      + '<svg class="material-symbols-outlined" width="16" height="16"><title>cost</title><circle cx="8" cy="8" r="4"/></svg>'
+      + '<span class="material-symbols-outlined" hidden>cost</span>'
+      + '<span class="material-symbols-outlined" style="opacity:0">cost</span> ';
+    heading.prepend(samples);
+    return samples;
+  });
+  try {
+    const findings = (await page.evaluate(inspectPage)).issues.filter(({ rule }) => rule === "visible-icon-name");
+    if (findings.length !== 1 || findings[0].token !== "cost") {
+      throw new Error(`The synthetic icon-name probe expected one visible cost token: ${JSON.stringify(findings)}`);
+    }
+    return { synthetic: true, findings };
+  } finally {
+    await samples.evaluate((node) => node.remove());
+    await samples.dispose();
+  }
+}
+
 async function capture(browser, label, url, states, visual = true) {
   const report = { expectedStates: states.length, states: [], errors: [] };
   const folder = visual ? label : "webkit";
@@ -638,6 +720,10 @@ async function capture(browser, label, url, states, visual = true) {
       await page.screenshot({ path, fullPage: true, animations: "disabled" });
       if (!(await stat(path)).size) throw new Error("Audit screenshot is empty");
       state.screenshot = screenshot;
+      if (flow === "analytics-cost") {
+        state.costHeading = (await page.locator("#page-title").innerText()).trim();
+        if (label === "candidate") state.syntheticIconNameProbe = await verifySyntheticIconName(page);
+      }
       if (flow === "home") {
         if (label === "candidate") await homeDecision(page);
         await inspectHomeAlerts(page, state, label, visual);
@@ -697,6 +783,10 @@ const pairs = chromiumStates.map(({ flow, width, height, colorScheme }, index) =
 }));
 const manifest = {
   candidateSha, baseSha, visualChanges: Boolean(baseUrl),
+  fixtureVersion: fixture?.fixtureVersion ?? "seeded-preview",
+  fixtureSha256: fixtureBytes ? createHash("sha256").update(fixtureBytes).digest("hex") : null,
+  capturedAt: new Date(now).toISOString(),
+  timeZone,
   comparison: baseUrl ? "visual files changed" : "no visual files changed",
   pairs,
 };
