@@ -261,6 +261,7 @@ const spendV2 = fields({
   pricing_coverage: fields({ today: coverageV2, prev_7d: coverageV2 }),
   window: fields({
     range: nullable(oneOf("today", "7d", "30d", "90d")), from_date: day, to_date: day,
+    end: optional(timestamp),
     granularity: oneOf("hour", "day"), tz: nonempty, current: costV2, prior_comparable: costV2,
     ...cacheUnknownFields, ...cacheEstimateFields, cache_estimation: cacheEstimation,
     buckets: rows(fields({ ...cacheUnknownFields, ...cacheEstimateFields, bucket: windowBucket, exact_usd: amount, metered_exact_plus_proxy_usd: amount,

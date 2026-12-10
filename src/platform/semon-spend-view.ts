@@ -327,10 +327,16 @@ export function projectFactorySpend(metrics: FactoryRangeMetrics, bundle: Window
     ? bucketsWithSpend === 0 ? null : spendRows.reduce((sum, row) => sum + (row.pricedUsd ?? 0), 0)
     : totals ? isToday ? todayTotalMeteredUsd(totals) : windowExactUsd(totals, totals.priced_steps, totals.unpriced_steps) : null;
   const estimatedUsd = isToday ? undefined : partialWindow ? bucketEstimatedUsd : totals?.cache_estimated_usd;
+  // Use the same selected calendar window as the exact subtotal. The rolling UTC totals cover a different interval.
+  const weekAmounts = metrics.range === "7d" && window?.range === "7d"
+    && window.tz === metrics.timeZone && window.granularity === metrics.granularity
+    && zone.start(window.from_date) === start && zone.start(offsetDay(window.to_date, 1)) === end
+    && cutoff >= start && cutoff < end && (window.end === undefined || Date.parse(window.end) === cutoff)
+    ? spendAmounts([window.current]) : null;
   const pricedSteps = partialWindow ? spendRows.reduce((sum, row) => sum + (row.pricedSteps ?? 0), 0) : totals?.priced_steps ?? 0;
   const unpricedSteps = partialWindow ? spendRows.reduce((sum, row) => sum + (row.unpricedSteps ?? 0), 0) : totals?.unpriced_steps ?? 0;
   const { completedGoals, mergedPrs } = metrics.ownerInteractionsPerUnit;
-  const todayTotal = today ? todaySpendAmounts([today.window?.current ?? today.totals.today]) : null;
+  const todayTotal = today ? spendAmounts([today.window?.current ?? today.totals.today]) : null;
   return {
     ...metrics, series, ...(spendSeries && { spendSeries }), spendTimeZone: metrics.timeZone,
     todayPricedUsd: todayTotal?.exactUsd ?? (todayTotal && todayTotal.knownCacheProxyUsd > 0 ? todayTotal.knownCacheProxyUsd : null),
@@ -339,6 +345,7 @@ export function projectFactorySpend(metrics: FactoryRangeMetrics, bundle: Window
     spend: {
       rollupPaused: false, observedAt: at, todayObservedAt: today?.generated_at_utc ?? null, pricedUsd, pricedSteps, unpricedSteps,
       ...(estimatedUsd !== undefined && { estimatedUsd, usdEstimated: true }),
+      ...(weekAmounts && { knownCacheProxyUsd: weekAmounts.knownCacheProxyUsd, antigravityListUsd: weekAmounts.antigravityListUsd }),
       stale: (bundle.requested === null && metrics.range === "today" ? stale?.today : stale?.requested) === true,
       todayStale: stale?.today === true, completedGoals, mergedPrs,
       unpricedShare: ratio(unpricedSteps, pricedSteps + unpricedSteps), bucketsWithSpend, bucketsMissingSpend,
@@ -420,7 +427,7 @@ function hasTodayUsage(row: TodayCost) {
     || row.usd_est != null || todayCacheUnknown(row);
 }
 
-function todaySpendAmounts(rows: TodayCost[]): AnalyticsTodaySpend {
+function spendAmounts(rows: TodayCost[]): AnalyticsTodaySpend {
   const total: AnalyticsTodaySpend = { exactUsd: null, knownCacheProxyUsd: 0, cacheUnknownRange: null, antigravityListUsd: 0, partial: false };
   let hasUsage = false;
   let exactUsd = 0;
@@ -454,8 +461,8 @@ function todaySpendBreakdown(
   if (window.range !== "today" || window.tz !== metrics.timeZone || window.from_date !== day || window.to_date !== day
     || cutoff < start || cutoff > Date.parse(metrics.to) || zone.day(cutoff) !== day) return null;
 
-  const total = todaySpendAmounts([window.current]);
-  const prior = todaySpendAmounts([window.prior_comparable]);
+  const total = spendAmounts([window.current]);
+  const prior = spendAmounts([window.prior_comparable]);
   const elapsed = cutoff - start;
   const previous = previousDayWindow(zone, start, elapsed);
   // Row-level prior amounts carry no pricing coverage. Only the aggregate can be compared.
@@ -468,14 +475,14 @@ function todaySpendBreakdown(
     (b.exactUsd ?? 0) + b.knownCacheProxyUsd - (a.exactUsd ?? 0) - a.knownCacheProxyUsd
     || Number(b.partial) - Number(a.partial) || b.antigravityListUsd - a.antigravityListUsd;
   const byLane = [...Map.groupBy(window.by_scope, mapScopeToLane)]
-    .map(([lane, rows]) => ({ lane, ...todaySpendAmounts(rows) }))
+    .map(([lane, rows]) => ({ lane, ...spendAmounts(rows) }))
     .sort((a, b) => bySpend(a, b) || a.lane.localeCompare(b.lane)).slice(0, 10);
   const antigravitySubscription = report.billing_headline.subscription_list_equivalent.some(({ route, kind }) =>
     route === "antigravity" && kind === "point");
   const byModel = [...Map.groupBy(windowModelRows(window).filter(hasTodayUsage), ({ harness, model }) => JSON.stringify([harness, model]))]
     .map(([, rows]) => {
       const { harness, model } = rows[0]!;
-      const spend = todaySpendAmounts(rows);
+      const spend = spendAmounts(rows);
       // The model estimate can include catalog and fallback list prices in the same row.
       if (harness === "antigravity" && antigravitySubscription) {
         spend.antigravityListUsd = rows.reduce((sum, row) => sum + (row.metered_exact_plus_proxy_usd === 0

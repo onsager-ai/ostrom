@@ -5546,6 +5546,8 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
     .replace(/\bdigest[\s\p{Pd}]*tokens\b/giu, "usage");
   const cacheRangeLabel = ([low, high]) => `${money(low)}–${money(high)} cache range`;
   const cacheEstimateLabel = (usd) => `${spendMoney(usd)} estimated (cache split from backtest)`;
+  const knownCacheProxyLabel = (usd) => `${money(usd)} known-cache proxy`;
+  const planListLabel = (usd) => `${usd < 0.01 ? "<$0.01" : money(usd)} plan list estimate`;
   function cacheEstimateUsage(estimated, unknown, unit) {
     if (!Number.isFinite(estimated)) return null;
     return `${number(estimated)}${Number.isFinite(unknown) ? ` of ${number(unknown)} cache-unknown` : ""} ${unit} estimated`;
@@ -5578,9 +5580,9 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
     const details = [
       ...(partial ? [cacheUnknownRange && !hasCacheEstimate ? "Pricing incomplete" : "Partial"] : []),
       ...(exactUsd !== null && (partial || knownCacheProxyUsd > 0 || antigravityListUsd > 0) ? ["Exact subtotal"] : []),
-      ...(knownCacheProxyUsd > 0 ? [exactUsd === null ? "Known-cache proxy" : `${money(knownCacheProxyUsd)} known-cache proxy`] : []),
+      ...(knownCacheProxyUsd > 0 ? [exactUsd === null ? "Known-cache proxy" : knownCacheProxyLabel(knownCacheProxyUsd)] : []),
       ...(hasCacheEstimate ? [cacheEstimateLabel(cacheEstimatedUsd)] : []),
-      ...(antigravityListUsd > 0 ? [`${antigravityListUsd < 0.01 ? "<$0.01" : money(antigravityListUsd)} plan list estimate`] : []),
+      ...(antigravityListUsd > 0 ? [planListLabel(antigravityListUsd)] : []),
     ];
     return { amount: exactUsd ?? (knownCacheProxyUsd > 0 ? knownCacheProxyUsd : null), detail: details.join(" · ") };
   }
@@ -5649,9 +5651,13 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
     const plan = digest || estimate?.planSpend?.observedAt ? estimate?.planSpend : null;
     const spendBadge = liveToday ? todayBadge : periodBadge(total, "pricedUsd", "priorPricedUsd");
     const hasCacheEstimate = Number.isFinite(cacheEstimate?.usd);
+    const { knownCacheProxyUsd, antigravityListUsd } = spend;
     const spendDetail = todayTotal ? todayTotal.detail : [
       cacheEstimate?.range && !hasCacheEstimate ? "Pricing incomplete" : explainSpend(total),
+      total > 0 && (knownCacheProxyUsd > 0 || antigravityListUsd > 0) ? "Exact subtotal" : null,
+      knownCacheProxyUsd > 0 ? knownCacheProxyLabel(knownCacheProxyUsd) : null,
       hasCacheEstimate ? cacheEstimateLabel(cacheEstimate.usd) : null,
+      antigravityListUsd > 0 ? planListLabel(antigravityListUsd) : null,
     ].filter(Boolean).join(" · ");
     const cacheDetails = cacheEstimate && (hasCacheEstimate || cacheEstimate.range) ? cacheEstimateDetails(cacheEstimate) : null;
     const spendCard = kpi(today ? "Today's spend" : "Spend", spendMoney(total), spendDetail,

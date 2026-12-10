@@ -229,6 +229,33 @@ test("Today shows selected-window exact spend, classified estimates, and partial
   assert.equal(view(report), null);
 });
 
+test("Factory week spend components use the selected calendar window and cutoff", (t) => {
+  const store = PlatformStore.open(":memory:");
+  t.after(() => store.close());
+  const now = semonFixtureTime;
+  const raw = semonSpendV2Fixture(now, { range: "7d", tz: "Asia/Shanghai" });
+  const today = parseSemonSpendV2(semonSpendV2Fixture(now, { range: "today" }));
+  const metrics = store.readFactoryMetricsForRange({ range: "7d", tz: "Asia/Shanghai" }, now);
+  const spend = (window: unknown, target = metrics) => projectFactorySpend(target, {
+    today, requested: window === null ? null : parseSemonSpendV2({ ...raw, window }),
+  }).spend;
+  const legacy = spend(raw.window);
+  assert.deepEqual([legacy.pricedUsd, legacy.knownCacheProxyUsd, legacy.antigravityListUsd], [4, 1, 2]);
+  const noPrice = spend({ ...raw.window, current: {
+    ...raw.window.current, exact_usd: 0, metered_exact_usd: 0, metered_exact_plus_proxy_usd: 0,
+    exact_plus_proxy_usd: 0, antigravity_list_usd: 0, priced_steps: 0,
+  } });
+  assert.deepEqual([noPrice.pricedUsd, noPrice.knownCacheProxyUsd, noPrice.antigravityListUsd], [null, 0, 0]);
+  for (const window of [null, { ...raw.window, range: "today" }, { ...raw.window, tz: "UTC" },
+    { ...raw.window, to_date: "2026-12-03" }, { ...raw.window, end: "2026-12-04T11:00:00Z" }]) {
+    const result = spend(window);
+    assert.equal(result.knownCacheProxyUsd, undefined);
+    assert.equal(result.antigravityListUsd, undefined);
+  }
+  const custom = store.readFactoryMetricsForRange({ from: "2026-12-02T12:00:00Z", to: now, tz: "Asia/Shanghai" }, now);
+  assert.equal(spend(raw.window, custom).knownCacheProxyUsd, undefined);
+});
+
 test("Today leaves zero hours without pricing coverage missing in a fractional-offset zone", (t) => {
   const store = PlatformStore.open(":memory:");
   t.after(() => store.close());

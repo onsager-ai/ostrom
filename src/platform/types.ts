@@ -780,6 +780,7 @@ export interface FactoryRangeMetrics extends CalendarZone {
   spend: { rollupPaused: boolean; observedAt: string | null; todayObservedAt: string | null; pricedUsd: number | null; pricedSteps: number; unpricedSteps: number; unpricedShare: number | null;
     stale?: boolean; todayStale?: boolean;
     estimatedUsd?: number; usdEstimated?: boolean;
+    knownCacheProxyUsd?: number; antigravityListUsd?: number;
     completedGoals?: number; mergedPrs?: number;
     costPerGoalDone: number | null;
     costPerMergedPr: number | null; bucketsWithSpend: number; bucketsMissingSpend: number; partialBackfill: boolean;
