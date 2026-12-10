@@ -215,6 +215,14 @@ test("Today shows selected-window exact spend, classified estimates, and partial
   assert.equal(view(report)?.priorExactUsd, null);
   report.window.prior_comparable.cache_unknown_steps = undefined;
   assert.equal(view(report)?.priorExactUsd, null);
+  const nativeZero = { ...report.window.current, total_tokens: 10, priced_steps: 1 };
+  report.window.current = nativeZero;
+  assert.equal(view(report)?.total.exactUsd, 0);
+  assert.equal(view(report)?.priorExactUsd, null);
+  report.window.prior_comparable = { ...nativeZero, priced_steps: 0 };
+  assert.equal(view(report)?.priorExactUsd, null);
+  report.window.prior_comparable = nativeZero;
+  assert.equal(view(report)?.priorExactUsd, 0);
   report.window.tz = "UTC";
   assert.equal(view(report), null);
 });
@@ -271,7 +279,7 @@ test("Today verifies the zone offset and keeps the actual start of a DST-shorten
   assert.deepEqual(points[0]?.spendInterval, { from: "2026-10-03T15:30:00.000Z", to: "2026-10-03T16:00:00.000Z" });
 });
 
-test("Today leaves plan-only spend and unit costs unavailable even with catalog-priced turns", (t) => {
+test("Today leaves plan-only spend and unit costs unavailable", (t) => {
   const now = "2026-12-04T12:30:00Z";
   const store = PlatformStore.open(":memory:", { now: () => now });
   t.after(() => store.close());
@@ -279,8 +287,8 @@ test("Today leaves plan-only spend and unit costs unavailable even with catalog-
   const metrics = store.readFactoryMetricsForRange({ range: "today" }, now, undefined, false);
   const raw = semonSpendV2Fixture(now, { range: "today", granularity: "hour" });
   const catalog = { ...raw.window.current, exact_usd: 0, metered_exact_usd: 0, metered_exact_plus_proxy_usd: 0,
-    exact_plus_proxy_usd: 3, antigravity_list_usd: 2, total_tokens: 10, priced_steps: 2, unpriced_steps: 0, unpriced_tokens: 0 };
-  const empty = { ...catalog, exact_plus_proxy_usd: 0, antigravity_list_usd: 0, total_tokens: 0, priced_steps: 0 };
+    exact_plus_proxy_usd: 3, antigravity_list_usd: 2, total_tokens: 10, priced_steps: 0, unpriced_steps: 0, unpriced_tokens: 0 };
+  const empty = { ...catalog, exact_plus_proxy_usd: 0, antigravity_list_usd: 0, total_tokens: 0 };
   const report = parseSemonSpendV2({ ...raw, billing_headline: { ...raw.billing_headline,
     subscription_list_equivalent: [{ route: "antigravity", label: "Antigravity", kind: "point",
       today_usd: 3, prev_7d_daily_avg_usd: null }],
@@ -295,7 +303,7 @@ test("Today leaves plan-only spend and unit costs unavailable even with catalog-
   assert.equal(series.find(({ bucket }) => bucket.endsWith("T10"))?.pricedUsd, 0);
   const plan = series.find(({ bucket }) => bucket.endsWith("T11"));
   assert.equal(plan?.mergedPrs, 1);
-  assert.equal(plan?.pricedSteps, 2);
+  assert.equal(plan?.pricedSteps, 0);
   assert.equal(plan?.pricedUsd, null);
   assert.equal(plan?.costPerMergedPr, null);
   assert.equal(spend.pricedUsd, null);
@@ -316,7 +324,7 @@ test("Today omits history-only models and uses classified Carbon fallback only a
     priced_steps: 0, unpriced_steps: 0, total_tokens: 0, unpriced_tokens: 0 };
   const report = parseSemonSpendV2({ ...raw, window: { ...raw.window, by_harness_model: [
     ...Array.from({ length: 11 }, (_, index) => ({ ...empty, model: `historic-${index}`, prior_exact_usd: 5 })),
-    { ...empty, model: "observed-zero", usd_est: 0 },
+    { ...empty, model: "observed-zero", total_tokens: 10, priced_steps: 1 },
     { ...empty, model: "unpriced", total_tokens: 100, unpriced_tokens: 100, unpriced_steps: 1 },
     { ...empty, harness: "antigravity", model: "gemini-4-carbon", total_tokens: 10, usd_est: 0.0000804 },
     { ...empty, harness: "antigravity", model: "gemini-4-carbon-mixed", total_tokens: 30, priced_steps: 1,

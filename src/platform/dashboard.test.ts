@@ -8381,16 +8381,23 @@ test("Analytics Cost shows one Today spend total and keeps timestamps in System 
   });
 });
 
-test("Today Cost shows missing prices for unpriced usage and preserves observed zero", async (t) => {
+test("Today Cost preserves observed zero with matching native pricing coverage", async (t) => {
   const now = "2026-12-04T12:30:00.000Z";
   const observedAt = "2026-12-04T12:20:00.000Z";
-  for (const priced of [false, true]) await t.test(priced ? "observed zero" : "one unpriced step", async (t) => {
+  const nativeZero = { exact_usd: 0, metered_exact_usd: 0, metered_exact_plus_proxy_usd: 0, exact_plus_proxy_usd: 0,
+    antigravity_list_usd: 0, total_tokens: 100, priced_steps: 1, unpriced_steps: 0, unpriced_tokens: 0,
+    cache_unknown_tokens: 0, cache_unknown_steps: 0 };
+  const cases = [
+    ["observed zero", nativeZero, 0],
+    ["no native priced steps", { ...nativeZero, priced_steps: 0 }, null],
+    ["one unpriced step", { ...nativeZero, priced_steps: 0, unpriced_steps: 1, unpriced_tokens: 100 }, null],
+    ["cache unknown", { ...nativeZero, cache_unknown_steps: 1, cache_unknown_tokens: 100 }, null],
+    ["conflicting plan valuation", { ...nativeZero, exact_plus_proxy_usd: 2, antigravity_list_usd: 2 }, null],
+  ] as const;
+  for (const [name, point, expected] of cases) await t.test(name, async (t) => {
     const { store, responseFor, globals } = analyticsFixture(t, now);
     store.upsertGitHubMergedPrs([{ repository: "org/example", number: 1, mergedAt: "2026-12-04T12:10:00.000Z" }]);
     const raw = semonSpendV2Fixture(observedAt, { range: "today", granularity: "hour" });
-    const point = { exact_usd: 0, metered_exact_usd: 0, metered_exact_plus_proxy_usd: 0, exact_plus_proxy_usd: 0,
-      antigravity_list_usd: 0, total_tokens: 100, priced_steps: Number(priced), unpriced_steps: Number(!priced),
-      unpriced_tokens: priced ? 0 : 100, cache_unknown_tokens: 0, cache_unknown_steps: 0 };
     const report = parseSemonSpendV2({ ...raw, window: { ...raw.window, current: point,
       buckets: [{ ...point, bucket: "2026-12-04T12:00Z", partial: true }],
     }, buckets: { ...raw.buckets, hourly_48h: [{ ...point, bucket: "2026-12-04T12" }] } });
@@ -8398,11 +8405,11 @@ test("Today Cost shows missing prices for unpriced usage and preserves observed 
     const factory = (options: { range?: string; tz?: string }) => projectFactorySpend(store.readFactoryMetricsForRange(options, now), bundle);
     const result = factory({ range: "today", tz: "UTC" });
     assert.equal(result.spend.mergedPrs, 1);
-    assert.equal(result.spend.pricedUsd, priced ? 0 : null);
-    assert.equal(result.spend.costPerMergedPr, priced ? 0 : null);
+    assert.equal(result.spend.pricedUsd, expected);
+    assert.equal(result.spend.costPerMergedPr, expected);
     const bucket = result.series.find(({ bucket }) => bucket === "2026-12-04T12");
-    assert.equal(bucket?.pricedUsd, priced ? 0 : null);
-    assert.equal(bucket?.costPerMergedPr, priced ? 0 : null);
+    assert.equal(bucket?.pricedUsd, expected);
+    assert.equal(bucket?.costPerMergedPr, expected);
     const browser = await previewFunctions(true, (path) => {
       const url = new URL(path, "https://example.test");
       const options = Object.fromEntries(url.searchParams);
@@ -8412,6 +8419,7 @@ test("Today Cost shows missing prices for unpriced usage and preserves observed 
     }, { hash: "#analytics/cost?range=today", timeZone: "UTC", globals, mobile: true });
     await browserTurn();
     const panel = analyticsPanelsOf(browser.element("view"))[1]!;
+    const priced = expected === 0;
     assert.equal(panel.querySelector(".kpi-val")?.textContent, priced ? "$0.00" : "Unavailable");
     if (priced) assert.match(previewText(panel), /Cost per merged PR \$0\.00/);
     else assert.match(previewText(panel), /Cost per merged PR unavailable — no usage-based price reported/);

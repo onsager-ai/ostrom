@@ -3163,7 +3163,7 @@ test("Today projects metered prior hours and distinguishes empty hours from unpr
   const hours = [
     { bucket: "2026-12-02T00", ...amount, exact_usd: 1, metered_exact_usd: 1, metered_exact_plus_proxy_usd: 2,
       exact_plus_proxy_usd: 2, total_tokens: 10, priced_steps: 1 },
-    { bucket: "2026-12-02T01", ...amount },
+    { bucket: "2026-12-02T01", ...amount, total_tokens: 10, priced_steps: 1 },
     { bucket: "2026-12-02T02", ...amount, total_tokens: 8, unpriced_steps: 2, unpriced_tokens: 8 },
     { bucket: "2026-12-02T03", ...amount, exact_usd: 2, metered_exact_usd: 2, metered_exact_plus_proxy_usd: 3,
       exact_plus_proxy_usd: 3, total_tokens: 10, priced_steps: 1 },
@@ -3185,6 +3185,9 @@ test("Today projects metered prior hours and distinguishes empty hours from unpr
     assert.equal(cost.completeDelta?.comparisonBasis, "same_time_yesterday");
     assert.equal(cost.completeDelta?.priorPricedUsd, 4);
   }
+  report.buckets.hourly_48h[3] = { ...report.buckets.hourly_48h[3]!, ...amount, total_tokens: 10, priced_steps: 1 };
+  const clipped = store.readAnalyticsSummary({ range: "today" }, now, { requested: report, today: report });
+  assert.equal(clipped.delivery.priorRange?.series.at(-1)?.pricedUsd, null);
 });
 
 test("a host synced at 07:56 keeps the 08 hour out of hourly owner totals", (t) => {

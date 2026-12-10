@@ -175,16 +175,22 @@ const hasMeteredSpend = (bucket: MeteredBucket, pricedSteps = 0, unpricedSteps?:
   meteredUsd(bucket) > 0 || bucket.total_tokens === 0 || pricedSteps > 0 || unpricedSteps === 0;
 
 type TodayMeteredCost = Pick<SpendWindow["current"],
-  "metered_exact_plus_proxy_usd" | "exact_plus_proxy_usd" | "antigravity_list_usd" | "total_tokens"> & TodayCacheCoverage;
+  "metered_exact_plus_proxy_usd" | "exact_plus_proxy_usd" | "antigravity_list_usd" | "total_tokens"> & TodayCacheCoverage & {
+    usd_est?: number | null;
+  };
+
+function hasMeteredZero(row: TodayMeteredCost, coverage?: SpendWindow["current"]) {
+  if (!coverage || coverage.unpriced_steps !== 0 || coverage.unpriced_tokens !== 0) return false;
+  const zero = (cost: TodayMeteredCost) => cost.metered_exact_plus_proxy_usd === 0 && cost.exact_plus_proxy_usd === 0
+    && cost.antigravity_list_usd === 0 && (cost.usd_est ?? 0) === 0 && !todayCacheUnknown(cost);
+  // Semon counts only native priced steps. Selected buckets need counts from the same interval.
+  return zero(row) && zero(coverage)
+    && (coverage.priced_steps > 0 || (row.total_tokens === 0 && coverage.total_tokens === 0));
+}
 
 function todayMeteredUsd(row: TodayMeteredCost, coverage?: SpendWindow["current"]) {
   if (row.metered_exact_plus_proxy_usd > 0) return row.metered_exact_plus_proxy_usd;
-  // The producer counts catalog-priced plan usage in priced_steps as well.
-  const empty = row.total_tokens === 0 && row.exact_plus_proxy_usd === 0 && row.antigravity_list_usd === 0 && !todayCacheUnknown(row)
-    && coverage !== undefined && coverage.total_tokens === 0 && coverage.priced_steps === 0 && coverage.unpriced_steps === 0
-    && coverage.unpriced_tokens === 0 && coverage.exact_plus_proxy_usd === 0 && coverage.antigravity_list_usd === 0
-    && coverage.metered_exact_plus_proxy_usd === 0 && !todayCacheUnknown(coverage);
-  return empty ? 0 : null;
+  return hasMeteredZero(row, coverage) ? 0 : null;
 }
 
 const todayTotalMeteredUsd = (row: SpendWindow["current"]) => todayMeteredUsd(row, row);
@@ -201,7 +207,7 @@ export function projectPriorHourlySpend(prior: FactoryRangeMetrics, { requested,
     if (!measured) return row;
     const start = Date.parse(`${row.bucket}:00:00Z`);
     if (!zone.hourLabel(start).endsWith(":00") || zone.offsetAt(start) !== zone.offsetAt(start + hourMs - 1)) return row;
-    const pricedUsd = todayTotalMeteredUsd(measured);
+    const pricedUsd = todayMeteredUsd(measured, row.partial ? undefined : measured);
     return { ...row, pricedUsd, spendObservedAt: pricedUsd === null ? null : report.generated_at_utc,
       pricedSteps: measured.priced_steps, unpricedSteps: measured.unpriced_steps,
       costPerGoalDone: pricedUsd === null || row.partial ? null : ratio(pricedUsd, row.completedGoals),
@@ -367,7 +373,7 @@ type WindowModel = WindowModelRow & { model: string };
 type TodayCacheCoverage = Pick<SpendWindow["current"], "cache_unknown_tokens" | "cache_unknown_steps" |
   "cache_unknown_usd_range" | "cache_estimated_tokens" | "cache_estimated_steps" | "cache_estimated_usd" |
   "cache_range_only_tokens" | "cache_range_only_steps"> & { cache_unknown?: boolean; usd_range?: [number, number] | null };
-type TodayCost = SpendWindow["current"] & TodayCacheCoverage & { usd_est?: number | null };
+type TodayCost = SpendWindow["current"] & TodayMeteredCost;
 
 function todayCacheUnknown(row: TodayCacheCoverage) {
   return row.cache_unknown === true || (row.cache_unknown_tokens ?? 0) > 0 || (row.cache_unknown_steps ?? 0) > 0
@@ -391,8 +397,7 @@ function todaySpendAmounts(rows: TodayCost[]): AnalyticsTodaySpend {
     // Both producer versions exclude unknown-cache midpoints from the metered point.
     const proxy = Math.max(0, row.metered_exact_plus_proxy_usd - row.metered_exact_usd);
     hasUsage ||= hasTodayUsage(row);
-    if (row.metered_exact_usd > 0 || (!partial && proxy === 0 && row.exact_plus_proxy_usd === 0
-      && row.antigravity_list_usd === 0 && row.usd_est === 0)) {
+    if (row.metered_exact_usd > 0 || ((row.priced_steps > 0 || row.usd_est === 0) && hasMeteredZero(row, row))) {
       exactUsd += row.metered_exact_usd;
       total.exactUsd = exactUsd;
     }
