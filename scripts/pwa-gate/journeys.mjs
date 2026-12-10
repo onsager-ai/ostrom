@@ -1768,13 +1768,13 @@ async function costEmptyAndUnavailable(page, { phone }) {
     const withoutUnitCosts = (row) => ({ ...row, completedGoals: 0, mergedPrs: 0, costPerGoalDone: null, costPerMergedPr: null });
     json.series = json.series.map(withoutUnitCosts);
     if (json.spendSeries) json.spendSeries = json.spendSeries.map(withoutUnitCosts);
-    json.spend = { ...json.spend, costPerGoalDone: null, costPerMergedPr: null };
+    json.spend = withoutUnitCosts(json.spend);
     json.ownerInteractionsPerUnit = { ...json.ownerInteractionsPerUnit, completedGoals: 0, mergedPrs: 0 };
     await route.fulfill({ response, json });
   };
   await page.route(factory, emptyUnits);
   await page.reload();
-  await page.locator("#analytics-cost .cost-unit-note").getByText(/unavailable — no goals completed or merged PRs/).waitFor();
+  await page.locator("#analytics-cost .cost-unit-note").getByText(/unavailable — no goals completed in this period · 0 goals/).waitFor();
   assert.equal(await page.locator('#analytics-cost [data-metric="costPerGoalDone"]').count(), 0);
   await assertCostCopy(page);
   if (phone) {

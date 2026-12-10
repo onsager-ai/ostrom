@@ -330,7 +330,8 @@ function windowModels(rows: WindowModelRow[]): AnalyticsWindowModelSpend[] {
     byModel.set(key, total);
   }
   return [...byModel.values()].filter((row) =>
-    row.totalUsd > 0 || row.priorTotalUsd > 0 || row.antigravityListUsd > 0 || row.totalTokens > 0 || row.totalUnpricedTokens > 0)
+    row.totalUsd > 0 || row.priorTotalUsd > 0 || row.antigravityListUsd > 0 || row.totalTokens > 0
+    || row.totalUnpricedTokens > 0 || (row.pricedSteps ?? 0) > 0 || (row.unpricedSteps ?? 0) > 0)
     .sort((a, b) => {
       const spend = a.totalUsd > 0 || b.totalUsd > 0
         ? b.totalUsd - a.totalUsd

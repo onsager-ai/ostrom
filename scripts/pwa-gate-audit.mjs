@@ -547,6 +547,68 @@ async function inspectAnalyticsParity(page, tab) {
   }
 }
 
+async function inspectCostPricing(page, screenshot) {
+  const factoryUrl = (url) => url.pathname === "/v1/factory";
+  const summaryUrl = (url) => url.pathname === "/v1/analytics/summary";
+  const panel = page.locator("#analytics-cost");
+  const baseline = {
+    exactUsd: 0, estimatedUsd: 0, antigravityListUsd: 0, totalTokens: 0,
+    pricedSteps: 0, unpricedSteps: 0, totalUnpricedTokens: 0, cacheRangeOnlyTokens: 0,
+  };
+  const entries = [
+    ["Quiet", {}, "$0.00 · No usage", /recorded no usage/],
+    ["Priced zero", { pricedSteps: 1 }, "$0.00 · Priced usage", /priced activity with \$0\.00/],
+    ["Unpriced", { totalTokens: 20, totalUnpricedTokens: 20, unpricedSteps: 1 }, "Unpriced", /1 of 1 steps lack a price/],
+    ["Partial", { exactUsd: 2, pricedSteps: 1, unpricedSteps: 1 }, "$2.00 · Partial pricing", /1 of 2 steps lack a price/],
+    ["Unknown", { pricedSteps: undefined, unpricedSteps: undefined }, "Unavailable", /no pricing details/],
+  ];
+  await page.route(factoryUrl, async (route) => {
+    const response = await route.fetch();
+    const json = await response.json();
+    json.spend = { ...json.spend, completedGoals: 1, costPerGoalDone: json.spend.pricedUsd };
+    await route.fulfill({ response, json });
+  });
+  await page.route(summaryUrl, async (route) => {
+    const response = await route.fetch();
+    const json = await response.json();
+    json.cost.windowBreakdown = {
+      timeZone,
+      byLane: entries.map(([name, coverage], index) => ({ ...baseline, ...coverage, name, lane: `lane-${index}`, status: "active" })),
+      unmapped: baseline,
+      byModel: entries.map(([model, coverage]) => ({ ...baseline, ...coverage, model, harness: "example" })),
+    };
+    await route.fulfill({ response, json });
+  });
+  await page.goto(new URL("#analytics/cost?range=7d&compare=on", page.url()).href);
+  await page.reload();
+  const kpi = panel.locator('[data-drill-target="cost-per-goal"]');
+  await kpi.locator('.kpi-foot:text-is("1 goal")').waitFor();
+  const values = await panel.locator('[data-drill-target="spend"] .kpi-val, [data-drill-target="cost-per-goal"] .kpi-val').allTextContents();
+  if (values.length !== 2 || values[0] !== values[1]) throw new Error("One goal must preserve the selected spend as the ratio");
+  for (const title of ["Spend by Lane", "Top Models"]) {
+    const card = panel.locator(".band").filter({ has: panel.getByRole("heading", { name: title, exact: true }) });
+    for (const [name, , value, explanation] of entries) {
+      const label = title === "Top Models" ? `${name} · example` : name;
+      const disclosure = card.locator(".cost-pricing").filter({
+        has: page.locator("summary .analytics-row-name").filter({ hasText: new RegExp(`^${label}$`) }),
+      });
+      const summary = disclosure.locator("summary");
+      await summary.getByText(value, { exact: true }).waitFor();
+      const reason = disclosure.locator("p").filter({ hasText: explanation });
+      await reason.waitFor({ state: "hidden" });
+      if (title === "Spend by Lane") {
+        await summary.focus();
+        await summary.press("Enter");
+      } else await summary.click();
+      await reason.waitFor();
+    }
+  }
+  const { issues } = await page.evaluate(inspectPage);
+  if (issues.length) throw new Error(`Cost pricing details fail the visual audit: ${JSON.stringify(issues)}`);
+  await page.evaluate(() => window.scrollTo(0, 0));
+  await page.screenshot({ path: join(output, screenshot), fullPage: true, animations: "disabled" });
+}
+
 async function inspectPhoneHeaders(page) {
   await page.evaluate(() => localStorage.clear());
   const primary = [["#home", ["Home"]], ["#lanes", ["Lanes", "Active ▾"]], ["#analytics", ["Delivery ▾"]]];
@@ -820,11 +882,22 @@ async function capture(browser, label, url, states, visual = true) {
       if (!response?.ok()) throw new Error(`Preview navigation returned ${response?.status()}`);
       await settle(page, label);
       const analyticsTab = flow.startsWith("analytics-ordinary-") ? flow.slice("analytics-ordinary-".length) : null;
-      if (analyticsTab) state.ordinary = await page.locator(`#analytics-${analyticsTab} > .panel-body`).evaluate((body) => ({
-        headings: [...body.querySelectorAll("h2")].map((node) => node.textContent),
-        values: [...body.querySelectorAll(".kpi-lbl, .kpi-val")].map((node) => node.textContent),
-        viewport: { width: innerWidth, height: innerHeight },
-      }));
+      if (analyticsTab) {
+        state.ordinary = await page.locator(`#analytics-${analyticsTab} > .panel-body`).evaluate((body) => ({
+          route: location.hash.split("?")[0],
+          range: document.querySelector('.analytics-range [aria-pressed="true"]')?.textContent
+            ?? document.querySelector('#analytics-mobile-ranges [aria-current="true"]')?.textContent,
+          compare: document.querySelector(".analytics-toggle")?.getAttribute("aria-pressed"),
+          infoClosed: document.querySelector("#analytics-mobile-info")?.hidden === true && !document.querySelector(".analytics-info[open]"),
+          headings: [...body.querySelectorAll("h2")].map((node) => node.textContent),
+          values: [...body.querySelectorAll(".kpi-lbl, .kpi-val")].map((node) => node.textContent),
+          viewport: { width: innerWidth, height: innerHeight },
+        }));
+        const { route, range, compare, infoClosed } = state.ordinary;
+        if (route !== `#analytics/${analyticsTab}` || range !== "7d" || compare !== "true" || !infoClosed) {
+          throw new Error(`Unexpected Analytics comparison state: ${JSON.stringify(state.ordinary)}`);
+        }
+      }
       if (flow === "home" && label === "candidate") {
         const reads = (path) => homeRequests.filter(({ pathname }) => pathname.endsWith(path));
         const prs = reads("/v1/prs");
@@ -879,6 +952,11 @@ async function capture(browser, label, url, states, visual = true) {
       if (analyticsTab && label === "candidate" && fixture && width === 390 && colorScheme === "light") {
         await inspectAnalyticsParity(page, analyticsTab);
         state.analyticsParity = "passed";
+        if (analyticsTab === "cost") {
+          const screenshot = "candidate/analytics-cost-pricing-390-light.png";
+          await inspectCostPricing(page, screenshot);
+          state.costPricingScreenshot = screenshot;
+        }
       }
     } catch (error) {
       state.errors.push(error.message);
@@ -893,15 +971,22 @@ async function capture(browser, label, url, states, visual = true) {
 
 const playwright = join(process.env.DUHEM_SIDECAR_DIR, "node_modules/playwright/index.mjs");
 const { chromium, webkit } = await import(pathToFileURL(playwright).href);
+const writeJson = (name, value) => writeFile(join(output, name), `${JSON.stringify(value, null, 2)}\n`);
 
 async function runBrowser(type, states, sizes, visual) {
   const empty = { expectedStates: states.length, states: [], errors: [], passed: false };
   let candidate = empty;
   let base;
+  let complete = false;
   try {
     const browser = await type.launch();
     try {
       candidate = await capture(browser, "candidate", candidateUrl, states, visual);
+      if (visual) {
+        // Preserve matched captures before running the longer interactive journeys.
+        if (baseUrl) base = await capture(browser, "base", baseUrl, states);
+        complete = await writePairingManifest(candidate, base);
+      }
       candidate.journeys = [];
       for (const [width, height] of sizes) {
         candidate.journeys.push(...await captureJourneys(browser, candidateUrl, output, {
@@ -909,56 +994,56 @@ async function runBrowser(type, states, sizes, visual) {
         }));
       }
       candidate.passed &&= candidate.journeys.every(({ status }) => status === "passed");
-      if (visual && baseUrl) base = await capture(browser, "base", baseUrl, states);
     } finally {
       await browser.close();
     }
   } catch (error) {
     candidate.errors.push(error.message);
   }
-  return { candidate, base };
+  return { candidate, base, complete };
 }
 
-const [{ candidate, base }, { candidate: webkitReport }] = await Promise.all([
+async function writePairingManifest(candidate, base) {
+  const pairs = chromiumStates.map(({ flow, width, height, colorScheme }, index) => {
+    const after = candidate.states[index];
+    const before = base?.states[index];
+    const ordinary = after?.ordinary;
+    const baseline = before?.ordinary;
+    return {
+      flow, width, height, colorScheme,
+      candidate: after?.screenshot ?? null,
+      base: before?.screenshot ?? null,
+      ...(flow.startsWith("analytics-ordinary-") ? {
+        actualViewport: { candidate: ordinary?.viewport ?? null, base: baseline?.viewport ?? null },
+        state: ordinary && { route: ordinary.route, range: ordinary.range, compare: ordinary.compare === "true", infoClosed: ordinary.infoClosed },
+        comparison: ordinary && baseline
+          ? JSON.stringify(baseline) === JSON.stringify(ordinary) ? "same block order and KPI values" : "different Analytics state, block order, KPI values or viewport"
+          : "unpaired",
+        capture: "full page",
+      } : {}),
+      ...(flow === "analytics" && width === 390 ? {
+        costToday: { candidate: after?.costTodayScreenshot ?? null, base: before?.costTodayScreenshot ?? null },
+      } : {}),
+    };
+  });
+  await writeJson("pairing-manifest.json", {
+    candidateSha, baseSha, visualChanges: Boolean(baseUrl),
+    fixture: fixture ? { version: fixture.fixtureVersion, capturedAt: fixture.capturedAt, timeZone,
+      sha256: createHash("sha256").update(fixtureBytes).digest("hex") } : null,
+    comparison: baseUrl ? "visual files changed" : "no visual files changed",
+    pairs,
+  });
+  return pairs.every((pair) => pair.candidate && (!baseUrl || pair.base &&
+    (!pair.actualViewport || pair.comparison === "same block order and KPI values")));
+}
+
+const [{ candidate, base, complete }, { candidate: webkitReport }] = await Promise.all([
   runBrowser(chromium, chromiumStates, journeySizes, true),
   runBrowser(webkit, webkitStates, journeySizes, false),
 ]);
-const pairs = chromiumStates.map(({ flow, width, height, colorScheme }, index) => ({
-  flow, width, height, colorScheme,
-  candidate: candidate.states[index]?.screenshot ?? null,
-  base: base?.states[index]?.screenshot ?? null,
-  ...(flow.startsWith("analytics-ordinary-") ? {
-    actualViewport: {
-      candidate: candidate.states[index]?.ordinary?.viewport ?? null,
-      base: base?.states[index]?.ordinary?.viewport ?? null,
-    },
-    comparison: baseUrl && base?.states[index]?.ordinary && candidate.states[index]?.ordinary
-      ? JSON.stringify(base.states[index].ordinary) === JSON.stringify(candidate.states[index].ordinary) ? "same block order and KPI values" : "different block order, KPI values or viewport"
-      : "unpaired",
-    capture: "full page",
-  } : {}),
-  ...(flow === "analytics" && width === 390 ? {
-    costToday: {
-      candidate: candidate.states[index]?.costTodayScreenshot ?? null,
-      base: base?.states[index]?.costTodayScreenshot ?? null,
-    },
-  } : {}),
-}));
-const manifest = {
-  candidateSha, baseSha, visualChanges: Boolean(baseUrl),
-  fixture: fixture ? { version: fixture.fixtureVersion, capturedAt: fixture.capturedAt, timeZone,
-    sha256: createHash("sha256").update(fixtureBytes).digest("hex") } : null,
-  comparison: baseUrl ? "visual files changed" : "no visual files changed",
-  pairs,
-};
-const writeJson = (name, value) => writeFile(join(output, name), `${JSON.stringify(value, null, 2)}\n`);
 await writeJson("audit.json", candidate);
 await writeJson("webkit-audit.json", webkitReport);
 if (base) await writeJson("base-audit.json", base);
-await writeJson("pairing-manifest.json", manifest);
-
-const complete = pairs.every((pair) => pair.candidate && (!baseUrl || pair.base &&
-  (!pair.actualViewport || pair.comparison === "same block order and KPI values")));
 if (!complete) console.error("The screenshot pairing manifest is incomplete");
 const browserPassed = (report) => report.passed && !report.errors.length && report.states.length === report.expectedStates;
 const passed = complete && browserPassed(candidate) && browserPassed(webkitReport)

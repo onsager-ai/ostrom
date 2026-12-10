@@ -867,6 +867,8 @@ export interface AnalyticsWindowSpend {
   cacheRangeOnlyTokens: number;
   antigravityListUsd: number;
   totalTokens: number;
+  pricedSteps?: number;
+  unpricedSteps?: number;
   unpricedTokens: number;
   cacheUnknownTokens: number;
   totalUnpricedTokens: number;

@@ -313,7 +313,7 @@ test("owner spend endpoints share the requested zone and its Today window", asyn
     assert.deepEqual(byModel.map(({ model }) => model), ["example-model", "beta-model", "gamma-model"]);
     assert.deepEqual(byModel[0], { harness: "codex", model: "example-model", exactUsd: 4, priorExactUsd: 3,
       estimatedUsd: 0, totalUsd: 4, priorEstimatedUsd: 0, priorTotalUsd: 3, usdEstimated: false,
-      antigravityListUsd: 0, totalTokens: 14, unpricedTokens: 0, cacheUnknownTokens: 4,
+      antigravityListUsd: 0, totalTokens: 14, pricedSteps: 3, unpricedSteps: 0, unpricedTokens: 0, cacheUnknownTokens: 4,
       cacheRangeOnlyTokens: 4, totalUnpricedTokens: 4, cacheUnknownRange: [1, 2] });
     assert.deepEqual(unpriced, {
       totalTokens: 12, unpricedTokens: 8, cacheUnknownTokens: 4, cacheRangeOnlyTokens: 4,

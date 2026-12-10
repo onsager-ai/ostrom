@@ -3822,6 +3822,7 @@ test("Analytics panels load independently and Cost retains only the current quer
       const result = { ...factory, todayPricedUsd: 8, todayTimeZone: "UTC", todaySpendDate: now.slice(0, 10),
         ownerInteractionsPerUnit: { ...ownerInteractionsPerUnit, completedGoals: mode === "no goals" ? 0 : ownerInteractionsPerUnit.completedGoals },
         spend: { ...spend, todayObservedAt: now, observedAt: now, pricedUsd,
+          completedGoals: mode === "no goals" ? 0 : 2,
           costPerGoalDone: mode === "priced" ? factoryAmount / 2 : null, costPerMergedPr: pricedUsd === null ? null : pricedUsd / 4,
           missingReason: mode === "degraded" ? "Unavailable" : mode === "no goals" ? "No goals done in this range" : undefined },
       };
@@ -3861,6 +3862,8 @@ test("Analytics panels load independently and Cost retains only the current quer
   await browserTurn();
   initial = false;
   assert.deepEqual(values(), ["$24.00", "$8.00", "$12.00", "$6.00"]);
+  assert.equal(body.querySelectorAll(".kpi-cell").find(({ dataset }) => dataset.drillTarget === "cost-per-goal")
+    ?.querySelector(".kpi-foot")?.textContent, "2 goals");
   assert.equal(browser.focused, date);
   assert.equal(date.value, "2026-11-24");
   assert.equal(date.isConnected, true);
@@ -8781,7 +8784,7 @@ test("Today Cost keeps measured zero and compares only matching totals", async (
         const factory = Object(result);
         return { ...factory, todayPricedUsd: 0, todaySpendDate: "2026-12-04", todayTimeZone: "Asia/Shanghai",
           spend: { ...factory.spend, rollupPaused: false, todayObservedAt, observedAt,
-            pricedUsd: 0, costPerGoalDone: 0, costPerMergedPr: 0 } };
+            pricedUsd: 0, completedGoals: 1, costPerGoalDone: 0, costPerMergedPr: 0 } };
       }
       if (/^\/v1\/dashboard(?:\?|$)/.test(path)) {
         return { ...Object(result), spend: { ...Object(result).spend, observedAt: "2026-12-03T16:55:00Z" } };
@@ -8799,6 +8802,7 @@ test("Today Cost keeps measured zero and compares only matching totals", async (
     assert.deepEqual(spend.map((card) => card.querySelector(".kpi-lbl")?.textContent),
       ["Today's spend", "Cost per goal done", "Cost per merged PR"]);
     assert(spend.every((card) => card.querySelector(".kpi-val")?.textContent === "$0.00"));
+    assert.equal(spend[1]?.querySelector(".kpi-foot")?.textContent, "1 goal");
     assert(spend.every((card) => !card.querySelector(".pill")));
     assert.doesNotMatch(spend.map(previewText).join(" "), /as of|UTC|Asia\//i);
   }
