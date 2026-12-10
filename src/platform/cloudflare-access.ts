@@ -9,9 +9,7 @@ export interface CloudflareAccessOptions {
   clockSkewSeconds?: number;
 }
 
-export type AccessClaims = false | {
-  email?: string; sub?: string; jti?: string; exp?: number; common_name?: string; type?: string; serviceToken?: true;
-};
+export type AccessClaims = false | { email?: string; sub?: string; jti?: string; exp?: number; common_name?: string };
 
 async function fetchAccessJwks(url: string): Promise<unknown> {
   const response = await fetch(url, { signal: AbortSignal.timeout(5_000), cache: "no-store", redirect: "error" });
@@ -95,14 +93,10 @@ export function cloudflareAccessVerifier({
       const key = await findKey(header.kid);
       if (key === undefined || now() / 1000 >= exp) return false;
       if (!verify("RSA-SHA256", Buffer.from(`${encodedHeader}.${encodedPayload}`), key, signature)) return false;
-      const { email, sub, common_name, type } = payload;
-      if ([email, sub, common_name, type].some((claim) => claim !== undefined && typeof claim !== "string")) return false;
       return {
-        ...(typeof email === "string" ? { email } : {}),
-        ...(typeof sub === "string" && (sub === "" || sub.trim()) ? { sub } : {}),
-        ...(typeof common_name === "string" ? { common_name } : {}),
-        ...(typeof type === "string" ? { type } : {}),
-        ...(payload.service_token_id !== undefined || payload.service_token_status === true ? { serviceToken: true } : {}),
+        ...(typeof payload.email === "string" ? { email: payload.email } : {}),
+        ...(typeof payload.sub === "string" && payload.sub.trim() ? { sub: payload.sub } : {}),
+        ...(typeof payload.common_name === "string" && payload.common_name.trim() ? { common_name: payload.common_name.trim() } : {}),
         ...(typeof payload.jti === "string" ? { jti: payload.jti } : {}),
         exp,
       };

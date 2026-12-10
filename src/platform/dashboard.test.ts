@@ -439,7 +439,7 @@ test("dashboard Recent receipts require verified same-origin viewers and stay pr
   assert.equal((await send(first, payload, { "sec-fetch-site": "cross-site" })).status, 403);
   assert.equal((await send({ host: new URL(origin).host }, payload)).status, 403);
   const service = credentials(token("service", "service@example.test", { common_name: "fixture-service" }));
-  assert.equal((await read(url, recentPath, service)).status, 403);
+  assert.equal((await feed(service, 2)).canMarkSeen, false);
   assert.equal((await send(service, payload)).status, 403);
   assert.equal((await send(first, { ...payload, viewer: "viewer-two" })).status, 400);
   const marked = await send(first, payload);
@@ -618,9 +618,7 @@ test("public dashboard verifies Access JWTs and refreshes its key cache at a bou
   const url = new URL(dashboard.url);
   const encode = (value: unknown) => Buffer.from(JSON.stringify(value)).toString("base64url");
   const jwt = (claims: Record<string, unknown> = {}, header: Record<string, unknown> = {}, key = first.privateKey) => {
-    const input = `${encode({ alg: "RS256", kid: "first", ...header })}.${encode({
-      iss: teamDomain, aud, exp: nowSec + 3600, type: "app", email: "viewer@example.test", sub: "fixture-viewer", ...claims,
-    })}`;
+    const input = `${encode({ alg: "RS256", kid: "first", ...header })}.${encode({ iss: teamDomain, aud, exp: nowSec + 3600, ...claims })}`;
     return `${input}.${sign("RSA-SHA256", Buffer.from(input), key).toString("base64url")}`;
   };
   const withJwt = (assertion: string | string[], path = "/") =>
@@ -631,7 +629,7 @@ test("public dashboard verifies Access JWTs and refreshes its key cache at a bou
   }
   const valid = jwt();
   const invalid = [
-    valid + "=", "broken.jwt", "eA.eA.eA", jwt({}, { kid: "" }), jwt({ email: undefined, sub: undefined }),
+    valid + "=", "broken.jwt", "eA.eA.eA", jwt({}, { kid: "" }),
     ...["none", "HS256", "RS512"].map((alg) => jwt({}, { alg })),
     jwt({}, {}, second.privateKey), jwt({ iss: `${teamDomain}/` }), jwt({ aud: "other" }),
     jwt({ aud: [aud, 1] }), jwt({ exp: nowSec }), jwt({ exp: String(nowSec + 3600) }), jwt({ nbf: nowSec + 61 }),

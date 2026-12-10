@@ -1357,9 +1357,6 @@ async function runCli(argv: readonly string[], program: "ostrom" | "ostrom-platf
         ...(tokenFile !== undefined ? { tokenFile } : {}),
         ...(reviewDir !== undefined ? { reviewDir: resolve(reviewDir) } : {}),
         ...(teamDomain !== undefined && aud !== undefined ? { cfAccess: { teamDomain, aud } } : {}),
-        ...(env["OSTROM_DASHBOARD_READ_ACCESS_CLIENT_ID"] === undefined ? {} : {
-          readAccessClientId: env["OSTROM_DASHBOARD_READ_ACCESS_CLIENT_ID"],
-        }),
         ...(hayekTeamDomain !== undefined && hayekAud !== undefined ? { hayekAccess: { teamDomain: hayekTeamDomain, aud: hayekAud } } : {}),
         ...(hayekServiceTokenCommonName ? { hayekServiceTokenCommonName } : {}),
       });

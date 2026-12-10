@@ -24,12 +24,6 @@ export interface M4RouteResponse {
   headers?: Record<string, string>;
 }
 
-const hostReadPattern = /^\/v1\/m4\/hosts\/([A-Za-z0-9][A-Za-z0-9._-]{0,127})\/(projects|models|sessions)$/;
-
-export function isM4OwnerReadRoute(route: string): boolean {
-  return hostReadPattern.test(route) || route === "/v1/m4/audit" || route === "/v1/m4/settings" || route === "/v1/m4/connector-pairings";
-}
-
 export async function dispatchM4Route(
   store: PlatformStore,
   method: string | undefined,
@@ -72,7 +66,7 @@ export async function dispatchM4Route(
     if (!(owner instanceof M4WritePolicyError)) identity.actor = typeof owner === "string" ? owner : owner.email;
     return ok(await m4.control.write(route, owner instanceof M4WritePolicyError ? { action: data.action } : data, owner));
   }
-  const hostRead = get ? hostReadPattern.exec(route) : null;
+  const hostRead = get ? /^\/v1\/m4\/hosts\/([A-Za-z0-9][A-Za-z0-9._-]{0,127})\/(projects|models|sessions)$/.exec(route) : null;
   const auditRead = get && route === "/v1/m4/audit";
   const settingsRead = get && route === "/v1/m4/settings";
   const pairingsRead = get && route === "/v1/m4/connector-pairings";

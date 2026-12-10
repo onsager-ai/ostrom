@@ -21,7 +21,7 @@ export function hayekRouteMethod(path: string): "GET" | "POST" | undefined {
 }
 
 export function hayekServiceIdentity(claims: AccessClaims | undefined, expectedCommonName: string | undefined): string | undefined {
-  const name = claims ? claims.common_name?.trim() || undefined : undefined;
+  const name = claims ? claims.common_name : undefined;
   return !expectedCommonName || name === expectedCommonName ? name : undefined;
 }
 

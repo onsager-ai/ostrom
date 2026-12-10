@@ -14,7 +14,7 @@ import { callerIdentityFields, matchCapabilityWrite, routePattern } from "./capa
 import type { CapabilityMethod as Method } from "./capabilities.ts";
 import { cloudflareAccessVerifier } from "./cloudflare-access.ts";
 import type { AccessClaims, CloudflareAccessOptions } from "./cloudflare-access.ts";
-import { dashboardAccessRole, isDashboardServiceRead } from "./dashboard-read-access.ts";
+import { isReadOnlyDashboardRoute } from "./dashboard-read-routes.ts";
 import {
   projectDashboardAdoption, projectDashboardAvailability, projectDashboardCheckpoint, projectDashboardDecision,
   projectDashboardFreshness, projectDashboardGoal, projectDashboardHealth, projectDashboardHost,
@@ -45,8 +45,8 @@ import { authenticateHttpToken, loadHttpTokens, parseHttpApiUrl, parseHttpListen
 import type { HttpToken } from "./http-tokens.ts";
 import { createIdentityShadowVerifier } from "./identity-shadow.ts";
 import { readLaneDetail } from "./lane-detail.ts";
-import { M4BusyError, M4Control, dashboardOriginHeader, decisionRequestOrigin, isM4LaneWriteRoute, isM4WriteRoute, isOwnerDecisionWrite } from "./m4-control.ts";
-import { dispatchM4Route, isM4OwnerReadRoute } from "./m4-routes.ts";
+import { M4BusyError, M4Control, dashboardOriginHeader, decisionRequestOrigin, isM4LaneWriteRoute, isOwnerDecisionWrite } from "./m4-control.ts";
+import { dispatchM4Route } from "./m4-routes.ts";
 import { M4WritePolicyError, createServerWritePolicyConfig, verifyDecisionOwner, verifyOwnerActor } from "./m4-write-policy.ts";
 import type { M4Dispatch } from "./m4-routes.ts";
 import type { OwnerIdentity } from "./m4-write-policy.ts";
@@ -361,7 +361,6 @@ interface PlatformRequestOptions {
   semonSpendClient?: SemonSpendClient;
   now?: () => number;
   recentViewer?: string | undefined;
-  dashboardServiceRead?: boolean;
   instanceId?: string;
   observeIdentity?: () => IdentityShadowAttribution;
   laneInboxRouter?: Pick<ReturnType<typeof startLaneInboxRouter>,
@@ -502,16 +501,37 @@ export async function dispatchPlatformRequest(
 
 const weeklyPlanItemPattern = routePattern(weeklyPlanItemPath);
 
+// Trusted in-process entrypoint for the restricted projection. No listener calls it.
+export function createReadOnlyDashboardReader(store: PlatformStore, env: NodeJS.ProcessEnv = {}) {
+  const readouts: Readouts = {
+    ...defaultReadouts, readAvailability: availabilityReader(env), readHostMetrics: hostMetricsReader(env),
+  };
+  return async (method: string | undefined, path: string): Promise<PlatformResponse> => {
+    const headers = { "cache-control": "no-store" };
+    if (!isReadOnlyDashboardRoute(method, path)) {
+      return { status: 403, body: new PlatformApiError(403, "Forbidden").payload(), headers };
+    }
+    try {
+      const result = await dispatch(store, method, path, async () => {
+        throw new PlatformForbiddenError("A dashboard read cannot take a request body");
+      }, undefined, readouts, { interface: "http" }, {}, true);
+      return { ...result, headers };
+    } catch (error) {
+      const { status } = apiError(error);
+      return { status, body: new PlatformApiError(status, "Dashboard read failed").payload(), headers };
+    }
+  };
+}
+
 async function dispatch(
   store: PlatformStore, method: string | undefined, path: string, readBody: (allowEmpty?: boolean) => Promise<unknown>,
-  m4: M4Dispatch | undefined, readouts: Readouts, identity: RequestIdentity, options: PlatformRequestOptions,
+  m4: M4Dispatch | undefined, readouts: Readouts, identity: RequestIdentity, options: PlatformRequestOptions, restrictedRead = false,
 ): Promise<PlatformResponse> {
   // Split the query before decoding identifiers so dot segments reach store validation.
   const separator = path.indexOf("?");
   const route = separator === -1 ? path : path.slice(0, separator);
   const query = new URLSearchParams(separator === -1 ? "" : path.slice(separator + 1));
   const get = method === "GET";
-  const serviceRead = options.dashboardServiceRead === true;
   const semonSpend = options.semonSpendClient?.configured ? options.semonSpendClient : undefined;
   const post = method === "POST";
   const put = method === "PUT";
@@ -544,7 +564,7 @@ async function dispatch(
     const range = recentRange(query.get("range"));
     await readouts.readHostMetrics(new Date(now));
     const recent = readRecent(store, now, range, readLimit(query, recentMaxItems) ?? 12, options.recentViewer);
-    return ok(serviceRead ? projectDashboardRecent(recent) : recent);
+    return ok(restrictedRead ? projectDashboardRecent(recent) : recent);
   }
   const managerControl = post ? /^\/v1\/managers\/([^/]+)\/(pause|resume)$/.exec(route) : null;
   if (managerControl) {
@@ -638,7 +658,7 @@ async function dispatch(
   if (m4Route !== undefined) return m4Route;
   if (get && route === "/v1/hosts") {
     const hosts = store.listT3HostStates(readLimit(query));
-    return ok(serviceRead ? hosts.map(projectDashboardHost) : hosts);
+    return ok(restrictedRead ? hosts.map(projectDashboardHost) : hosts);
   }
   if (get && route === "/v1/waits") return ok(store.listOpenT3Waits(undefined, undefined, readLimit(query)));
   if (get && route === "/v1/eta") return ok(store.readEtaReport(query.get("lane") ?? undefined));
@@ -672,7 +692,7 @@ async function dispatch(
     const prs = store.listT3ThreadPrs(undefined, undefined, {
       ...filter, limit: filter.limit ?? 200, offset, ...(openOrSince === null ? {} : { openOrSince }),
     });
-    return ok(serviceRead ? prs.map(projectDashboardPr) : prs);
+    return ok(restrictedRead ? prs.map(projectDashboardPr) : prs);
   }
   if (get && route === "/v1/github/prs") {
     const filter = readPrFilter(store, query);
@@ -711,7 +731,7 @@ async function dispatch(
     const zone = viewerZone(query);
     const bundle = await semonSpend?.readBundle(undefined, zone.timeZone);
     const analytics = readSemonAnalytics(store, bundle?.today, bundle?.stale?.today);
-    return ok(serviceRead ? projectDashboardSemon(analytics) : analytics);
+    return ok(restrictedRead ? projectDashboardSemon(analytics) : analytics);
   }
   if (get && route === "/v1/semon/parity") {
     return ok(store.listSemonParitySamples(semonParityFilters(query.get("kind"), query.get("limit"))));
@@ -749,7 +769,7 @@ async function dispatch(
         ...summary,
         quality: { ...summary.quality, datedAudits: observation.audits, qualityAuditsStatus: observation.status, auditFreshness: qualityAuditFreshness(observation, new Date()) },
       } satisfies AnalyticsSummaryResponse;
-      if (serviceRead) return ok({ ...analytics, quality: { ...analytics.quality, datedAudits: [],
+      if (restrictedRead) return ok({ ...analytics, quality: { ...analytics.quality, datedAudits: [],
         openFriction: [], auditFreshness: projectDashboardFreshness(analytics.quality.auditFreshness) } });
       return ok(analytics);
     }
@@ -760,12 +780,12 @@ async function dispatch(
       return { ...metrics, sourceFreshness: readFactoryFreshness(store, now, metrics.ownerInteractionsPerUnit.source) } satisfies FactoryResponse;
     }, day);
     const factory = report === undefined ? data : { ...projectFactorySpend(data, report), sourceFreshness: data.sourceFreshness };
-    return ok(serviceRead ? { ...factory, sourceFreshness: factory.sourceFreshness.map(projectDashboardFreshness) } : factory);
+    return ok(restrictedRead ? { ...factory, sourceFreshness: factory.sourceFreshness.map(projectDashboardFreshness) } : factory);
   }
   if (get && route === "/v1/adoption") {
     const adoption = cachedRead(store, route, query, () => store.readAdoptionSummary());
     const freshness = adoptionFreshness(adoption, adoption.observedAt);
-    return ok(serviceRead ? { ...projectDashboardAdoption(adoption), sourceFreshness: [projectDashboardFreshness(freshness)] }
+    return ok(restrictedRead ? { ...projectDashboardAdoption(adoption), sourceFreshness: [projectDashboardFreshness(freshness)] }
       : { ...adoption, sourceFreshness: [freshness] });
   }
   if (get && route === "/v1/adoption/detail") return ok(store.readAdoptionDetail(query.get("kind"), query.get("key")));
@@ -907,7 +927,7 @@ async function dispatch(
       };
     })();
     const sourceFreshness = [...spend.sourceFreshness, qualityAuditFreshness(qualityAudits, now)];
-    if (serviceRead) {
+    if (restrictedRead) {
       const { displayConfig: { repoAliases }, ownerActionSlo, timeZone, timeZoneOffset, staleThresholdMinutes } = base;
       const materialize = hostMetrics?.semonMaterializeDaemon;
       const { cause: _materializeCause, ...materializeStatus } = materialize ?? {};
@@ -965,13 +985,13 @@ async function dispatch(
       if (!checkpoint || (query.has("lane") && checkpoint.laneSlug !== query.get("lane"))) {
         throw new PlatformNotFoundError("Checkpoint not found");
       }
-      return ok(serviceRead ? projectDashboardCheckpoint(checkpoint) : checkpoint);
+      return ok(restrictedRead ? projectDashboardCheckpoint(checkpoint) : checkpoint);
     }
     const checkpoints = store.listCheckpoints({
       laneSlug: query.get("lane") ?? undefined, kind: query.get("kind") ?? undefined,
       since: query.get("since") ?? undefined, limit: feedLimit(query),
     });
-    return ok(serviceRead ? checkpoints.map(projectDashboardCheckpoint) : checkpoints);
+    return ok(restrictedRead ? checkpoints.map(projectDashboardCheckpoint) : checkpoints);
   }
   if (post && route === "/v1/announcements/self") {
     const input = await body<CreateAnnouncementInput & { callerThread: string }>();
@@ -1000,7 +1020,7 @@ async function dispatch(
     return ok(result);
   }
   if (get) {
-    const response = decisionReadRoute(store, route, query, readLimit, serviceRead ? projectDashboardDecision : undefined);
+    const response = decisionReadRoute(store, route, query, readLimit, restrictedRead ? projectDashboardDecision : undefined);
     if (response !== undefined) return response;
   }
   const decisionWrite = await decisionWriteRoute(store, method, route, identity, body, callerThread, callerActor,
@@ -1009,7 +1029,7 @@ async function dispatch(
   if (route === "/v1/lanes") {
     if (get) {
       const lanes = store.listLanes(readLimit(query));
-      return ok(serviceRead ? lanes.map(projectDashboardLane) : lanes);
+      return ok(restrictedRead ? lanes.map(projectDashboardLane) : lanes);
     }
     if (post) {
       const input = await body<CreateLaneInput & { callerThread?: string }>();
@@ -1054,7 +1074,7 @@ async function dispatch(
     const entry = slug === null ? undefined : store.getLaneBySlug(slug);
     if (entry === null) throw new PlatformNotFoundError(`lane ${slug} not found`);
     const goals = store.listGoals(entry?.id);
-    return ok(serviceRead ? goals.map(projectDashboardGoal) : goals);
+    return ok(restrictedRead ? goals.map(projectDashboardGoal) : goals);
   }
   if (get && route === "/v1/goals/audit") {
     const slug = query.get("lane");
@@ -1143,7 +1163,7 @@ async function dispatch(
       const readSpend = bundle && liveSpendReader(store, now, bundle);
       const detail = readLaneDetail(store, entry, now, store.displayConfig.repoAliases, hostMetrics?.threadContexts, readLimit(query, 100),
         { alertSourceStatus, monitoringAlerts: laneAlerts(entry, hostAlerts) }, readSpend);
-      const respond = (result: typeof detail) => ok(serviceRead ? projectDashboardLaneDetail(result) : result);
+      const respond = (result: typeof detail) => ok(restrictedRead ? projectDashboardLaneDetail(result) : result);
       if (detail.goal?.metricSource !== "ostrom:uptime_24h") return respond(detail);
       const availability = await readouts.readAvailability(now);
       const metricInput = store.evaluateGoalMetricSource(detail.goal, {
@@ -1386,7 +1406,6 @@ export async function startPlatformApiServer({
   }
   const teamDomain = env["OSTROM_CF_ACCESS_TEAM_DOMAIN"];
   const aud = env["OSTROM_CF_ACCESS_AUD"];
-  const readAccessClientId = env["OSTROM_DASHBOARD_READ_ACCESS_CLIENT_ID"];
   let verifyAccess: ReturnType<typeof cloudflareAccessVerifier> | undefined;
   try {
     if (teamDomain !== undefined || aud !== undefined) {
@@ -1533,7 +1552,6 @@ export async function startPlatformApiServer({
     }),
     readQualityAudits: qualityAuditsReader(env),
   };
-  const serviceReadouts = { ...readouts, readHostMetrics: hostMetricsReader(env) };
   const semonSpendClient = createSemonSpendClient({
     env, fetcher: semonFetch, now, ...semonSpendOptions,
   });
@@ -1552,28 +1570,6 @@ export async function startPlatformApiServer({
     try {
       const path = request.url ?? "/";
       const pathname = path.split("?", 1)[0]!;
-      const assertions = request.headersDistinct["cf-access-jwt-assertion"];
-      const claims = assertions === undefined ? undefined : await verifyAccess?.(assertions);
-      const role = dashboardAccessRole(claims, readAccessClientId);
-      if (role === "read-only") {
-        response.setHeader("Cache-Control", "no-store");
-        if (!isDashboardServiceRead(request.method, path)) throw new PlatformForbiddenError("Forbidden");
-        try {
-          const result = await dispatchPlatformRequest(store, request.method, path, async () => undefined, undefined,
-            serviceReadouts, { dashboardServiceRead: true, semonSpendClient, now });
-          return reply(response, result.status, result.body);
-        } catch (error) {
-          const { status } = apiError(error);
-          return reply(response, status, new PlatformApiError(status, "Dashboard read failed").payload());
-        }
-      }
-      const hayekServiceRoute = pathname === hayekDeepRequestsPath || hayekDeepRequestPath.test(pathname);
-      const authenticatesM4 = (request.method === "POST" && isM4WriteRoute(pathname)) ||
-        (request.method === "GET" && isM4OwnerReadRoute(pathname));
-      if (assertions !== undefined && role === "denied" && (!hayekServiceRoute || claims) &&
-          (!authenticatesM4 || externalInboxTrialOwner !== undefined || (claims && (claims.common_name !== undefined || claims.serviceToken)))) {
-        throw new PlatformForbiddenError("Forbidden");
-      }
       if (isOwnerLogPath(pathname)) {
         return await ownerLog(request, response, path, { surface: "socket", socketIsPrivate });
       }
@@ -1592,7 +1588,7 @@ export async function startPlatformApiServer({
           if (pathname === hayekDeepRequestsPath || encodedRequestId !== undefined) {
             const claims = await verifyHayekAccess?.(headers[hayekServiceAssertionHeader]);
             const serviceName = hayekServiceIdentity(claims, expectedHayekServiceName);
-            if (!serviceName || serviceName === readAccessClientId) throw new PlatformForbiddenError("Forbidden");
+            if (!serviceName) throw new PlatformForbiddenError("Forbidden");
             identity.actor = `service:${serviceName}`;
             if (encodedRequestId !== undefined) {
               const requestId = decodeURIComponent(encodedRequestId);
@@ -1646,12 +1642,15 @@ export async function startPlatformApiServer({
         });
         return reply(response, result.status, result.body);
       }
-      const ownerClaims = role === "user" && claims ? claims : undefined;
-      if (useOwnerSubPin && ownerSub === undefined && ownerClaims !== undefined) await pinOwnerSub(ownerClaims);
+      const assertions = request.headersDistinct["cf-access-jwt-assertion"];
+      let access: Promise<AccessClaims> | undefined;
+      const requestAccess = () => externalInboxTrialOwner === undefined ? (access ??= verifyAccess?.(assertions)) : undefined;
+      if (useOwnerSubPin && ownerSub === undefined && assertions !== undefined) await pinOwnerSub(await requestAccess());
       let recentViewer: string | undefined;
       if (pathname === recentPath || pathname === recentSeenPath) {
-        if (ownerClaims?.sub) {
-          recentViewer = sha256Hex(JSON.stringify([teamDomain?.replace(/\/$/, ""), ownerClaims.sub]));
+        const claims = await requestAccess();
+        if (claims && claims.sub && claims.email?.trim() && !claims.common_name) {
+          recentViewer = sha256Hex(JSON.stringify([teamDomain?.replace(/\/$/, ""), claims.sub]));
         }
         if (request.method === "POST" && pathname === recentSeenPath) {
           if (!recentViewer || !decisionRequestOrigin(request.headersDistinct, request.headers[dashboardOriginHeader] as string | undefined)) {
@@ -1700,9 +1699,12 @@ export async function startPlatformApiServer({
       const shadow = shadowRequest(request, path);
       const result = await dispatchPlatformRequest(
         store, request.method, path, shadow.readBody, {
-          control, authenticate: async (decisionWrite) => authenticate(ownerClaims, decisionWrite),
-          authenticateLaneOwner: async () => ownerClaims?.email
-            ? { email: ownerClaims.email, ...(ownerClaims.sub === undefined ? {} : { sub: ownerClaims.sub }) } : undefined,
+          control, authenticate: async (decisionWrite) => authenticate(await requestAccess(), decisionWrite),
+          authenticateLaneOwner: async () => {
+            const claims = await requestAccess();
+            return claims && claims.email && !claims.common_name
+              ? { email: claims.email, ...(claims.sub === undefined ? {} : { sub: claims.sub }) } : undefined;
+          },
           headers: request.headersDistinct, decisionRecorded: () => decisionOutbox?.wake(),
         }, readouts, { headers: request.headersDistinct, env, semonFetch, semonSpendClient, now, laneInboxRouter,
           instanceId: identityAudience(instanceId, env), observeIdentity: shadow.observeIdentity, recentViewer },
