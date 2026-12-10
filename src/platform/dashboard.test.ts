@@ -8691,11 +8691,12 @@ test("Analytics Cost shows yesterday’s matching hour and one readable factory 
   const fixture = analyticsFixture(t, now);
   const raw = semonSpendV2Fixture(now, { range: "today", granularity: "hour" });
   const covered = { cache_unknown_steps: 0, cache_unknown_tokens: 0, unpriced_steps: 0, unpriced_tokens: 0, antigravity_list_usd: 0 };
+  const yesterday = { ...raw.window.prior_comparable, ...covered, metered_exact_plus_proxy_usd: 3, exact_plus_proxy_usd: 3 };
   const report = parseSemonSpendV2({ ...raw, buckets: { ...raw.buckets,
-    hourly_48h: [{ bucket: "2026-12-02T14", ...raw.window.prior_comparable }] },
+    hourly_48h: [{ bucket: "2026-12-02T14", ...yesterday }] },
     window: { ...raw.window,
       current: { ...raw.window.current, ...covered, metered_exact_plus_proxy_usd: 4 },
-      prior_comparable: { ...raw.window.prior_comparable, ...covered, metered_exact_plus_proxy_usd: 3 },
+      prior_comparable: yesterday,
       by_harness_model: raw.window.by_harness_model.map((row) => ({ ...row, ...covered, metered_exact_plus_proxy_usd: 4 })),
       by_scope: raw.window.by_scope.map((row) => ({ ...row, ...covered, metered_exact_plus_proxy_usd: 4 })),
       buckets: [{ ...raw.window.buckets[0]!, bucket: "2026-12-03T14:00Z", partial: false }],
