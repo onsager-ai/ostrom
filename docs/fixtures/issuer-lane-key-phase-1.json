@@ -1,0 +1,1005 @@
+{
+  "purpose": "Public synthetic agreement fixture for Phase 1. Never use these identities or keys in a deployment.",
+  "conventions": {
+    "clock": "Integer Unix seconds except clockMs, list generation and generated_at, and the corresponding persisted generation floors, which are integer Unix milliseconds. All cases use now unless explicitly overridden.",
+    "keys": "Public Ed25519 JWKs from publicly known RFC 8032 section 7.1 test seeds (TEST 1, 2 and 3).",
+    "tokens": "Compact JWTs. The failing HS256 case uses the decoded issuer public x coordinate as the HMAC key.",
+    "lists": "Compact JWS strings. Signatures cover the ASCII bytes of the first two segments joined by a period. Decode the protected header and select the fixture public key by kid. Decode the JSON payload for policy checks.",
+    "verifierCases": "Resolve token, list and previouslyAcceptedList by name and jwks by kid. Overlay each case input on verifierDefaults. null list is absent. reject-list tests list acceptance on refresh and do not decide whether a prior valid cached list can still be used. reason labels identify cases and do not prescribe API errors.",
+    "issuerCases": "Overlay input on the defaults for its operation, recursively for objects and replacing arrays. Resolve request and expected list by name. Passkey booleans and digest inputs to attestation are results from the WebAuthn verification boundary.",
+    "requests": "Compact JWS strings signed by the fixture lane key. The request payload is the complete request, with the lane key ID in the protected kid.",
+    "digests": "canonicalUtf8 is the literal UTF-8 of the RFC 8785 serialization. sha256Hex is SHA-256 of those bytes, in lowercase hexadecimal.",
+    "ownerChallenges": "canonicalUtf8 is the literal UTF-8 of the RFC 8785 challenge object. challengeBase64Url is unpadded base64url of its raw SHA-256. Fixed nonces are fixture-only."
+  },
+  "now": 2000000000,
+  "publicKeys": {
+    "fixture-issuer-key": {
+      "kty": "OKP",
+      "crv": "Ed25519",
+      "x": "11qYAYKxCrfVS_7TyWQHOg7hcvPapiMlrwIaaPcHURo",
+      "kid": "fixture-issuer-key"
+    },
+    "fixture-second-issuer-key": {
+      "kty": "OKP",
+      "crv": "Ed25519",
+      "x": "PUAXw-hDiVqStwqnTRt-vJyYLM8uxJaMwM1V8Sr0Zgw",
+      "kid": "fixture-second-issuer-key"
+    },
+    "fixture-lane-key": {
+      "kty": "OKP",
+      "crv": "Ed25519",
+      "x": "_FHNjmIYoaONpH7QAjDwWAgW7RO6MwOsXeuRFUiQgCU",
+      "kid": "fixture-lane-key"
+    }
+  },
+  "tokens": {
+    "valid": "eyJhbGciOiJFZERTQSIsImtpZCI6ImZpeHR1cmUtaXNzdWVyLWtleSJ9.eyJpc3MiOiJodHRwczovL2lzc3Vlci5leGFtcGxlLnRlc3QiLCJzdWIiOiJmaXh0dXJlLWxhbmUiLCJhdWQiOiJodHRwczovL3Byb2R1Y3QuZXhhbXBsZS50ZXN0IiwiYWN0IjpbImZpeHR1cmU6cmVhZCJdLCJpYXQiOjE5OTk5OTk5ODAsImV4cCI6MjAwMDAwMDg4MCwianRpIjoiZml4dHVyZS10b2tlbi12YWxpZCIsInJldiI6NywibGtpZCI6ImZpeHR1cmUtbGFuZS1rZXkiLCJnaWQiOiJmaXh0dXJlLWdyYW50In0.6yFJwiUFOJM-CEAYtGYaSA7GKZ2B6mFryIvCM2hK27tVwaUnYnr6_KLiZu-tF0v4Cq2_taRGyybXbORPVTJtAA",
+    "expired": "eyJhbGciOiJFZERTQSIsImtpZCI6ImZpeHR1cmUtaXNzdWVyLWtleSJ9.eyJpc3MiOiJodHRwczovL2lzc3Vlci5leGFtcGxlLnRlc3QiLCJzdWIiOiJmaXh0dXJlLWxhbmUiLCJhdWQiOiJodHRwczovL3Byb2R1Y3QuZXhhbXBsZS50ZXN0IiwiYWN0IjpbImZpeHR1cmU6cmVhZCJdLCJpYXQiOjE5OTk5OTkwNjgsImV4cCI6MTk5OTk5OTk2OCwianRpIjoiZml4dHVyZS10b2tlbi1leHBpcmVkIiwicmV2Ijo3LCJsa2lkIjoiZml4dHVyZS1sYW5lLWtleSIsImdpZCI6ImZpeHR1cmUtZ3JhbnQifQ.JY1v6F3d7Nb9OcpOus85l-fg1ceEZL2m4PrxuP3e2SQLmNzjooROmOIW62Eo328KnulId4I_KhFk6wLLP17DAQ",
+    "wrongIssuer": "eyJhbGciOiJFZERTQSIsImtpZCI6ImZpeHR1cmUtaXNzdWVyLWtleSJ9.eyJpc3MiOiJodHRwczovL290aGVyLWlzc3Vlci5leGFtcGxlLnRlc3QiLCJzdWIiOiJmaXh0dXJlLWxhbmUiLCJhdWQiOiJodHRwczovL3Byb2R1Y3QuZXhhbXBsZS50ZXN0IiwiYWN0IjpbImZpeHR1cmU6cmVhZCJdLCJpYXQiOjE5OTk5OTk5ODAsImV4cCI6MjAwMDAwMDg4MCwianRpIjoiZml4dHVyZS10b2tlbi13cm9uZy1pc3N1ZXIiLCJyZXYiOjcsImxraWQiOiJmaXh0dXJlLWxhbmUta2V5IiwiZ2lkIjoiZml4dHVyZS1ncmFudCJ9.4xu0fyv4fZoOeCg0zUj-vQw_q2qDrFCZSSNfp5Z2pwWQFNP2wx8-57qIpd2aRAmU_LIYwrnFPCz50OtXkfMSCA",
+    "unknownKey": "eyJhbGciOiJFZERTQSIsImtpZCI6ImZpeHR1cmUtc2Vjb25kLWlzc3Vlci1rZXkifQ.eyJpc3MiOiJodHRwczovL2lzc3Vlci5leGFtcGxlLnRlc3QiLCJzdWIiOiJmaXh0dXJlLWxhbmUiLCJhdWQiOiJodHRwczovL3Byb2R1Y3QuZXhhbXBsZS50ZXN0IiwiYWN0IjpbImZpeHR1cmU6cmVhZCJdLCJpYXQiOjE5OTk5OTk5ODAsImV4cCI6MjAwMDAwMDg4MCwianRpIjoiZml4dHVyZS10b2tlbi11bmtub3duLWtleSIsInJldiI6NywibGtpZCI6ImZpeHR1cmUtbGFuZS1rZXkiLCJnaWQiOiJmaXh0dXJlLWdyYW50In0.2eF5KeqGBnsQwXfVln8bUBdJoao6Z03YOkCOFHL4EMlog9cnOlqQim13Bp-8hrm2OGEvlkDVLlAwl_G5NDgSCw",
+    "unsigned": "eyJhbGciOiJub25lIiwia2lkIjoiZml4dHVyZS1pc3N1ZXIta2V5In0.eyJpc3MiOiJodHRwczovL2lzc3Vlci5leGFtcGxlLnRlc3QiLCJzdWIiOiJmaXh0dXJlLWxhbmUiLCJhdWQiOiJodHRwczovL3Byb2R1Y3QuZXhhbXBsZS50ZXN0IiwiYWN0IjpbImZpeHR1cmU6cmVhZCJdLCJpYXQiOjE5OTk5OTk5ODAsImV4cCI6MjAwMDAwMDg4MCwianRpIjoiZml4dHVyZS10b2tlbi11bnNpZ25lZCIsInJldiI6NywibGtpZCI6ImZpeHR1cmUtbGFuZS1rZXkiLCJnaWQiOiJmaXh0dXJlLWdyYW50In0.",
+    "hs256": "eyJhbGciOiJIUzI1NiIsImtpZCI6ImZpeHR1cmUtaXNzdWVyLWtleSJ9.eyJpc3MiOiJodHRwczovL2lzc3Vlci5leGFtcGxlLnRlc3QiLCJzdWIiOiJmaXh0dXJlLWxhbmUiLCJhdWQiOiJodHRwczovL3Byb2R1Y3QuZXhhbXBsZS50ZXN0IiwiYWN0IjpbImZpeHR1cmU6cmVhZCJdLCJpYXQiOjE5OTk5OTk5ODAsImV4cCI6MjAwMDAwMDg4MCwianRpIjoiZml4dHVyZS10b2tlbi1oczI1NiIsInJldiI6NywibGtpZCI6ImZpeHR1cmUtbGFuZS1rZXkiLCJnaWQiOiJmaXh0dXJlLWdyYW50In0.FWTKimfjiyARElJclHbCZ0wBDun0VRr_X424S0iQ6J0",
+    "missingLaneKey": "eyJhbGciOiJFZERTQSIsImtpZCI6ImZpeHR1cmUtaXNzdWVyLWtleSJ9.eyJpc3MiOiJodHRwczovL2lzc3Vlci5leGFtcGxlLnRlc3QiLCJzdWIiOiJmaXh0dXJlLWxhbmUiLCJhdWQiOiJodHRwczovL3Byb2R1Y3QuZXhhbXBsZS50ZXN0IiwiYWN0IjpbImZpeHR1cmU6cmVhZCJdLCJpYXQiOjE5OTk5OTk5ODAsImV4cCI6MjAwMDAwMDg4MCwianRpIjoiZml4dHVyZS10b2tlbi1taXNzaW5nLWxhbmUta2V5IiwicmV2Ijo3LCJnaWQiOiJmaXh0dXJlLWdyYW50In0.nku0R_W0evyXnyMw11q2z4U1hDdPeM0PONuRr5WIAErbK4wtTjzv1T3d1khtdVG-ixvhOhr58Q8j28Rk227qDA",
+    "missingGrant": "eyJhbGciOiJFZERTQSIsImtpZCI6ImZpeHR1cmUtaXNzdWVyLWtleSJ9.eyJpc3MiOiJodHRwczovL2lzc3Vlci5leGFtcGxlLnRlc3QiLCJzdWIiOiJmaXh0dXJlLWxhbmUiLCJhdWQiOiJodHRwczovL3Byb2R1Y3QuZXhhbXBsZS50ZXN0IiwiYWN0IjpbImZpeHR1cmU6cmVhZCJdLCJpYXQiOjE5OTk5OTk5ODAsImV4cCI6MjAwMDAwMDg4MCwianRpIjoiZml4dHVyZS10b2tlbi1taXNzaW5nLWdyYW50IiwicmV2Ijo3LCJsa2lkIjoiZml4dHVyZS1sYW5lLWtleSJ9.swbPPlxtmnUEv_-5fq5fvY-Mr5IpfslbMTAbWRkaxRj7bzzcueuyAKzSvUyM_syNe-dzqR71jYg5bsYrJnqVCQ",
+    "atRevocation": "eyJhbGciOiJFZERTQSIsImtpZCI6ImZpeHR1cmUtaXNzdWVyLWtleSJ9.eyJpc3MiOiJodHRwczovL2lzc3Vlci5leGFtcGxlLnRlc3QiLCJzdWIiOiJmaXh0dXJlLWxhbmUiLCJhdWQiOiJodHRwczovL3Byb2R1Y3QuZXhhbXBsZS50ZXN0IiwiYWN0IjpbImZpeHR1cmU6cmVhZCJdLCJpYXQiOjE5OTk5OTk5OTAsImV4cCI6MjAwMDAwMDg5MCwianRpIjoiZml4dHVyZS10b2tlbi1hdC1yZXZvY2F0aW9uIiwicmV2Ijo3LCJsa2lkIjoiZml4dHVyZS1sYW5lLWtleSIsImdpZCI6ImZpeHR1cmUtZ3JhbnQifQ.DIgXcal9QX4iEfq0n5BDR3T1B_9yM_l4U4XHsK8vTTRI3doj5a2j6P9V3me5fKlVd4CmNk_ZE1Kp1Vjh3ZAwAQ",
+    "afterRevocation": "eyJhbGciOiJFZERTQSIsImtpZCI6ImZpeHR1cmUtaXNzdWVyLWtleSJ9.eyJpc3MiOiJodHRwczovL2lzc3Vlci5leGFtcGxlLnRlc3QiLCJzdWIiOiJmaXh0dXJlLWxhbmUiLCJhdWQiOiJodHRwczovL3Byb2R1Y3QuZXhhbXBsZS50ZXN0IiwiYWN0IjpbImZpeHR1cmU6cmVhZCJdLCJpYXQiOjE5OTk5OTk5OTEsImV4cCI6MjAwMDAwMDg5MSwianRpIjoiZml4dHVyZS10b2tlbi1hZnRlci1yZXZvY2F0aW9uIiwicmV2Ijo3LCJsa2lkIjoiZml4dHVyZS1sYW5lLWtleSIsImdpZCI6ImZpeHR1cmUtZ3JhbnQifQ.6rnNH7_2wvzvbLWuXSOuYmSGACm6rhHUbFM0EWdEBWNwPv10WFE3Ox6NOwQgtHgV67EABx4Hoz0mWl0_JuG3Dw",
+    "invalidSignature": "eyJhbGciOiJFZERTQSIsImtpZCI6ImZpeHR1cmUtaXNzdWVyLWtleSJ9.eyJpc3MiOiJodHRwczovL2lzc3Vlci5leGFtcGxlLnRlc3QiLCJzdWIiOiJmaXh0dXJlLWxhbmUiLCJhdWQiOiJodHRwczovL3Byb2R1Y3QuZXhhbXBsZS50ZXN0IiwiYWN0IjpbImZpeHR1cmU6cmVhZCJdLCJpYXQiOjE5OTk5OTk5ODAsImV4cCI6MjAwMDAwMDg4MCwianRpIjoiZml4dHVyZS10b2tlbi12YWxpZCIsInJldiI6NywibGtpZCI6ImZpeHR1cmUtbGFuZS1rZXkiLCJnaWQiOiJmaXh0dXJlLWdyYW50In0.6iFJwiUFOJM-CEAYtGYaSA7GKZ2B6mFryIvCM2hK27tVwaUnYnr6_KLiZu-tF0v4Cq2_taRGyybXbORPVTJtAA"
+  },
+  "lists": {
+    "fresh": "eyJhbGciOiJFZERTQSIsImtpZCI6ImZpeHR1cmUtaXNzdWVyLWtleSJ9.eyJyZXYiOjcsImdlbmVyYXRpb24iOjE5OTk5OTk5OTYwMDAsImdlbmVyYXRlZF9hdCI6MTk5OTk5OTk5NjAwMCwiZW50cmllcyI6W119.oCnwJS5lw8ChOlU09VQ9byMoP8RK11my5ck4HCwN3ZoUJKbLJZDYqRoT253KmIaeok5jtouF4G-BivucfNC4BQ",
+    "fiveMinutesOld": "eyJhbGciOiJFZERTQSIsImtpZCI6ImZpeHR1cmUtaXNzdWVyLWtleSJ9.eyJyZXYiOjcsImdlbmVyYXRpb24iOjE5OTk5OTk3MDAwMDAsImdlbmVyYXRlZF9hdCI6MTk5OTk5OTcwMDAwMCwiZW50cmllcyI6W119.hqJNoAUwmXIzmoa1hG_-dvQRHI0d5T7C0cF6IBqOKab4LFQB4lddXBqRys8wngE-KrYxouL_kuMPYwhWog3-CQ",
+    "stale": "eyJhbGciOiJFZERTQSIsImtpZCI6ImZpeHR1cmUtaXNzdWVyLWtleSJ9.eyJyZXYiOjcsImdlbmVyYXRpb24iOjE5OTk5OTk2OTkwMDAsImdlbmVyYXRlZF9hdCI6MTk5OTk5OTY5OTAwMCwiZW50cmllcyI6W119.isqu4EtgbbMgAy6anS9XKmVF-BFgjuvExH1d7dztzfA-0ak3sDnDg9hc-nL8mS7myWvvLJcXV_K-qcGPJqaDBg",
+    "lowerGeneration": "eyJhbGciOiJFZERTQSIsImtpZCI6ImZpeHR1cmUtaXNzdWVyLWtleSJ9.eyJyZXYiOjcsImdlbmVyYXRpb24iOjE5OTk5OTk5OTQwMDAsImdlbmVyYXRlZF9hdCI6MTk5OTk5OTk5NDAwMCwiZW50cmllcyI6W119.nHXGSQj9V55OUQeb3IpwrltnzNQbhYw5Vnp9RxmGRpZIH91JIrxgJR2ewJPNUXBCL0fJ4r2QZXoWVB7Wae6nAg",
+    "olderGenerationTime": "eyJhbGciOiJFZERTQSIsImtpZCI6ImZpeHR1cmUtaXNzdWVyLWtleSJ9.eyJyZXYiOjcsImdlbmVyYXRpb24iOjE5OTk5OTk5OTcwMDAsImdlbmVyYXRlZF9hdCI6MTk5OTk5OTk5NTAwMCwiZW50cmllcyI6W119._X65ThAkTE3IT_-ZQ1LU0P-2r7c4yOw4qT3RiKAvh9Kvz78lof8dv7yVfGyeskP8cnhRdz1rOlBNozwhS2gaAQ",
+    "laneRevoked": "eyJhbGciOiJFZERTQSIsImtpZCI6ImZpeHR1cmUtaXNzdWVyLWtleSJ9.eyJyZXYiOjcsImdlbmVyYXRpb24iOjE5OTk5OTk5OTYwMDAsImdlbmVyYXRlZF9hdCI6MTk5OTk5OTk5NjAwMCwiZW50cmllcyI6W3sidHlwZSI6InN1YiIsImlkIjoiZml4dHVyZS1sYW5lIiwicmV2b2tlZF9hdCI6MTk5OTk5OTk5MH1dfQ.rczFZpGt902aGwBFYl8XgQjsdwXA3RkR4c7cy_DG_yK7arzRjQ_pAKP5areFRTAyu3qkdpocGXIqts_KmxXDDA",
+    "laneKeyRevoked": "eyJhbGciOiJFZERTQSIsImtpZCI6ImZpeHR1cmUtaXNzdWVyLWtleSJ9.eyJyZXYiOjcsImdlbmVyYXRpb24iOjE5OTk5OTk5OTYwMDAsImdlbmVyYXRlZF9hdCI6MTk5OTk5OTk5NjAwMCwiZW50cmllcyI6W3sidHlwZSI6ImxraWQiLCJpZCI6ImZpeHR1cmUtbGFuZS1rZXkiLCJyZXZva2VkX2F0IjoxOTk5OTk5OTkwfV19.8NS6tE3N7PmDCBTqX3vXRnhLfIg-RZqDtwS1O-DCccJq2cgFqo9p1K8ycgm7b9zFEfln42nQZWyVb2LSY1e4Aw",
+    "grantRevoked": "eyJhbGciOiJFZERTQSIsImtpZCI6ImZpeHR1cmUtaXNzdWVyLWtleSJ9.eyJyZXYiOjcsImdlbmVyYXRpb24iOjE5OTk5OTk5OTYwMDAsImdlbmVyYXRlZF9hdCI6MTk5OTk5OTk5NjAwMCwiZW50cmllcyI6W3sidHlwZSI6ImdpZCIsImlkIjoiZml4dHVyZS1ncmFudCIsInJldm9rZWRfYXQiOjE5OTk5OTk5OTB9XX0.haIAR3gdjD2cts6oqqQMfCr22dQgt1tobrAxLo4wdQsWa32sOVcEWPEq1vjZjNPAIVkYNgMoJjfJMtyowV2cAQ",
+    "tokenRevoked": "eyJhbGciOiJFZERTQSIsImtpZCI6ImZpeHR1cmUtaXNzdWVyLWtleSJ9.eyJyZXYiOjcsImdlbmVyYXRpb24iOjE5OTk5OTk5OTYwMDAsImdlbmVyYXRlZF9hdCI6MTk5OTk5OTk5NjAwMCwiZW50cmllcyI6W3sidHlwZSI6Imp0aSIsImlkIjoiZml4dHVyZS10b2tlbi1hZnRlci1yZXZvY2F0aW9uIiwicmV2b2tlZF9hdCI6MTk5OTk5OTk5MH1dfQ.-YSJ4zwMdlMRbiOkS3ABQj49W6xgSNNDB1C0r7hvn_1D1b2XQ6ZB1pedeOZ_BRAvBUflquBHCgEP5omgpk9hDw",
+    "secondSigner": "eyJhbGciOiJFZERTQSIsImtpZCI6ImZpeHR1cmUtc2Vjb25kLWlzc3Vlci1rZXkifQ.eyJyZXYiOjcsImdlbmVyYXRpb24iOjE5OTk5OTk5OTYwMDAsImdlbmVyYXRlZF9hdCI6MTk5OTk5OTk5NjAwMCwiZW50cmllcyI6W119.N8jDaJrClNNfRJD6KO-DdDyXtWyNMwlQ_xHqtyLphwBebB-s3PQJYpQIcSBxG4aap7tZn4teqJhH_zVa6gakCQ",
+    "invalidSignature": "eyJhbGciOiJFZERTQSIsImtpZCI6ImZpeHR1cmUtaXNzdWVyLWtleSJ9.eyJyZXYiOjcsImdlbmVyYXRpb24iOjE5OTk5OTk5OTYwMDAsImdlbmVyYXRlZF9hdCI6MTk5OTk5OTk5NjAwMCwiZW50cmllcyI6W119.oSnwJS5lw8ChOlU09VQ9byMoP8RK11my5ck4HCwN3ZoUJKbLJZDYqRoT253KmIaeok5jtouF4G-BivucfNC4BQ"
+  },
+  "requests": {
+    "valid": "eyJhbGciOiJFZERTQSIsImtpZCI6ImZpeHR1cmUtbGFuZS1rZXkifQ.eyJ2IjoxLCJvcCI6Imlzc3VlIiwiaXNzdWVyIjoiaHR0cHM6Ly9pc3N1ZXIuZXhhbXBsZS50ZXN0IiwibGFuZSI6ImZpeHR1cmUtbGFuZSIsImF1ZGllbmNlIjoiaHR0cHM6Ly9wcm9kdWN0LmV4YW1wbGUudGVzdCIsImFjdGlvbnMiOlsiZml4dHVyZTpyZWFkIl0sInRpbWVzdGFtcCI6MjAwMDAwMDAwMCwibm9uY2UiOiJmaXh0dXJlLW5vbmNlIn0.7N5c9Mncs--e8VIRs-3qZkaRiUxCW-KkEXsm9-piZyamr1_H33rsmFUI4WQzdhobsQIe8ZsOQcIrhv26jit3BA",
+    "wrongAction": "eyJhbGciOiJFZERTQSIsImtpZCI6ImZpeHR1cmUtbGFuZS1rZXkifQ.eyJ2IjoxLCJvcCI6Imlzc3VlIiwiaXNzdWVyIjoiaHR0cHM6Ly9pc3N1ZXIuZXhhbXBsZS50ZXN0IiwibGFuZSI6ImZpeHR1cmUtbGFuZSIsImF1ZGllbmNlIjoiaHR0cHM6Ly9wcm9kdWN0LmV4YW1wbGUudGVzdCIsImFjdGlvbnMiOlsiZml4dHVyZTp3cml0ZSJdLCJ0aW1lc3RhbXAiOjIwMDAwMDAwMDAsIm5vbmNlIjoiZml4dHVyZS1ub25jZSJ9.syfhBhRJlksRLbmttmqLddZeydYv7_APiJdOPbSEhCNY6O9H4DbRetQQ9r69aiPKi9GJLYCUGbYjoLYdVgxhBw",
+    "minus60": "eyJhbGciOiJFZERTQSIsImtpZCI6ImZpeHR1cmUtbGFuZS1rZXkifQ.eyJ2IjoxLCJvcCI6Imlzc3VlIiwiaXNzdWVyIjoiaHR0cHM6Ly9pc3N1ZXIuZXhhbXBsZS50ZXN0IiwibGFuZSI6ImZpeHR1cmUtbGFuZSIsImF1ZGllbmNlIjoiaHR0cHM6Ly9wcm9kdWN0LmV4YW1wbGUudGVzdCIsImFjdGlvbnMiOlsiZml4dHVyZTpyZWFkIl0sInRpbWVzdGFtcCI6MTk5OTk5OTk0MCwibm9uY2UiOiJmaXh0dXJlLW5vbmNlIn0.AFnpZfpprqxNQMIaCpwJg3FLZ6ur_txrcnzaizBJKvqubZyYlMLcKojSd0FODwpUtwQR5FDgzu3-qCBHBQbNDw",
+    "plus60": "eyJhbGciOiJFZERTQSIsImtpZCI6ImZpeHR1cmUtbGFuZS1rZXkifQ.eyJ2IjoxLCJvcCI6Imlzc3VlIiwiaXNzdWVyIjoiaHR0cHM6Ly9pc3N1ZXIuZXhhbXBsZS50ZXN0IiwibGFuZSI6ImZpeHR1cmUtbGFuZSIsImF1ZGllbmNlIjoiaHR0cHM6Ly9wcm9kdWN0LmV4YW1wbGUudGVzdCIsImFjdGlvbnMiOlsiZml4dHVyZTpyZWFkIl0sInRpbWVzdGFtcCI6MjAwMDAwMDA2MCwibm9uY2UiOiJmaXh0dXJlLW5vbmNlIn0.2m1_rGZPuCoNOn_DCDIvuAhH8es0yTiW5OHcM_JQu42Ll0DsGcBJfhPqmT8W1bRV-9h9jDM3sAX5zU4DqiarCQ",
+    "minus61": "eyJhbGciOiJFZERTQSIsImtpZCI6ImZpeHR1cmUtbGFuZS1rZXkifQ.eyJ2IjoxLCJvcCI6Imlzc3VlIiwiaXNzdWVyIjoiaHR0cHM6Ly9pc3N1ZXIuZXhhbXBsZS50ZXN0IiwibGFuZSI6ImZpeHR1cmUtbGFuZSIsImF1ZGllbmNlIjoiaHR0cHM6Ly9wcm9kdWN0LmV4YW1wbGUudGVzdCIsImFjdGlvbnMiOlsiZml4dHVyZTpyZWFkIl0sInRpbWVzdGFtcCI6MTk5OTk5OTkzOSwibm9uY2UiOiJmaXh0dXJlLW5vbmNlIn0.pxQ5QYa92XNeK2Od1ZRRHj8JHdBc3eiEwDkYeAfK_oepxBtwZXXhoWt8wc8Ex5RrRUDLUah5m1qAiDVEBZzZCQ",
+    "plus61": "eyJhbGciOiJFZERTQSIsImtpZCI6ImZpeHR1cmUtbGFuZS1rZXkifQ.eyJ2IjoxLCJvcCI6Imlzc3VlIiwiaXNzdWVyIjoiaHR0cHM6Ly9pc3N1ZXIuZXhhbXBsZS50ZXN0IiwibGFuZSI6ImZpeHR1cmUtbGFuZSIsImF1ZGllbmNlIjoiaHR0cHM6Ly9wcm9kdWN0LmV4YW1wbGUudGVzdCIsImFjdGlvbnMiOlsiZml4dHVyZTpyZWFkIl0sInRpbWVzdGFtcCI6MjAwMDAwMDA2MSwibm9uY2UiOiJmaXh0dXJlLW5vbmNlIn0.4xutgX4MMl_jXG96p9gBit9mp4NE5tO_3nV0x9zwvyRajVU6nmla8Tg9bHtWILaSX7gwyiKEk8_SNC3D-qblAg"
+  },
+  "digests": {
+    "activeRevision": {
+      "canonicalUtf8": "{\"grants\":[{\"actions\":[\"fixture:read\"],\"audience\":\"https://product.example.test\",\"expiry\":2000001200,\"id\":\"fixture-grant\",\"lane\":\"fixture-lane\",\"laneKeyId\":\"fixture-lane-key\"}],\"rev\":7}",
+      "sha256Hex": "2643c617b3e343cf809e7de9b968ed5c06399a55838b3f16e48a03b739126d67"
+    },
+    "backupRevision": {
+      "canonicalUtf8": "{\"grants\":[{\"actions\":[\"fixture:read\"],\"audience\":\"https://product.example.test\",\"expiry\":2000001200,\"id\":\"fixture-grant\",\"lane\":\"fixture-lane\",\"laneKeyId\":\"fixture-lane-key\"}],\"rev\":6}",
+      "sha256Hex": "55f0c17572ed3fc6d991f8bb9a41887bf0a789180b7496b5f0d53be4cf4a9401"
+    },
+    "nextRevision": {
+      "canonicalUtf8": "{\"grants\":[{\"actions\":[\"fixture:read\"],\"audience\":\"https://product.example.test\",\"expiry\":2000001200,\"id\":\"fixture-grant\",\"lane\":\"fixture-lane\",\"laneKeyId\":\"fixture-lane-key\"}],\"rev\":8}",
+      "sha256Hex": "7f29cff09fb561d2f3280fba5cb6cf8d97849394790515563a5939a6d7e8392c"
+    },
+    "conflictingRevision": {
+      "canonicalUtf8": "{\"grants\":[],\"rev\":7}",
+      "sha256Hex": "a71b987693e8ab23f8d48ec22c95e4af2ca640374c14d49612f1640b1e1fe189"
+    },
+    "revocationTarget": {
+      "canonicalUtf8": "{\"id\":\"fixture-grant\",\"type\":\"gid\"}",
+      "sha256Hex": "b42aff06f504ca5762428a76119a12f93178543e8fc1a5d2595a05f1236103d6"
+    },
+    "revocationSet": {
+      "canonicalUtf8": "{\"entries\":[{\"id\":\"fixture-grant\",\"revoked_at\":1999999000,\"type\":\"gid\"}]}",
+      "sha256Hex": "ea38b27c4dfe921e16b866928a4758cdbeb576fb16614091b1cf0396f240c3bc"
+    },
+    "emptyRevocationSet": {
+      "canonicalUtf8": "{\"entries\":[]}",
+      "sha256Hex": "d801aa1fb7ddcc330a5e3173372ea6af4a3d08ec58074478e85aa5603e926658"
+    },
+    "freshList": {
+      "canonicalUtf8": "{\"entries\":[],\"generated_at\":1999999996000,\"generation\":1999999996000,\"rev\":7}",
+      "sha256Hex": "e938bfc50b18800c03cd4f66057ad436549d1602d066099882ee9d2d793eb209"
+    },
+    "recoveryState": {
+      "canonicalUtf8": "{\"revisionDigest\":\"2643c617b3e343cf809e7de9b968ed5c06399a55838b3f16e48a03b739126d67\",\"revocationSetDigest\":\"ea38b27c4dfe921e16b866928a4758cdbeb576fb16614091b1cf0396f240c3bc\"}",
+      "sha256Hex": "b2f72df59dcdc0fcfacc39b8ea94d59438c4d3b20838b3ecc72f0526fc093050"
+    }
+  },
+  "ownerChallenges": {
+    "activateRevision": {
+      "canonicalUtf8": "{\"digest\":\"7f29cff09fb561d2f3280fba5cb6cf8d97849394790515563a5939a6d7e8392c\",\"issuer\":\"https://issuer.example.test\",\"nonce\":\"AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE\",\"operation\":\"activate-revision\",\"v\":1}",
+      "challengeBase64Url": "95V3fxF5McS8BsJ7x56uckyefAsMX2s8i1BYCpQZL_A"
+    },
+    "revoke": {
+      "canonicalUtf8": "{\"digest\":\"b42aff06f504ca5762428a76119a12f93178543e8fc1a5d2595a05f1236103d6\",\"issuer\":\"https://issuer.example.test\",\"nonce\":\"AgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgI\",\"operation\":\"revoke\",\"v\":1}",
+      "challengeBase64Url": "UzrurGYNIoG4IuP-W7vPGrrM0OsZ7ED7yeijBislMSQ"
+    },
+    "restoreIssuer": {
+      "canonicalUtf8": "{\"digest\":\"b2f72df59dcdc0fcfacc39b8ea94d59438c4d3b20838b3ecc72f0526fc093050\",\"issuer\":\"https://issuer.example.test\",\"nonce\":\"AwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwM\",\"operation\":\"restore-issuer\",\"v\":1}",
+      "challengeBase64Url": "k4lvNH2UO-9OP2jnNSt4t-ySbeulQ5ir3QRMUO5tVY8"
+    }
+  },
+  "verifierDefaults": {
+    "token": "valid",
+    "list": "fresh",
+    "configuredIssuer": "https://issuer.example.test",
+    "audience": "https://product.example.test",
+    "action": "fixture:read",
+    "jwks": [
+      "fixture-issuer-key"
+    ],
+    "jwksAgeSeconds": 4,
+    "denied_kids": []
+  },
+  "verifierCases": [
+    {
+      "id": "valid-token",
+      "input": {},
+      "expected": {
+        "decision": "allow",
+        "reason": "valid"
+      }
+    },
+    {
+      "id": "expired-token",
+      "input": {
+        "token": "expired"
+      },
+      "expected": {
+        "decision": "deny",
+        "reason": "expired"
+      }
+    },
+    {
+      "id": "wrong-audience",
+      "input": {
+        "audience": "https://other-product.example.test"
+      },
+      "expected": {
+        "decision": "deny",
+        "reason": "wrong-audience"
+      }
+    },
+    {
+      "id": "wrong-action",
+      "input": {
+        "action": "fixture:write"
+      },
+      "expected": {
+        "decision": "deny",
+        "reason": "wrong-action"
+      }
+    },
+    {
+      "id": "wrong-issuer",
+      "input": {
+        "token": "wrongIssuer"
+      },
+      "expected": {
+        "decision": "deny",
+        "reason": "wrong-issuer"
+      }
+    },
+    {
+      "id": "invalid-token-signature",
+      "input": {
+        "token": "invalidSignature"
+      },
+      "expected": {
+        "decision": "deny",
+        "reason": "invalid-token-signature"
+      }
+    },
+    {
+      "id": "revoked-lane",
+      "input": {
+        "list": "laneRevoked"
+      },
+      "expected": {
+        "decision": "deny",
+        "reason": "revoked-lane"
+      }
+    },
+    {
+      "id": "stale-revocation-list",
+      "input": {
+        "list": "stale"
+      },
+      "expected": {
+        "decision": "deny",
+        "reason": "stale-list"
+      }
+    },
+    {
+      "id": "list-at-five-minutes",
+      "input": {
+        "list": "fiveMinutesOld"
+      },
+      "expected": {
+        "decision": "allow",
+        "reason": "valid"
+      }
+    },
+    {
+      "id": "missing-revocation-list",
+      "input": {
+        "list": null
+      },
+      "expected": {
+        "decision": "deny",
+        "reason": "missing-list"
+      }
+    },
+    {
+      "id": "invalid-revocation-signature",
+      "input": {
+        "list": "invalidSignature"
+      },
+      "expected": {
+        "decision": "deny",
+        "reason": "invalid-list-signature"
+      }
+    },
+    {
+      "id": "unknown-kid-after-refresh",
+      "input": {
+        "token": "unknownKey"
+      },
+      "expected": {
+        "decision": "deny",
+        "reason": "unknown-kid"
+      }
+    },
+    {
+      "id": "alg-none",
+      "input": {
+        "token": "unsigned"
+      },
+      "expected": {
+        "decision": "deny",
+        "reason": "unsupported-algorithm"
+      }
+    },
+    {
+      "id": "alg-hs256",
+      "input": {
+        "token": "hs256"
+      },
+      "expected": {
+        "decision": "deny",
+        "reason": "unsupported-algorithm"
+      }
+    },
+    {
+      "id": "missing-lkid",
+      "input": {
+        "token": "missingLaneKey"
+      },
+      "expected": {
+        "decision": "deny",
+        "reason": "missing-required-claim"
+      }
+    },
+    {
+      "id": "missing-gid",
+      "input": {
+        "token": "missingGrant"
+      },
+      "expected": {
+        "decision": "deny",
+        "reason": "missing-required-claim"
+      }
+    },
+    {
+      "id": "lower-generation-after-restart",
+      "input": {
+        "list": "lowerGeneration",
+        "persistedHighestGeneration": 1999999996000
+      },
+      "expected": {
+        "decision": "reject-list",
+        "reason": "generation-rollback"
+      }
+    },
+    {
+      "id": "older-list-after-newer-list",
+      "input": {
+        "list": "olderGenerationTime",
+        "previouslyAcceptedList": "fresh",
+        "persistedHighestGeneration": 1999999996000
+      },
+      "expected": {
+        "decision": "reject-list",
+        "reason": "generation-time-mismatch"
+      }
+    },
+    {
+      "id": "revoked-lane-key-earlier-iat",
+      "input": {
+        "list": "laneKeyRevoked"
+      },
+      "expected": {
+        "decision": "deny",
+        "reason": "revoked-lane-key"
+      }
+    },
+    {
+      "id": "revoked-grant-earlier-iat",
+      "input": {
+        "list": "grantRevoked"
+      },
+      "expected": {
+        "decision": "deny",
+        "reason": "revoked-grant"
+      }
+    },
+    {
+      "id": "revoked-lane-key-equal-iat",
+      "input": {
+        "token": "atRevocation",
+        "list": "laneKeyRevoked"
+      },
+      "expected": {
+        "decision": "deny",
+        "reason": "revoked-lane-key"
+      }
+    },
+    {
+      "id": "revoked-grant-equal-iat",
+      "input": {
+        "token": "atRevocation",
+        "list": "grantRevoked"
+      },
+      "expected": {
+        "decision": "deny",
+        "reason": "revoked-grant"
+      }
+    },
+    {
+      "id": "revoked-lane-key-later-iat",
+      "input": {
+        "token": "afterRevocation",
+        "list": "laneKeyRevoked"
+      },
+      "expected": {
+        "decision": "allow",
+        "reason": "valid"
+      }
+    },
+    {
+      "id": "revoked-grant-later-iat",
+      "input": {
+        "token": "afterRevocation",
+        "list": "grantRevoked"
+      },
+      "expected": {
+        "decision": "allow",
+        "reason": "valid"
+      }
+    },
+    {
+      "id": "revoked-jti-later-iat",
+      "input": {
+        "token": "afterRevocation",
+        "list": "tokenRevoked"
+      },
+      "expected": {
+        "decision": "deny",
+        "reason": "revoked-token"
+      }
+    },
+    {
+      "id": "denied-kid-still-in-jwks",
+      "input": {
+        "list": "secondSigner",
+        "jwks": [
+          "fixture-issuer-key",
+          "fixture-second-issuer-key"
+        ],
+        "denied_kids": [
+          "fixture-issuer-key"
+        ]
+      },
+      "expected": {
+        "decision": "deny",
+        "reason": "denied-kid"
+      }
+    },
+    {
+      "id": "list-signer-denied-kid-still-in-jwks",
+      "input": {
+        "list": "secondSigner",
+        "jwks": [
+          "fixture-issuer-key",
+          "fixture-second-issuer-key"
+        ],
+        "denied_kids": [
+          "fixture-second-issuer-key"
+        ]
+      },
+      "expected": {
+        "decision": "reject-list",
+        "reason": "denied-kid"
+      }
+    }
+  ],
+  "issuerDefaults": {
+    "issue": {
+      "request": "valid",
+      "grant": {
+        "id": "fixture-grant",
+        "lane": "fixture-lane",
+        "laneKeyId": "fixture-lane-key",
+        "audience": "https://product.example.test",
+        "actions": [
+          "fixture:read"
+        ],
+        "expiry": 2000001200
+      },
+      "activeRevision": {
+        "rev": 7,
+        "digest": "2643c617b3e343cf809e7de9b968ed5c06399a55838b3f16e48a03b739126d67"
+      },
+      "revocations": [],
+      "consumedNonces": [],
+      "localAppendSucceeded": true,
+      "ledgerDeliverySucceeded": true
+    },
+    "activate-revision": {
+      "activeRevision": {
+        "rev": 7,
+        "digest": "2643c617b3e343cf809e7de9b968ed5c06399a55838b3f16e48a03b739126d67"
+      },
+      "passkeyApprovalValid": true,
+      "localFsyncSucceeded": true,
+      "ledgerDeliverySucceeded": true
+    },
+    "restore-issuer": {
+      "backupRevision": {
+        "rev": 6,
+        "digest": "55f0c17572ed3fc6d991f8bb9a41887bf0a789180b7496b5f0d53be4cf4a9401"
+      },
+      "backupRevocations": [],
+      "ledgerReconciliationSucceeded": true,
+      "ledger": {
+        "revision": {
+          "rev": 7,
+          "digest": "2643c617b3e343cf809e7de9b968ed5c06399a55838b3f16e48a03b739126d67"
+        },
+        "revocationSetDigest": "ea38b27c4dfe921e16b866928a4758cdbeb576fb16614091b1cf0396f240c3bc",
+        "revocations": [
+          {
+            "type": "gid",
+            "id": "fixture-grant",
+            "revoked_at": 1999999000
+          }
+        ],
+        "highestGeneration": 1999999996000
+      },
+      "attestation": {
+        "revisionDigest": "2643c617b3e343cf809e7de9b968ed5c06399a55838b3f16e48a03b739126d67",
+        "revocationSetDigest": "ea38b27c4dfe921e16b866928a4758cdbeb576fb16614091b1cf0396f240c3bc",
+        "passkeyAssertionValid": true
+      }
+    }
+  },
+  "issuerCases": [
+    {
+      "id": "valid-issuance",
+      "operation": "issue",
+      "input": {},
+      "expected": {
+        "decision": "issue",
+        "reason": "valid",
+        "exp": 2000000900
+      }
+    },
+    {
+      "id": "row-expired",
+      "operation": "issue",
+      "input": {
+        "grant": {
+          "expiry": 1999999999
+        }
+      },
+      "expected": {
+        "decision": "deny",
+        "reason": "row-expired"
+      }
+    },
+    {
+      "id": "action-outside-row",
+      "operation": "issue",
+      "input": {
+        "request": "wrongAction"
+      },
+      "expected": {
+        "decision": "deny",
+        "reason": "actions-outside-row"
+      }
+    },
+    {
+      "id": "row-expiry-caps-exp",
+      "operation": "issue",
+      "input": {
+        "grant": {
+          "expiry": 2000000040
+        }
+      },
+      "expected": {
+        "decision": "issue",
+        "reason": "valid",
+        "exp": 2000000040
+      }
+    },
+    {
+      "id": "timestamp-at-minus-60",
+      "operation": "issue",
+      "input": {
+        "request": "minus60"
+      },
+      "expected": {
+        "decision": "issue",
+        "reason": "valid",
+        "exp": 2000000900
+      }
+    },
+    {
+      "id": "timestamp-at-plus-60",
+      "operation": "issue",
+      "input": {
+        "request": "plus60"
+      },
+      "expected": {
+        "decision": "issue",
+        "reason": "valid",
+        "exp": 2000000900
+      }
+    },
+    {
+      "id": "timestamp-beyond-minus-60",
+      "operation": "issue",
+      "input": {
+        "request": "minus61"
+      },
+      "expected": {
+        "decision": "deny",
+        "reason": "timestamp-outside-window"
+      }
+    },
+    {
+      "id": "timestamp-beyond-plus-60",
+      "operation": "issue",
+      "input": {
+        "request": "plus61"
+      },
+      "expected": {
+        "decision": "deny",
+        "reason": "timestamp-outside-window"
+      }
+    },
+    {
+      "id": "replayed-nonce",
+      "operation": "issue",
+      "input": {
+        "consumedNonces": [
+          {
+            "laneKeyId": "fixture-lane-key",
+            "nonce": "fixture-nonce",
+            "acceptedAt": 1999999940
+          }
+        ]
+      },
+      "expected": {
+        "decision": "deny",
+        "reason": "replayed-nonce"
+      }
+    },
+    {
+      "id": "replayed-nonce-at-last-valid-second-after-restart",
+      "operation": "issue",
+      "input": {
+        "request": "minus60",
+        "restarted": true,
+        "consumedNonces": [
+          {
+            "laneKeyId": "fixture-lane-key",
+            "nonce": "fixture-nonce",
+            "acceptedAt": 1999999880
+          }
+        ]
+      },
+      "expected": {
+        "decision": "deny",
+        "reason": "replayed-nonce"
+      }
+    },
+    {
+      "id": "revoked-lane-key-will-not-issue",
+      "operation": "issue",
+      "input": {
+        "revocations": [
+          {
+            "type": "lkid",
+            "id": "fixture-lane-key",
+            "revoked_at": 1999999990
+          }
+        ]
+      },
+      "expected": {
+        "decision": "deny",
+        "reason": "revoked-lane-key"
+      }
+    },
+    {
+      "id": "revoked-grant-will-not-issue-after-list-retention",
+      "operation": "issue",
+      "input": {
+        "revocations": [
+          {
+            "type": "gid",
+            "id": "fixture-grant",
+            "revoked_at": 1999999000
+          }
+        ]
+      },
+      "expected": {
+        "decision": "deny",
+        "reason": "revoked-grant"
+      }
+    },
+    {
+      "id": "failed-issuance-audit-append",
+      "operation": "issue",
+      "input": {
+        "localAppendSucceeded": false
+      },
+      "expected": {
+        "decision": "deny",
+        "reason": "local-audit-append-failed"
+      }
+    },
+    {
+      "id": "ledger-outage-after-local-issuance-append",
+      "operation": "issue",
+      "input": {
+        "ledgerDeliverySucceeded": false
+      },
+      "expected": {
+        "decision": "issue",
+        "reason": "valid",
+        "exp": 2000000900,
+        "ledgerRetry": true,
+        "backlogAlert": true
+      }
+    },
+    {
+      "id": "unapproved-revision",
+      "operation": "activate-revision",
+      "input": {
+        "candidateRevision": {
+          "rev": 8,
+          "digest": "7f29cff09fb561d2f3280fba5cb6cf8d97849394790515563a5939a6d7e8392c"
+        },
+        "passkeyApprovalValid": false
+      },
+      "expected": {
+        "decision": "deny",
+        "reason": "unapproved-revision"
+      }
+    },
+    {
+      "id": "older-revision",
+      "operation": "activate-revision",
+      "input": {
+        "candidateRevision": {
+          "rev": 6,
+          "digest": "55f0c17572ed3fc6d991f8bb9a41887bf0a789180b7496b5f0d53be4cf4a9401"
+        },
+        "restarted": true
+      },
+      "expected": {
+        "decision": "deny",
+        "reason": "older-revision"
+      }
+    },
+    {
+      "id": "same-revision-conflicting-digest",
+      "operation": "activate-revision",
+      "input": {
+        "candidateRevision": {
+          "rev": 7,
+          "digest": "a71b987693e8ab23f8d48ec22c95e4af2ca640374c14d49612f1640b1e1fe189"
+        }
+      },
+      "expected": {
+        "decision": "deny",
+        "reason": "conflicting-revision"
+      }
+    },
+    {
+      "id": "same-revision-same-digest",
+      "operation": "activate-revision",
+      "input": {
+        "candidateRevision": {
+          "rev": 7,
+          "digest": "2643c617b3e343cf809e7de9b968ed5c06399a55838b3f16e48a03b739126d67"
+        }
+      },
+      "expected": {
+        "decision": "no-change",
+        "reason": "already-active"
+      }
+    },
+    {
+      "id": "restored-with-current-attestation",
+      "operation": "restore-issuer",
+      "input": {},
+      "expected": {
+        "decision": "enable-issuance",
+        "reason": "ledger-reconciled-and-attested"
+      }
+    },
+    {
+      "id": "restored-with-older-revision-attestation",
+      "operation": "restore-issuer",
+      "input": {
+        "attestation": {
+          "revisionDigest": "55f0c17572ed3fc6d991f8bb9a41887bf0a789180b7496b5f0d53be4cf4a9401"
+        }
+      },
+      "expected": {
+        "decision": "keep-issuance-disabled",
+        "reason": "revision-digest-mismatch"
+      }
+    },
+    {
+      "id": "restored-with-wrong-revocation-digest",
+      "operation": "restore-issuer",
+      "input": {
+        "attestation": {
+          "revocationSetDigest": "d801aa1fb7ddcc330a5e3173372ea6af4a3d08ec58074478e85aa5603e926658"
+        }
+      },
+      "expected": {
+        "decision": "keep-issuance-disabled",
+        "reason": "revocation-digest-mismatch"
+      }
+    },
+    {
+      "id": "restored-without-verifiable-current-ledger",
+      "operation": "restore-issuer",
+      "input": {
+        "ledgerReconciliationSucceeded": false
+      },
+      "expected": {
+        "decision": "keep-issuance-disabled",
+        "reason": "ledger-state-unreconciled"
+      }
+    },
+    {
+      "id": "restored-without-valid-passkey",
+      "operation": "restore-issuer",
+      "input": {
+        "attestation": {
+          "passkeyAssertionValid": false
+        }
+      },
+      "expected": {
+        "decision": "keep-issuance-disabled",
+        "reason": "invalid-passkey-assertion"
+      }
+    },
+    {
+      "id": "owner-replaces-pin-at-console",
+      "operation": "replace-passkey-pin",
+      "input": {
+        "actor": "owner",
+        "fromHostConsole": true
+      },
+      "expected": {
+        "decision": "replace-pin",
+        "ledgerRecordRequired": true
+      }
+    },
+    {
+      "id": "remote-owner-cannot-replace-pin",
+      "operation": "replace-passkey-pin",
+      "input": {
+        "actor": "owner",
+        "fromHostConsole": false
+      },
+      "expected": {
+        "decision": "deny"
+      }
+    },
+    {
+      "id": "non-owner-cannot-replace-pin",
+      "operation": "replace-passkey-pin",
+      "input": {
+        "actor": "non-owner",
+        "fromHostConsole": true
+      },
+      "expected": {
+        "decision": "deny"
+      }
+    },
+    {
+      "id": "revocation-fsync-failure",
+      "operation": "revoke",
+      "input": {
+        "target": {
+          "type": "gid",
+          "id": "fixture-grant",
+          "revoked_at": 2000000000
+        },
+        "passkeyApprovalValid": true,
+        "localFsyncSucceeded": false
+      },
+      "expected": {
+        "acknowledge": false
+      }
+    },
+    {
+      "id": "revocation-effective-before-ledger-acknowledgement",
+      "operation": "revoke",
+      "input": {
+        "target": {
+          "type": "gid",
+          "id": "fixture-grant",
+          "revoked_at": 2000000000
+        },
+        "passkeyApprovalValid": true,
+        "localFsyncSucceeded": true,
+        "ledgerDeliverySucceeded": false
+      },
+      "expected": {
+        "acknowledge": false,
+        "ledgerRetry": true,
+        "backlogAlert": true,
+        "denyAffectedIssuance": true
+      }
+    },
+    {
+      "id": "revocation-retained-within-930-seconds",
+      "operation": "publish-revocations",
+      "input": {
+        "revocations": [
+          {
+            "type": "gid",
+            "id": "fixture-grant",
+            "revoked_at": 1999999071
+          }
+        ]
+      },
+      "expected": {
+        "included": [
+          {
+            "type": "gid",
+            "id": "fixture-grant"
+          }
+        ]
+      }
+    },
+    {
+      "id": "revocation-aged-out-after-930-seconds",
+      "operation": "publish-revocations",
+      "input": {
+        "revocations": [
+          {
+            "type": "gid",
+            "id": "fixture-grant",
+            "revoked_at": 1999999000
+          }
+        ]
+      },
+      "expected": {
+        "included": []
+      }
+    },
+    {
+      "id": "activation-unconfirmed-without-ledger-acknowledgement",
+      "operation": "activate-revision",
+      "input": {
+        "candidateRevision": {
+          "rev": 8,
+          "digest": "7f29cff09fb561d2f3280fba5cb6cf8d97849394790515563a5939a6d7e8392c"
+        },
+        "ledgerDeliverySucceeded": false
+      },
+      "expected": {
+        "decision": "keep-active-revision",
+        "acknowledge": false,
+        "ledgerRetry": true,
+        "backlogAlert": true
+      }
+    },
+    {
+      "id": "activation-confirmed-after-ledger-acknowledgement",
+      "operation": "activate-revision",
+      "input": {
+        "candidateRevision": {
+          "rev": 8,
+          "digest": "7f29cff09fb561d2f3280fba5cb6cf8d97849394790515563a5939a6d7e8392c"
+        }
+      },
+      "expected": {
+        "decision": "activate",
+        "acknowledge": true
+      }
+    },
+    {
+      "id": "revocation-confirmed-after-ledger-acknowledgement",
+      "operation": "revoke",
+      "input": {
+        "target": {
+          "type": "gid",
+          "id": "fixture-grant",
+          "revoked_at": 2000000000
+        },
+        "passkeyApprovalValid": true,
+        "localFsyncSucceeded": true,
+        "ledgerDeliverySucceeded": true
+      },
+      "expected": {
+        "acknowledge": true,
+        "denyAffectedIssuance": true
+      }
+    },
+    {
+      "id": "publish-refuses-clock-at-ledger-generation",
+      "operation": "publish-revocations",
+      "input": {
+        "clockMs": 2000000000000,
+        "ledgerHighestGeneration": 2000000000000
+      },
+      "expected": {
+        "publish": false,
+        "reason": "clock-not-later-than-generation"
+      }
+    },
+    {
+      "id": "publish-refuses-clock-before-local-generation",
+      "operation": "publish-revocations",
+      "input": {
+        "clockMs": 2000000000000,
+        "lastPublishedGeneration": 2000000000001
+      },
+      "expected": {
+        "publish": false,
+        "reason": "clock-not-later-than-generation"
+      }
+    },
+    {
+      "id": "publish-above-ledger-generation-after-restore",
+      "operation": "publish-revocations",
+      "input": {
+        "clockMs": 1999999996000,
+        "ledgerHighestGeneration": 1999999995999,
+        "ledgerDeliverySucceeded": true,
+        "rev": 7,
+        "revocations": []
+      },
+      "expected": {
+        "publish": true,
+        "list": "fresh",
+        "generation": 1999999996000,
+        "digest": "e938bfc50b18800c03cd4f66057ad436549d1602d066099882ee9d2d793eb209"
+      }
+    },
+    {
+      "id": "publish-waits-for-ledger-acknowledgement",
+      "operation": "publish-revocations",
+      "input": {
+        "clockMs": 1999999996000,
+        "ledgerHighestGeneration": 1999999995999,
+        "ledgerDeliverySucceeded": false,
+        "rev": 7,
+        "revocations": []
+      },
+      "expected": {
+        "publish": false,
+        "reason": "generation-not-durable-in-ledger"
+      }
+    }
+  ]
+}
