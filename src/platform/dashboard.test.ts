@@ -8622,10 +8622,13 @@ test("Analytics Cost sparks only finite hourly observations and keeps the freshn
 test("Analytics Cost shows yesterday’s matching hour and one readable factory error", async (t) => {
   const now = "2026-12-03T15:30:00Z";
   const fixture = analyticsFixture(t, now);
+  fixture.store.createLane({ slug: "release", name: "Release Engineering" });
   const raw = semonSpendV2Fixture(now, { range: "today", granularity: "hour" });
   const report = parseSemonSpendV2({ ...raw, buckets: { ...raw.buckets,
     hourly_48h: [{ bucket: "2026-12-02T14", ...raw.window.prior_comparable }] },
-    window: { ...raw.window, buckets: [{ ...raw.window.buckets[0]!, bucket: "2026-12-03T14:00Z", partial: false }] } });
+    window: { ...raw.window, start: "2026-12-03T00:00:00Z", end: "2026-12-03T15:20:30Z", as_of: "2026-12-03T15:20:30Z",
+      by_scope: [{ ...raw.window.by_scope[0]!, lane: "Release Engineering" }],
+      buckets: [{ ...raw.window.buckets[0]!, bucket: "2026-12-03T14:00Z", partial: false }] } });
   const bundle = { today: report, requested: report };
   let failed = true;
   const browser = await previewFunctions(true, (path) => {
@@ -8662,9 +8665,10 @@ test("Analytics Cost shows yesterday’s matching hour and one readable factory 
   assert.match(previewText(breakdown), /Lane values are unavailable.*Semon reports totals for the selected reporting period/);
   const lane = previewNodes(breakdown).find(({ dataset }) => dataset.lane);
   assert(lane, "Real Semon window attribution supplies a drill");
+  assert.equal(lane.dataset.lane, "release");
   const inspected = chart.dataset.selected;
   lane.events.get("click")?.();
-  assert.match(previewText(breakdown), /Semon reporting period.*Recorded spend \$4\.00/);
+  assert.match(previewText(breakdown), /Semon reporting period \(UTC\).*2026-12-03T00:00:00Z to 2026-12-03T15:20:30Z \(end excluded\) · As of 2026-12-03T15:20:30Z.*Recorded spend \$4\.00/);
   previewNodes(breakdown).find(({ textContent }) => textContent === "Back to chart")?.events.get("click")?.();
   assert.equal(selector.value, "Lane");
   assert.equal(chart.dataset.selected, inspected);

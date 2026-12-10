@@ -472,20 +472,64 @@ async function inspectAnalyticsParity(page, tab) {
   };
   const chart = panel.locator(tab === "cost" ? '[data-metric="pricedUsd"]' : '[data-metric="mergedPrs"]');
   const breakdown = chart.getByRole("combobox");
-  await breakdown.selectOption("Lane");
-  await chart.getByRole("status").filter({ hasText: /2026-12-03 and 2026-11-26.*Lane values are unavailable/ }).waitFor();
-  if (tab === "cost") await chart.locator(".analytics-unpriced").first().waitFor({ state: "attached" });
+  const dimension = tab === "cost" ? "Lane" : "Repository";
+  const status = chart.getByRole("status");
+  await breakdown.selectOption(dimension);
+  await status.filter({ hasText: new RegExp(`2026-12-03 and 2026-11-26.*${dimension} values are unavailable`) }).waitFor();
   await chart.locator(".analytics-hit").nth(5).click();
+  if (tab === "cost") {
+    await chart.locator(".analytics-unpriced").first().waitFor({ state: "attached" });
+    await panel.locator('[data-metric="costPerGoalDone"] select option[value="Lane"]:disabled').waitFor({ state: "attached" });
+  } else {
+    const repository = "example-org/release";
+    const row = chart.getByRole("button", { name: `${repository} · 15 PR merges`, exact: true });
+    const list = panel.locator('[data-repository-coverage="available"]');
+    const kpi = panel.locator(".kpi-cell").filter({ has: panel.getByText("PRs merged", { exact: true }).and(panel.locator(".kpi-lbl")) });
+    await kpi.locator('.kpi-val:text-is("20")').waitFor();
+    await kpi.getByText("+13.3%", { exact: true }).waitFor();
+    await list.getByText("Rows cover 17 of 20 merges in the selected period.").waitFor();
+    await list.getByText("Parentheses show 15 of 18 merges in the prior repository window.").waitFor();
+    const listRow = list.locator(".analytics-row").filter({ hasText: repository });
+    await listRow.getByText("15 (13)", { exact: true }).waitFor();
+    await listRow.getByText("+15.4%", { exact: true }).waitFor();
+    const unsupported = panel.locator('.analytics-multiple select option[value="Lane"]:disabled');
+    if (await unsupported.count() !== 5) throw new Error("Delivery must declare all five unsupported Lane dimensions");
+    await page.getByRole("button", { name: "About this tab" }).click();
+    const info = page.locator("#analytics-mobile-info");
+    await info.getByText(/Matched days · 2026-11-28 through 2026-12-03 and 2026-11-21 through 2026-11-26/).waitFor();
+    await info.getByText(/PRs merged 17 and 15/).waitFor();
+    await page.getByRole("button", { name: "About this tab" }).click();
+    await row.click();
+    await chart.getByRole("heading", { name: repository, exact: true }).waitFor();
+    await chart.getByText("15 PR merges", { exact: true }).waitFor();
+    await chart.getByText(/Selected window · 2026-11-28 00:00 UTC\+8 to 2026-12-04 22:20 UTC\+8/).last().waitFor();
+    if (await chart.getAttribute("data-selected") !== "2026-12-03" ||
+        await page.evaluate(() => document.documentElement.scrollWidth > innerWidth)) {
+      throw new Error("Repository drill lost the inspected date or overflowed");
+    }
+    await chart.getByRole("button", { name: "Back to chart", exact: true }).click();
+    await row.and(chart.locator('[aria-current="true"]:focus')).waitFor();
+    await selectRange("30d");
+    await chart.getByRole("button", { name: `${repository} · 36 PR merges`, exact: true })
+      .and(chart.locator('[aria-current="true"]')).waitFor();
+    if (await chart.getAttribute("data-selected") !== "2026-12-03") throw new Error("30d dropped an in-range date");
+  }
   await selectRange("24h");
-  await chart.getByRole("status").filter({ hasText: /^2026-12-03 23:00/ }).waitFor();
-  if (await breakdown.inputValue() !== "Lane") throw new Error("Inspecting 24h dropped the selected lane breakdown");
+  await status.filter({ hasText: /^2026-12-03 23:00/ }).waitFor();
+  if (await breakdown.inputValue() !== dimension) throw new Error(`Inspecting 24h dropped the selected ${dimension} breakdown`);
+  if (tab === "cost") await status.filter({ hasText: /Lane totals are unavailable for the rolling 24-hour period/ }).waitFor();
+  else {
+    await status.filter({ hasText: /Recorded repository rows sum to 4. The selected period contains 3 merges/ }).waitFor();
+    if (await chart.locator("button[data-repository]").count()) throw new Error("24h offered inconsistent repository totals");
+  }
   await selectRange("Today");
   await panel.getByRole("status").filter({ hasText: /2026-12-03.*outside this range/ }).waitFor();
-  if (await breakdown.inputValue() !== "Lane" ||
+  if (await breakdown.inputValue() !== dimension ||
       await page.evaluate(() => document.documentElement.scrollWidth > innerWidth)) {
-    throw new Error("Today's chart lost the lane selection or overflowed");
+    throw new Error(`Today's chart lost the ${dimension} selection or overflowed`);
   }
   if (tab === "delivery") {
+    if (await chart.locator("button[data-repository]").count()) throw new Error("Today offered inconsistent repository totals");
     const freshness = panel.locator("#delivery-source-freshness button");
     await freshness.focus();
     await panel.locator("#delivery-source-freshness .stale-dot-detail").waitFor();

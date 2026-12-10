@@ -418,6 +418,9 @@ export function liveAnalyticsCost(
   const activeReport = selectedSpendReport(bundle, metrics.range);
   const window = activeReport?.window;
   const activeWindow = window && metrics.range !== "24h" && !partialCustomSpendWindow(metrics) ? window : undefined;
+  const { start, end, as_of: asOf } = activeWindow ?? {};
+  const bounds = start && end && asOf && Date.parse(start) <= Date.parse(end) && Date.parse(end) <= Date.parse(asOf)
+    ? { start, end, asOf } : undefined;
   const todayWindow = today?.window;
   const models = windowModelRows(activeWindow);
   const comparisonBasis: AnalyticsCostWindowBreakdown["comparisonBasis"] =
@@ -436,6 +439,7 @@ export function liveAnalyticsCost(
       : todayWindow ? windowUnpriced(todayWindow.current, windowModelRows(todayWindow)) : null,
     windowBreakdown: activeWindow && mapper ? {
       comparisonBasis, timeZone: activeWindow.tz, ...aggregateWindowLaneSpend(activeWindow.by_scope, lanes, mapper),
+      ...(bounds && { bounds }),
       byModel: windowModels(models),
       byRoute: activeWindow.by_route === undefined ? windowHarnessRoutes(models) : windowRoutes(activeWindow.by_route),
     } : null,

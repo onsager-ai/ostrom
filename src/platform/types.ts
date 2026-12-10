@@ -901,6 +901,7 @@ export interface AnalyticsWindowRouteSpend {
 export interface AnalyticsCostWindowBreakdown {
   comparisonBasis: "same_time_yesterday" | "semon_window";
   timeZone: string;
+  bounds?: { start: string; end: string; asOf: string };
   byLane: AnalyticsWindowLaneSpend[];
   unmapped: AnalyticsWindowLaneSpend;
   byModel: AnalyticsWindowModelSpend[];
