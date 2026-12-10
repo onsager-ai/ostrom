@@ -41,13 +41,39 @@ Record failed and ambiguous attempts as delivery outcomes. Acknowledge the webho
 condition state is accepted, and track each delivery result separately. Existing critical
 delivery can operate independently of T3 availability.
 
-Read-only work can start with the existing Alertmanager groups and Ostrom's
-[active alert reader](../src/platform/host-metrics.ts). Compare sanitized grouped retry,
-update, resolution and reopen examples to establish condition identity and count semantics.
-The active readout provides a starting point, while webhook traces are needed to prove
-resolution ordering and distinguish a repeat delivery from a new observation. Design and
-validation of condition handling and the hourly limit can proceed with fixtures and the
-existing route contracts before any native queue work.
+The existing `/alerts` readout is an active snapshot: absence from it is not a resolution.
+It does not carry explicit resolved evidence, and its display summary drops full labels.
+Wiring the condition store to that readout would therefore lose resolved webhooks, leave
+stale open conditions displayed, and provide no authorized terminal path to close them.
+Integration needs a source path that supplies each alert's full identity, occurrence time,
+and explicit resolution evidence. Do not infer resolution from absence or clear state through
+a display-only endpoint.
+
+Use the full canonical labels for the condition identity. Since severity is a label, a
+severity change currently creates a different key and condition. If paging should follow the
+same incident across severity changes, define and verify a deliberate paging-key normalization
+before wiring; do not silently remove labels from condition identity.
+
+Count the first firing of an occurrence once. The condition store currently counts later
+firings only when each has a distinct, verified source observation time. A source with a
+stable native observation identity could also distinguish firings. Changes to annotations
+or other volatile values alone never increase the count. Bound accepted label
+count and size, and bound receipt retention consistently with the retention limits proposed
+in [#1135](https://github.com/onsager-ai/ostrom/pull/1135). Retention must preserve enough
+replay evidence to reject duplicates and stale firing events, so pruning cannot let a replay
+reopen a resolved occurrence. Agree on those bounds with the source retention window before
+integration.
+
+Compare sanitized grouped retry, update, resolution and reopen examples to establish
+condition identity and count semantics. Webhook traces are needed to prove resolution ordering
+and distinguish a repeat delivery from a new observation. Design and validation of condition
+handling and the hourly limit can proceed with fixtures and the existing route contracts
+before any native queue work.
+
+## Migration and rollback
+
+The alert-condition persistence change on the pinned implementation branch adds schema
+version 60, after weekly-plan schema 59 from #1137 and Home schema 58. Rollback from schema 60 to 59 uses the stopped SQLite backup and marker-only method documented in [running.md](running.md#prepare-a-stopped-rollback-from-schema-60-to-59). Removing marker 60 preserves alert state and plan history; reapplying schema 60 retains both.
 
 Before changing delivery, verify the deployed bridge and configured sender authority,
 queue semantics, owner chat binding, and a single owner of the paging attempt. Use existing
@@ -61,7 +87,7 @@ restoring the previous route.
 
 ## Later alert delivery in lane turns
 
-Key-based batching and wake are part of the [lane queue pilot](lane-inbox-doorbell.md).
+The [lane inbox and doorbell design](lane-inbox-doorbell.md) covers key-based batching and wake.
 After native enforcement is verified and the owner authorizes the wake actor, Ostrom can
 publish alert wake intents and expose open conditions through recipient-authorized reads.
 Ostrom sends nothing to T3. The AWB hook reads open conditions from Ostrom and pending peer

@@ -10,6 +10,7 @@ import type { DispatchFields, FailureReason, HandbackFields } from "../pilot/wir
 import { PlatformConflictError, PlatformForbiddenError, PlatformNotFoundError, PlatformValidationError } from "./errors.ts";
 export { PlatformConflictError, PlatformForbiddenError, PlatformNotFoundError, PlatformValidationError } from "./errors.ts";
 import { adoptionCaptureTime, isAdoptionCount, isAdoptionDay, isAdoptionPublicationUrl, offsetDay } from "./adoption.ts";
+import { alertConditionKey, alertEvidenceTime, type AlertCondition, type AlertConditionObservation } from "./alert-conditions.ts";
 import { canonicalMergeSha, checkpointEvidenceFields, checkpointPr,
   readableCheckpointPrTitle, readableOwnerTitle, validateCheckpointWriteInput } from "./checkpoint-validation.ts";
 import {
@@ -3760,6 +3761,59 @@ export class PlatformStore {
   getHostIncident(id: string): HostIncident | null {
     return this.get<HostIncident>(`SELECT id, name, host, lane, severity, summary, starts_at AS startsAt
       FROM recent_host_incident WHERE id = ?`, id);
+  }
+
+  getAlertCondition(source: string, labels: AlertConditionObservation["labels"]): AlertCondition | null {
+    const row = this.get<Omit<AlertCondition, "annotations"> & { annotationsJson: string | null }>(
+      `SELECT starts_at AS startsAt, count, last_seen AS lastSeen, resolved_at AS resolvedAt,
+        annotations_json AS annotationsJson FROM alert_condition WHERE source = ? AND condition_key = ?`,
+      source, alertConditionKey(labels));
+    if (row === null) return null;
+    const { annotationsJson, ...condition } = row;
+    return { ...condition, annotations: annotationsJson === null ? null : JSON.parse(annotationsJson) };
+  }
+
+  recordAlertCondition(observation: AlertConditionObservation): void {
+    const { source, labels, status } = observation;
+    nonEmpty(source, "alert source");
+    const key = alertConditionKey(labels);
+    const startsAt = alertEvidenceTime(observation.startsAt);
+    const evidenceAt = alertEvidenceTime(status === "resolved" ? observation.resolvedAt
+      : observation.observedAt ?? observation.startsAt);
+    if (evidenceAt < startsAt) throw new PlatformValidationError("alert evidence precedes the occurrence");
+
+    this.transaction(() => {
+      const current = this.get<Pick<AlertCondition, "startsAt" | "resolvedAt">>(`SELECT starts_at AS startsAt,
+        resolved_at AS resolvedAt FROM alert_condition WHERE source = ? AND condition_key = ?`, source, key);
+      if (current && (startsAt < current.startsAt || (startsAt === current.startsAt && current.resolvedAt !== null))) return;
+
+      // Only an open current occurrence needs receipts. Its exact replays may arrive in any order.
+      if (current && (startsAt > current.startsAt || status === "resolved")) {
+        this.db.prepare("DELETE FROM alert_condition_evidence WHERE source = ? AND condition_key = ?").run(source, key);
+      }
+      if (!current || startsAt > current.startsAt) {
+        this.db.prepare(`INSERT INTO alert_condition (source, condition_key, starts_at) VALUES (?, ?, ?)
+          ON CONFLICT (source, condition_key) DO UPDATE SET starts_at = excluded.starts_at,
+            count = 0, last_seen = NULL, resolved_at = NULL, annotations_json = NULL`).run(source, key, startsAt);
+      }
+      if (status === "resolved") {
+        this.db.prepare("UPDATE alert_condition SET resolved_at = ? WHERE source = ? AND condition_key = ?")
+          .run(evidenceAt, source, key);
+        return;
+      }
+
+      // The occurrence start establishes the first firing. Further firings need their own source time.
+      if (current?.startsAt === startsAt && observation.observedAt === undefined) return;
+
+      const receipt = this.db.prepare(`INSERT INTO alert_condition_evidence (source, condition_key, evidence_key)
+        VALUES (?, ?, ?) ON CONFLICT DO NOTHING`).run(source, key, evidenceAt);
+      if (receipt.changes === 0) return;
+      const annotationsJson = canonicalJson(observation.annotations ?? {});
+      this.db.prepare(`UPDATE alert_condition SET count = count + 1,
+        annotations_json = CASE WHEN last_seen IS NULL OR ? > last_seen THEN ? ELSE annotations_json END,
+        last_seen = max(coalesce(last_seen, ?), ?) WHERE source = ? AND condition_key = ?`)
+        .run(evidenceAt, annotationsJson, evidenceAt, evidenceAt, source, key);
+    });
   }
 
   recentSeenKeys(viewer: string, keys: readonly string[]): Set<string> {
