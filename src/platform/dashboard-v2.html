@@ -1694,6 +1694,7 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
     `${granularity === "hour" ? "Hours" : "Days"} in ${zoneLabel(timeZone, timeZoneOffset)}`;
   const bucketTime = (bucket) => Date.parse(bucket.length === 13 ? `${bucket}:00:00Z` : bucket);
   const bucketStart = ({ bucket, spendInterval }) => spendInterval ? Date.parse(spendInterval.from) : bucketTime(bucket);
+  const bucketIdentity = ({ bucket, spendInterval }) => spendInterval?.from ?? bucket;
   const latestCompleteIndex = (rows) => {
     const index = rows.findLastIndex((row) => !row.partial);
     return index < 0 ? rows.length - 1 : index;
@@ -3489,7 +3490,8 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
     const coverage = data.spend?.unpricedShare;
     const coverageNote = coverage == null ? null : note(`${percent(coverage)} of recorded steps unpriced`);
     const backfillNote = data.spend?.partialBackfill ? pill("Partial spend history", "warn") : null;
-    const spendNote = data.spendSeries ? note(`${dailySpendUtcNote} · see Analytics Cost`) : null;
+    const spendNote = data.spendSeries ? note(data.granularity === "hour" ? "See Analytics Cost for split spend intervals"
+      : `${dailySpendUtcNote} · see Analytics Cost`) : null;
     root.append(group("div", "inline-header factory-activity-head", el("h2", "Factory Activity"), controls), picker, ...(spendNote ? [spendNote] : []), ...(coverageNote ? [coverageNote] : []), ...(backfillNote ? [backfillNote] : []), legend, plot, inspectNav);
     function draw() {
       const active = trendSeries.filter(({ key }) => trendSelection.has(key));
@@ -5257,7 +5259,7 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
     }
     const chartValue = key === "interactionsPerMergedPr" ? interactionsPerMerge : (row) => row[key];
     const values = rows.map(chartValue);
-    const previous = prior.map(chartValue);
+    const previous = prior.map((row) => row && chartValue(row));
     const measuredValues = [...values, ...previous].filter(Number.isFinite);
     const rawMax = Math.max(0, baseline ?? 0, ...measuredValues);
     const maximum = rawMax > 0 ? niceAxisMax(rawMax) : 1;
@@ -5325,7 +5327,7 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
     function inspect(index) {
       selected = index;
       const row = rows[index];
-      card.dataset.selected = row.bucket;
+      card.dataset.selected = bucketIdentity(row);
       marker.setAttribute("x1", x(index));
       marker.setAttribute("x2", x(index));
       const position = x(index) / width;
@@ -5347,7 +5349,7 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
   }
   function analyticsMultiples(definitions, rows, prior, selection, { timeZone = activeTimeZone(), timeZoneOffset, baseline, s5BaselineLabel, showZone = true } = {}) {
     if (!rows.length) return analyticsGrid(...definitions.map((metric) => analyticsChart(metric, rows, prior).card));
-    let index = rows.findIndex(({ bucket }) => bucket === selection.bucket);
+    let index = rows.findIndex((row) => bucketIdentity(row) === selection.bucket);
     if (index < 0) index = latestCompleteIndex(rows);
     const full = el("span", "", "analytics-scrub-full");
     const short = el("span", "", "analytics-scrub-short");
@@ -5378,7 +5380,7 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
     function select(selected) {
       index = Math.max(0, Math.min(selected, rows.length - 1));
       // Following the newest bucket lets a rolling range advance on the next refresh.
-      selection.bucket = index === rows.length - 1 ? undefined : rows[index].bucket;
+      selection.bucket = index === rows.length - 1 ? undefined : bucketIdentity(rows[index]);
       inspect();
     }
     inspect();
@@ -5586,7 +5588,7 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
       `${missingUnits.map(({ label }) => label).join(" and ")} unavailable — ${!Number.isFinite(rangeSpend)
         ? spendReason.toLowerCase() : `no ${missingUnits.map(({ product }) => product).join(" or ")} in this period`}`, "muted cost-unit-note") : null;
     const hourlySpend = today && granularity === "hour" && spendRows[0]?.bucket.length === 13;
-    const hourlySpendComparison = hourlySpend && prior.some(({ pricedUsd }) => Number.isFinite(pricedUsd));
+    const hourlySpendComparison = hourlySpend && prior.some((row) => Number.isFinite(row?.pricedUsd));
     const costCharts = costSeries.filter(({ key }) => key === "pricedUsd" || spendRows.some((row) => Number.isFinite(row[key])))
       .map((metric) => ({ ...metric, format: spendMoney,
         label: metric.key === "pricedUsd" ? granularity === "hour" ? "Hourly spend" : "Daily spend" : metric.label,
@@ -6402,13 +6404,28 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
       const { spend, spendTimeZone, todayTimeZone, todaySpendDate, spendSeries } = factory;
       const { priorRange, completeDelta } = summary.delivery;
       const rows = costBuckets(analyticsBuckets(factory, dashboard.generatedAt));
+      const spendRows = spendSeries ? costBuckets(spendSeries) : rows;
+      const liveHourly = factory.range === "today" && factory.granularity === "hour" && summary.cost.todayBreakdown !== undefined;
+      let prior = [];
+      if ((!spendSeries || liveHourly) && comparison(factory, summary)
+        && (!priorRange.spendTimeZone || priorRange.spendTimeZone === spendTimeZone)) {
+        prior = costBuckets(priorRange.series);
+        if (liveHourly) {
+          // Semon's Today comparison uses time elapsed since local midnight. UTC history can only cover whole hours.
+          const priorStart = Date.parse(priorRange.from);
+          const currentStart = Date.parse(factory.from);
+          const elapsed = new Map(prior.map((row) => [bucketStart(row) - priorStart, row]));
+          const paired = spendRows.map((row) => row.spendInterval || !Number.isFinite(row.pricedUsd) ? undefined
+            : elapsed.get(bucketStart(row) - currentStart));
+          prior = paired.some((row) => Number.isFinite(row?.pricedUsd)) ? paired : [];
+        }
+      }
       return { panelFreshness: [dashboard], summarySpend: summary.spend,
         factory: { ...rangeFields(factory), spend, spendTimeZone, todayTimeZone, todaySpendDate, todayPricedUsd: todayMetered(factory),
-          ...(spendSeries ? { spendSeries: costBuckets(spendSeries) } : {}), series: rows },
+          ...(spendSeries ? { spendSeries: spendRows } : {}), series: rows },
         cost: summary.cost, delivery: { completeDelta },
         dashboard: { spend: dashboard.spend, sourceFreshness: dashboard.sourceFreshness },
-        rows, prior: !spendSeries && comparison(factory, summary)
-          && (!priorRange.spendTimeZone || priorRange.spendTimeZone === spendTimeZone) ? costBuckets(priorRange.series) : [],
+        rows, prior,
       };
     });
     const reloadQuality = registerPanelLoad(qualityPanel, () => `${rangeKey()}:${qualityFilter()}`, async (reads, signal) => {

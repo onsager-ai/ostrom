@@ -772,7 +772,7 @@ export interface FactoryRangeMetrics extends CalendarZone {
   todayPricedUsd: number | null;
   todayTimeZone: string;
   todaySpendDate: string;
-  /** Separate UTC buckets when hourly spend cannot reconstruct the delivery days. */
+  /** Separate spend buckets for UTC daily fallback or multiple intervals in one UTC activity hour. */
   spendSeries?: FactorySpendBucket[];
   spend: { rollupPaused: boolean; observedAt: string | null; todayObservedAt: string | null; pricedUsd: number | null; pricedSteps: number; unpricedSteps: number; unpricedShare: number | null;
     stale?: boolean; todayStale?: boolean;

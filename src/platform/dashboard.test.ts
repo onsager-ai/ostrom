@@ -8799,6 +8799,52 @@ test("Analytics Today Cost renders local fractional hours and classified spend i
   assert.match(previewText(panel.querySelector(".analytics-scrub-full")!), /Inspecting 2026-12-04 17:00/);
 });
 
+test("Analytics Today Cost keeps both Lord Howe fall-back intervals in the chart", async (t) => {
+  const now = "2026-04-04T15:45:00Z";
+  const timeZone = "Australia/Lord_Howe";
+  const { store, responseFor, globals } = analyticsFixture(t, now);
+  const raw = semonSpendV2Fixture(now, { range: "today", granularity: "hour", tz: timeZone, windowDay: "2026-04-05" });
+  const amount = (usd: number) => ({ ...raw.window.prior_comparable, exact_usd: usd, metered_exact_usd: usd,
+    metered_exact_plus_proxy_usd: usd, exact_plus_proxy_usd: usd, antigravity_list_usd: 0 });
+  const report = parseSemonSpendV2({ ...raw, window: { ...raw.window, current: amount(6), buckets: [
+    { ...amount(0), bucket: "2026-04-05T01:00+11:00", partial: false },
+    { ...amount(4), bucket: "2026-04-05T01:00+10:30", partial: false },
+    { ...amount(2), bucket: "2026-04-05T02:00+10:30", partial: true },
+  ] }, buckets: { ...raw.buckets, hourly_48h: [
+    { ...amount(3), bucket: "2026-04-03T14" },
+    { ...amount(9), bucket: "2026-04-03T15" },
+    { ...amount(0), bucket: "2026-04-04T14" },
+  ] } });
+  const bundle = { today: report, requested: report };
+  const factory = projectFactorySpend(store.readFactoryMetricsForRange({ range: "today", tz: timeZone }), bundle);
+  assert.deepEqual(factory.spendSeries?.filter(({ pricedUsd }) => pricedUsd !== null)
+    .map(({ spendInterval, pricedUsd, partial }) => [spendInterval?.from, pricedUsd, partial]), [
+    [undefined, 0, false], ["2026-04-04T15:00:00.000Z", 4, false], ["2026-04-04T15:30:00.000Z", 2, true],
+  ]);
+  assert.equal(factory.spend.bucketsWithSpend, 3);
+  const browser = await previewFunctions(true, (path) => {
+    const url = new URL(path, "https://ostrom.invalid");
+    if (url.pathname === "/v1/factory") return factory;
+    if (url.pathname === "/v1/analytics/summary") return store.readAnalyticsSummary(Object.fromEntries(url.searchParams), now, bundle);
+    return responseFor(path);
+  }, { hash: "#analytics/cost?range=today", globals, timeZone, mobile: true });
+  await browserTurn();
+  const panel = analyticsPanelsOf(browser.element("view"))[1]!;
+  const chart = panel.querySelectorAll(".analytics-multiple").find(({ dataset }) => dataset.metric === "pricedUsd")!;
+  const hits = chart.querySelectorAll("rect").filter(({ attrs }) => attrs.get("class") === "analytics-hit");
+  const readout = () => previewText(chart.querySelector(".analytics-readout")!);
+  hits.at(-3)?.events.get("click")?.();
+  assert.match(readout(), /\$0\.00.*vs \$3\.00/);
+  hits.at(-2)?.events.get("click")?.();
+  assert.equal(chart.dataset.selected, "2026-04-04T15:00:00.000Z");
+  assert.equal(readout(), "01:30–02:00 · $4.00");
+  hits.at(-1)?.events.get("click")?.();
+  assert.equal(chart.dataset.selected, "2026-04-04T15:30:00.000Z");
+  assert.match(readout(), /^02:00–03:00 · \$2\.00.*In progress/);
+  assert.equal(chart.querySelectorAll("rect").filter(({ attrs }) =>
+    attrs.get("fill") === "transparent" && attrs.get("stroke") === "var(--trend-spend)").length, 1);
+});
+
 test("Analytics Cost uses local Today buckets and preserves historical custom ranges", async () => {
   const fixture = operationsFixture();
   const now = Date.parse("2026-12-03T09:00:00Z");

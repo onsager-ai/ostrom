@@ -240,13 +240,14 @@ export function projectFactorySpend(metrics: FactoryRangeMetrics, bundle: Window
   const end = Date.parse(metrics.to);
   const cutoff = at === null ? NaN : Date.parse(at);
   const zone = calendarZone(metrics.timeZone);
-  const buckets = new Map<string, { measured: SpendWindow["buckets"][number]; interval?: SpendInterval } | null>();
+  type SpendPoint = { measured: SpendWindow["buckets"][number]; interval?: SpendInterval };
+  const buckets = new Map<string, SpendPoint[]>();
   if (window?.granularity === metrics.granularity && window.tz === metrics.timeZone) {
     for (const measured of window.buckets) {
       const labelDay = measured.bucket.slice(0, 10);
       if (labelDay < window.from_date || labelDay > window.to_date) continue;
       if (!hourly) {
-        if (measured.bucket.length === 10) buckets.set(measured.bucket, { measured });
+        if (measured.bucket.length === 10) buckets.set(measured.bucket, [{ measured }]);
         continue;
       }
       if (measured.bucket.length === 10) continue;
@@ -254,15 +255,15 @@ export function projectFactorySpend(metrics: FactoryRangeMetrics, bundle: Window
       if (!interval || interval.start < start || interval.start > cutoff || interval.start >= end
         || (measured.partial ? Math.min(cutoff, interval.end) : interval.end) > end) continue;
       const key = new Date(interval.start).toISOString().slice(0, 13);
-      // Two selected intervals can start within the same UTC hour around an offset change.
-      buckets.set(key, buckets.has(key) ? null : { measured, interval });
+      const points = buckets.get(key);
+      if (points) points.push({ measured, interval });
+      else buckets.set(key, [{ measured, interval }]);
     }
   }
   const history = new Map((hourly ? report?.buckets.hourly_48h : window?.tz === "UTC" ? report?.buckets.daily_90d : [])
     ?.map((row) => [row.bucket, row]));
   let bucketEstimatedUsd: number | undefined;
-  const series = metrics.series.map((row) => {
-    const point = buckets.get(row.bucket);
+  const project = (row: FactorySeriesBucket, point?: SpendPoint): FactorySeriesBucket => {
     const measured = point?.measured;
     const interval = point?.interval;
     if (measured && partialWindow) {
@@ -291,27 +292,39 @@ export function projectFactorySpend(metrics: FactoryRangeMetrics, bundle: Window
       bucketEstimatedUsd = (bucketEstimatedUsd ?? 0) + measured.cache_estimated_usd;
     }
     return {
-      ...row, partial: row.partial || measured?.partial === true || (interval !== undefined && cutoff < interval.end),
+      ...row, partial: ((interval === undefined || aligned) && row.partial) || measured?.partial === true
+        || (interval !== undefined && cutoff < interval.end),
       ...(interval && !aligned && { spendInterval: { from: new Date(interval.start).toISOString(), to: new Date(interval.end).toISOString() } }),
       pricedUsd, spendObservedAt: pricedUsd === null ? null : at,
       pricedSteps: steps?.priced_steps ?? null, unpricedSteps: steps?.unpriced_steps ?? null,
       costPerGoalDone: pricedUsd === null || !aligned ? null : ratio(pricedUsd, row.completedGoals),
       costPerMergedPr: pricedUsd === null || !aligned ? null : ratio(pricedUsd, row.mergedPrs),
     };
+  };
+  const splitHours = [...buckets.values()].some((points) => points.length > 1);
+  const series = metrics.series.map((row) => {
+    const points = buckets.get(row.bucket);
+    return project(row, points?.length === 1 ? points[0] : undefined);
   });
-  const bucketsWithSpend = series.filter(({ pricedUsd }) => pricedUsd !== null).length;
-  const bucketsMissingSpend = series.length - bucketsWithSpend;
+  // Keep split spend intervals out of the UTC activity series, where counts cannot be split.
+  const spendSeries = splitHours ? series.flatMap((row) => {
+    const points = buckets.get(row.bucket);
+    return points && points.length > 1 ? points.map((point) => project(row, point)) : [row];
+  }) : undefined;
+  const spendRows = spendSeries ?? series;
+  const bucketsWithSpend = spendRows.filter(({ pricedUsd }) => pricedUsd !== null).length;
+  const bucketsMissingSpend = spendRows.length - bucketsWithSpend;
   const totals = metrics.range === "24h" ? report?.totals["24h"] : window?.current;
   const pricedUsd = partialWindow
-    ? bucketsWithSpend === 0 ? null : series.reduce((sum, row) => sum + (row.pricedUsd ?? 0), 0)
+    ? bucketsWithSpend === 0 ? null : spendRows.reduce((sum, row) => sum + (row.pricedUsd ?? 0), 0)
     : totals ? isToday ? todayTotalMeteredUsd(totals) : meteredUsd(totals) : null;
   const estimatedUsd = isToday ? undefined : partialWindow ? bucketEstimatedUsd : totals?.cache_estimated_usd;
-  const pricedSteps = partialWindow ? series.reduce((sum, row) => sum + (row.pricedSteps ?? 0), 0) : totals?.priced_steps ?? 0;
-  const unpricedSteps = partialWindow ? series.reduce((sum, row) => sum + (row.unpricedSteps ?? 0), 0) : totals?.unpriced_steps ?? 0;
+  const pricedSteps = partialWindow ? spendRows.reduce((sum, row) => sum + (row.pricedSteps ?? 0), 0) : totals?.priced_steps ?? 0;
+  const unpricedSteps = partialWindow ? spendRows.reduce((sum, row) => sum + (row.unpricedSteps ?? 0), 0) : totals?.unpriced_steps ?? 0;
   const { completedGoals, mergedPrs } = metrics.ownerInteractionsPerUnit;
   const todayTotal = today ? todaySpendAmounts([today.window?.current ?? today.totals.today]) : null;
   return {
-    ...metrics, series, spendTimeZone: metrics.timeZone,
+    ...metrics, series, ...(spendSeries && { spendSeries }), spendTimeZone: metrics.timeZone,
     todayPricedUsd: todayTotal?.exactUsd ?? (todayTotal && todayTotal.knownCacheProxyUsd > 0 ? todayTotal.knownCacheProxyUsd : null),
     todayTimeZone: today?.window?.tz ?? metrics.timeZone,
     todaySpendDate: today?.window?.to_date ?? metrics.todaySpendDate,
