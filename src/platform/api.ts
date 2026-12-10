@@ -18,7 +18,8 @@ import { isReadOnlyDashboardRoute } from "./dashboard-read-routes.ts";
 import {
   projectDashboardAdoption, projectDashboardAvailability, projectDashboardCheckpoint, projectDashboardDecision,
   projectDashboardFreshness, projectDashboardGoal, projectDashboardHealth, projectDashboardHost,
-  projectDashboardLane, projectDashboardLaneDetail, projectDashboardPr, projectDashboardRecent, projectDashboardSemon,
+  projectDashboardLane, projectDashboardLaneDetail, projectDashboardLaneTimeline, projectDashboardPr, projectDashboardRecent,
+  projectDashboardSemon,
 } from "./dashboard-read-projection.ts";
 import { spendMethodShares } from "./dashboard-spend.ts";
 import { ConnectorError, ConnectorHub, parseConnectorListen, startConnectorEdgeServer } from "./connector-edge.ts";
@@ -1162,7 +1163,8 @@ async function dispatch(
       const { alertSourceStatus, hostAlerts } = alertSource(readouts.readHostMetrics.configured, hostMetrics);
       const readSpend = bundle && liveSpendReader(store, now, bundle);
       const detail = readLaneDetail(store, entry, now, store.displayConfig.repoAliases, hostMetrics?.threadContexts, readLimit(query, 100),
-        { alertSourceStatus, monitoringAlerts: laneAlerts(entry, hostAlerts) }, readSpend);
+        { alertSourceStatus, monitoringAlerts: laneAlerts(entry, hostAlerts) }, readSpend,
+        restrictedRead ? projectDashboardLaneTimeline : undefined);
       const respond = (result: typeof detail) => ok(restrictedRead ? projectDashboardLaneDetail(result) : result);
       if (detail.goal?.metricSource !== "ostrom:uptime_24h") return respond(detail);
       const availability = await readouts.readAvailability(now);

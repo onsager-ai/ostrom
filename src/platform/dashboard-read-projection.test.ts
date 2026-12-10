@@ -6,6 +6,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 
+import { collectKirznerAdoption } from "./adoption.ts";
 import { createReadOnlyDashboardReader, dispatchPlatformRequest } from "./api.ts";
 import { PlatformStore } from "./store.ts";
 
@@ -119,4 +120,91 @@ test("restricted dashboard reads expose the UI projection and deny other methods
   assert.ok(JSON.stringify(trusted.body).includes(confidential), "the existing operator response is unchanged");
   const write = await dispatchPlatformRequest(store, "POST", "/v1/lanes", async () => ({ slug: "operator-write", name: "Operator write" }));
   assert.equal(write.status, 201);
+});
+
+test("restricted lane detail builds activity from approved display fields before applying the limit", async (t) => {
+  const now = Date.now();
+  const at = (minutesAgo: number) => new Date(now - minutesAgo * 60_000).toISOString();
+  let clock = at(9);
+  const store = PlatformStore.open(":memory:", { now: () => clock });
+  t.after(() => store.close());
+  const { id: laneId } = store.createLane({ slug: "release", name: "Release" });
+  store.setGoal({ laneId, statement: "Ship the release", metricName: "Releases", metricTarget: 1 });
+  const decision = { laneId, authority: "owner", category: "release", urgency: "digest",
+    title: "Approve the release", recommendation: "Approve", requestedBy: "Release team" } as const;
+  clock = at(8);
+  store.createDecision(decision);
+  clock = at(7);
+  store.createDecision({ ...decision, title: "private-decision-title\nInternal notes" });
+  clock = at(6);
+  const research = store.createDecision({ ...decision, id: "hayek_deep_fixture", title: "private-research-title",
+    recommendation: "private-research-recommendation", evidence: { actionLabel: "private-research-evidence" } });
+  clock = at(5);
+  store.answerDecision(research.id, { status: "approved", decidedBy: "owner", answer: "private-research-answer" });
+  store.recordDedupedPolicyEvent({ laneId, ruleCode: "digest_reminder", summary: "private-resolved-alert" }, "fixture", at(4));
+  store.resolveInactivePolicyEvents("digest_reminder", [], at(3));
+  clock = at(3);
+  store.recordPolicyEvent({ laneId, ruleCode: "two_failure_stop", summary: "Release checks failed",
+    detail: { raw: "private-alert-evidence" } });
+  store.upsertT3HostState({ hostId: "fixture-host", label: "Fixture host", mcpUrl: "https://example.test/mcp",
+    originNamespace: null, connectionState: "connected" });
+  store.recordT3PrWake({ hostId: "fixture-host", threadId: "fixture-thread", prHost: "github.com",
+    repository: "example/release", number: 3, occurredAt: at(2), watchEnded: false,
+    outcome: "private-wake-outcome", summary: "private-wake-summary" });
+  clock = at(1);
+  store.recordPolicyEvent({ laneId, ruleCode: "goal_stale", summary: "private-open-alert" });
+
+  const path = "/v1/lanes/release/detail";
+  const read = createReadOnlyDashboardReader(store);
+  const result = await read("GET", path);
+  assert.equal(result.status, 200);
+  assert.doesNotMatch(JSON.stringify(result.body), /private-/);
+  const { timeline } = result.body as { timeline: unknown[] };
+  assert.deepEqual(timeline, [
+    { kind: "pr_wake", at: at(2), summary: "PR watch woke · example/release #3" },
+    { kind: "policy_alert", at: at(3), summary: "Release checks failed" },
+    { kind: "decision_answered", at: at(5), summary: "Decision answered · Review a research request" },
+    { kind: "decision_created", at: at(6), summary: "Decision requested · Review a research request" },
+    { kind: "decision_created", at: at(7), summary: "Decision requested · Review this decision" },
+    { kind: "decision_created", at: at(8), summary: "Decision requested · Approve the release" },
+    { kind: "goal_updated", at: at(9), summary: "Goal updated · Ship the release" },
+  ]);
+  const limited = await read("GET", `${path}?limit=1`);
+  assert.equal(limited.status, 200);
+  assert.deepEqual((limited.body as { timeline: unknown[] }).timeline, timeline.slice(0, 1));
+
+  const owner = await dispatchPlatformRequest(store, "GET", path, async () => undefined);
+  const ownerTimeline = JSON.stringify((owner.body as { timeline: unknown[] }).timeline);
+  for (const marker of ["decision-title", "research-title", "resolved-alert", "open-alert", "wake-outcome"]) {
+    assert.ok(ownerTimeline.includes(`private-${marker}`), marker);
+  }
+});
+
+test("restricted adoption shows published display fields from the monitoring feed", async (t) => {
+  const store = PlatformStore.open(":memory:");
+  t.after(() => store.close());
+  const postedAt = "2026-11-30T04:05:00Z";
+  const published = {
+    id: "private-source-id", campaign_id: "private-campaign-id", campaign_slug: "private-campaign-slug",
+    post_id: "private-post-id", post_slug: "private-post-slug", title: "Public release notes", channel: "bluesky",
+    lang: "en", mode: "manual", status: "posted", posted_url: "https://example.test/public?ref=private-source-url",
+    target_url: "https://example.test/private-target", posted_at: postedAt, evidence: "private-source-evidence",
+  };
+  const { publications } = await collectKirznerAdoption(
+    { baseUrl: "https://example.test", actors: [], uris: [], projects: [] }, "fixture-token",
+    async () => Response.json({ collected_at: null, accounts: [], posts: [], page_views: [],
+      publications: [published, { ...published, id: "draft", post_id: "draft", status: "approved", title: "private-unpublished-title" }] }),
+  );
+  assert.ok(publications);
+  store.recordPublicationEvents(publications);
+
+  const result = await createReadOnlyDashboardReader(store)("GET", "/v1/adoption");
+  assert.equal(result.status, 200);
+  assert.deepEqual((result.body as { publications: unknown[] }).publications,
+    [{ title: published.title, channel: published.channel, postedAt }]);
+  assert.doesNotMatch(JSON.stringify(result.body), /private-/);
+
+  const owner = await dispatchPlatformRequest(store, "GET", "/v1/adoption", async () => undefined);
+  assert.equal(owner.status, 200);
+  assert.deepEqual((owner.body as { publications: unknown[] }).publications, publications);
 });

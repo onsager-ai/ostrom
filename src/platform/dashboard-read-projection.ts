@@ -2,7 +2,8 @@ import { checkpointEvidenceFields, checkpointPr, readableOwnerTitle } from "./ch
 import { homeDecisionTitle, type readRecent } from "./recent.ts";
 import type { availabilityReader } from "./availability.ts";
 import type { SourceFreshness } from "./freshness.ts";
-import type { readLaneDetail } from "./lane-detail.ts";
+import { laneTimeline, type LaneTimelineSources, type readLaneDetail } from "./lane-detail.ts";
+import { isOwnerPageAlert } from "./policy-alert-routing.ts";
 import type { readPlatformHealthBase } from "./policy-observer.ts";
 import type { readSemonAnalytics } from "./semon-api.ts";
 import type { AdoptionSummary, Decision, Goal, JsonValue, Lane, LaneCheckpoint, PolicyEvent, Run, T3HostState, T3PendingWait, T3ThreadPr } from "./types.ts";
@@ -112,12 +113,25 @@ export function projectDashboardFreshness({ key, source, group, lastSuccessAt, s
   return { key, source, group, lastSuccessAt, status, stale };
 }
 
+function projectLanePr({ lastError: _error, lastWakeOutcome: _wake, ...pr }: LaneTimelineSources["prs"][number]) {
+  return pr;
+}
+
+export function projectDashboardLaneTimeline({ goals, decisions, alerts, prs }: LaneTimelineSources) {
+  return laneTimeline({
+    goals: goals.map(projectDashboardGoal),
+    decisions: decisions.map(projectDashboardDecision),
+    alerts: alerts.filter(isOwnerPageAlert).map(projectDashboardPolicy),
+    prs: prs.map(projectLanePr),
+  });
+}
+
 export function projectDashboardLaneDetail(detail: ReturnType<typeof readLaneDetail>) {
   const goal = (value: Goal | null) => value && projectDashboardGoal(value);
   return {
     lane: projectDashboardLane(detail.lane), goal: goal(detail.goal), currentWeekGoal: goal(detail.currentWeekGoal),
     goalHistory: detail.goalHistory.map(projectDashboardGoal),
-    prs: detail.prs.map(({ lastError: _error, lastWakeOutcome: _wake, ...pr }) => pr),
+    prs: detail.prs.map(projectLanePr),
     activeRuns: detail.activeRuns, recentAgents: detail.recentAgents, spend: detail.spend,
     decisions: detail.decisions.map(projectDashboardDecision),
     alerts: detail.alerts.map(projectDashboardPolicy), alertSourceStatus: detail.alertSourceStatus, timeline: detail.timeline,
@@ -129,7 +143,9 @@ export function projectDashboardSemon({ snapshots, checkpoints, spend }: ReturnT
     checkpoints: checkpoints && { ...checkpoints, sources: checkpoints.sources.map(({ cause: _cause, ...source }) => source) } };
 }
 
-export function projectDashboardAdoption({ observedAt, products, pageViews }: AdoptionSummary) {
+export function projectDashboardAdoption({ observedAt, products, pageViews, publications }: AdoptionSummary) {
   return { observedAt, pageViews,
-    products: products.map(({ latest: { topReferrers: _referrers, ...latest }, ...product }) => ({ ...product, latest })) };
+    products: products.map(({ latest: { topReferrers: _referrers, ...latest }, ...product }) => ({ ...product, latest })),
+    publications: publications.map(({ title, channel, postedAt }) => ({ title, channel, postedAt })),
+  };
 }
