@@ -24,7 +24,7 @@ publishes an existing observation schema needs a connector registration and fiel
 The [PWA gate](../scripts/pwa-gate/run.sh) already separates the seeded API used by Duhem from the
 sanitized recording used for comparisons. Extend the [seeded API layout](../scripts/pwa-gate/seed.ts)
 for contract and display evidence. Reuse the current Cost, Delivery, and Adoption shapes as parity
-references. The examples below are synthetic public data.
+references. The seeded examples use synthetic public data.
 
 ## Connector contract
 
@@ -160,7 +160,10 @@ charts:
 ```
 
 Use the same ratio operation for owner interactions per verified goal. Resolve both operands
-in the same cohort, requested time window, and dimension slice, then divide their aggregates.
+in the defined scope, requested time window, and dimension slice, then divide their aggregates.
+For window spend per verified goal, spend uses usage time and the count uses verification time.
+They share calendar bounds. [Spend by output](#spend-by-output) defines the separate delivery
+cohort and the evidence needed to measure lifetime spend.
 Recompute at each grain. Coverage, evidence, and freshness follow both operands. A complete
 zero denominator yields an undefined ratio with a reason. Missing inputs leave a gap and show
 available components. A partial lower bound requires an explicit declaration in the definition
@@ -318,6 +321,166 @@ uses mutually exclusive single-stage, overlap, and unknown segments. A gap never
 thinking or idle. For a cohort, sum per-item elapsed with cohort size and coverage, label it
 as task-hours, and let the viewer drill into the recorded intervals.
 
+## Spend by output
+
+### Source facts and attribution
+
+Perrow supplies provider facts. Semon owns reconciliation, usage coverage, pricing, and
+authoritative USD. Ostrom owns goal, task, and assignment links, reads forge identities and
+delivery events, and selects the views and cohort statistics. Ostrom would resolve output
+links against pinned evidence and supply versioned classifications keyed to Semon's
+deduplicated usage records. Semon would publish reconciled USD and coverage grouped by
+those classifications against the same source snapshot. Keep exact metered, proxy, range,
+plan-amortized, and list-equivalent valuations labeled. Keep service-period and posted-invoice
+cash in their own views. Start with exact metered usage by output. Shared invoices and
+subscription cash stay on their published accounting bases.
+
+| Checked-in evidence | What it supports and what still needs proof |
+| --- | --- |
+| [Semon spend v2](https://github.com/onsager-ai/semon/blob/2946b6522fe9300ee9a18cf1f6722dcca735f4c2/docs/reference/analytics-spend.md#L33-L85) | Hourly and daily buckets, pricing coverage, and scope rows keyed by host, workspace, repo, and `thread_id`. These support window and lane reporting. Output attribution requires finer grain when a root serves several outputs. |
+| [ASI model steps](https://github.com/onsager-ai/semon/blob/26290eae9403ff5b59631125918b46eaa722071a/docs/reference/asi-schema.md#L47-L82) and [turns and runs](https://github.com/onsager-ai/semon/blob/26290eae9403ff5b59631125918b46eaa722071a/docs/reference/asi-schema.md#L101-L149) | For native usage use qualified session and turn identities with `fact_step.step_uid`, taking exclusive usage only. For managed Google use the attributed `fact_turn.turn_uid` with session and origin. T3 run and Antigravity provider-turn IDs are origin-local and require machine qualification. Selected and executed model are separate fields. Semon prices using the execution evidence. |
+| [ASI session lineage](https://github.com/onsager-ai/semon/blob/26290eae9403ff5b59631125918b46eaa722071a/docs/reference/asi-schema.md#L246-L265) and [T3 lineage](https://github.com/onsager-ai/semon/blob/26290eae9403ff5b59631125918b46eaa722071a/docs/reference/asi-schema.md#L365-L376) | `dim_session` supplies `parent_session_uid`, `parent_method`, `lane_root_uid`, and branch at session start. `dim_t3_thread` uses `(machine_key, thread_id)` and records parent and root thread IDs. These fields trace lineage. The output binding needs its own evidence. |
+| [Task usage projection](https://github.com/onsager-ai/semon/blob/26290eae9403ff5b59631125918b46eaa722071a/docs/reference/asi-schema.md#L510-L541), [task output](https://github.com/onsager-ai/semon/blob/26290eae9403ff5b59631125918b46eaa722071a/crates/semon-cli/src/analytics_tasks.rs), and [task query](https://github.com/onsager-ai/semon/blob/26290eae9403ff5b59631125918b46eaa722071a/crates/semon-cli/src/analytics_tasks.sql#L34-L106) | Deduplicate before `agg_task_usage`, which omits the raw step and turn IDs. Tasks v2 exposes `taskId`, nullable `goalId`, `threadRefs`, bounds, and coverage. `byGoal` is page-scoped. The final SQL join can put one fact in overlapping task windows. Summing these task rows can count the same spend twice. |
+| [Ostrom assignments](direction.md#data-model) and [session annotations](https://github.com/onsager-ai/semon/blob/2946b6522fe9300ee9a18cf1f6722dcca735f4c2/docs/design/session-annotations.md#L36-L88) | A ticket can have several assignments with native session IDs. Annotations label sessions with repo, ticket, issue, and PR. They are latest-wins, and the timestamp records the write. Worker outcome receipts can name a PR URL, head SHA, checks or disposition, and an evidence locator. Delivery verification and an event-level binding need additional evidence. |
+
+The proposed export needs a stable qualified event key, event time or supported interval,
+snapshot and correction semantics, usage and pricing coverage, and access-scoped evidence.
+Use one canonical grain per contribution. A coarse record can join an output only when the
+binding covers the entire record. Semon's pinned schemas establish candidate identities
+and lineage inputs. Confirm export stability across replay, recovery, and imports, coverage by
+origin and usage grain, how event values reconcile to published totals, and a retained example
+joining deduplicated usage to delivery. Historical backfill and a reconciled example remain open.
+
+Use forge repository and PR identity, Ostrom goal identity, and source-scoped task identity.
+Record each join with its event key, target, effective bounds, reason, confidence, evidence
+references, source snapshots, and rule revision. Apply evidence in this order.
+
+1. **Explicit.** Prefer a structured, authorized link binding an event or turn to a real PR,
+   task, or goal. A recorded single-output assignment can bind events in its effective scope.
+   Resolve broader links through verified ownership. A PR, its parent task, and its owning
+   goal can describe one chain. Use the most specific compatible target. Check target
+   existence, origin, scope, and effective time.
+2. **Inferred.** A verified native or T3 Worker or descendant can inherit a uniquely bound
+   ancestor's output for the covered turn or delegation interval. A repository and branch
+   mapping at event time can corroborate this. Branch reuse, forks, workspace-only parent
+   matches, and time proximity can leave candidates ambiguous. A branch or `WB_MSG` reference
+   can suggest an output to look up. Require independent structured evidence before using a
+   candidate. Message text and footers confer no authority, even with a recorded sender.
+3. **None.** Keep usage unassigned when links are absent, conflicts are unresolved, or
+   lineage is broken. Record candidate references and the reason. A valid explicit link
+   takes precedence over weaker candidates, with the disagreement retained for review.
+   Two incompatible explicit links require a source correction. A root thread can
+   identify a lane while leaving the output unknown.
+
+### Lifetime, overhead, and delivery
+
+Give each event one primary destination per basis. It can be a PR, direct task or goal
+work, known overhead, or unassigned. Roll up by distinct event keys. A goal includes
+its distinct owned PRs and direct work, including direct work of owned tasks without
+a primary PR. A task view can include its owned PRs. A parent or stacked PR may link to
+a child PR, with costs kept at each event's primary PR. Count each key once in a broader
+total even when several links reach it. At each rollup level, count an output under one
+recorded owner and preserve shared contributors as references.
+
+Keep evidenced failed attempts, retries, resumed work, and attributable reviews in the same
+PR lifetime across days. Work before a PR opens can join it through an explicit predecessor
+assignment-to-PR link. A separately opened and abandoned PR keeps its own work by default.
+A recorded reassignment can move the relevant events to a replacement. Replaying a usage
+fact after resuming keeps its original key. Genuine new invocations add events even when
+the work retries the same step. A new assignment or lane owner takes effect prospectively.
+Historical changes require an evidenced, versioned correction to both affected rollups.
+
+Recommend separate overhead for general coordination, Chief of Staff thread coordination,
+explicitly classified review or admin overhead, and evidenced spend-bearing idle activity.
+An explicitly bound unit of delivery work in a coordinating thread can belong to its
+output. A genuine review has a recorded PR-specific assignment or an evidenced link from
+review activity to the exact forge PR or review event. A mention or a reviewer role alone
+leaves the target unknown. General review with evidence of administrative purpose is
+overhead. Missing context stays unassigned. Idle time without measured usage contributes
+no spend, and an observation gap remains unknown.
+
+Recommend merge time for PR delivery and accepted verification time for goal delivery.
+Count tasks as an independent output type only if the owner approves a completion criterion
+and durable evidence for standalone deliverables. A task closing timestamp establishes
+closure. Keep in-progress, closed-unmerged, and reopened work outside the delivered cohort
+until the criterion is met. A reopen before delivery keeps the same ID. If accepted delivery
+is formally withdrawn, correct that cohort and count the output once at its next accepted
+delivery. Use a new output ID for independently accepted follow-up work.
+
+Propose a 30-day correction window after delivery, within the retained detail horizon.
+For longer-running outputs, lifetime coverage depends on retained contributions from before
+that horizon or on republished source facts. Label the lifetime provisional until
+the window closes. Accept evidenced late events, linked follow-up within the same delivery,
+and pricing or attribution revisions during the window. Close at the boundary with the latest
+published coverage, including any unresolved gaps. A later change is a versioned restatement
+from authoritative source facts. Keep the original cohort snapshot addressable within
+retention. Revisions preserve usage and delivery times unless source evidence corrects them.
+
+### Two views and their coverage
+
+- **Spend over time.** Bucket usage hourly or daily by event time and selected calendar. Show
+  output spend, including work in progress, alongside overhead and unassigned. Reconcile the
+  slices to the compatible Semon total on the same snapshot and basis. If Semon can reconcile
+  a remainder but cannot join it at output grain, show it as unassigned at the supported
+  grain. Keep unknown-time usage outside the time buckets. Report missing coverage where a
+  compatible reconciliation is unavailable.
+- **Delivered outputs.** Select distinct outputs of one type by delivery time. Show the median
+  and distribution of individual lifetime spend, including work from earlier days. Show
+  sample size, total delivered, counts with partial, missing, and provisional lifetimes,
+  valuation basis, and source freshness. Start the headline distribution with complete,
+  finalized lifetimes. Show any provisional distribution separately with its own sample
+  size. An output with unknown cost never enters as a zero.
+- **Coverage.** For the requested scope, window or lifetime, and basis, show explicitly linked
+  and inferred usage events over all eligible distinct canonical events, including overhead
+  and unassigned. Show classified overhead and unassigned counts separately. A token-weighted
+  rate uses linked eligible tokens over all eligible tokens. Name the grain and report source
+  coverage alongside both. Pricing has its own denominator, such as priced/eligible tokens or
+  steps for the selected basis. Report unpriced counts and reasons, including unavailable rates
+  and cache splits, among linked and unlinked usage. A priced-USD share measures only known
+  spend. If the eligible population is unknown, show observed counts and unknown coverage.
+  For a partial lifetime, show which periods, sources, or links are missing.
+
+The old ratio divides spend recorded during a window by the number finished during that
+window. Call it **Window spend per completion** if retained. It can rise when work is underway
+with few deliveries and fall when several outputs finish in a later window than the work
+that incurred most of their spend.
+The numerator includes any overhead and unassigned spend in its defined scope. With zero
+verified completions the ratio is undefined. Lifetime cost needs the event-to-output join.
+
+Ostrom PR **#1139** (GitHub PR ID `5747688862`) opened at **04:41:02 UTC** on Dec 10, 2026,
+received a recorded review at **04:43:50 UTC**, and merged at **05:58:57 UTC** at merge commit
+`44750e609932e7bdce3aa00c0a0b2d43965e1c84`. The PR enters the 05:00 UTC hourly delivery cohort.
+If a usage event were proven to serve that review in the 04:00 UTC hour, it would count in
+the 04:00 spend bucket and in the lifetime value for the delivery cohort. The forge verifies
+the timeline. The public evidence supplies neither that usage join nor a PR cost.
+[PR timeline](https://github.com/onsager-ai/ostrom/pull/1139) ·
+[Review](https://github.com/onsager-ai/ostrom/pull/1139#pullrequestreview-6273910889) ·
+[Merge commit](https://github.com/onsager-ai/ostrom/commit/44750e609932e7bdce3aa00c0a0b2d43965e1c84)
+
+### Owner choices and first slice
+
+- **Outputs and delivery.** Start with merged PRs. Add verified goals once owned PRs and direct
+  work can be joined. Choose whether evidence-backed standalone tasks get their own delivery
+  cohort, and confirm the reopen and finalization rules.
+- **Overhead.** Show it beside output and unassigned spend without spreading it across
+  deliverables. Charging a share to outputs requires an owner-approved allocation and a named
+  reporting basis.
+- **Cross-output work.** Start with one evidenced primary destination per event and leave
+  unresolved shared work unassigned. Splitting work by independently identified steps can
+  assign each step once. Fractional allocation of indivisible events would need approved
+  weights and Semon reconciliation. Multi-output tags can support discovery while additive
+  totals use the primary destination.
+
+For the first seeded review, use a PR with failed work on an earlier day, a resumed descendant,
+a subsequent review on another day, and merge on a third day. Include duplicate replay, a
+dated reassignment, a task and two goal paths pointing to the same PR, ambiguous shared work,
+an older revision after a correction, and a missing price. Check that unique events reconcile
+across output, overhead, and unassigned, the merge cohort reports the observed lifetime and
+its coverage, and reopens and late corrections change membership or value once. The first
+approved slice would show event-time spend and a PR delivery cohort using explicit links
+and uniquely evidenced lineage. Live use depends on the pinned Semon export and a
+reconciled example.
+
 ## Seeded cases and display
 
 Use the existing fixture clock, public synthetic identifiers, and seeded API entry points.
@@ -466,8 +629,9 @@ viewer. Restricted evidence is withheld under the existing authorization rules.
    count as owner interactions, and confirm the proposed UTC service-day calendar separately
    from the display timezone. Review which source periods support daily allocation and which
    stay at invoice or native service-period grain, including shared infrastructure and
-   subscriptions. Keep cost per verified goal time-only until a common allocation supports
-   finer attribution.
+   subscriptions. Keep the all-in cost per verified goal ratio time-only until a common
+   allocation supports finer attribution. Confirm the
+   [output, delivery, and overhead choices](#owner-choices-and-first-slice) for usage spend.
 5. **Live source access.** Source owners confirm fields, evidence scope, and supported dimensions.
    Each live connector requires separate authorization for its permitted data and credentials.
    Private billing awaits provider design and explicit owner authorization.
