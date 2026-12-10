@@ -3,7 +3,7 @@ import { findThreadContext } from "./host-metrics.ts";
 import { invertRepoAliases, type RepoAliases } from "./repo-aliases.ts";
 import { isOwnerPageAlert } from "./policy-observer.ts";
 import { weekOf, type PlatformStore } from "./store.ts";
-import type { Agent, Lane, LaneMonitoringAlerts, T3ThreadPr, ThreadContextMetric } from "./types.ts";
+import type { Agent, Decision, Goal, Lane, LaneMonitoringAlerts, PolicyEvent, T3ThreadPr, ThreadContextMetric } from "./types.ts";
 
 const dayMs = 86_400_000;
 const clockGraceMs = 60_000;
@@ -53,10 +53,41 @@ function linkedPullRequests(store: PlatformStore, lane: Lane, aliases: RepoAlias
 type TimelineKind = "goal_updated" | "goal_completed" | "decision_created" | "decision_answered" | "decision_deferred"
   | "policy_alert" | "pr_wake" | "pr_merged";
 
+type LanePr = ReturnType<typeof linkedPullRequests>[number];
+export type LaneTimelineSources = { goals: Goal[]; decisions: Decision[]; alerts: PolicyEvent[]; prs: LanePr[] };
+
+export function laneTimeline({ goals, decisions, alerts, prs }: {
+  goals: Pick<Goal, "updatedAt" | "completedAt" | "statement">[];
+  decisions: Pick<Decision, "createdAt" | "decidedAt" | "status" | "title">[];
+  alerts: Pick<PolicyEvent, "createdAt" | "summary">[];
+  prs: (Pick<LanePr, "repository" | "number" | "title" | "state" | "lastWakeAt"> & Partial<Pick<LanePr, "lastWakeOutcome">>)[];
+}) {
+  const timeline: { kind: TimelineKind; at: string; summary: string }[] = [];
+  function add(kind: TimelineKind, at: string | null, summary: string) {
+    if (at !== null && Number.isFinite(Date.parse(at))) timeline.push({ kind, at, summary });
+  }
+  for (const entry of goals) {
+    if (entry.updatedAt !== entry.completedAt) add("goal_updated", entry.updatedAt, `Goal updated · ${entry.statement}`);
+    add("goal_completed", entry.completedAt, `Goal completed · ${entry.statement}`);
+  }
+  for (const decision of decisions) {
+    add("decision_created", decision.createdAt, `Decision requested · ${decision.title}`);
+    if (decision.status === "deferred") add("decision_deferred", decision.decidedAt, `Decision deferred · ${decision.title}`);
+    else add("decision_answered", decision.decidedAt, `Decision answered · ${decision.title}`);
+  }
+  for (const alert of alerts) add("policy_alert", alert.createdAt, alert.summary);
+  for (const pr of prs) {
+    const name = `${pr.repository} #${pr.number}${pr.title === null ? "" : ` · ${pr.title}`}`;
+    if (pr.state === "merged") add("pr_merged", pr.lastWakeAt, `PR merged · ${name}`);
+    else add("pr_wake", pr.lastWakeAt, `PR watch woke · ${name}${pr.lastWakeOutcome ? ` · ${pr.lastWakeOutcome}` : ""}`);
+  }
+  return timeline.sort((a, b) => Date.parse(b.at) - Date.parse(a.at));
+}
+
 export function readLaneDetail(store: PlatformStore, lane: Lane, now: Date, aliases = store.displayConfig.repoAliases,
   threadContexts?: readonly ThreadContextMetric[], limit?: number,
   monitoring: LaneMonitoringAlerts = { alertSourceStatus: "unconfigured", monitoringAlerts: [] },
-  readLiveSpend?: SpendSummaryReader) {
+  readLiveSpend?: SpendSummaryReader, buildTimeline: (sources: LaneTimelineSources) => ReturnType<typeof laneTimeline> = laneTimeline) {
   const timestamp = now.getTime();
   const timeLimit = timestamp + clockGraceMs;
   const recent = (at: string | null, days: number) => {
@@ -90,7 +121,7 @@ export function readLaneDetail(store: PlatformStore, lane: Lane, now: Date, alia
   const prs = linkedPullRequests(store, lane, aliases);
   const decisions = store.listDecisions({ laneId: lane.id }).filter((decision) => decision.status === "pending"
     || recent(decision.createdAt, 7) || recent(decision.decidedAt, 7));
-  // Non-owner alerts stay out of owner-facing alerts; the timeline below retains them.
+  // The owner timeline also includes recent resolved alerts and non-owner alerts.
   const openAlerts = store.listOpenPolicyEvents(lane.id);
   const alerts = openAlerts.filter(isOwnerPageAlert);
   const friction = store.listFriction({ status: "open", laneId: lane.id });
@@ -100,30 +131,9 @@ export function readLaneDetail(store: PlatformStore, lane: Lane, now: Date, alia
     .filter(({ scopeKind, scopeId }) => scopeKind === "lane" && scopeId === lane.id)
     .map((budget) => readBudgetSpend(budget, readLiveSpend));
 
-  const timeline: { kind: TimelineKind; at: string; summary: string }[] = [];
-  function add(kind: TimelineKind, at: string | null, summary: string) {
-    if (at !== null && Number.isFinite(Date.parse(at))) timeline.push({ kind, at, summary });
-  }
-  for (const entry of goalHistory) {
-    if (entry.updatedAt !== entry.completedAt) add("goal_updated", entry.updatedAt, `Goal updated · ${entry.statement}`);
-    add("goal_completed", entry.completedAt, `Goal completed · ${entry.statement}`);
-  }
-  for (const decision of decisions) {
-    add("decision_created", decision.createdAt, `Decision requested · ${decision.title}`);
-    if (decision.status === "deferred") add("decision_deferred", decision.decidedAt, `Decision deferred · ${decision.title}`);
-    else add("decision_answered", decision.decidedAt, `Decision answered · ${decision.title}`);
-  }
-  for (const alert of openAlerts) add("policy_alert", alert.createdAt, alert.summary);
   const openIds = new Set(openAlerts.map(({ id }) => id));
-  for (const alert of store.listPolicyEvents({ laneId: lane.id })) {
-    if (!openIds.has(alert.id) && recent(alert.createdAt, 7)) add("policy_alert", alert.createdAt, alert.summary);
-  }
-  for (const pr of prs) {
-    const name = `${pr.repository} #${pr.number}${pr.title === null ? "" : ` · ${pr.title}`}`;
-    if (pr.state === "merged") add("pr_merged", pr.lastWakeAt, `PR merged · ${name}`);
-    else add("pr_wake", pr.lastWakeAt, `PR watch woke · ${name}${pr.lastWakeOutcome ? ` · ${pr.lastWakeOutcome}` : ""}`);
-  }
-  timeline.sort((a, b) => Date.parse(b.at) - Date.parse(a.at));
+  const resolved = store.listPolicyEvents({ laneId: lane.id }).filter((alert) => !openIds.has(alert.id) && recent(alert.createdAt, 7));
+  const timeline = buildTimeline({ goals: goalHistory, decisions, alerts: [...openAlerts, ...resolved], prs });
   const context = findThreadContext(threadContexts, lane.ownerHost, lane.ownerThreadId);
   if (limit === undefined) {
     return { ...monitoring, lane, goal, currentWeekGoal, goalHistory, prs, activeRuns, recentAgents, spend, decisions, alerts, friction,
