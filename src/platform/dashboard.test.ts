@@ -3079,9 +3079,12 @@ test("phone Analytics shortens scrub dates and moves the active tab’s metadata
   about.events.get("click")?.();
   const meta = () => info.querySelectorAll(".analytics-meta-note").map(({ textContent }) => textContent);
   assert.deepEqual(meta(), ["Days in Asia/Shanghai, UTC+8", "Comparison basis: 6 complete days before this range in Asia/Shanghai, UTC+8 · today excluded"]);
-  const comparison = delivery.querySelectorAll(".analytics-meta-note")[1];
+  const comparison = delivery.querySelector(".analytics-comparison-note");
+  assert(comparison);
   assert.equal(comparison?.hidden, false);
-  assert.deepEqual(delivery.querySelectorAll(".analytics-meta-note").map(({ textContent }) => textContent), meta());
+  const css = (await readFile(new URL("./dashboard-v2.html", import.meta.url), "utf8")).split("<style>")[1]?.split("</style>")[0] ?? "";
+  assert.match(css, /\.analytics-comparison-note\s*\{\s*display:\s*none\s*\}/);
+  assert.deepEqual(delivery.querySelectorAll(".analytics-meta-note").map(({ textContent }) => textContent), ["Days in Asia/Shanghai, UTC+8"]);
   browser.element("analytics-topbar-controls").querySelectorAll("button")
     .find((item) => item.getAttribute("role") === "menuitemcheckbox")?.events.get("click")?.();
   assert.equal(short(), "Dec 3");
@@ -8241,7 +8244,9 @@ test("Analytics Cost shows one Today spend total and keeps timestamps in System 
     assert.match(previewText(panel), /Cost per goal done unavailable — no goals completed in this period/);
     assert(!panel.querySelectorAll(".analytics-multiple").some(({ dataset }) => dataset.metric === "costPerGoalDone"));
     assertNoCostJargon(panel);
-    assert.doesNotMatch(previewText(panel.querySelector(".panel-body")!), /as of|updated|synced|UTC|Asia\//i);
+    const body = panel.querySelector(".panel-body")!;
+    const face = body.children.filter((child) => !child.classList.contains("analytics-comparison-note")).map(previewText).join(" ");
+    assert.doesNotMatch(face, /as of|updated|synced|UTC|Asia\//i);
     assert(previewText(browser.element("analytics-topbar-controls")).includes(`Today · ${tz}`));
     browser.element("analytics-topbar-view").querySelector(".analytics-info-btn")?.events.get("click")?.();
     assert.match(previewText(browser.element("analytics-topbar-view").querySelector(".analytics-info-popover")!), /Comparison basis: same elapsed time yesterday/);
