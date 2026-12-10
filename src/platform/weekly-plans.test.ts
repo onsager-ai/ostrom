@@ -13,6 +13,7 @@ import { createHttpToken } from "./http-tokens.ts";
 import { createOperatorMcpHandler } from "./mcp.ts";
 import { runOstromCli } from "./ostrom-cli.ts";
 import { PlatformConflictError, PlatformStore, PlatformValidationError } from "./store.ts";
+import { readWeeklyPlanDraft, weeklyPlanCanonical } from "./weekly-plans.ts";
 
 const week = "2026-12-07";
 const now = "2026-12-08T12:00:00.000Z";
@@ -34,6 +35,31 @@ function fixture(t: TestContext) {
   const env = { XDG_RUNTIME_DIR: directory, XDG_STATE_HOME: directory };
   return { directory, path, env };
 }
+
+test("weekly plan version 1 canonical bytes and digest match the golden vector", () => {
+  const input = readWeeklyPlanDraft({
+    ...draft,
+    objective: " Check café coverage ",
+    scopeRefs: ["fixture-scope", "second-scope"],
+    keyResults: [{
+      declaredCurrent: { source: "fixture-source", observedAt: "2026-12-08T20:00:00+08:00", value: -0 },
+      ...catalog, target: -0,
+    }, { ...inventory, evidenceCheckDate: null }],
+  }, (value) => new Date(String(value)).toISOString());
+  const canonical = weeklyPlanCanonical(input, "plan-fixture", "rev-fixture", "lane-fixture");
+  assert.equal(canonical, [
+    '{"schemaVersion":1,"planId":"plan-fixture","revisionId":"rev-fixture","laneId":"lane-fixture","weekStart":"2026-12-07",',
+    '"predecessorId":null,"objective":" Check café coverage ","scopeRefs":["fixture-scope","second-scope"],"keyResults":[',
+    '{"id":"catalog","title":"Check catalog records","metricName":"Catalog checks","metricUnit":"records","target":0,',
+    '"comparison":">=","evidenceCheckDate":"2026-12-10","evidence":"Count checked catalog records","goalId":null,',
+    '"checkpointId":null,"declaredCurrent":{"value":0,"observedAt":"2026-12-08T12:00:00.000Z","source":"fixture-source"}},',
+    '{"id":"inventory","title":"Check inventory records","metricName":"Catalog checks","metricUnit":"records","target":12,',
+    '"comparison":">=","evidenceCheckDate":null,"evidence":"Count checked catalog records","goalId":null,',
+    '"checkpointId":null,"declaredCurrent":null}]}',
+  ].join(""));
+  assert.equal(createHash("sha256").update(canonical).digest("hex"),
+    "5d62509ce248e80cb75233c8c771f9707621ad3430f8625d91628fc9677ca513");
+});
 
 test("draft revisions bind the canonical content, retain history and make retries idempotent", (t) => {
   const { path } = fixture(t);
@@ -109,6 +135,8 @@ test("draft revisions bind the canonical content, retain history and make retrie
 
     const raw = new DatabaseSync(path);
     try {
+      raw.exec("PRAGMA foreign_keys = OFF");
+      assert.throws(() => raw.exec("DELETE FROM weekly_plan"), /weekly plan identity is immutable/);
       assert.throws(() => raw.exec("UPDATE weekly_plan_revision SET change_reason = 'changed'"), /append-only/);
       assert.throws(() => raw.exec("DELETE FROM weekly_plan_revision"), /append-only/);
       assert.throws(() => raw.exec("INSERT OR REPLACE INTO weekly_plan_revision SELECT * FROM weekly_plan_revision"),

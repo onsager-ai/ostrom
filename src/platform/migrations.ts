@@ -1531,6 +1531,8 @@ ${operatorAuditIndexesAndTriggers}
     CREATE INDEX IF NOT EXISTS weekly_plan_by_week ON weekly_plan(week_start, id);
     CREATE TRIGGER IF NOT EXISTS weekly_plan_no_update BEFORE UPDATE ON weekly_plan
       BEGIN SELECT RAISE(ABORT, 'weekly plan identity is immutable'); END;
+    CREATE TRIGGER IF NOT EXISTS weekly_plan_no_delete BEFORE DELETE ON weekly_plan
+      BEGIN SELECT RAISE(ABORT, 'weekly plan identity is immutable'); END;
     CREATE TRIGGER IF NOT EXISTS weekly_plan_no_replace BEFORE INSERT ON weekly_plan
       WHEN EXISTS (SELECT 1 FROM weekly_plan
         WHERE id = NEW.id OR (lane_id = NEW.lane_id AND week_start = NEW.week_start))
