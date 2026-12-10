@@ -949,7 +949,9 @@ async function assertPhoneTitle(page, { title, picker, parent, leadingX, showHea
     const where = `${page.viewportSize().width}px (${colorScheme}): ${page.url()}`;
     assert.deepEqual(labels.map(({ label }) => label), [
       ...(showHeading ? [headingText] : []), ...(picker ? [picker] : []),
-    ], `Rendered header titles at ${where}`);
+    ], `Rendered header titles at ${where}: expected ${JSON.stringify([
+      ...(showHeading ? [headingText] : []), ...(picker ? [picker] : []),
+    ])}, found ${JSON.stringify({ labels, back })}`);
     assert(labels.every(({ clipped }) => !clipped), `Header title should fit at ${where}`);
     if (parent) {
       assert(back.width >= 44 && back.height >= 44, `Back needs a 44px target at ${where}`);
@@ -987,7 +989,8 @@ async function navigationRule(page, { phone }) {
   const roots = [
     ["#home", "Home"], ["#lanes", "Lanes"], ["#analytics", "Analytics", "Delivery"],
     ["#system", "System & Health", "System & Health · Hosts"], ["#decisions", "Decisions"], ["#orchestration", "Orchestration"],
-    ["#control", "Control"], ["#control/pairing", "Control"], ["#control/audit", "Control"],
+    ["#control", "Control", "Threads"], ["#control/pairing", "Control", "Machine Pairing"],
+    ["#control/audit", "Control", "Audit Trail"],
     ["#settings", "Settings"], ["#owner-log", "Owner Log"],
   ];
   const drills = [
