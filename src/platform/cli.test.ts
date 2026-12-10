@@ -24,7 +24,7 @@ import { semonFixtureToken, semonFixtureUrl, semonSpendFixture } from "./semon-a
 import { semonDigestCost } from "./spend-digest-cost.fixture.ts";
 import { semonPricingPilot } from "./spend.fixture.ts";
 import { PlatformStore, t3AgentId, type T3PrInput } from "./store.ts";
-import type { Announcement, Decision, DecisionVerification, FrictionEntry, GitHubPrCheck, Goal, GoalAuditEvent, Lane, LaneCheckpoint, PolicyRule, Run, SpendRollup, T3ThreadPr } from "./types.ts";
+import type { Announcement, Decision, DecisionVerification, FrictionEntry, GitHubPrCheck, Goal, GoalAuditEvent, Lane, LaneCheckinResponse, LaneCheckpoint, PolicyRule, Run, SpendRollup, T3ThreadPr } from "./types.ts";
 
 async function cli(argv: string[], input?: string, run = runPlatformCli,
   io: Omit<Parameters<typeof runPlatformCli>[1], "stdout" | "stderr" | "stdin"> = {}) {
@@ -120,6 +120,40 @@ test("lane checkin and roster peers return the full roster unless limited", asyn
   assert(Buffer.byteLength(textCheckin.stdout) > 20 * 1024);
   assert.match(textCheckin.stdout, /^lane-23\t/m);
   assert(textCheckin.stdout.includes(`\n${longSlug(223)}\t`));
+});
+
+test("lane checkin shows the current UTC week's goal before a future goal", async (t) => {
+  t.mock.timers.enable({ apis: ["Date"], now: Date.parse("2026-12-09T00:00:00.000Z") });
+  const directory = mkdtempSync(join(tmpdir(), "ostrom-checkin-goal-"));
+  const socketPath = join(directory, "api.sock");
+  const store = PlatformStore.open(":memory:");
+  const server = await startPlatformApiServer({ store, socketPath });
+  t.after(async () => {
+    await server.close();
+    store.close();
+    rmSync(directory, { recursive: true, force: true });
+  });
+  const lane = store.createLane({ slug: "awb", name: "Agent Workbench" });
+  const input = { laneId: lane.id, metricName: "Milestones", metricTarget: 1 };
+  const current = store.setGoal({ ...input, weekStart: "2026-12-07", statement: "Ship this week" });
+  t.mock.timers.tick(3_600_000);
+  const next = store.setGoal({ ...input, weekStart: "2026-12-14", statement: "Ship next week" });
+
+  const checkin = async () => {
+    const result = await cli(["--socket", socketPath, "--json", "lane", "checkin"]);
+    assert.equal(result.code, 0, result.stderr);
+    const { lanes: [entry] } = JSON.parse(result.stdout) as LaneCheckinResponse;
+    assert(entry);
+    return entry;
+  };
+  const entry = await checkin();
+  assert.equal(entry.goal?.id, current.id);
+  assert.equal(entry.lastActivityAt, next.updatedAt);
+
+  t.mock.timers.setTime(Date.parse("2026-12-13T23:59:59.999Z"));
+  assert.equal((await checkin()).goal?.id, current.id);
+  t.mock.timers.tick(1);
+  assert.equal((await checkin()).goal?.id, next.id);
 });
 
 test("roster snapshot CLI buffers exact bytes and bounds responses and time", async (t) => {

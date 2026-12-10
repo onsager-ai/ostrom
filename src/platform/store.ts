@@ -3253,6 +3253,8 @@ export class PlatformStore {
   readLaneCheckin({ now = new Date(this.now()), silentHours = this.displayConfig.silentLaneHours, includeParked = false,
     threadContexts, hostAlerts = [], alertSourceStatus = "unconfigured" }: LaneCheckinOptions = {}): LaneCheckinResponse {
     positiveHours(silentHours, "silentHours");
+    const generatedAt = now.toISOString();
+    const currentWeek = weekOf(generatedAt);
     return this.transaction(() => {
       const lanes = this.listLanes().filter((lane) => includeParked || lane.status === "active")
         .sort((a, b) => chiefPmFirst(a, b) || Number(b.status === "active") - Number(a.status === "active"));
@@ -3269,13 +3271,16 @@ export class PlatformStore {
       const alerts = this.listOpenPolicyEvents().filter(isOwnerPageAlert);
       const decisions = this.listDecisions({ authority: "owner", status: "pending" });
       const entries = lanes.map(({ ownerAgentId, createdAt: _createdAt, updatedAt: _updatedAt, ...lane }): LaneCheckinEntry => {
-        const goal = this.getLatestGoal(lane.id);
+        // Use the same goal activity timestamp as lane nudges have historically used.
+        const latestGoal = this.getLatestGoal(lane.id);
+        const goal = latestGoal === null || latestGoal.weekStart === currentWeek ? latestGoal
+          : this.getLatestGoal(lane.id, currentWeek) ?? latestGoal;
         const checkpoint = this.listCheckpoints({ laneSlug: lane.slug, limit: 1 })[0];
         const owner = ownerAgentId === null ? null : this.getAgent(ownerAgentId);
         const run = activityByLane.get(lane.id);
         let lastActivityAt: string | null = null;
         let latestActivityMs = -Infinity;
-        for (const at of [checkpoint?.createdAt, owner?.lastSeenAt, run?.latestRunAt, goal?.updatedAt]) {
+        for (const at of [checkpoint?.createdAt, owner?.lastSeenAt, run?.latestRunAt, latestGoal?.updatedAt]) {
           if (at == null) continue;
           const timestamp = Date.parse(at);
           if (timestamp > latestActivityMs) {
@@ -3303,7 +3308,7 @@ export class PlatformStore {
           context: findThreadContext(threadContexts, lane.ownerHost, lane.ownerThreadId),
         };
       });
-      return { generatedAt: now.toISOString(), alertSourceStatus, lanes: entries };
+      return { generatedAt, alertSourceStatus, lanes: entries };
     }, "read");
   }
 
@@ -3750,9 +3755,10 @@ export class PlatformStore {
       .map((row) => ({ ...row, detail: decode(row.detail) }));
   }
 
-  getLatestGoal(laneId: string): Goal | null {
-    const row = this.get<GoalRow>(`SELECT ${goalColumns} FROM goal WHERE lane_id = ?
-      ORDER BY (completed_at IS NOT NULL), week_start DESC, updated_at DESC, rowid DESC LIMIT 1`, laneId);
+  getLatestGoal(laneId: string, weekStart?: string): Goal | null {
+    const row = this.get<GoalRow>(`SELECT ${goalColumns} FROM goal WHERE lane_id = ?${weekStart === undefined ? "" : " AND week_start = ?"}
+      ORDER BY (completed_at IS NOT NULL), week_start DESC, updated_at DESC, rowid DESC LIMIT 1`,
+    ...(weekStart === undefined ? [laneId] : [laneId, weekStart]));
     return row === null ? null : goalFromRow(row);
   }
 
