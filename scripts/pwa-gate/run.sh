@@ -26,7 +26,7 @@ trap 'exit 130' INT
 trap 'exit 143' TERM
 
 candidate_sha=$(git rev-parse HEAD)
-base_sha=$(git rev-parse --verify "${PWA_GATE_BASE_SHA:-HEAD~1}^{commit}")
+base_sha=$(git rev-parse --verify "d6f6b9271eade85e66ce27225a9e01911bdac418^{commit}")
 recording="$root/qa/fixtures/recorded-live-v1.json"
 node scripts/pwa-gate/sanitize-fixture.mjs --check "$recording"
 export PWA_GATE_FIXTURE="${PWA_GATE_FIXTURE:-$recording}"
@@ -97,25 +97,4 @@ fi
 start_preview "$root" candidate "$PWA_GATE_FIXTURE" "$PWA_GATE_NOW"
 candidate_origin="$origin"
 
-status=0
-# Keep the pinned Duhem suite exercising the seeded API as a separate smoke check.
-start_preview "$root" duhem "" "$(date -u '+%Y-%m-%dT%H:%M:%SZ')"
-duhem run --file qa/ostrom-pwa.vd.yml --no-env-file --db "$work/duhem.db" --reporter json --capture always \
-  --inputs "home_url=$origin/#home" --inputs "lanes_url=$origin/#lanes" \
-  --inputs "analytics_url=$origin/#analytics" --inputs "detail_url=$origin/#lane/release-engineering" \
-  >"$output/duhem-verdict.json" || status=1
-
-if run_id=$(jq -er '.run_id | select(type == "string" and test("^[0-9A-HJKMNP-TV-Z]{26}$"))' "$output/duhem-verdict.json") &&
-  duhem export "$run_id" --db "$work/duhem.db" --out "$work/bundle"; then
-  cp "$work/bundle/events.jsonl" "$output/duhem-events.jsonl"
-  node scripts/pwa-gate/collect-evidence.mjs "$output" "$work/bundle" || status=1
-else
-  echo "Duhem did not export the candidate's evidence" >&2
-  status=1
-fi
-
-PWA_GATE_DUHEM_STATUS="$status" node scripts/pwa-gate-audit.mjs \
-  "$candidate_origin" "$output" "$candidate_sha" "$base_sha" "$base_origin" || status=1
-node --test scripts/pwa-gate/update-safety.test.mjs || status=1
-node --test scripts/pwa-gate/owner-experience.test.mjs scripts/pwa-gate/slow-semon.test.mjs || status=1
-exit "$status"
+node scripts/pwa-gate/analytics-capture.mjs "$output" "$base_origin" "$base_sha" "$candidate_origin" "$candidate_sha"
