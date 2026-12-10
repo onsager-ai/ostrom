@@ -8220,10 +8220,20 @@ test("Analytics Cost shows one Today spend total and keeps timestamps in System 
     store.upsertGitHubMergedPrs([{ repository: "org/example", number: 1, mergedAt: observedAt }]);
     const raw = semonSpendV2Fixture(observedAt, { range: "today", granularity: "hour", tz, windowDay: day, todayUsd: 17 });
     const model = raw.window.by_harness_model[0]!;
-    const report = parseSemonSpendV2({ ...raw, window: { ...raw.window, by_harness_model: [
-      { ...model, cache_unknown: true, cache_unknown_steps: 1, cache_unknown_usd_range: [1, 2], cache_estimated_usd: 0.5 },
-      { ...model, harness: "antigravity", exact_usd: 0, metered_exact_usd: 0, metered_exact_plus_proxy_usd: 0, priced_steps: 0 },
-    ] } });
+    const selectedRoutes = tz === "America/Los_Angeles";
+    const report = parseSemonSpendV2({ ...raw, billing_headline: { ...raw.billing_headline,
+      subscription_list_equivalent: [...raw.billing_headline.subscription_list_equivalent,
+        { kind: "point", route: "antigravity", label: "Antigravity", today_usd: 0.0000804, prev_7d_daily_avg_usd: null }],
+    }, window: { ...raw.window,
+      ...(selectedRoutes && { by_route: [{ ...raw.by_route[0]!, route: "local-window-api", usd_est: 7 }] }),
+      by_harness_model: [
+        { ...model, cache_unknown: true, cache_unknown_steps: 1, cache_unknown_usd_range: [1, 2],
+          metered_exact_plus_proxy_usd: 6, cache_estimated_usd: 0.5 },
+        { ...model, harness: "antigravity", exact_usd: 0, metered_exact_usd: 0, metered_exact_plus_proxy_usd: 0, priced_steps: 0 },
+        { ...model, harness: "antigravity", model: "gemini-4-carbon", exact_usd: 0, metered_exact_usd: 0,
+          metered_exact_plus_proxy_usd: 0, exact_plus_proxy_usd: 0, antigravity_list_usd: 0, priced_steps: 0, usd_est: 0.0000804 },
+      ],
+    } });
     const bundle = { today: report, requested: report };
     const browser = await previewFunctions(true, (path) => {
       const url = new URL(path, "https://example.test");
@@ -8242,12 +8252,17 @@ test("Analytics Cost shows one Today spend total and keeps timestamps in System 
     assert.match(previewText(spendCards[0]!), /Partial · Exact subtotal/);
     assert.doesNotMatch(previewText(spendCards[0]!), /vs same time yesterday/);
     const models = panel.querySelectorAll(".today-spend-row").map(previewText);
-    assert(models.some((row) => /example-model · codex .*\$4\.00.*Partial.*\$0\.50 estimated.*\$1\.00–\$2\.00 cache range/.test(row)));
+    assert(models.some((row) => /example-model · codex .*\$4\.00.*Partial.*\$2\.00 known-cache proxy.*\$1\.00–\$2\.00 cache range/.test(row)));
+    assert(models.every((row) => !/\$0\.50/.test(row)));
     assert(models.some((row) => /example-model · antigravity Unavailable \$2\.00 plan list estimate/.test(row)));
+    assert(models.some((row) => /gemini-4-carbon · antigravity Unavailable <\$0\.01 plan list estimate/.test(row)));
     assert.match(previewText(panel), /Cost per goal done unavailable — no goals completed in this period/);
     assert(!panel.querySelectorAll(".analytics-multiple").some(({ dataset }) => dataset.metric === "costPerGoalDone"));
     assertNoCostJargon(panel);
-    assert.doesNotMatch(previewText(panel.querySelector(".panel-body")!), /as of|updated|synced|UTC|Asia\//i);
+    const routeCard = panel.querySelectorAll(".band").find((card) => previewText(card).startsWith("By Route & Access"))!;
+    assert.match(previewText(routeCard), selectedRoutes ? /local-window-api · api.*\$7\.00/ : /UTC today.*direct-api · api.*\$4\.00/);
+    if (selectedRoutes) assert.doesNotMatch(previewText(routeCard), /UTC today|direct-api/);
+    assert.doesNotMatch(previewText(panel.querySelector(".panel-body")!).replace("UTC today", ""), /as of|updated|synced|UTC|Asia\//i);
     assert(previewText(browser.element("analytics-topbar-controls")).includes(`Today · ${tz}`));
     browser.element("analytics-topbar-view").querySelector(".analytics-info-btn")?.events.get("click")?.();
     const info = previewText(browser.element("analytics-topbar-view").querySelector(".analytics-info-popover")!);
@@ -8266,6 +8281,44 @@ test("Analytics Cost shows one Today spend total and keeps timestamps in System 
       assert(requested, resource);
       assert.equal(new URL(requested.path, "https://example.test").searchParams.get("tz"), browserZone || null);
     }
+  });
+});
+
+test("Today Cost shows missing prices for unpriced usage and preserves observed zero", async (t) => {
+  const now = "2026-12-04T12:30:00.000Z";
+  const observedAt = "2026-12-04T12:20:00.000Z";
+  for (const priced of [false, true]) await t.test(priced ? "observed zero" : "one unpriced step", async (t) => {
+    const { store, responseFor, globals } = analyticsFixture(t, now);
+    store.upsertGitHubMergedPrs([{ repository: "org/example", number: 1, mergedAt: "2026-12-04T12:10:00.000Z" }]);
+    const raw = semonSpendV2Fixture(observedAt, { range: "today", granularity: "hour" });
+    const point = { exact_usd: 0, metered_exact_usd: 0, metered_exact_plus_proxy_usd: 0, exact_plus_proxy_usd: 0,
+      antigravity_list_usd: 0, total_tokens: 100, priced_steps: Number(priced), unpriced_steps: Number(!priced),
+      unpriced_tokens: priced ? 0 : 100, cache_unknown_tokens: 0, cache_unknown_steps: 0 };
+    const report = parseSemonSpendV2({ ...raw, window: { ...raw.window, current: point,
+      buckets: [{ ...point, bucket: "2026-12-04T12:00Z", partial: true }],
+    }, buckets: { ...raw.buckets, hourly_48h: [{ ...point, bucket: "2026-12-04T12" }] } });
+    const bundle = { today: report, requested: report };
+    const factory = (options: { range?: string; tz?: string }) => projectFactorySpend(store.readFactoryMetricsForRange(options, now), bundle);
+    const result = factory({ range: "today", tz: "UTC" });
+    assert.equal(result.spend.mergedPrs, 1);
+    assert.equal(result.spend.pricedUsd, priced ? 0 : null);
+    assert.equal(result.spend.costPerMergedPr, priced ? 0 : null);
+    const bucket = result.series.find(({ bucket }) => bucket === "2026-12-04T12");
+    assert.equal(bucket?.pricedUsd, priced ? 0 : null);
+    assert.equal(bucket?.costPerMergedPr, priced ? 0 : null);
+    const browser = await previewFunctions(true, (path) => {
+      const url = new URL(path, "https://example.test");
+      const options = Object.fromEntries(url.searchParams);
+      if (url.pathname === "/v1/factory") return factory(options);
+      if (url.pathname === "/v1/analytics/summary") return store.readAnalyticsSummary(options, now, bundle);
+      return responseFor(path);
+    }, { hash: "#analytics/cost?range=today", timeZone: "UTC", globals, mobile: true });
+    await browserTurn();
+    const panel = analyticsPanelsOf(browser.element("view"))[1]!;
+    assert.equal(panel.querySelector(".kpi-val")?.textContent, priced ? "$0.00" : "Unavailable");
+    if (priced) assert.match(previewText(panel), /Cost per merged PR \$0\.00/);
+    else assert.match(previewText(panel), /Cost per merged PR unavailable — no usage-based price reported/);
+    assert.equal(panel.querySelectorAll(".analytics-multiple").some(({ dataset }) => dataset.metric === "pricedUsd"), priced);
   });
 });
 

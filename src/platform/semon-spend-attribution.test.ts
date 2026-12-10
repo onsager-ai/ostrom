@@ -154,53 +154,95 @@ test("Today shows selected-window exact spend, classified estimates, and partial
     total_tokens: 0, priced_steps: 0, unpriced_tokens: 0, unpriced_steps: 0, cache_unknown_tokens: 0, cache_unknown_steps: 0,
   };
   const exact = { ...empty, exact_usd: 4, metered_exact_usd: 4, metered_exact_plus_proxy_usd: 4, total_tokens: 10, priced_steps: 1 };
-  const range = { ...empty, cache_unknown_steps: 1, cache_unknown_tokens: 8, total_tokens: 8, cache_unknown_usd_range: [1, 3],
-    metered_exact_plus_proxy_usd: 2, usd_est: null };
+  const proxy = { ...exact, metered_exact_plus_proxy_usd: 6, exact_plus_proxy_usd: 6 };
+  const range = { ...empty, cache_unknown_steps: 1, cache_unknown_tokens: 8, total_tokens: 8,
+    cache_unknown_usd_range: [1, 3], usd_est: null };
   const unknown = { ...empty, unpriced_steps: 1, usd_est: null };
   const rawScope = window.by_scope[0]!;
   const rawModel = window.by_harness_model[0]!;
-  const report = parseSemonSpendV2({ ...raw, window: { ...window,
-    current: { ...exact, ...range, exact_usd: 4, metered_exact_usd: 4, metered_exact_plus_proxy_usd: 6,
-      unpriced_steps: 1, priced_steps: 1, cache_estimated_usd: 2, antigravity_list_usd: 5, total_tokens: 38 },
+  const mixed = { ...proxy, cache_unknown_steps: 1, cache_unknown_tokens: 8, cache_unknown_usd_range: [1, 3],
+    total_tokens: 18, usd_est: 6 };
+  const modelRows = [
+    { ...rawModel, ...unknown, harness: "claude", unpriced_steps: 0, unpriced_tokens: 1, total_tokens: 1 },
+    { ...rawModel, ...empty, harness: "antigravity", antigravity_list_usd: 5, total_tokens: 20, prior_exact_usd: 0 },
+  ];
+  const view = (report: SemonSpendV2 | null) => liveAnalyticsCost(store, { today: report, requested: report }, metrics, undefined).todayBreakdown;
+  assert.equal(view(null), null);
+
+  const reportFor = (combined: boolean) => parseSemonSpendV2({ ...raw, window: { ...window,
+    current: { ...mixed, unpriced_steps: 1, antigravity_list_usd: 5, total_tokens: 38,
+      // This historical estimate is independent of the producer's known-cache proxy.
+      cache_estimated_usd: 9, cache_estimated_tokens: 8, cache_estimated_steps: 1,
+      cache_range_only_tokens: 0, cache_range_only_steps: 0 },
     prior_comparable: exact,
     by_scope: [
-      { ...rawScope, ...exact, lane: "active" },
+      { ...rawScope, ...proxy, lane: "active" },
       { ...rawScope, ...empty, usd_est: null, lane: "quiet" },
       { ...rawScope, ...range, lane: "range", prior_exact_usd: 0 },
       { ...rawScope, ...unknown, lane: "unknown" },
     ],
-    by_harness_model: [
-      { ...rawModel, ...exact, cache_estimated_usd: 2 },
-      { ...rawModel, ...range, cache_unknown: true },
-      { ...rawModel, ...unknown, harness: "claude", unpriced_steps: 0, unpriced_tokens: 1, total_tokens: 1 },
-      { ...rawModel, ...empty, harness: "antigravity", antigravity_list_usd: 5, total_tokens: 20, prior_exact_usd: 0 },
-    ],
+    by_harness_model: [...(combined
+      ? [{ ...rawModel, ...mixed, cache_unknown: true }]
+      : [{ ...rawModel, ...proxy, usd_est: 6 },
+        { ...rawModel, ...range, cache_unknown_usd_range: undefined, usd_range: [1, 3], cache_unknown: true }]),
+    ...modelRows],
   } });
-  const project = (report: SemonSpendV2 | null) => liveAnalyticsCost(store, { today: report, requested: report }, metrics, undefined).todayBreakdown;
-  assert.equal(project(null), null);
-  const cost = project(report);
-  assert(cost);
-  assert.deepEqual(cost.total, { exactUsd: 4, estimatedUsd: 2, cacheUnknownRange: [1, 3], antigravityListUsd: 5, partial: true });
-  assert.equal(cost.priorExactUsd, null);
-  assert.deepEqual(cost.byLane.map(({ lane, exactUsd, partial, cacheUnknownRange }) => [lane, exactUsd, partial, cacheUnknownRange]), [
-    ["active", 4, false, null], ["range", null, true, [1, 3]], ["unknown", null, true, null], ["quiet", 0, false, null],
-  ]);
-  assert.deepEqual(cost.byModel.map(({ harness, model, exactUsd, estimatedUsd, partial, antigravityListUsd }) =>
-    [harness, model, exactUsd, estimatedUsd, partial, antigravityListUsd]), [
-    ["codex", "example-model", 4, 2, true, 0], ["claude", "example-model", null, 0, true, 0],
-    ["antigravity", "example-model", null, 0, false, 5],
-  ]);
-  assert.deepEqual(cost.byModel[0]?.cacheUnknownRange, [1, 3]);
+  for (const combined of [false, true]) {
+    const report = reportFor(combined);
+    assert.equal(report.window.current.metered_exact_plus_proxy_usd, 6);
+    assert.equal(report.window.current.cache_estimated_usd, 9);
+    const cost = view(report);
+    assert(cost);
+    assert.deepEqual(cost.total, { exactUsd: 4, knownCacheProxyUsd: 2, cacheUnknownRange: [1, 3], antigravityListUsd: 5, partial: true });
+    assert.equal(cost.priorExactUsd, null);
+    assert.deepEqual(cost.byLane.map(({ lane, exactUsd, partial, cacheUnknownRange }) => [lane, exactUsd, partial, cacheUnknownRange]), [
+      ["active", 4, false, null], ["range", null, true, [1, 3]], ["unknown", null, true, null], ["quiet", 0, false, null],
+    ]);
+    assert.deepEqual(cost.byModel.map(({ harness, model, exactUsd, knownCacheProxyUsd, partial, antigravityListUsd }) =>
+      [harness, model, exactUsd, knownCacheProxyUsd, partial, antigravityListUsd]), [
+      ["codex", "example-model", 4, 2, true, 0], ["claude", "example-model", null, 0, true, 0],
+      ["antigravity", "example-model", null, 0, false, 5],
+    ]);
+    assert.deepEqual(cost.byModel[0]?.cacheUnknownRange, [1, 3]);
+  }
 
-  report.window.current = { ...report.window.current, ...empty, cache_estimated_usd: undefined, cache_unknown_usd_range: null };
-  assert.equal(project(report)?.total.exactUsd, 0);
-  assert.equal(project(report)?.priorExactUsd, 4);
+  const report = reportFor(true);
+
+  report.window.current = { ...report.window.prior_comparable, ...empty, cache_unknown_usd_range: null };
+  assert.equal(view(report)?.total.exactUsd, 0);
+  assert.equal(view(report)?.priorExactUsd, 4);
   report.window.prior_comparable.cache_unknown_steps = 1;
-  assert.equal(project(report)?.priorExactUsd, null);
+  assert.equal(view(report)?.priorExactUsd, null);
   report.window.prior_comparable.cache_unknown_steps = undefined;
-  assert.equal(project(report)?.priorExactUsd, null);
+  assert.equal(view(report)?.priorExactUsd, null);
   report.window.tz = "UTC";
-  assert.equal(project(report), null);
+  assert.equal(view(report), null);
+});
+
+test("Today omits history-only models before ranking, and requires subscription classification for Carbon fallback", (t) => {
+  const store = PlatformStore.open(":memory:");
+  t.after(() => store.close());
+  const metrics = store.readFactoryMetricsForRange({ range: "today", tz: "UTC" }, semonFixtureTime);
+  const raw = semonSpendV2Fixture(semonFixtureTime, { range: "today" });
+  const empty = { ...raw.window.by_harness_model[0]!, exact_usd: 0, metered_exact_usd: 0,
+    metered_exact_plus_proxy_usd: 0, exact_plus_proxy_usd: 0, antigravity_list_usd: 0, usd_est: null,
+    priced_steps: 0, unpriced_steps: 0, total_tokens: 0, unpriced_tokens: 0 };
+  const report = parseSemonSpendV2({ ...raw, window: { ...raw.window, by_harness_model: [
+    ...Array.from({ length: 11 }, (_, index) => ({ ...empty, model: `historic-${index}`, prior_exact_usd: 5 })),
+    { ...empty, model: "observed-zero", usd_est: 0 },
+    { ...empty, model: "unpriced", total_tokens: 100, unpriced_tokens: 100, unpriced_steps: 1 },
+    { ...empty, harness: "antigravity", model: "gemini-4-carbon", total_tokens: 10, usd_est: 0.0000804 },
+  ] } });
+  const models = () => liveAnalyticsCost(store, { today: report, requested: report }, metrics, undefined).todayBreakdown?.byModel;
+  assert.deepEqual(models()?.map(({ model, exactUsd, antigravityListUsd, partial }) => [model, exactUsd, antigravityListUsd, partial]), [
+    ["unpriced", null, 0, true], ["gemini-4-carbon", null, 0, false], ["observed-zero", 0, 0, false],
+  ]);
+  report.billing_headline.subscription_list_equivalent.push({
+    kind: "point", route: "antigravity", label: "Antigravity", today_usd: 0.0000804, prev_7d_daily_avg_usd: null,
+  });
+  const carbon = models()?.find(({ model }) => model === "gemini-4-carbon");
+  assert.deepEqual(carbon, { harness: "antigravity", model: "gemini-4-carbon",
+    exactUsd: null, knownCacheProxyUsd: 0, antigravityListUsd: 0.0000804, cacheUnknownRange: null, partial: false });
 });
 
 test("live lane spend sums scopes, preserves unassigned spend, and records zero for quiet lanes", (t) => {

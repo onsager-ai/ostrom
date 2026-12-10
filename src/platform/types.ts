@@ -899,7 +899,7 @@ export interface AnalyticsCostWindowBreakdown {
 
 export interface AnalyticsTodaySpend {
   exactUsd: number | null;
-  estimatedUsd: number;
+  knownCacheProxyUsd: number;
   cacheUnknownRange: [number, number] | null;
   antigravityListUsd: number;
   partial: boolean;
@@ -910,6 +910,7 @@ export interface AnalyticsTodaySpendBreakdown {
   priorExactUsd: number | null;
   byLane: (AnalyticsTodaySpend & { lane: string })[];
   byModel: (AnalyticsTodaySpend & { harness: string; model: string })[];
+  byRoute?: AnalyticsSpendDigest["byRoute"];
 }
 
 export interface FeedbackLoopStats {

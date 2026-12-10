@@ -207,7 +207,8 @@ export function semonSpendCacheEstimateFixture(...args: Parameters<typeof semonS
       ...report.buckets,
       hourly_48h: [{
         ...report.buckets.hourly_48h[0]!, bucket: `${offsetDay(window.to_date, -1)}T00`,
-        exact_usd: 0, priced_steps: 0, unpriced_steps: 1, cache_estimated_usd: 2,
+        exact_usd: 0, metered_exact_usd: 0, metered_exact_plus_proxy_usd: 0, exact_plus_proxy_usd: 0,
+        priced_steps: 0, unpriced_steps: 1, cache_estimated_usd: 2,
       }],
     },
     window: {

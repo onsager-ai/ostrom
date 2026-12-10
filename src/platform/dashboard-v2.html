@@ -5451,15 +5451,15 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
     .replace(/\bcoverage\b/giu, "data")
     .replace(/\bmetered\b/giu, "usage-based")
     .replace(/\bdigest[\s\p{Pd}]*tokens\b/giu, "usage");
-  function todaySpendDisplay({ exactUsd, estimatedUsd, cacheUnknownRange, antigravityListUsd, partial }) {
+  function todaySpendDisplay({ exactUsd, knownCacheProxyUsd, cacheUnknownRange, antigravityListUsd, partial }) {
     const details = [
       ...(partial ? ["Partial"] : []),
-      ...(exactUsd !== null && (partial || estimatedUsd > 0 || antigravityListUsd > 0) ? ["Exact subtotal"] : []),
-      ...(estimatedUsd > 0 ? [exactUsd === null ? "Estimate" : `${money(estimatedUsd)} estimated`] : []),
+      ...(exactUsd !== null && (partial || knownCacheProxyUsd > 0 || antigravityListUsd > 0) ? ["Exact subtotal"] : []),
+      ...(knownCacheProxyUsd > 0 ? [exactUsd === null ? "Known-cache proxy" : `${money(knownCacheProxyUsd)} known-cache proxy`] : []),
       ...(cacheUnknownRange ? [`${money(cacheUnknownRange[0])}–${money(cacheUnknownRange[1])} cache range`] : []),
-      ...(antigravityListUsd > 0 ? [`${money(antigravityListUsd)} plan list estimate`] : []),
+      ...(antigravityListUsd > 0 ? [`${antigravityListUsd < 0.01 ? "<$0.01" : money(antigravityListUsd)} plan list estimate`] : []),
     ];
-    return { amount: exactUsd ?? (estimatedUsd > 0 ? estimatedUsd : null), detail: details.join(" · ") };
+    return { amount: exactUsd ?? (knownCacheProxyUsd > 0 ? knownCacheProxyUsd : null), detail: details.join(" · ") };
   }
   function analyticsCost(factory, { cost, delivery }, estimate, rows, prior, selection, comparing) {
     const { spend, range, granularity, spendTimeZone } = factory;
@@ -5483,7 +5483,8 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
         exactUsd: todayBreakdown?.total.exactUsd, priorExactUsd: todayBreakdown?.priorExactUsd }, "exactUsd", "priorExactUsd", true)
       : !today && Number.isFinite(todaySpend) && todaySpend === cost.todayCompare?.currentUsd
         ? todaySpendBadge(cost.todayCompare, todaySpendZone(factory)) : null;
-    const spendReason = spend.rollupPaused ? "Spend updates are paused" : "Spend data hasn’t arrived";
+    const spendReason = spend.rollupPaused ? "Spend updates are paused"
+      : liveToday && todayBreakdown ? "No usage-based price reported" : "Spend data hasn’t arrived";
     const unpriced = today ? estimate?.windows?.find(({ key }) => key === "today")?.unpricedPct
       ?? digest?.pricingCoverage?.unpricedPct : null;
     const someUnpriced = unpriced > 5 || spend.unpricedShare > 0.05;
@@ -5532,8 +5533,9 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
           : drivers(digest?.byLane, ({ lane }) => lane), today ? null : "Current day estimates."),
         breakdown("Top Models", today ? todayDrivers(todayBreakdown?.byModel, ({ model, harness }) => `${model} · ${harness}`)
           : drivers(digest?.byModel, ({ model, harness }) => `${model} · ${harness}`), today ? null : "Current day estimates."),
-        breakdown("By Route & Access", (digest?.byRoute ?? []).map(({ route, access, calls, todayUsd }) => analyticsRow(
-          spendLabel(`${route} · ${words(access)}`), spendMoney(todayUsd), pill(`${number(calls)} ${calls === 1 ? "call" : "calls"}`)))),
+        breakdown("By Route & Access", (todayBreakdown?.byRoute ?? digest?.byRoute ?? []).map(({ route, access, calls, todayUsd }) => analyticsRow(
+          spendLabel(`${route} · ${words(access)}`), spendMoney(todayUsd), pill(`${number(calls)} ${calls === 1 ? "call" : "calls"}`))),
+        todayBreakdown?.byRoute === undefined ? "UTC today" : null),
         analyticsCard(plan?.planName ? `${spendLabel(plan.planName)} · plan allocation` : "Plan allocation",
           note(plan ? `${money(plan.monthlyUsd).replace(/\.00$/, "")}/mo · ${money(plan.dailyUsd)}/day · ${spendMoney(plan.todayUsd)} used`
             : "No plan allocation reported."),
