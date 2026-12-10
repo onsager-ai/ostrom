@@ -73,7 +73,13 @@ test("Chromium keeps Home and Analytics Cost responsive through cold and expired
     const report = semonSpendV2Fixture(replacement ? nextTime : observedTimes[range], {
       range, windowDay, tz: searchParams.get("tz"), granularity: searchParams.get("granularity"),
     });
-    if (range === "today") report.window.current.exact_usd = replacement ? 42 : 0;
+    if (range === "today") {
+      const usd = replacement ? 42 : 0;
+      Object.assign(report.window.current, {
+        exact_usd: usd, metered_exact_usd: usd, metered_exact_plus_proxy_usd: usd, exact_plus_proxy_usd: usd,
+        antigravity_list_usd: 0, unpriced_tokens: 0, unpriced_steps: 0,
+      });
+    }
     outgoing.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify(report));
     finished.set(range, (finished.get(range) ?? 0) + 1);
   });

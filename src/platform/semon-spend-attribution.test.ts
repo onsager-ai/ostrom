@@ -193,7 +193,9 @@ test("Today shows selected-window exact spend, classified estimates, and partial
     assert.equal(report.window.current.cache_estimated_usd, 9);
     const cost = view(report);
     assert(cost);
-    assert.deepEqual(cost.total, { exactUsd: 4, knownCacheProxyUsd: 2, cacheUnknownRange: [1, 3], antigravityListUsd: 5, partial: true });
+    assert.deepEqual(cost.total, {
+      exactUsd: 4, knownCacheProxyUsd: 2, cacheEstimatedUsd: 9, cacheUnknownRange: [1, 3], antigravityListUsd: 5, partial: true,
+    });
     assert.equal(cost.priorExactUsd, null);
     assert.deepEqual(cost.byLane.map(({ lane, exactUsd, partial, cacheUnknownRange }) => [lane, exactUsd, partial, cacheUnknownRange]), [
       ["active", 4, false, null], ["range", null, true, [1, 3]], ["unknown", null, true, null], ["quiet", 0, false, null],

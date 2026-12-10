@@ -5560,23 +5560,26 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
       ...(usage ? [note(usage)] : []),
       ...cohorts.map((cohort) => {
         const { model, harness, donor_model: donor, basis, historical_error: error } = cohort;
-        const history = basis === "direct_model" && model === donor && donor === "claude-opus-5-5" ? error : null;
+        const signed = basis === "direct_model" && model === donor && donor === "claude-opus-5-5"
+          ? error?.observed_signed_pct : undefined;
+        const result = !Number.isFinite(signed) ? null : signed === 0 ? "matched recorded cost"
+          : `${number(Math.abs(signed))}% ${signed < 0 ? "below" : "above"} recorded cost`;
         return group("div", "stack",
           el("strong", `${model} · ${harness}`),
           note(`${cacheEstimateLabel(cohort.cache_estimated_usd)} · ${basis === "direct_model" ? "Direct model" : "Same family"} · Donor ${donor}`),
           note(`Training window ${cohort.training_start_utc} to ${cohort.training_end_utc_exclusive} UTC (end exclusive)`),
           ...[cacheEstimateUsage(cohort.cache_estimated_tokens, cohort.cache_unknown_tokens, "tokens"),
             cacheEstimateUsage(cohort.cache_estimated_steps, cohort.cache_unknown_steps, "steps")].filter(Boolean).map(note),
-          ...(history ? [note(`Historical guarded backtest error ±${number(history.absolute_pct)}% · ${history.test_start_utc} to ${history.test_end_utc_exclusive} UTC (end exclusive)`)] : []));
+          ...(result ? [note(`Historical backtest sample · ${result} · ${error.test_start_utc} to ${error.test_end_utc_exclusive} UTC (end exclusive)`)] : []));
       }));
   }
   function todaySpendDisplay({ exactUsd, knownCacheProxyUsd, cacheEstimatedUsd, cacheUnknownRange, antigravityListUsd, partial }) {
+    const hasCacheEstimate = Number.isFinite(cacheEstimatedUsd);
     const details = [
-      ...(partial ? ["Partial"] : []),
+      ...(partial ? [cacheUnknownRange && !hasCacheEstimate ? "Pricing incomplete" : "Partial"] : []),
       ...(exactUsd !== null && (partial || knownCacheProxyUsd > 0 || antigravityListUsd > 0) ? ["Exact subtotal"] : []),
       ...(knownCacheProxyUsd > 0 ? [exactUsd === null ? "Known-cache proxy" : `${money(knownCacheProxyUsd)} known-cache proxy`] : []),
-      ...(Number.isFinite(cacheEstimatedUsd) ? [cacheEstimateLabel(cacheEstimatedUsd)]
-        : cacheUnknownRange ? [cacheRangeLabel(cacheUnknownRange)] : []),
+      ...(hasCacheEstimate ? [cacheEstimateLabel(cacheEstimatedUsd)] : []),
       ...(antigravityListUsd > 0 ? [`${antigravityListUsd < 0.01 ? "<$0.01" : money(antigravityListUsd)} plan list estimate`] : []),
     ];
     return { amount: exactUsd ?? (knownCacheProxyUsd > 0 ? knownCacheProxyUsd : null), detail: details.join(" · ") };
@@ -5634,7 +5637,7 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
       const row = analyticsRow(name(entry), spendMoney(amount));
       row.classList.toggle("today-spend-row", true);
       if (detail) row.children[1].append(el("small", detail, "muted"));
-      if (Number.isFinite(entry.cacheEstimatedUsd) && entry.cacheUnknownRange) {
+      if (entry.cacheUnknownRange) {
         row.children[1].append(group("details", "cache-estimate-details",
           el("summary", "Cache range"), el("small", cacheRangeLabel(entry.cacheUnknownRange), "muted")));
       }
@@ -5646,10 +5649,11 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
     const plan = digest || estimate?.planSpend?.observedAt ? estimate?.planSpend : null;
     const spendBadge = liveToday ? todayBadge : periodBadge(total, "pricedUsd", "priorPricedUsd");
     const hasCacheEstimate = Number.isFinite(cacheEstimate?.usd);
-    const spendDetail = todayTotal ? todayTotal.detail : [explainSpend(total),
-      hasCacheEstimate ? cacheEstimateLabel(cacheEstimate.usd) : cacheEstimate?.range ? cacheRangeLabel(cacheEstimate.range) : null,
+    const spendDetail = todayTotal ? todayTotal.detail : [
+      cacheEstimate?.range && !hasCacheEstimate ? "Pricing incomplete" : explainSpend(total),
+      hasCacheEstimate ? cacheEstimateLabel(cacheEstimate.usd) : null,
     ].filter(Boolean).join(" · ");
-    const cacheDetails = hasCacheEstimate ? cacheEstimateDetails(cacheEstimate) : null;
+    const cacheDetails = cacheEstimate && (hasCacheEstimate || cacheEstimate.range) ? cacheEstimateDetails(cacheEstimate) : null;
     const spendCard = kpi(today ? "Today's spend" : "Spend", spendMoney(total), spendDetail,
       { target: "spend", badge: spendBadge });
     if (hourlySpend) {

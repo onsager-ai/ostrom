@@ -8759,16 +8759,31 @@ test("Analytics Cost presents the selected cache estimate and its provenance sep
     ...raw.window, range: "7d", granularity: "day", from_date: "2026-11-27",
     current: { ...raw.window.current, cache_estimated_usd: 0 }, cache_estimation: [sameFamily],
   } });
+  const below = parseSemonSpendV2({ ...raw, window: { ...raw.window, cache_estimation: [
+    { ...direct, historical_error: { ...direct.historical_error, observed_signed_pct: -20.7 } },
+  ] } });
+  const legacy = semonSpendV2Fixture(now);
+  const legacyWeek = parseSemonSpendV2({ ...legacy, window: {
+    ...legacy.window, current: { ...legacy.window.current,
+      exact_usd: 0, metered_exact_usd: 0, metered_exact_plus_proxy_usd: 0, exact_plus_proxy_usd: 0,
+      antigravity_list_usd: 0, priced_steps: 0,
+      cache_unknown_usd_range: [0.2, 8], cache_unknown_tokens: 8, cache_unknown_steps: 1 },
+  } });
   const lane = store.createLane({ slug: "ship", name: "Ship" });
   store.setGoal({ laneId: lane.id, statement: "Release", metricName: "Releases", metricTarget: 1, weekStart: "2026-11-30" });
   store.completeGoal(lane.id, { metricCurrent: 1 });
-  for (const [range, report, point] of [["today", today, "$0.43"], ["7d", week, "$0.00"]] as const) {
-    const bundle = { today, requested: report };
+  for (const [range, report, point, basis, history] of [
+    ["today", today, "$0.43", "direct_model", "20.7% above recorded cost"],
+    ["today", below, "$0.43", "direct_model", "20.7% below recorded cost"],
+    ["7d", week, "$0.00", "same_family", null],
+    ["7d", legacyWeek, null, undefined, null],
+  ] as const) {
+    const bundle = { today: range === "today" ? report : today, requested: report };
     const summary = store.readAnalyticsSummary({ range }, now, bundle);
-    assert.equal(summary.cost.cacheEstimate?.cohorts[0]?.basis, range === "today" ? "direct_model" : "same_family");
+    assert.equal(summary.cost.cacheEstimate?.cohorts[0]?.basis, basis);
     assert.equal(summary.cost.digest?.cacheEstimation?.today.usd, 0.432110874255);
     assert.equal(summary.cost.digest?.cacheEstimation?.prev_7d.cohorts[0]?.model, "claude-opus-5-5");
-    assert.equal(summary.spend.costPerGoalDone, range === "today" ? 5 : 4);
+    assert.equal(summary.spend.costPerGoalDone, !point ? null : range === "today" ? 5 : 4);
     const browser = await previewFunctions(true, (path) => {
       const url = new URL(path, "https://ostrom.invalid");
       const options = Object.fromEntries(url.searchParams);
@@ -8779,17 +8794,22 @@ test("Analytics Cost presents the selected cache estimate and its provenance sep
     await browserTurn();
     const panel = analyticsPanelsOf(browser.element("view"))[1]!;
     const headline = panel.querySelectorAll(".kpi-cell").find(({ dataset }) => dataset.drillTarget === "spend")!;
-    assert.equal(headline.querySelector(".kpi-val")?.textContent, "$4.00");
-    assert(previewText(headline).includes(`${point} estimated (cache split from backtest)`));
+    assert.equal(headline.querySelector(".kpi-val")?.textContent, point ? "$4.00" : "Unavailable");
+    if (point) assert(previewText(headline).includes(`${point} estimated (cache split from backtest)`));
+    else {
+      assert.match(previewText(headline), /Pricing incomplete/);
+      assert.doesNotMatch(previewText(headline), /estimated/);
+    }
     assert.doesNotMatch(previewText(headline), /cache range|20\.7%/);
     const details = panel.querySelector(".cache-estimate-details")!;
     assert.equal(details.tag, "details");
     assert.equal(details.querySelector("summary")?.textContent, "Cache estimate details");
     const text = previewText(details);
     assert.match(text, /\$0\.20–\$8\.00 cache range/);
-    assert.match(text, /Donor claude-opus-5-5.*Training window 2026-12-02 to 2026-12-09 UTC.*1,000,000.*tokens estimated/);
-    if (range === "today") assert.match(text, /Historical guarded backtest error ±20\.7%/);
-    else assert.doesNotMatch(text, /20\.7%/);
+    if (basis) assert.match(text, /Donor claude-opus-5-5.*Training window 2026-12-02 to 2026-12-09 UTC.*1,000,000.*tokens estimated/);
+    if (history) assert(text.includes(`Historical backtest sample · ${history} · 2026-12-02 to 2026-12-06 UTC`));
+    else assert.doesNotMatch(text, /Historical backtest sample|20\.7%/);
+    assert.doesNotMatch(text, /±/);
   }
 });
 
@@ -8833,12 +8853,20 @@ test("Analytics Today Cost renders local fractional hours and classified spend i
   const panel = analyticsPanelsOf(browser.element("view"))[1]!;
   const headline = panel.querySelector(".kpi-cell")!;
   assert.equal(headline.querySelector(".kpi-val")?.textContent, "$4.00");
-  assert.match(previewText(headline), /Partial · Exact subtotal · \$2\.00 known-cache proxy · \$1\.00–\$3\.00 cache range · \$2\.00 plan list estimate/);
+  assert.match(previewText(headline), /Pricing incomplete · Exact subtotal · \$2\.00 known-cache proxy · \$2\.00 plan list estimate/);
+  assert.doesNotMatch(previewText(headline), /cache range|estimated \(cache split/);
+  const cache = panel.querySelector(".cache-estimate-details");
+  assert.equal(cache?.tag, "details");
+  assert.equal(cache?.querySelector("summary")?.textContent, "Cache estimate details");
+  assert.match(previewText(cache!), /\$1\.00–\$3\.00 cache range/);
   const drivers = (title: string) => panel.querySelectorAll(".band").find((card) => card.querySelector("h2")?.textContent === title)!
     .querySelectorAll(".today-spend-row").map(previewText);
   assert.match(drivers("Spend by Lane")[0]!, /api-lane \$4\.00.*\$2\.00 known-cache proxy/);
   assert.match(drivers("Spend by Lane")[1]!, /plan-lane Unavailable.*\$2\.00 plan list estimate/);
-  assert.match(drivers("Top Models")[0]!, /example-model · codex \$4\.00.*cache range/);
+  assert.match(drivers("Top Models")[0]!, /example-model · codex \$4\.00.*Pricing incomplete/);
+  const model = panel.querySelectorAll(".today-spend-row").find((row) => previewText(row).startsWith("example-model · codex"))!;
+  assert.equal(model.querySelector("summary")?.textContent, "Cache range");
+  assert.match(previewText(model.querySelector("details")!), /\$1\.00–\$3\.00 cache range/);
   assert.match(drivers("Top Models")[1]!, /gemini-4-carbon · antigravity Unavailable.*\$7\.00 plan list estimate/);
   const chart = panel.querySelectorAll(".analytics-multiple").find(({ dataset }) => dataset.metric === "pricedUsd")!;
   const hit = chart.querySelectorAll("rect").filter(({ attrs }) => attrs.get("class") === "analytics-hit").at(-2);
