@@ -484,7 +484,7 @@ async function inspectAnalyticsParity(page, tab) {
     const repository = "example-org/release";
     const row = chart.getByRole("button", { name: `${repository} · 15 PR merges`, exact: true });
     const list = panel.locator('[data-repository-coverage="available"]');
-    const kpi = panel.locator(".kpi-cell").filter({ has: panel.getByText("PRs merged", { exact: true }).and(panel.locator(".kpi-lbl")) });
+    const kpi = panel.locator(".kpi-cell").filter({ has: page.locator('.kpi-lbl:text-is("PRs merged")') });
     await kpi.locator('.kpi-val:text-is("20")').waitFor();
     await kpi.getByText("+13.3%", { exact: true }).waitFor();
     await list.getByText("Rows cover 17 of 20 merges in the selected period.").waitFor();
@@ -586,14 +586,14 @@ async function inspectCostPricing(page, screenshot) {
   const values = await panel.locator('[data-drill-target="spend"] .kpi-val, [data-drill-target="cost-per-goal"] .kpi-val').allTextContents();
   if (values.length !== 2 || values[0] !== values[1]) throw new Error("One goal must preserve the selected spend as the ratio");
   for (const title of ["Spend by Lane", "Top Models"]) {
-    const card = panel.locator(".band").filter({ has: panel.getByRole("heading", { name: title, exact: true }) });
+    const card = panel.locator(".band").filter({ has: page.getByRole("heading", { name: title, exact: true }) });
     for (const [name, , value, explanation] of entries) {
       const label = title === "Top Models" ? `${name} · example` : name;
       const disclosure = card.locator(".cost-pricing").filter({
         has: page.locator("summary .analytics-row-name").filter({ hasText: new RegExp(`^${label}$`) }),
       });
       const summary = disclosure.locator("summary");
-      await summary.getByText(value, { exact: true }).waitFor();
+      await summary.locator(`span:nth-child(2):text-is(${JSON.stringify(value)})`).waitFor();
       const reason = disclosure.locator("p").filter({ hasText: explanation });
       await reason.waitFor({ state: "hidden" });
       if (title === "Spend by Lane") {

@@ -253,7 +253,7 @@ const factory = {
   hourlyAvailable: flag, series: [bucket], spendSeries: [bucket],
   todayPricedUsd: count, todayTimeZone: choices("UTC", timeZone), todaySpendDate: date, sourceFreshness: [freshness],
   spend: {
-    ...fields("pricedUsd pricedSteps unpricedSteps unpricedShare costPerGoalDone costPerMergedPr bucketsWithSpend bucketsMissingSpend", count),
+    ...fields("pricedUsd pricedSteps unpricedSteps unpricedShare completedGoals costPerGoalDone costPerMergedPr bucketsWithSpend bucketsMissingSpend", count),
     rollupPaused: flag, observedAt: date, todayObservedAt: date, partialBackfill: flag, stale: flag, todayStale: flag,
     missingReason: literal("Unavailable", "No goals done in this range · not measured yet: Ostrom measuring by 2026-12-08"),
     missingSince: date,
