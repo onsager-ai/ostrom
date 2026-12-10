@@ -961,6 +961,24 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
 .analytics-scrub-label { flex: 1 1 155px }
 .analytics-scrub-short { display: none }
 .analytics-scrub-nav { display: flex; gap: 6px; margin-inline-start: auto }
+.analytics-inspected-range .analytics-scrub-label { white-space: normal; overflow-wrap: anywhere }
+.analytics-info > summary, .analytics-breakdown select, .analytics-breakdown button { min-height: 44px }
+.analytics-info > summary { cursor: pointer; width: fit-content; padding: 10px 8px; min-width: 44px }
+.analytics-info-copy { display: none }
+.analytics-info .analytics-info-copy, .analytics-info-popover .analytics-info-copy { display: block }
+.analytics-multiple, .analytics-breakdown { grid-template-columns: minmax(0, 1fr); min-width: 0 }
+.analytics-breakdown { display: grid; gap: 6px; overflow-wrap: anywhere }
+.analytics-breakdown label { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; min-width: 0 }
+.analytics-breakdown select {
+  min-width: 44px; max-width: 100%; border: 1px solid var(--muted); border-radius: var(--radius-button);
+  padding-inline: 8px; background: var(--surface);
+}
+.analytics-breakdown button { text-align: start; color: var(--series-blue) }
+.analytics-breakdown :is([data-lane], [data-repository]) { border-top: 1px solid var(--line); width: 100% }
+.analytics-panel :is(#delivery-source-freshness, #cost-source-freshness) .stale-dot-btn {
+  display: inline-flex; gap: 8px; width: auto; max-width: 100%; text-align: start;
+}
+.analytics-panel :is(#delivery-source-freshness, #cost-source-freshness) .stale-dot-btn::before { flex: none }
 .analytics-grid, .analytics-panel .kpi-grid { display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px }
 .analytics-grid { align-items: start }
 .task-board, .analytics-detail-row, .system-host .notice { min-width: 0; overflow-wrap: anywhere }
@@ -1020,6 +1038,9 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
   .analytics-scrub { flex-wrap: nowrap }
   .analytics-scrub-label { flex: 1 1 auto; min-width: 0; white-space: nowrap }
   .analytics-scrub-short { display: block; overflow: hidden; text-overflow: ellipsis }
+  .analytics-inspected-range .analytics-scrub-full { display: block }
+  .analytics-inspected-range .analytics-scrub-short { display: none }
+  .analytics-info { display: none }
   .analytics-scrub-nav { flex: none }
   .topbar:not(:has(#back-btn:not([hidden]))):has(:is(.system-picker, .analytics-page-picker)) #page-title {
     position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%);
@@ -1057,7 +1078,7 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
   .analytics-menu button[aria-current="true"]::after,
   .analytics-menu [aria-checked="true"]::after { content: "✓" }
   .analytics-info-popover { display: grid; gap: 4px; inset-inline-start: max(12px, env(safe-area-inset-left, 0px)); padding: 8px 12px; font-size: 15px }
-  .analytics-info-popover .analytics-meta-note { font-size: 15px }
+  .analytics-info-popover :is(.analytics-meta-note, .analytics-info-copy) { font-size: 15px }
   .analytics-info-popover .card-freshness { margin-inline: 0; font-size: 15px }
 }
 @media (min-width: 1080px) {
@@ -1070,6 +1091,16 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
 .analytics-row:has(> :nth-child(3)) { grid-template-columns: minmax(0, 1fr) auto auto }
 .analytics-row-name { min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis }
 .analytics-row > :not(:first-child) { white-space: nowrap; flex-shrink: 0 }
+.cost-pricing > summary.analytics-row {
+  grid-template-columns: minmax(0, 1fr) fit-content(58%) auto;
+  min-height: 44px; cursor: pointer; list-style: none;
+}
+.cost-pricing > summary.analytics-row > span { min-width: 0; white-space: normal; overflow-wrap: anywhere }
+.cost-pricing > summary > span:nth-child(2) { text-align: end }
+.cost-pricing > summary::-webkit-details-marker { display: none }
+.cost-pricing > summary .icon { width: 16px; height: 16px }
+.cost-pricing[open] > summary .icon { transform: rotate(90deg) }
+.cost-pricing > .description { padding-bottom: 8px }
 .system-health .analytics-row { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) }
 .system-health .analytics-row > span { min-width: 0; white-space: normal; overflow-wrap: anywhere }
 .system-health .analytics-row > span + span { text-align: end }
@@ -2688,6 +2719,7 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
       : entry.status === "missing" ? `${name} data unavailable`
       : recent ? `${name} data is stale` : `${name} data is ${entry.relative.replace(/ ago$/, "")} old`;
     if (trigger.getAttribute("aria-label") !== label) trigger.setAttribute("aria-label", label);
+    if (node.dataset.visibleLabel !== undefined && trigger.textContent !== label) trigger.textContent = label;
     const explanation = `${label} — ${firstText(entry.error, entry.cause) ?? "updating in background"}`;
     if (message.textContent !== explanation) message.textContent = explanation;
   }
@@ -5179,16 +5211,15 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
     return analyticsCard(title, ...(rows.length ? rows : [note(empty)]), ...extra);
   }
   const relativeChange = (current, prior) => Number.isFinite(current) && Number.isFinite(prior) && prior > 0 ? current / prior - 1 : null;
-  function analyticsDelta(current, prior, { lowerIsBetter = false, suffix = "", neutral = false } = {}) {
+  function analyticsDelta(current, prior, { lowerIsBetter = false, neutral = false } = {}) {
     const change = relativeChange(current, prior);
     if (change === null) return null;
     const tone = neutral || change === 0 ? "" : (change < 0) === lowerIsBetter ? "good" : "warn";
-    return pill(`${change > 0 ? "+" : ""}${percent(change)}${suffix}`, tone);
+    return pill(`${change >= 0 ? "+" : ""}${percent(change)}`, tone);
   }
   function completeDayBadge(delta, key, priorKey, lowerIsBetter = false) {
     if (!delta) return null;
-    const badge = analyticsDelta(delta[key], delta[priorKey], { lowerIsBetter,
-      suffix: delta.comparisonBasis === "same_time_yesterday" ? " vs same time yesterday" : ` vs prior ${delta.completeDays}d` });
+    const badge = analyticsDelta(delta[key], delta[priorKey], { lowerIsBetter });
     if (badge && delta.comparisonBasis === "same_time_yesterday") badge.classList.add("comparison-badge");
     if (badge) badge.title = delta.comparisonBasis === "semon_window" ? "Compared with Semon’s prior comparable window"
       : delta.comparisonBasis === "same_time_yesterday"
@@ -5204,6 +5235,69 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
       const time = bucketTime(row.bucket);
       return { ...row, partial: row.partial ?? (time < start || time + step > end) };
     });
+  }
+  function analyticsChartBreakdown(label, selection, dimension, zone, offset) {
+    const { name, unavailable, context, entries = [] } = dimension;
+    if (unavailable) {
+      return { root: group("div", "analytics-breakdown",
+        el("p", `Total only. The source has ${unavailable}.`, "muted analytics-breakdown-limit")) };
+    }
+    const picker = el("select");
+    picker.setAttribute("aria-label", `${label} breakdown`);
+    const option = el("option", name);
+    option.value = name;
+    picker.append(el("option", "Total"), option);
+    const status = el("p", "", "muted");
+    status.setAttribute("role", "status");
+    const detail = group("div", "stack");
+    const root = group("div", "analytics-breakdown", group("label", "", el("span", "Breakdown"), picker), status, detail);
+    let drill = null;
+    let current;
+    let prior;
+    let matches = new Map();
+    const date = (row) => bucketDisplay(row, zone);
+    function render() {
+      const active = selection.breakdown === name;
+      picker.value = active ? name : "Total";
+      status.hidden = !active;
+      detail.hidden = !active;
+      if (!active) return;
+      status.textContent = `${date(current)}${prior ? ` and ${date(prior)}` : ""} · ${bucketZone(current, zone, offset)}. ${name} values are unavailable for ${prior
+        ? "these chart buckets" : "this chart bucket"}. ${context}`;
+      const entry = entries.find(({ id }) => id === drill);
+      if (entry) {
+        const back = button("Back to chart", () => {
+          drill = null;
+          render();
+          matches.get(entry.id)?.focus();
+        });
+        detail.replaceChildren(el("h3", entry.name), ...entry.lines.map(note), back);
+        return back;
+      }
+      matches = new Map(entries.map((entry) => {
+        const item = button(entry.label, () => {
+          selection.bucket ??= current.bucket;
+          selection[name] = drill = entry.id;
+          render()?.focus();
+        });
+        item.dataset[name.toLowerCase()] = entry.id;
+        if (selection[name] === entry.id) item.setAttribute("aria-current", "true");
+        return [entry.id, item];
+      }));
+      detail.replaceChildren(...matches.values());
+    }
+    picker.addEventListener("change", () => {
+      drill = null;
+      selection.breakdown = picker.value;
+      selection.updateBreakdown();
+    });
+    return { root, inspect(row, before) {
+      current = row;
+      prior = before;
+    }, render };
+  }
+  function chartHasUnpricedSteps({ unpricedSteps }) {
+    return unpricedSteps > 0;
   }
   function drawAnalyticsBars(plot, values, rows, { baselineY, spacing, x, y }, color, comparing, prior = false, partialFill = "transparent") {
     const width = Math.min(25, spacing * (comparing ? 0.33 : 0.65));
@@ -5250,7 +5344,7 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
       }
     });
   }
-  function analyticsChart({ key, label, description, color, bars, hourlySpendComparison, format = number }, rows, prior, select, baseline, timeZone, defaultIndex, baselineLabel) {
+  function analyticsChart({ key, label, description, color, bars, hourlySpendComparison, format = number }, rows, prior, select, baseline, timeZone, defaultIndex, baselineLabel, breakdown) {
     const card = group("section", "band analytics-multiple", el("h2", label));
     card.dataset.metric = key;
     if (description) card.append(note(description));
@@ -5307,6 +5401,14 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
       card.append(legend);
     }
     if (Number.isFinite(baseline)) plot.append(horizontal(y(baseline), "var(--series-baseline)", { "stroke-dasharray": "1 3", "stroke-width": 2 }));
+    if (key === "pricedUsd" || key === "costPerGoalDone") {
+      for (const [index, row] of rows.entries()) {
+        if (!chartHasUnpricedSteps(row)) continue;
+        const half = Math.min(7, spacing / 3);
+        plot.append(svg("line", { x1: x(index) - half, x2: x(index) + half, y1: baselineY + 4, y2: baselineY + 4,
+          class: "analytics-unpriced", stroke: "var(--amber)", "stroke-width": 2, "vector-effect": "non-scaling-stroke" }));
+      }
+    }
     rows.forEach((_, index) => {
       const hit = svg("rect", { class: "analytics-hit", x: spacing * index, y: 0, width: spacing, height });
       hit.addEventListener("click", (event) => { event?.stopPropagation?.(); select(index); });
@@ -5325,6 +5427,7 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
       const reference = baselineLabel ? `Fixed ${baselineLabel} baseline` : "Baseline";
       card.append(note(`Dotted line · ${reference} ${number(baseline)} per bucket`));
     }
+    if (breakdown) card.append(breakdown.root);
     function inspect(index) {
       selected = index;
       const row = rows[index];
@@ -5344,13 +5447,28 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
       readout.replaceChildren(el("strong", `${chartBucketLabel(row, timeZone)} · ${format(values[index])}`),
         ...(prior[index] && (format !== spendMoney || !partial && Number.isFinite(previous[index]))
           ? [el("span", `vs ${format(previous[index])}`, "muted")] : []),
-        ...(badge ? [badge] : []), ...(status ? [note(status)] : []));
+        ...(badge ? [badge] : []), ...(status ? [note(status)] : []),
+        ...(chartHasUnpricedSteps(row)
+          ? [note(`Partial pricing · ${number(row.unpricedSteps)} of ${number(row.pricedSteps + row.unpricedSteps)} steps without a price`)] : []));
+      breakdown?.inspect?.(row, prior[index]);
     }
     return { card, inspect };
   }
-  function analyticsMultiples(definitions, rows, prior, selection, { timeZone = activeTimeZone(), timeZoneOffset, baseline, s5BaselineLabel, showZone = true } = {}) {
+  function analyticsMultiples(definitions, rows, prior, selection, { timeZone = activeTimeZone(), timeZoneOffset, baseline, s5BaselineLabel, showZone = true, breakdownFor } = {}) {
     if (!rows.length) return analyticsGrid(...definitions.map((metric) => analyticsChart(metric, rows, prior).card));
     let index = rows.findIndex(({ bucket }) => bucket === selection.bucket);
+    if (index < 0 && selection.bucket && breakdownFor) {
+      const fromHour = selection.bucket.length === 13;
+      if (fromHour !== (rows[0].bucket.length === 13)) {
+        const day = bucketDisplay({ bucket: selection.bucket }, timeZone).slice(0, 10);
+        const matches = rows.filter((row) => bucketDisplay(row, timeZone).startsWith(day));
+        if (matches.length) index = rows.indexOf(matches[latestCompleteIndex(matches)]);
+      }
+      if (index < 0) {
+        selection.clearedInterval = bucketDisplay({ bucket: selection.bucket }, timeZone);
+        delete selection.bucket;
+      }
+    }
     if (index < 0) index = latestCompleteIndex(rows);
     const full = el("span", "", "analytics-scrub-full");
     const short = el("span", "", "analytics-scrub-short");
@@ -5362,8 +5480,17 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
     next.setAttribute("aria-label", "Next bucket");
     const shortDay = new Intl.DateTimeFormat("en-US", { month: "short", day: "numeric", timeZone: "UTC" });
     const day = (display) => shortDay.format(new Date(display.slice(0, 10)));
-    const cards = definitions.map((metric) => analyticsChart(metric, rows, prior, select,
-      metric.key === "decisionPrompts" ? baseline : null, timeZone, latestCompleteIndex(rows), s5BaselineLabel));
+    const breakdowns = breakdownFor && definitions.map(({ key, label }) =>
+      analyticsChartBreakdown(label, selection, breakdownFor(key), timeZone, timeZoneOffset));
+    const cards = definitions.map((metric, i) => analyticsChart(metric, rows, prior, select,
+      metric.key === "decisionPrompts" ? baseline : null, timeZone, latestCompleteIndex(rows), s5BaselineLabel, breakdowns?.[i]));
+    const scrub = group("div", "analytics-scrub", label, group("div", "analytics-scrub-nav", previous, next));
+    const intervalStatus = el("p", "", "muted");
+    intervalStatus.setAttribute("role", "status");
+    if (breakdowns) selection.updateBreakdown = () => {
+      scrub.classList.toggle("analytics-inspected-range", selection.breakdown === "Lane" || selection.breakdown === "Repository" || Boolean(selection.bucket));
+      for (const breakdown of breakdowns) breakdown.render?.();
+    };
     function inspect() {
       const row = rows[index];
       const priorBucket = prior[index];
@@ -5377,18 +5504,86 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
       previous.disabled = index === 0;
       next.disabled = index === rows.length - 1;
       for (const chart of cards) chart.inspect(index);
+      if (breakdowns) selection.updateBreakdown();
+      intervalStatus.hidden = !selection.clearedInterval;
+      intervalStatus.textContent = selection.clearedInterval ? `${selection.clearedInterval} is outside this range. Showing ${current}.` : "";
     }
     function select(selected) {
       index = Math.max(0, Math.min(selected, rows.length - 1));
       // Following the newest bucket lets a rolling range advance on the next refresh.
-      selection.bucket = index === rows.length - 1 ? undefined : rows[index].bucket;
+      selection.bucket = breakdownFor || index !== rows.length - 1 ? rows[index].bucket : undefined;
+      delete selection.clearedInterval;
       inspect();
     }
     inspect();
-    return group("div", "stack", group("div", "analytics-scrub", label, group("div", "analytics-scrub-nav", previous, next)),
+    return group("div", "stack", scrub, ...(breakdownFor ? [intervalStatus] : []),
       analyticsGrid(...cards.map(({ card }) => card)));
   }
   const analyticsMetaNote = (text) => el("p", text, "muted description analytics-meta-note");
+  const analyticsInfoCopy = (text) => el("p", text, "muted analytics-info-copy");
+  const deliveryCount = (rows) => rows.reduce((total, { mergedPrs }) => total + mergedPrs, 0);
+  function completePairDates(rows, prior, zone, { priced = false } = {}) {
+    const indexes = rows.flatMap((row, index) => !row.partial && prior[index] && !prior[index].partial
+      && (!priced || Number.isFinite(row.pricedUsd) && Number.isFinite(prior[index].pricedUsd)) ? [index] : []);
+    if (!indexes.length) return null;
+    const span = (items) => {
+      const first = bucketDisplay(items[indexes[0]], zone);
+      const last = items[indexes.at(-1)];
+      const end = last.bucket.length === 13
+        ? bucketDisplay({ bucket: new Date(bucketTime(last.bucket) + 3_600_000).toISOString().slice(0, 13) }, zone)
+        : bucketDisplay(last, zone);
+      return first === end ? first : `${first} through ${end}`;
+    };
+    return { current: span(rows), prior: span(prior), count: indexes.length };
+  }
+  function priorDeliveryWeek(history, factory, asOf) {
+    if (history?.granularity !== "day" || history.timeZone !== factory.timeZone) return null;
+    const today = new Date(zoneDay(asOf, factory.timeZone));
+    const monday = today.getTime() - ((today.getUTCDay() + 6) % 7) * dayMs;
+    const from = utcDay(monday - 7 * dayMs);
+    const through = utcDay(monday - dayMs);
+    const week = history.series.filter(({ bucket }) => bucket >= from && bucket <= through);
+    if (week.length !== 7 || week.some(({ partial, mergedPrs }, index) =>
+      partial !== false || !Number.isFinite(mergedPrs) || week[index].bucket !== utcDay(monday + (index - 7) * dayMs))) return null;
+    return { from, through, count: deliveryCount(week) };
+  }
+  function deliveryRepositoryCoverage(delivery, comparing) {
+    const { mergedPrsByRepo, repositoryWindow } = delivery;
+    const repositoryCurrentTotal = repositoryWindow?.current.total ?? null;
+    const repositoryPriorTotal = repositoryWindow?.prior?.total ?? null;
+    const included = mergedPrsByRepo.reduce((total, { current }) => total + current, 0);
+    const priorIncluded = mergedPrsByRepo.reduce((total, { prior }) => total + prior, 0);
+    const inconsistent = repositoryCurrentTotal === null || included > repositoryCurrentTotal;
+    const showPrior = comparing && !inconsistent && Number.isFinite(repositoryPriorTotal) && priorIncluded <= repositoryPriorTotal;
+    const attribution = repositoryCurrentTotal === null ? "Repository attribution is unavailable for these bounds."
+      : inconsistent ? `Recorded repository rows sum to ${number(included)}. The selected period contains ${number(repositoryCurrentTotal)} merges.`
+      : `Rows cover ${number(included)} of ${number(repositoryCurrentTotal)} merges in the selected period.`;
+    const priorAttribution = showPrior
+      ? `Parentheses show ${number(priorIncluded)} of ${number(repositoryPriorTotal)} merges in the prior repository window.`
+      : Number.isFinite(repositoryPriorTotal)
+        ? `Prior repository rows sum to ${number(priorIncluded)}. The prior period contains ${number(repositoryPriorTotal)} merges. Prior attribution is unavailable.`
+        : "Prior repository attribution is unavailable for these bounds.";
+    return { rows: inconsistent ? [] : mergedPrsByRepo, inconsistent, showPrior, attribution, priorAttribution };
+  }
+  const repositoryBounds = ({ from, to }) => `${from} to ${to} (end excluded)`;
+  function deliveryRepositoryBlock({ rows, inconsistent, showPrior, attribution, priorAttribution }, comparing) {
+    const chartRows = rows.filter(({ current }) => showPrior || current > 0)
+      .map(({ repository, current, prior }) => analyticsRow(repository,
+        showPrior ? `${number(current)} (${number(prior)})` : number(current),
+        showPrior ? analyticsDelta(current, prior) : null));
+    const card = analyticsList("Merged PRs by Repository", chartRows, inconsistent
+      ? "Repository breakdown unavailable for these bounds." : "No repository rows in this range.",
+    note(attribution), ...(comparing && !inconsistent ? [note(priorAttribution)] : []));
+    card.dataset.repositoryCoverage = inconsistent ? "unavailable" : "available";
+    return card;
+  }
+  const deliveryLaneGaps = {
+    completedGoals: "no goal counts by lane",
+    interactionsPerMergedPr: "no interaction and merge counts by lane",
+    ownerInteractions: "no interaction counts by lane",
+    typedMessages: "no message counts by lane",
+    decisionPrompts: "no prompt counts by lane",
+  };
   const analyticsComparisonNote = (factory, delta, zone = zoneLabel(factory.timeZone, factory.timeZoneOffset)) =>
     el("p", delta.comparisonBasis === "semon_window" ? `Compared with Semon’s prior comparable window · ${zone}` : factory.range === "today"
       ? `Partial day · ${delta.completeHours} complete hours so far (vs same time yesterday) · Partial hour excluded from delta`
@@ -5403,10 +5598,30 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
     const interactionsPerMergedPr = i.interactionsPerMergedPr ?? interactionsPerMerge(i);
     const interactionDetail = () => inlineDetails(i.missingReason ?? "No owner interactions in this range",
       i.missingSince ? timeElement(i.missingSince, `since ${timestamp(i.missingSince)}`) : undefined);
-    const repoRows = delivery.mergedPrsByRepo.filter(({ current }) => prior.length || current > 0)
-      .map(({ repository, current, prior: before }) => analyticsRow(repository,
-        prior.length ? `${number(current)} (${number(before)})` : number(current),
-        prior.length ? analyticsDelta(current, before) ?? (current > 0 ? pill("New") : null) : null));
+    const { timeZone: zone, range, observedEnd } = factory;
+    const pairs = delta && completePairDates(rows, prior, zone);
+    const week = delivery.priorWeek;
+    const cutoff = timestamp(observedEnd);
+    const repositories = deliveryRepositoryCoverage(delivery, prior.length > 0);
+    const repositoryWindow = delivery.repositoryWindow;
+    const scope = repositoryWindow ? `Current count · ${repositoryBounds(repositoryWindow.current)}.${
+      Date.parse(repositoryWindow.current.to) < Date.parse(factory.to) ? ` Planned end · ${factory.to}.` : ""}` : "";
+    const priorScope = repositories.showPrior ? `Prior count · ${repositoryBounds(repositoryWindow.prior)}.`
+      : repositories.priorAttribution;
+    const repositoryBreakdown = {
+      name: "Repository",
+      context: [scope, repositories.attribution, prior.length ? priorScope : ""].filter(Boolean).join(" "),
+      entries: repositories.rows.filter(({ current, prior }) => current > 0 || repositories.showPrior && prior > 0)
+        .map(({ repository, current, prior: previous }) => {
+          const count = `${number(current)} ${current === 1 ? "PR merge" : "PR merges"}`;
+          const priorCount = `${number(previous)} ${previous === 1 ? "PR merge" : "PR merges"}`;
+          return { id: repository, name: repository, label: `${repository} · ${count}`, lines: [
+            scope, count, repositories.attribution,
+            ...(repositories.showPrior ? [priorScope, `Prior · ${priorCount}`, repositories.priorAttribution]
+              : prior.length ? [priorScope] : []),
+          ] };
+        }),
+    };
     return [
       analyticsKpis(
         kpi("Goals done", number(i.completedGoals), "",
@@ -5426,12 +5641,24 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
           { unit: "/ day", badge: completeDayBadge(delta, "decisionPrompts", "priorDecisionPrompts", true) }),
         kpi("Weekly Goals Hit", percent(g.rate), `${metricRatio(g.completed, g.total)} completed · ${c.medianHours == null ? "no timed goals" : `${hoursText(c.medianHours)} median cycle`}`, { target: "goals" })),
       analyticsMetaNote(bucketZoneLabel(factory)),
+      ...(range === "today" ? [analyticsInfoCopy(`${number(i.mergedPrs)} PRs merged so far through ${cutoff}. ${number(i.completedGoals)} goals done.`),
+        analyticsInfoCopy(week
+          ? `Prior calendar week · ${week.from} through ${week.through} (${zone}) · ${number(week.count)} PRs merged.`
+          : "Prior calendar week unavailable. Seven complete local days are required.")] : []),
+      ...(range === "24h" ? [analyticsInfoCopy(`Selected 24h · ${timestamp(factory.from)} through ${cutoff} · ${number(i.mergedPrs)} PRs merged. Partial hours are excluded from matched comparisons.`)] : []),
+      ...(scope && prior.length ? [analyticsInfoCopy(`Repository coverage · ${scope} ${priorScope}`)] : []),
+      ...(pairs && pairs.count === (delta.completeHours ?? delta.completeDays) ? [
+        analyticsInfoCopy(`Matched ${delta.completeHours !== undefined ? "hours" : "days"} · ${pairs.current} and ${pairs.prior} (${zone}).`),
+        analyticsInfoCopy(`PRs merged ${number(delta.mergedPrs)} and ${number(delta.priorMergedPrs)}. Goals done ${number(delta.completedGoals)} and ${number(delta.priorCompletedGoals)}.`),
+        ...(Number.isFinite(delta.ownerInteractions) && Number.isFinite(delta.priorOwnerInteractions)
+          ? [analyticsInfoCopy(`Owner interactions ${number(delta.ownerInteractions)} and ${number(delta.priorOwnerInteractions)}. Decision prompts ${number(delta.decisionPrompts)} and ${number(delta.priorDecisionPrompts)}.`)] : []),
+      ] : []),
       ...(factory.range === "today" ? [analyticsComparisonNote(factory, { completeHours: rows.filter(({ partial }) => !partial).length })]
         : delta ? [analyticsComparisonNote(factory, delta)] : []),
       ...(factory.hourlyAvailable === false ? [note("Some hourly interaction buckets are unavailable.")] : []),
-      analyticsMultiples(deliverySeries, rows, prior, selection, { ...factory, baseline: s5PerBucket(factory) }),
-      analyticsList("Merged PRs by Repository", repoRows, "No merged PRs in this range.",
-        ...(prior.length ? [note("Range total (prior range total)")] : [])),
+      analyticsMultiples(deliverySeries, rows, prior, selection, { ...factory, baseline: s5PerBucket(factory),
+        breakdownFor: (key) => key === "mergedPrs" ? repositoryBreakdown : { name: "Lane", unavailable: deliveryLaneGaps[key] } }),
+      deliveryRepositoryBlock(repositories, prior.length > 0),
     ];
   }
   function analyticsSpendHealth(estimate, sourceFreshness) {
@@ -5485,9 +5712,8 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
   function todaySpendBadge(comparison, zone) {
     if (!Number.isFinite(comparison?.priorUsd)) return null;
     const sameTime = comparison.mode === "same_time_yesterday";
-    const suffix = sameTime ? " vs same time yesterday" : " vs full day yesterday";
-    const badge = analyticsDelta(comparison.currentUsd, comparison.priorUsd, { lowerIsBetter: true, suffix })
-      ?? pill(`${money(comparison.priorUsd)}${suffix}`);
+    const badge = analyticsDelta(comparison.currentUsd, comparison.priorUsd, { lowerIsBetter: true });
+    if (!badge) return null;
     badge.classList.add("comparison-badge");
     badge.title = sameTime ? `Compared with the same elapsed time yesterday in ${zone}` : `Compared with yesterday’s full daily rollup in ${zone}`;
     return badge;
@@ -5537,6 +5763,42 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
     .replace(/\bcoverage\b/giu, "data")
     .replace(/\bmetered\b/giu, "usage-based")
     .replace(/\bdigest[\s\p{Pd}]*tokens\b/giu, "usage");
+  function costPricing(row) {
+    const { exactUsd, estimatedUsd, antigravityListUsd, totalTokens, totalUnpricedTokens, pricedSteps, unpricedSteps } = row;
+    const countsKnown = Number.isSafeInteger(pricedSteps) && Number.isSafeInteger(unpricedSteps);
+    const gaps = unpricedSteps > 0 || totalUnpricedTokens > 0;
+    const separateEstimate = estimatedUsd > 0 || antigravityListUsd > 0 || row.cacheUnknownRange != null;
+    const measured = exactUsd > 0 || pricedSteps > 0 && !separateEstimate && !row.cacheRangeOnlyTokens;
+    if (countsKnown && !pricedSteps && !unpricedSteps && totalTokens === 0 && !gaps && !separateEstimate && exactUsd === 0) {
+      return { amount: money(0), status: "No usage", reason: "Semon recorded no usage for this row in the reporting period." };
+    }
+    const estimates = [
+      ...(estimatedUsd > 0 ? [`${money(estimatedUsd)} estimated separately.`] : []),
+      ...(antigravityListUsd > 0 ? [`${money(antigravityListUsd)} at subscription list rates.`] : []),
+      ...(row.cacheUnknownRange ? [`Estimated range ${row.cacheUnknownRange.map(money).join("–")}.`] : []),
+    ].join(" ");
+    if (gaps) {
+      const details = countsKnown && unpricedSteps > 0
+        ? `${number(unpricedSteps)} of ${number(pricedSteps + unpricedSteps)} steps lack a price.`
+        : `${number(totalUnpricedTokens)} tokens lack a point price.`;
+      return { amount: measured ? money(exactUsd) : null, status: measured ? "Partial pricing" : "Unpriced",
+        reason: ["Some usage doesn’t have a price yet.", details, estimates].filter(Boolean).join(" ") };
+    }
+    if (measured && countsKnown) {
+      return { amount: money(exactUsd), status: exactUsd === 0 ? "Priced usage" : "",
+        reason: exactUsd === 0 ? "Semon recorded priced activity with $0.00 in spend." : estimates };
+    }
+    return { amount: exactUsd > 0 ? money(exactUsd) : null, status: "Unavailable",
+      reason: ["This response has no pricing details that confirm spend for this row.", estimates].filter(Boolean).join(" ") };
+  }
+  function costPricingRow(name, { amount, status, reason }) {
+    const value = [amount, status].filter(Boolean).join(" · ");
+    if (!reason) return analyticsRow(name, value);
+    const label = el("span", name, "analytics-row-name");
+    label.title = name;
+    const summary = group("summary", "analytics-row", label, el("span", value), icon("chev"));
+    return group("details", "cost-pricing", summary, note(reason));
+  }
   function analyticsCost(factory, { cost, delivery }, estimate, rows, prior, selection, comparing) {
     const { spend, range, granularity, spendTimeZone } = factory;
     const { digest } = cost;
@@ -5557,39 +5819,106 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
       ?? digest?.pricingCoverage?.unpricedPct : null;
     const someUnpriced = unpriced > 5 || spend.unpricedShare > 0.05;
     const explainSpend = (value) => !Number.isFinite(value) ? spendReason : someUnpriced ? "Some usage not yet priced" : "";
-    const missingUnits = [];
     const unitCosts = [];
-    for (const [label, description, key, priorKey, product, target] of [
-      [goalSpendRatioLabel, goalSpendRatioDescription, "costPerGoalDone", "priorCostPerGoalDone", "goals completed", "cost-per-goal"],
-      [prSpendRatioLabel, prSpendRatioDescription, "costPerMergedPr", "priorCostPerMergedPr", "merged PRs"],
-    ]) {
-      const value = spend[key];
-      if (Number.isFinite(value)) unitCosts.push(kpi(label, spendMoney(value), description, {
-        target, badge: periodBadge(value, key, priorKey),
+    const unitNotes = [];
+    const goalCount = Number.isSafeInteger(spend.completedGoals) && spend.completedGoals >= 0 ? spend.completedGoals : null;
+    const goalDetail = goalCount === null ? "Goal count unavailable" : `${number(goalCount)} ${goalCount === 1 ? "goal" : "goals"}`;
+    const mergeCountLabel = (count) => Number.isSafeInteger(count) && count >= 0
+      ? `${number(count)} ${count === 1 ? "merged PR" : "merged PRs"}` : "Merge count unavailable";
+    const prDetail = mergeCountLabel(spend.mergedPrs);
+    if (!spend.goalCostWindowUnverified && Number.isFinite(spend.costPerGoalDone) && Number.isFinite(rangeSpend) && goalCount !== 0) {
+      unitCosts.push(kpi(goalSpendRatioLabel, spendMoney(spend.costPerGoalDone), goalDetail, {
+        description: goalSpendRatioDescription,
+        target: "cost-per-goal", badge: periodBadge(spend.costPerGoalDone, "costPerGoalDone", "priorCostPerGoalDone"),
       }));
-      else missingUnits.push({ label, product });
+    } else if (Number.isFinite(rangeSpend) || Number.isFinite(spend.costPerMergedPr)) {
+      const reason = spend.goalCostWindowUnverified ? `spend and goal counts don’t have matching verified time bounds · ${goalDetail}`
+        : goalCount === 0 ? "no goals completed in this period · 0 goals"
+        : !Number.isFinite(rangeSpend) ? `${spendReason} · ${goalDetail}` : goalDetail;
+      unitNotes.push(el("p", `${goalSpendRatioLabel} unavailable — ${reason}`, "muted cost-unit-note"));
     }
-    const unitNote = missingUnits.length ? el("p",
-      `${missingUnits.map(({ label }) => label).join(" and ")} unavailable — ${!Number.isFinite(rangeSpend)
-        ? spendReason.toLowerCase() : `no ${missingUnits.map(({ product }) => product).join(" or ")} in this period`}`, "muted cost-unit-note") : null;
+    if (!spend.prCostWindowUnverified && Number.isFinite(rangeSpend) && Number.isSafeInteger(spend.mergedPrs)
+      && spend.mergedPrs > 0 && Number.isFinite(spend.costPerMergedPr)) {
+      unitCosts.push(kpi(prSpendRatioLabel, spendMoney(spend.costPerMergedPr), prDetail, {
+        description: prSpendRatioDescription, target: "cost-per-merge",
+        badge: costDelta?.priorPrCostWindowUnverified ? null : periodBadge(spend.costPerMergedPr, "costPerMergedPr", "priorCostPerMergedPr"),
+      }));
+    } else if (Number.isFinite(rangeSpend)) {
+      const reason = spend.prCostWindowUnverified && spend.mergedPrs > 0
+        ? `spend and merge counts don’t have matching verified time bounds · ${prDetail}` : prDetail;
+      unitNotes.push(el("p", `${prSpendRatioLabel} unavailable — ${reason}`, "muted cost-unit-note"));
+    } else {
+      unitNotes.push(el("p", `Spend ratios unavailable — ${spendReason.toLowerCase()} · ${goalDetail} · ${prDetail}`,
+        "muted cost-unit-note"));
+    }
     const hourlySpend = today && granularity === "hour" && spendRows[0]?.bucket.length === 13;
     const hourlySpendComparison = hourlySpend && prior.some(({ pricedUsd }) => Number.isFinite(pricedUsd));
+    const window = cost.windowBreakdown;
+    const hasWindowActivity = ({ totalTokens, exactUsd, estimatedUsd, pricedSteps, unpricedSteps, antigravityListUsd, totalUnpricedTokens }) =>
+      totalTokens > 0 || exactUsd > 0 || estimatedUsd > 0 || pricedSteps > 0 || unpricedSteps > 0
+      || antigravityListUsd > 0 || totalUnpricedTokens > 0;
+    const lanes = window ? [...window.byLane, window.unmapped].filter(hasWindowActivity) : [];
+    const bounds = window?.bounds;
+    const laneScope = bounds
+      ? `Semon reporting period (${window.timeZone}) · ${bounds.start} to ${bounds.end} (end excluded) · As of ${bounds.asOf}`
+      : `Semon reporting period · ${window?.timeZone} · Exact bounds unavailable from this spend response`;
+    const lanePrior = comparing ? "Prior lane spend is unavailable. Semon does not report the prior cutoff or which usage was priced by lane." : "";
+    const laneContext = lanes.length ? `Semon reports totals for the selected reporting period. ${laneScope}.`
+      : range === "24h" ? "Lane totals are unavailable for the rolling 24-hour period."
+      : "No lane totals are available for this reporting period.";
+    const laneSpend = {
+      name: "Lane",
+      context: [laneContext, lanePrior].filter(Boolean).join(" "),
+      entries: lanes.map((row) => {
+        const { lane, name, totalTokens, totalUnpricedTokens } = row;
+        const { amount, status, reason } = costPricing(row);
+        const recorded = amount ?? status;
+        return { id: lane, name, label: [name, recorded, amount && status].filter(Boolean).join(" · "), lines: [
+          laneScope,
+          amount ? `Recorded spend ${amount}` : status,
+          ...(reason ? [reason] : []),
+          ...(totalTokens > 0 ? [`${number(totalUnpricedTokens)} of ${number(totalTokens)} tokens without a price`] : []),
+          ...(lanePrior ? [lanePrior] : []),
+        ] };
+      }),
+    };
     const costCharts = costSeries.filter(({ key }) => key === "pricedUsd" || spendRows.some((row) => Number.isFinite(row[key])))
       .map((metric) => ({ ...metric, format: spendMoney,
         label: metric.key === "pricedUsd" ? granularity === "hour" ? "Hourly spend" : "Daily spend" : metric.label,
         hourlySpendComparison: metric.key === "pricedUsd" && hourlySpendComparison }));
     const drivers = (entries, name) => (entries ?? []).map((entry) => {
       const { todayUsd, prev7dDailyAvgUsd: average } = entry;
+      if (!(todayUsd > 0)) return costPricingRow(spendLabel(name(entry)), { status: "Unavailable",
+        reason: "The daily estimate doesn’t include counts to distinguish zero spend from missing prices." });
       return analyticsRow(spendLabel(name(entry)), average == null ? spendMoney(todayUsd) : `${spendMoney(todayUsd)} (${money(average)})`,
         analyticsDelta(todayUsd, average, { lowerIsBetter: true }));
     });
     const unavailable = digest === null ? "Spend breakdown hasn’t arrived." : "No recorded spending in this breakdown.";
     const breakdown = (title, rows, scope) => analyticsCard(title, ...(rows.length ? [...(scope ? [note(scope)] : []), ...rows] : [note(unavailable)]));
     const priorAverage = "Current day estimates, with previous daily averages in parentheses.";
+    const windowDrivers = (title, entries, name, legacy, legacyName) => window
+      ? analyticsCard(title, note("Semon totals for the selected reporting period."),
+        ...entries.map((row) => costPricingRow(spendLabel(name(row)), costPricing(row))),
+        ...(!entries.length ? [note("Semon returned no rows for this breakdown.")] : []))
+      : analyticsCard(title, note("Selected-period pricing details are unavailable."),
+        ...(legacy?.length ? [note(priorAverage), ...drivers(legacy, legacyName)] : []));
     const quota = digest?.antigravityQuota;
     const plan = digest || estimate?.planSpend?.observedAt ? estimate?.planSpend : null;
     const spendBadge = periodBadge(total, "pricedUsd", "priorPricedUsd") ?? (today ? todayBadge : null);
     const spendCard = kpi(today ? "Today's spend" : "Spend", spendMoney(total), explainSpend(total), { target: "spend", badge: spendBadge });
+    const pairs = costDelta && completePairDates(spendRows, prior, spendTimeZone, { priced: true });
+    const spendComparisonScope = !costDelta ? ""
+      : !costDelta.priorPrCostWindowUnverified && costDelta.comparisonBasis !== "semon_window"
+        && pairs && pairs.count === (costDelta.completeHours ?? costDelta.completeDays)
+        ? `${pairs.current} and ${pairs.prior} (${spendTimeZone}).`
+        : [bounds && `Current window · ${bounds.start} to ${bounds.end} (end excluded, ${window.timeZone}).`,
+          !costDelta.priorPrCostWindowUnverified && "Exact prior comparison bounds are unavailable."].filter(Boolean).join(" ");
+    const todayCosts = comparing && Number.isFinite(todaySpend) && todaySpend === cost.todayCompare?.currentUsd && Number.isFinite(cost.todayCompare.priorUsd);
+    const cutoff = Math.min(Date.parse(factory.observedEnd), Date.parse(spend.todayObservedAt ?? factory.observedEnd));
+    const dailyPair = (timeZone) => {
+      const day = zoneDay(cutoff, timeZone);
+      return `${day} and ${utcDay(Date.parse(day) - dayMs)} (${timeZone})`;
+    };
     if (hourlySpend) {
       const hourlyValues = spendRows.map(({ pricedUsd }) => pricedUsd).filter(Number.isFinite);
       if (hourlyValues.length >= 2) spendCard.append(pulseSpark(hourlyValues));
@@ -5599,12 +5928,29 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
         ...(!today && Number.isFinite(todaySpend) && todaySpend !== total
           ? [kpi("Today's spend", spendMoney(todaySpend), explainSpend(todaySpend), { badge: todayBadge })] : []),
         ...unitCosts),
-      ...(unitNote ? [unitNote] : []),
+      ...(todayCosts && Number.isFinite(cutoff) ? [analyticsInfoCopy(`Today's spend ${money(todaySpend)} and ${money(cost.todayCompare.priorUsd)} on ${dailyPair(todaySpendZone(factory))}. ${cost.todayCompare.mode === "same_time_yesterday" ? "Same elapsed time both days." : "Prior value covers the full prior day."}`)] : []),
+      ...(costDelta && Number.isFinite(total) && total === costDelta.pricedUsd ? [
+        analyticsInfoCopy([`Spend ${spendMoney(costDelta.pricedUsd)} and ${spendMoney(costDelta.priorPricedUsd)}.`, spendComparisonScope].filter(Boolean).join(" ")),
+        ...(Number.isFinite(costDelta.completedGoals) && Number.isFinite(costDelta.priorCompletedGoals)
+          ? [analyticsInfoCopy(`Goals in the spend comparison ${number(costDelta.completedGoals)} and ${number(costDelta.priorCompletedGoals)}.`)] : []),
+        ...(!costDelta.priorPrCostWindowUnverified && Number.isFinite(costDelta.mergedPrs) && Number.isFinite(costDelta.priorMergedPrs)
+          ? [analyticsInfoCopy(`PRs in the spend comparison ${number(costDelta.mergedPrs)} and ${number(costDelta.priorMergedPrs)}.`)] : []),
+      ] : []),
+      ...(costDelta?.priorPrCostWindowUnverified ? [analyticsInfoCopy(
+        `Prior spend ÷ PRs merged unavailable — exact prior spend bounds are unavailable · ${mergeCountLabel(costDelta.priorMergedPrs)}.`)] : []),
+      ...(hourlySpend ? [analyticsInfoCopy(`Recorded hourly spend sums to ${spendMoney(spendRows.some(({ pricedUsd }) => Number.isFinite(pricedUsd))
+        ? spendRows.reduce((sum, { pricedUsd }) => sum + (pricedUsd ?? 0), 0) : null)}. Hours without a value are excluded.`)] : []),
+      ...(Number.isFinite(spend.pricedSteps) && Number.isFinite(spend.unpricedSteps) && spend.pricedSteps + spend.unpricedSteps > 0
+        ? [analyticsInfoCopy(`Prices are available for ${number(spend.pricedSteps)} of ${number(spend.pricedSteps + spend.unpricedSteps)} steps in the selected spend period.`)] : []),
+      ...unitNotes,
       ...(spendRows.some(({ pricedUsd }) => Number.isFinite(pricedUsd))
-        ? [analyticsMultiples(costCharts, spendRows, prior, selection, { ...factory, timeZone: spendTimeZone, showZone: false })] : []),
+        ? [analyticsMultiples(costCharts, spendRows, prior, selection, { ...factory, timeZone: spendTimeZone, showZone: false,
+          breakdownFor: (key) => key === "pricedUsd" ? laneSpend : { name: "Lane", unavailable: "no goal counts by lane" } })] : []),
       analyticsGrid(
-        breakdown("Spend by Lane", drivers(digest?.byLane, ({ lane }) => lane), priorAverage),
-        breakdown("Top Models", drivers(digest?.byModel, ({ model, harness }) => `${model} · ${harness}`), priorAverage),
+        windowDrivers("Spend by Lane", window ? window.byLane.filter((row) => row.status === "active" || hasWindowActivity(row))
+          .concat(lanes.includes(window.unmapped) ? [window.unmapped] : []) : [], ({ name }) => name, digest?.byLane, ({ lane }) => lane),
+        windowDrivers("Top Models", window?.byModel.slice(0, 10), ({ model, harness }) => `${model} · ${harness}`,
+          digest?.byModel, ({ model, harness }) => `${model} · ${harness}`),
         breakdown("By Route & Access", (digest?.byRoute ?? []).map(({ route, access, calls, todayUsd }) => analyticsRow(
           spendLabel(`${route} · ${words(access)}`), spendMoney(todayUsd), pill(`${number(calls)} ${calls === 1 ? "call" : "calls"}`)))),
         analyticsCard(plan?.planName ? `${spendLabel(plan.planName)} · plan allocation` : "Plan allocation",
@@ -6070,6 +6416,10 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
     let spendTimeZone = activeTimeZone();
     const adoptionSelection = {};
     const analyticsFreshness = analyticsTabs.map(() => cardFreshness());
+    for (const [index, tab] of tabKeys.slice(0, 2).entries()) {
+      analyticsFreshness[index].id = `${tab}-source-freshness`;
+      analyticsFreshness[index].dataset.visibleLabel = "";
+    }
     const content = analyticsTabs.map(() => group("div", "panel-body analytics-body"));
     const slots = analyticsTabs.map(() => el("div", "", "analytics-control-slot"));
     const qualityControls = group("div", "lineup analytics-quality-filter");
@@ -6190,6 +6540,8 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
     qualityControls.append(qualityFilters.picker.control, qualityFilters.desktop);
     const infoQuestion = el("p");
     const info = group("div", "analytics-info-popover", infoQuestion);
+    const desktopInfoCopy = group("div", "stack");
+    const desktopInfo = group("details", "analytics-info", el("summary", "Info"), desktopInfoCopy);
     info.id = "analytics-mobile-info";
     const infoButton = button("", () => toggleInfo(info.hidden), "analytics-info-btn");
     infoButton.append(pageGlyph("info"));
@@ -6215,8 +6567,14 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
     }
     function updateInfo() {
       infoQuestion.textContent = analyticsTabs[state.active][1];
-      info.replaceChildren(infoQuestion, ...[...content[state.active].querySelectorAll(".analytics-meta-note")]
-        .map(({ textContent }) => analyticsMetaNote(textContent)));
+      const body = content[state.active];
+      const notes = () => [
+        ...[...body.querySelectorAll(".analytics-meta-note")].map(({ textContent }) => analyticsMetaNote(textContent)),
+        ...[...body.querySelectorAll(".analytics-info-copy")].map(({ textContent }) => analyticsInfoCopy(textContent)),
+      ];
+      info.replaceChildren(infoQuestion, ...notes());
+      desktopInfo.hidden = state.active > 1 || Boolean(phoneQuery?.matches);
+      desktopInfoCopy.replaceChildren(...notes().map(({ textContent }) => analyticsInfoCopy(textContent)));
     }
     toggleInfo(false);
     analyticsTopbarView.append(tabMenu.control, infoButton, info);
@@ -6243,7 +6601,7 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
     const desktopRange = group("div", "analytics-range", range, compare, clearRange);
     attachFilterClear(entry, { keys: ["tab"], picker: tabMenu, desktop: switcher, label: "Analytics tab",
       reset: () => selectTab(0, true) });
-    controls.append(desktopRange, custom);
+    controls.append(desktopRange, custom, desktopInfo);
     function panel(index, render, options = {}) {
       const header = group("header", "analytics-panel-head",
         ...(index === 1 ? [costZone] : [el("p", analyticsTabs[index][1], "muted analytics-intro"), analyticsFreshness[index]]),
@@ -6256,7 +6614,7 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
       return analyticsDelivery(factory, delivery, rows, state.compare && comparable ? prior : [], deliverySelection);
     }, {
       project: ({ panelFreshness, ...projection }) => ({ ...projection, compare: state.compare }),
-      onStatus: (status) => { if (status === "ready") updateCompare(); },
+      onStatus: (status) => { if (status === "ready") { updateCompare(); updateInfo(); } },
     });
     const costError = loadError("");
     costError.setAttribute("role", "status");
@@ -6275,6 +6633,7 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
         staleSpend: projection.factory.spend.stale === true || summarySpend?.stale === true }),
       failure: () => costError,
       staleMessage: "",
+      onStatus: (status) => { if (status === "ready") updateInfo(); },
       degraded: ({ factory: { spend }, summarySpend }, lastGood) =>
         [spend, summarySpend].some((value) => value?.pricedUsd === null && value.missingReason === "Unavailable"
           && (value.stale === true || Number.isFinite(lastGood?.factory.spend.pricedUsd))),
@@ -6337,7 +6696,6 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
       if (sameData(state.options, options)) return;
       state.options = options;
       updateFilters(entry, { range: options.from ? "custom" : options.range, from: options.from, to: options.to });
-      deliverySelection.bucket = costSelection.bucket = undefined;
       const reads = new Map();
       for (const reload of [reloadDelivery, reloadCost, reloadQuality, reloadAdoption]) void reload(reads);
     }
@@ -6345,6 +6703,7 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
       for (const panel of [deliveryPanel, costPanel]) {
         if (panel.state.lastGood !== undefined) panel.update(panel.state.lastGood, false);
       }
+      updateInfo();
     }
     const rangeKey = () => factoryPath(state.options);
     const qualityFilter = () => selection(entry, "filter") ?? "all";
@@ -6361,8 +6720,8 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
     }
     const deliveryBuckets = (rows) => rows.map(({ bucket, partial, completedGoals, mergedPrs, ownerInteractions, typedMessages, decisionPrompts }) =>
       ({ bucket, partial, completedGoals, mergedPrs, ownerInteractions, typedMessages, decisionPrompts }));
-    const costBuckets = (rows) => rows.map(({ bucket, partial, pricedUsd, costPerGoalDone, spendObservedAt }) =>
-      ({ bucket, partial, pricedUsd, costPerGoalDone, spendObservedAt }));
+    const costBuckets = (rows) => rows.map(({ bucket, partial, pricedUsd, costPerGoalDone, spendObservedAt, pricedSteps, unpricedSteps }) =>
+      ({ bucket, partial, pricedUsd, costPerGoalDone: partial ? null : costPerGoalDone, spendObservedAt, pricedSteps, unpricedSteps }));
     const semonFields = (result, key) => {
       const { data, ...status } = result;
       return { ...status, data: data && {
@@ -6372,17 +6731,35 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
       } };
     };
     const reloadDelivery = registerPanelLoad(deliveryPanel, rangeKey, async (reads, signal) => {
-      const [factory, summary, dashboard] = await Promise.all([factoryRead(reads, signal), summaryRead(reads, signal), dashboardRead(reads, signal)]);
+      const history = state.options.range === "today"
+        ? panelRead(reads, factoryPath({ range: "14d" }), signal).catch(() => null) : null;
+      const [factory, summary, dashboard, weeks] = await Promise.all([
+        factoryRead(reads, signal), summaryRead(reads, signal), dashboardRead(reads, signal), history,
+      ]);
+      const { currentRange, priorRange, completeDelta, mergedPrsByRepo, repositoryWindow } = summary.delivery;
+      const current = currentRange && summary.series ? { ...summary, ...currentRange } : factory;
       const { ownerInteractionsPerUnit, weeklyGoalsHit, goalCycleTime, s5BaselineLabel, s5BaselinePerDay, s5BaselinePerBucket,
-        hourlyAvailable, sourceFreshness } = factory;
-      const { priorRange, completeDelta, mergedPrsByRepo } = summary.delivery;
+        hourlyAvailable } = current;
+      const asOf = Date.parse(current.countedThrough ?? dashboard.generatedAt);
+      const observedEnd = isoTime(Math.min(Date.parse(current.to), asOf));
+      const rows = deliveryBuckets(analyticsBuckets(current, observedEnd));
+      const prior = deliveryBuckets(priorRange?.series ?? []);
+      const sameWindow = current.from === summary.from && current.to === summary.to && current.timeZone === summary.timeZone
+        && current.granularity === summary.granularity;
+      const currentRepo = repositoryWindow?.current;
+      const priorRepo = repositoryWindow?.prior;
+      const validCurrent = sameWindow && currentRepo && currentRepo.from === current.from && currentRepo.to === current.countedThrough
+        && currentRepo.total === ownerInteractionsPerUnit.mergedPrs && currentRepo.total === deliveryCount(rows);
+      const validPrior = priorRange && priorRepo && priorRepo.from === priorRange.from && priorRepo.to === priorRange.to
+        && priorRepo.total === deliveryCount(prior);
       const delta = completeDelta && (({ pricedUsd, priorPricedUsd, costPerGoalDone, priorCostPerGoalDone,
         costPerMergedPr, priorCostPerMergedPr, ...delivery }) => delivery)(completeDelta);
       return { panelFreshness: [factory, dashboard],
-        factory: { ...rangeFields(factory), ownerInteractionsPerUnit, weeklyGoalsHit, goalCycleTime, s5BaselineLabel,
-          s5BaselinePerDay, s5BaselinePerBucket, hourlyAvailable, sourceFreshness },
-        delivery: { completeDelta: delta, mergedPrsByRepo }, rows: deliveryBuckets(analyticsBuckets(factory, dashboard.generatedAt)),
-        comparable: comparison(factory, summary), prior: deliveryBuckets(priorRange?.series ?? []),
+        factory: { ...rangeFields(current), from: current.from, to: current.to, observedEnd, ownerInteractionsPerUnit, weeklyGoalsHit, goalCycleTime, s5BaselineLabel,
+          s5BaselinePerDay, s5BaselinePerBucket, hourlyAvailable, sourceFreshness: factory.sourceFreshness },
+        delivery: { completeDelta: delta, mergedPrsByRepo, repositoryWindow: validCurrent ? { current: currentRepo, prior: validPrior ? priorRepo : null } : null,
+          priorWeek: Number.isFinite(asOf) ? priorDeliveryWeek(weeks, current, asOf) : null },
+        rows, comparable: comparison(current, summary), prior,
       };
     });
     const reloadCost = registerPanelLoad(costPanel, rangeKey, async (reads, signal) => {
@@ -6393,7 +6770,8 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
       const { priorRange, completeDelta } = summary.delivery;
       const rows = costBuckets(analyticsBuckets(factory, dashboard.generatedAt));
       return { panelFreshness: [dashboard], summarySpend: summary.spend,
-        factory: { ...rangeFields(factory), spend, spendTimeZone, todayTimeZone, todaySpendDate, todayPricedUsd: todayMetered(factory),
+        factory: { ...rangeFields(factory), observedEnd: isoTime(Math.min(Date.parse(factory.to), Date.parse(dashboard.generatedAt))),
+          spend, spendTimeZone, todayTimeZone, todaySpendDate, todayPricedUsd: todayMetered(factory),
           ...(spendSeries ? { spendSeries: costBuckets(spendSeries) } : {}), series: rows },
         cost: summary.cost, delivery: { completeDelta },
         dashboard: { spend: dashboard.spend, sourceFreshness: dashboard.sourceFreshness },

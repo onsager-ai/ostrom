@@ -758,6 +758,8 @@ export interface FactoryRangeMetrics extends CalendarZone {
   range: typeof factoryRanges[number] | "custom";
   from: string;
   to: string;
+  /** Exclusive cutoff used for the Factory goal and merge counts. */
+  countedThrough: string;
   granularity: typeof factoryGranularities[number];
   s5BaselinePerDay: number | null;
   s5BaselinePerBucket: number | null;
@@ -774,6 +776,8 @@ export interface FactoryRangeMetrics extends CalendarZone {
     stale?: boolean; todayStale?: boolean;
     estimatedUsd?: number; usdEstimated?: boolean;
     completedGoals?: number; mergedPrs?: number;
+    goalCostWindowUnverified?: boolean;
+    prCostWindowUnverified?: boolean;
     costPerGoalDone: number | null;
     costPerMergedPr: number | null; bucketsWithSpend: number; bucketsMissingSpend: number; partialBackfill: boolean;
     missingReason?: string; missingSince?: string | null };
@@ -867,6 +871,8 @@ export interface AnalyticsWindowSpend {
   cacheRangeOnlyTokens: number;
   antigravityListUsd: number;
   totalTokens: number;
+  pricedSteps?: number;
+  unpricedSteps?: number;
   unpricedTokens: number;
   cacheUnknownTokens: number;
   totalUnpricedTokens: number;
@@ -901,6 +907,7 @@ export interface AnalyticsWindowRouteSpend {
 export interface AnalyticsCostWindowBreakdown {
   comparisonBasis: "same_time_yesterday" | "semon_window";
   timeZone: string;
+  bounds?: { start: string; end: string; asOf: string };
   byLane: AnalyticsWindowLaneSpend[];
   unmapped: AnalyticsWindowLaneSpend;
   byModel: AnalyticsWindowModelSpend[];
@@ -932,6 +939,8 @@ export interface AnalyticsSummary extends Pick<FactoryRangeMetrics, "range" | "f
   Partial<Pick<FactoryRangeMetrics, "todayPricedUsd" | "series" | "spendSeries">> {
   spend: Pick<FactoryRangeMetrics["spend"], "rollupPaused" | "observedAt"> & Partial<FactoryRangeMetrics["spend"]>;
   delivery: {
+    currentRange?: Pick<FactoryRangeMetrics, "countedThrough" | "ownerInteractionsPerUnit" | "weeklyGoalsHit" | "goalCycleTime"
+      | "s5BaselineLabel" | "s5BaselinePerDay" | "s5BaselinePerBucket" | "hourlyAvailable">;
     priorRange: { from: string; to: string; series: FactorySeriesBucket[]; spendTimeZone?: string } | null;
     completeDelta: {
       completeDays: number;
@@ -955,6 +964,10 @@ export interface AnalyticsSummary extends Pick<FactoryRangeMetrics, "range" | "f
       priorInteractionsPerMergedPr: number | null;
     } | null;
     mergedPrsByRepo: { repository: string; current: number; prior: number }[];
+    repositoryWindow?: {
+      current: { from: string; to: string; total: number };
+      prior: { from: string; to: string; total: number } | null;
+    };
   };
   cost: {
     digest: AnalyticsSpendDigest | null;
@@ -965,6 +978,7 @@ export interface AnalyticsSummary extends Pick<FactoryRangeMetrics, "range" | "f
       completeDays: number;
       completeHours?: number;
       comparisonBasis?: "same_time_yesterday" | "semon_window";
+      priorPrCostWindowUnverified?: boolean;
       completedGoals?: number;
       priorCompletedGoals?: number | null;
       mergedPrs?: number;

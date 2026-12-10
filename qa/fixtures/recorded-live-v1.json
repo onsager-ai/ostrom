@@ -134,7 +134,7 @@
     "/v1/analytics/summary": {
       "range": "7d",
       "from": "2026-11-27T16:00:00.000Z",
-      "to": "2026-12-04T14:20:00.000Z",
+      "to": "2026-12-04T16:00:00.000Z",
       "granularity": "day",
       "timeZone": "Asia/Shanghai",
       "timeZoneOffset": "+08:00",
@@ -155,6 +155,10 @@
           "spendTimeZone": "Asia/Shanghai"
         },
         "completeDelta": { "completeDays": 6, "mergedPrs": 17, "completedGoals": 2, "ownerInteractions": 22, "decisionPrompts": 12, "pricedUsd": 296.25, "priorMergedPrs": 15, "priorCompletedGoals": 2, "priorOwnerInteractions": 28, "priorDecisionPrompts": 12, "priorPricedUsd": 331.8, "costPerGoalDone": 148.125, "costPerMergedPr": 17.426470588235293, "priorCostPerGoalDone": 165.9, "priorCostPerMergedPr": 22.12, "interactionsPerMergedPr": 1.2941176470588236, "priorInteractionsPerMergedPr": 1.8666666666666667 },
+        "repositoryWindow": {
+          "current": {"from": "2026-11-27T16:00:00.000Z", "to": "2026-12-04T14:20:00.000Z", "total": 20},
+          "prior": {"from": "2026-11-20T16:00:00.000Z", "to": "2026-11-27T16:00:00.000Z", "total": 18}
+        },
         "mergedPrsByRepo": [
           { "repository": "example-org/release", "current": 15, "prior": 13 },
           { "repository": "example-org/integration", "current": 2, "prior": 2 }
@@ -337,6 +341,10 @@
           "spendTimeZone": "Asia/Shanghai"
         },
         "completeDelta": { "completeDays": 13, "mergedPrs": 38, "completedGoals": 6, "ownerInteractions": 49, "decisionPrompts": 25, "pricedUsd": 812.5, "priorMergedPrs": 34, "priorCompletedGoals": 6, "priorOwnerInteractions": 62, "priorDecisionPrompts": 25, "priorPricedUsd": 910, "costPerGoalDone": 135.41666666666666, "costPerMergedPr": 21.38157894736842, "priorCostPerGoalDone": 151.66666666666666, "priorCostPerMergedPr": 26.764705882352942, "interactionsPerMergedPr": 1.2894736842105263, "priorInteractionsPerMergedPr": 1.8235294117647058 },
+        "repositoryWindow": {
+          "current": {"from": "2026-11-20T16:00:00.000Z", "to": "2026-12-04T14:20:00.000Z", "total": 41},
+          "prior": {"from": "2026-11-06T16:00:00.000Z", "to": "2026-11-20T16:00:00.000Z", "total": 36}
+        },
         "mergedPrsByRepo": [
           { "repository": "example-org/release", "current": 36, "prior": 32 },
           { "repository": "example-org/integration", "current": 2, "prior": 2 }
@@ -470,6 +478,10 @@
           "spendTimeZone": "Asia/Shanghai"
         },
         "completeDelta": { "completeDays": 0, "mergedPrs": 3, "completedGoals": 1, "ownerInteractions": 89, "decisionPrompts": 45, "pricedUsd": 61.68, "priorMergedPrs": 4, "priorCompletedGoals": 0, "priorOwnerInteractions": 112, "priorDecisionPrompts": 45, "priorPricedUsd": 69.09, "costPerGoalDone": 61.68, "costPerMergedPr": 20.56, "priorCostPerGoalDone": null, "priorCostPerMergedPr": 17.2725, "interactionsPerMergedPr": 29.666666666666668, "priorInteractionsPerMergedPr": 28.0 },
+        "repositoryWindow": {
+          "current": {"from": "2026-12-03T15:00:00.000Z", "to": "2026-12-04T14:20:00.000Z", "total": 3},
+          "prior": null
+        },
         "mergedPrsByRepo": [
           { "repository": "example-org/release", "current": 2, "prior": 2 },
           { "repository": "example-org/integration", "current": 2, "prior": 2 }
@@ -580,6 +592,10 @@
           "spendTimeZone": "Asia/Shanghai"
         },
         "completeDelta": { "completeDays": 13, "mergedPrs": 38, "completedGoals": 6, "ownerInteractions": 49, "decisionPrompts": 25, "pricedUsd": 812.5, "priorMergedPrs": 34, "priorCompletedGoals": 6, "priorOwnerInteractions": 62, "priorDecisionPrompts": 25, "priorPricedUsd": 910, "costPerGoalDone": 135.41666666666666, "costPerMergedPr": 21.38157894736842, "priorCostPerGoalDone": 151.66666666666666, "priorCostPerMergedPr": 26.764705882352942, "interactionsPerMergedPr": 1.2894736842105263, "priorInteractionsPerMergedPr": 1.8235294117647058 },
+        "repositoryWindow": {
+          "current": {"from": "2026-11-04T16:00:00.000Z", "to": "2026-12-04T14:20:00.000Z", "total": 41},
+          "prior": {"from": "2026-10-05T16:00:00.000Z", "to": "2026-11-04T16:00:00.000Z", "total": 36}
+        },
         "mergedPrsByRepo": [
           { "repository": "example-org/release", "current": 36, "prior": 32 },
           { "repository": "example-org/integration", "current": 2, "prior": 2 }
@@ -692,6 +708,10 @@
           "spendTimeZone": "Asia/Shanghai"
         },
         "completeDelta": { "completeDays": 2, "mergedPrs": 5, "completedGoals": 0, "ownerInteractions": 5, "decisionPrompts": 3, "pricedUsd": 83.75, "priorMergedPrs": 4, "priorCompletedGoals": 0, "priorOwnerInteractions": 7, "priorDecisionPrompts": 3, "priorPricedUsd": 93.8, "costPerGoalDone": null, "costPerMergedPr": 16.75, "priorCostPerGoalDone": null, "priorCostPerMergedPr": 23.45, "interactionsPerMergedPr": 1.0, "priorInteractionsPerMergedPr": 1.75 },
+        "repositoryWindow": {
+          "current": {"from": "2026-12-01T16:00:00.000Z", "to": "2026-12-04T14:20:00.000Z", "total": 8},
+          "prior": {"from": "2026-11-28T16:00:00.000Z", "to": "2026-12-01T16:00:00.000Z", "total": 7}
+        },
         "mergedPrsByRepo": [
           { "repository": "example-org/release", "current": 3, "prior": 2 },
           { "repository": "example-org/integration", "current": 2, "prior": 2 }
@@ -813,6 +833,10 @@
           "spendTimeZone": "Asia/Shanghai"
         },
         "completeDelta": { "completeDays": 0, "mergedPrs": 3, "completedGoals": 1, "ownerInteractions": 85, "decisionPrompts": 43, "pricedUsd": 57.84, "priorMergedPrs": 4, "priorCompletedGoals": 0, "priorOwnerInteractions": 107, "priorDecisionPrompts": 43, "priorPricedUsd": 64.79, "completeHours": 22, "comparisonBasis": "same_time_yesterday", "costPerGoalDone": 57.84, "costPerMergedPr": 19.28, "priorCostPerGoalDone": null, "priorCostPerMergedPr": 16.1975, "interactionsPerMergedPr": 28.333333333333332, "priorInteractionsPerMergedPr": 26.75 },
+        "repositoryWindow": {
+          "current": {"from": "2026-12-03T16:00:00.000Z", "to": "2026-12-04T14:20:00.000Z", "total": 3},
+          "prior": null
+        },
         "mergedPrsByRepo": [
           { "repository": "example-org/release", "current": 2, "prior": 2 },
           { "repository": "example-org/integration", "current": 2, "prior": 2 }
@@ -1738,7 +1762,8 @@
     "/v1/factory": {
       "range": "7d",
       "from": "2026-11-27T16:00:00.000Z",
-      "to": "2026-12-04T14:20:00.000Z",
+      "to": "2026-12-04T16:00:00.000Z",
+      "countedThrough": "2026-12-04T14:20:00.000Z",
       "granularity": "day",
       "timeZone": "Asia/Shanghai",
       "timeZoneOffset": "+08:00",
@@ -1762,7 +1787,7 @@
         { "key": "t3:host-beta", "source": "T3 · host-beta", "group": "t3", "lastSuccessAt": "2026-12-04T14:17:00.000Z", "status": "fresh", "stale": false, "error": null },
         { "key": "t3:host-control", "source": "T3 · host-control", "group": "t3", "lastSuccessAt": "2026-12-04T14:19:00.000Z", "status": "fresh", "stale": false, "error": null }
       ],
-      "spend": { "rollupPaused": true, "observedAt": "2026-12-04T14:06:00.000Z", "todayObservedAt": "2026-12-04T14:06:00.000Z", "pricedUsd": 348.9, "pricedSteps": 182, "unpricedSteps": 9, "unpricedShare": 0.02, "bucketsWithSpend": 7, "bucketsMissingSpend": 0, "partialBackfill": false, "costPerGoalDone": 116.3, "costPerMergedPr": 17.445 },
+      "spend": { "rollupPaused": true, "observedAt": "2026-12-04T14:06:00.000Z", "todayObservedAt": "2026-12-04T14:06:00.000Z", "pricedUsd": 348.9, "pricedSteps": 182, "unpricedSteps": 9, "unpricedShare": 0.02, "bucketsWithSpend": 7, "bucketsMissingSpend": 0, "partialBackfill": false, "completedGoals": 3, "costPerGoalDone": 116.3, "mergedPrs": 20, "costPerMergedPr": 17.445 },
       "ownerInteractionsPerUnit": { "ownerInteractions": 25, "decisionPrompts": 13, "typedMessages": 14, "cardAnswers": 11, "cardPrompts": 13, "mergedPrs": 20, "completedGoals": 3, "value": 1.25, "hostCount": 3, "ownerResponses": 25, "observedDays": 7, "interactionsPerDay": 5.4, "decisionPromptsPerDay": 2.1, "coverageStartAt": "2026-11-04T14:20:00.000Z", "observedThroughAt": "2026-12-04T14:20:00.000Z", "source": "native_t3", "interactionsPerMergedPr": 1.25, "interactionsPerGoalDone": 8.33, "responsesPerMergedPr": 1.25 },
       "weeklyGoalsHit": { "rate": 0.67, "completed": 2, "total": 3 },
       "goalCycleTime": { "medianHours": 17.5, "sampleCount": 2, "windowDays": 7 },
@@ -1774,6 +1799,7 @@
       "range": "14d",
       "from": "2026-11-20T16:00:00.000Z",
       "to": "2026-12-04T14:20:00.000Z",
+      "countedThrough": "2026-12-04T14:20:00.000Z",
       "granularity": "day",
       "timeZone": "Asia/Shanghai",
       "timeZoneOffset": "+08:00",
@@ -1804,7 +1830,7 @@
         { "key": "t3:host-beta", "source": "T3 · host-beta", "group": "t3", "lastSuccessAt": "2026-12-04T14:17:00.000Z", "status": "fresh", "stale": false, "error": null },
         { "key": "t3:host-control", "source": "T3 · host-control", "group": "t3", "lastSuccessAt": "2026-12-04T14:19:00.000Z", "status": "fresh", "stale": false, "error": null }
       ],
-      "spend": { "rollupPaused": true, "observedAt": "2026-12-04T14:06:00.000Z", "todayObservedAt": "2026-12-04T14:06:00.000Z", "pricedUsd": 865.15, "pricedSteps": 462, "unpricedSteps": 19, "unpricedShare": 0.02, "bucketsWithSpend": 14, "bucketsMissingSpend": 0, "partialBackfill": false, "costPerGoalDone": 144.19166666666666, "costPerMergedPr": 21.101219512195122 },
+      "spend": { "rollupPaused": true, "observedAt": "2026-12-04T14:06:00.000Z", "todayObservedAt": "2026-12-04T14:06:00.000Z", "pricedUsd": 865.15, "pricedSteps": 462, "unpricedSteps": 19, "unpricedShare": 0.02, "bucketsWithSpend": 14, "bucketsMissingSpend": 0, "partialBackfill": false, "costPerGoalDone": 144.19166666666666, "mergedPrs": 41, "costPerMergedPr": 21.101219512195122 },
       "ownerInteractionsPerUnit": { "ownerInteractions": 54, "decisionPrompts": 27, "typedMessages": 28, "cardAnswers": 26, "cardPrompts": 27, "mergedPrs": 41, "completedGoals": 6, "value": 1.32, "hostCount": 3, "ownerResponses": 54, "observedDays": 14, "interactionsPerDay": 5.4, "decisionPromptsPerDay": 2.1, "coverageStartAt": "2026-11-04T14:20:00.000Z", "observedThroughAt": "2026-12-04T14:20:00.000Z", "source": "native_t3", "interactionsPerMergedPr": 1.32, "interactionsPerGoalDone": 9.0, "responsesPerMergedPr": 1.32 },
       "weeklyGoalsHit": { "rate": 0.67, "completed": 2, "total": 3 },
       "goalCycleTime": { "medianHours": 17.5, "sampleCount": 2, "windowDays": 14 },
@@ -1816,6 +1842,7 @@
       "range": "24h",
       "from": "2026-12-03T15:00:00.000Z",
       "to": "2026-12-04T14:20:00.000Z",
+      "countedThrough": "2026-12-04T14:20:00.000Z",
       "granularity": "hour",
       "timeZone": "Asia/Shanghai",
       "timeZoneOffset": "+08:00",
@@ -1856,7 +1883,7 @@
         { "key": "t3:host-beta", "source": "T3 · host-beta", "group": "t3", "lastSuccessAt": "2026-12-04T14:17:00.000Z", "status": "fresh", "stale": false, "error": null },
         { "key": "t3:host-control", "source": "T3 · host-control", "group": "t3", "lastSuccessAt": "2026-12-04T14:19:00.000Z", "status": "fresh", "stale": false, "error": null }
       ],
-      "spend": { "rollupPaused": true, "observedAt": "2026-12-04T14:06:00.000Z", "todayObservedAt": "2026-12-04T14:06:00.000Z", "pricedUsd": 66.24, "pricedSteps": 1032, "unpricedSteps": 36, "unpricedShare": 0.02, "bucketsWithSpend": 24, "bucketsMissingSpend": 0, "partialBackfill": false, "costPerGoalDone": 66.24, "costPerMergedPr": 22.08 },
+      "spend": { "rollupPaused": true, "observedAt": "2026-12-04T14:06:00.000Z", "todayObservedAt": "2026-12-04T14:06:00.000Z", "pricedUsd": 66.24, "pricedSteps": 1032, "unpricedSteps": 36, "unpricedShare": 0.02, "bucketsWithSpend": 24, "bucketsMissingSpend": 0, "partialBackfill": false, "costPerGoalDone": 66.24, "mergedPrs": 3, "costPerMergedPr": 22.08 },
       "ownerInteractionsPerUnit": { "ownerInteractions": 94, "decisionPrompts": 48, "typedMessages": 48, "cardAnswers": 46, "cardPrompts": 48, "mergedPrs": 3, "completedGoals": 1, "value": 31.33, "hostCount": 3, "ownerResponses": 94, "observedDays": 1, "interactionsPerDay": 5.4, "decisionPromptsPerDay": 2.1, "coverageStartAt": "2026-11-04T14:20:00.000Z", "observedThroughAt": "2026-12-04T14:20:00.000Z", "source": "native_t3", "interactionsPerMergedPr": 31.33, "interactionsPerGoalDone": 94.0, "responsesPerMergedPr": 31.33 },
       "weeklyGoalsHit": { "rate": 0.67, "completed": 2, "total": 3 },
       "goalCycleTime": { "medianHours": 17.5, "sampleCount": 2, "windowDays": 1 },
@@ -1868,6 +1895,7 @@
       "range": "30d",
       "from": "2026-11-04T16:00:00.000Z",
       "to": "2026-12-04T14:20:00.000Z",
+      "countedThrough": "2026-12-04T14:20:00.000Z",
       "granularity": "day",
       "timeZone": "Asia/Shanghai",
       "timeZoneOffset": "+08:00",
@@ -1898,7 +1926,7 @@
         { "key": "t3:host-beta", "source": "T3 · host-beta", "group": "t3", "lastSuccessAt": "2026-12-04T14:17:00.000Z", "status": "fresh", "stale": false, "error": null },
         { "key": "t3:host-control", "source": "T3 · host-control", "group": "t3", "lastSuccessAt": "2026-12-04T14:19:00.000Z", "status": "fresh", "stale": false, "error": null }
       ],
-      "spend": { "rollupPaused": true, "observedAt": "2026-12-04T14:06:00.000Z", "todayObservedAt": "2026-12-04T14:06:00.000Z", "pricedUsd": 865.15, "pricedSteps": 462, "unpricedSteps": 19, "unpricedShare": 0.02, "bucketsWithSpend": 14, "bucketsMissingSpend": 16, "partialBackfill": true, "costPerGoalDone": 144.19166666666666, "costPerMergedPr": 21.101219512195122 },
+      "spend": { "rollupPaused": true, "observedAt": "2026-12-04T14:06:00.000Z", "todayObservedAt": "2026-12-04T14:06:00.000Z", "pricedUsd": 865.15, "pricedSteps": 462, "unpricedSteps": 19, "unpricedShare": 0.02, "bucketsWithSpend": 14, "bucketsMissingSpend": 16, "partialBackfill": true, "costPerGoalDone": 144.19166666666666, "mergedPrs": 41, "costPerMergedPr": 21.101219512195122 },
       "ownerInteractionsPerUnit": { "ownerInteractions": 54, "decisionPrompts": 27, "typedMessages": 28, "cardAnswers": 26, "cardPrompts": 27, "mergedPrs": 41, "completedGoals": 6, "value": 1.32, "hostCount": 3, "ownerResponses": 54, "observedDays": 14, "interactionsPerDay": 5.4, "decisionPromptsPerDay": 2.1, "coverageStartAt": "2026-11-04T14:20:00.000Z", "observedThroughAt": "2026-12-04T14:20:00.000Z", "source": "native_t3", "interactionsPerMergedPr": 1.32, "interactionsPerGoalDone": 9.0, "responsesPerMergedPr": 1.32 },
       "weeklyGoalsHit": { "rate": 0.67, "completed": 2, "total": 3 },
       "goalCycleTime": { "medianHours": 17.5, "sampleCount": 2, "windowDays": 30 },
@@ -1910,6 +1938,7 @@
       "range": "custom",
       "from": "2026-12-01T16:00:00.000Z",
       "to": "2026-12-04T14:20:00.000Z",
+      "countedThrough": "2026-12-04T14:20:00.000Z",
       "granularity": "day",
       "timeZone": "Asia/Shanghai",
       "timeZoneOffset": "+08:00",
@@ -1929,7 +1958,7 @@
         { "key": "t3:host-beta", "source": "T3 · host-beta", "group": "t3", "lastSuccessAt": "2026-12-04T14:17:00.000Z", "status": "fresh", "stale": false, "error": null },
         { "key": "t3:host-control", "source": "T3 · host-control", "group": "t3", "lastSuccessAt": "2026-12-04T14:19:00.000Z", "status": "fresh", "stale": false, "error": null }
       ],
-      "spend": { "rollupPaused": true, "observedAt": "2026-12-04T14:06:00.000Z", "todayObservedAt": "2026-12-04T14:06:00.000Z", "pricedUsd": 136.4, "pricedSteps": 66, "unpricedSteps": 3, "unpricedShare": 0.02, "bucketsWithSpend": 3, "bucketsMissingSpend": 0, "partialBackfill": false, "costPerGoalDone": 136.4, "costPerMergedPr": 17.05 },
+      "spend": { "rollupPaused": true, "observedAt": "2026-12-04T14:06:00.000Z", "todayObservedAt": "2026-12-04T14:06:00.000Z", "pricedUsd": 136.4, "pricedSteps": 66, "unpricedSteps": 3, "unpricedShare": 0.02, "bucketsWithSpend": 3, "bucketsMissingSpend": 0, "partialBackfill": false, "costPerGoalDone": 136.4, "mergedPrs": 8, "costPerMergedPr": 17.05 },
       "ownerInteractionsPerUnit": { "ownerInteractions": 9, "decisionPrompts": 6, "typedMessages": 6, "cardAnswers": 3, "cardPrompts": 6, "mergedPrs": 8, "completedGoals": 1, "value": 1.12, "hostCount": 3, "ownerResponses": 9, "observedDays": 3, "interactionsPerDay": 5.4, "decisionPromptsPerDay": 2.1, "coverageStartAt": "2026-11-04T14:20:00.000Z", "observedThroughAt": "2026-12-04T14:20:00.000Z", "source": "native_t3", "interactionsPerMergedPr": 1.12, "interactionsPerGoalDone": 9.0, "responsesPerMergedPr": 1.12 },
       "weeklyGoalsHit": { "rate": 0.67, "completed": 2, "total": 3 },
       "goalCycleTime": { "medianHours": 17.5, "sampleCount": 2, "windowDays": 3 },
@@ -1941,6 +1970,7 @@
       "range": "today",
       "from": "2026-12-03T16:00:00.000Z",
       "to": "2026-12-04T14:20:00.000Z",
+      "countedThrough": "2026-12-04T14:20:00.000Z",
       "granularity": "hour",
       "timeZone": "Asia/Shanghai",
       "timeZoneOffset": "+08:00",
@@ -1980,7 +2010,7 @@
         { "key": "t3:host-beta", "source": "T3 · host-beta", "group": "t3", "lastSuccessAt": "2026-12-04T14:17:00.000Z", "status": "fresh", "stale": false, "error": null },
         { "key": "t3:host-control", "source": "T3 · host-control", "group": "t3", "lastSuccessAt": "2026-12-04T14:19:00.000Z", "status": "fresh", "stale": false, "error": null }
       ],
-      "spend": { "rollupPaused": true, "observedAt": "2026-12-04T14:06:00.000Z", "todayObservedAt": "2026-12-04T14:06:00.000Z", "pricedUsd": 61.68, "pricedSteps": 966, "unpricedSteps": 33, "unpricedShare": 0.02, "bucketsWithSpend": 23, "bucketsMissingSpend": 0, "partialBackfill": false, "costPerGoalDone": 61.68, "costPerMergedPr": 20.56 },
+      "spend": { "rollupPaused": true, "observedAt": "2026-12-04T14:06:00.000Z", "todayObservedAt": "2026-12-04T14:06:00.000Z", "pricedUsd": 61.68, "pricedSteps": 966, "unpricedSteps": 33, "unpricedShare": 0.02, "bucketsWithSpend": 23, "bucketsMissingSpend": 0, "partialBackfill": false, "costPerGoalDone": 61.68, "mergedPrs": 3, "costPerMergedPr": 20.56 },
       "ownerInteractionsPerUnit": { "ownerInteractions": 89, "decisionPrompts": 45, "typedMessages": 46, "cardAnswers": 43, "cardPrompts": 45, "mergedPrs": 3, "completedGoals": 1, "value": 29.67, "hostCount": 3, "ownerResponses": 89, "observedDays": 1, "interactionsPerDay": 5.4, "decisionPromptsPerDay": 2.1, "coverageStartAt": "2026-11-04T14:20:00.000Z", "observedThroughAt": "2026-12-04T14:20:00.000Z", "source": "native_t3", "interactionsPerMergedPr": 29.67, "interactionsPerGoalDone": 89.0, "responsesPerMergedPr": 29.67 },
       "weeklyGoalsHit": { "rate": 0.67, "completed": 2, "total": 3 },
       "goalCycleTime": { "medianHours": 17.5, "sampleCount": 2, "windowDays": 1 },

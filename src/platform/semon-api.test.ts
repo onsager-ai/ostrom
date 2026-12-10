@@ -92,6 +92,7 @@ test("spend v2 preserves additive window, scope, model, totals and route fields"
   assert.equal(previous.window.current.cache_unknown_tokens, undefined);
   assert.equal(previous.window.by_scope[0]?.lane, undefined);
   assert.equal(previous.window.by_route, undefined);
+  assert.equal(previous.window.start, undefined);
 
   const raw = semonSpendWindowFixture();
   const { totals, window } = parseSemonSpendV2(raw);
@@ -108,6 +109,7 @@ test("spend v2 preserves additive window, scope, model, totals and route fields"
   assert.throws(() => parseSemonSpendV2({ ...raw, window: { ...raw.window, by_route: [
     { ...raw.window.by_route[0], cache_unknown_steps: -1 },
   ] } }), /invalid window\.by_route\[0\]\.cache_unknown_steps$/);
+  assert.throws(() => parseSemonSpendV2({ ...raw, window: { ...raw.window, end: "2026-11-20" } }), /invalid window\.end$/);
 });
 
 test("spend v2 preserves historical cache estimates and validates their sources", () => {

@@ -246,6 +246,7 @@ const spendV2 = fields({
   window: fields({
     range: nullable(oneOf("today", "7d", "30d", "90d")), from_date: day, to_date: day,
     granularity: oneOf("hour", "day"), tz: nonempty, current: costV2, prior_comparable: costV2,
+    start: optional(timestamp), end: optional(timestamp), as_of: optional(timestamp),
     ...cacheUnknownFields, ...cacheEstimateFields,
     buckets: rows(fields({ ...cacheUnknownFields, ...cacheEstimateFields, bucket: windowBucket, exact_usd: amount, metered_exact_plus_proxy_usd: amount,
       antigravity_list_usd: amount, exact_plus_proxy_usd: amount, total_tokens: count, partial: bool })),
