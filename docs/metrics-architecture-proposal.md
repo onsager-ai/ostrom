@@ -1,7 +1,7 @@
 # Dashboard metrics architecture
 
-**Draft for architecture and owner review, 2026-12-10.** The first slice uses seeded API data.
-The decisions at the end cover the contract, storage, and permission to use live sources.
+**Proposed architecture, 2026-12-10.** The first slice uses seeded API data. The review items
+at the end cover the remaining contract, storage, and live source decisions.
 
 ## Start from Analytics
 
@@ -67,15 +67,15 @@ interval leaves the retained history intact.
 
 ## Metric definitions and query results
 
-Propose strict versioned YAML for definitions and connector registrations, with schema-validated
-JSON for observation transport. [AWB #390](https://github.com/onsager-ai/agent-workbench/pull/390)
+Propose strict versioned YAML for definitions, connector registrations, and accounting policy,
+with schema-validated JSON for observation transport. [AWB #390](https://github.com/onsager-ai/agent-workbench/blob/819fc2badfe4b961ae6aba6c0d918edb29569778/docs/organization-policy-configuration.md#5-owner-decisions-on-format-versioning-and-migration)
 requires strict parsing, independent schema versioning, normalized snapshot hashing, and staged
 migration with rollback for future organization packs. It leaves the pack's version field,
 version pattern, parser, and exact hash encoding unspecified. The linked v0.4 repository
 contract uses top-level `version: 1` and rejects duplicate keys and IDs, unknown fields, includes,
-and exceptions. Follow its integer `version` convention and add a namespaced `kind` to distinguish
-metric definitions from connector registrations, which have independent version sequences. The
-AWB repository reader uses the vendored `yaml` parser with `uniqueKeys: true` and checks decoded
+and exceptions. Follow its integer `version` convention and use a namespaced `kind` for each
+Ostrom document type, with independent version sequences. The AWB repository reader uses the
+vendored `yaml` parser with `uniqueKeys: true` and checks decoded
 string keys. Ostrom adds an explicit core schema and stricter lexical rules. For example, AWB's
 reader permits an explicit core scalar tag where Ostrom rejects all explicit tags. Ostrom also
 hashes a canonical document and pins its inputs separately. AWB's proposed pack hash incorporates
@@ -102,20 +102,22 @@ the future pack format is unverified. [AWB repository contract](https://github.c
   Keep ordered lists such as chart series in authored order. Hash the UTF-8 bytes of the
   [RFC 8785](https://www.rfc-editor.org/rfc/rfc8785) canonical JSON with SHA-256, including
   `kind` and `version`. Comments, YAML formatting, and diagnostic source locations stay out of the
-  hash. Pin the definition hash, connector registration revision, and input snapshot IDs with
-  each result.
+  hash. Pin the definition hash, applicable accounting policy hash, connector registration
+  revision, and input snapshot IDs with each result.
 - **Versions and migration.** Each field addition, including optional fields, and each change
   to field meaning or defaults requires a schema version bump. Definitions and schemas have
   their own revisions and release cadence. Deploy readers for new schemas before activating
   files that use them. Support the current and immediately previous versions side by side (v1
   only at launch). Older pinned results require their exact stored representation and matching
-  version semantics. Migrate by writing a new revision, validating it, comparing results and
-  coverage on the same snapshots, and reviewing the exact candidate hash before activation.
-  Keep prior hashes immutable and select the previous reviewed revision for rollback. An
-  unsupported version or invalid candidate leaves the active revision in place.
+  version semantics. Dry-run the validated candidate, then compare its results and coverage on
+  the same snapshots alongside the active reader. Resolve unexplained differences and promote
+  the exact reviewed hash for each verified scope. Keep prior hashes immutable and select the
+  previous reviewed revision for rollback. An unsupported version or invalid candidate leaves
+  the active revision in place.
 - **Storage and approval.** Keep public defaults in Ostrom's version-controlled configuration and
-  instance-specific registrations in operator-controlled configuration. Persist the approved
-  canonical representation, hash, schema version, and source revision in SQLite for replay.
+  instance-specific registrations and accounting policy in operator-controlled configuration.
+  Persist the approved canonical representation, hash, schema version, and source revision in
+  SQLite for replay.
   The proposed review path has Ostrom maintainers review formula and chart changes in the
   repository, source owners verify stream semantics and scope, and the operator activates the
   exact approved revisions. Credentials stay in their file or secret mount. Registration
@@ -142,7 +144,7 @@ metrics:
     dimensions: [time, lane, product]
     freshness: {watermark: source, maxAge: PT1H}
     coverage: {partial: show_with_reason, missing: gap}
-  - id: cost.total_per_verified_goal
+  - id: cost.window_cash_per_verified_goal
     aggregation: ratio
     numerator: cost.total_usd
     denominator: output.verified_goals
@@ -151,8 +153,8 @@ metrics:
     freshness: {watermark: oldest_required_input}
     coverage: {partial: show_components, missing: gap, zeroDenominator: gap}
 charts:
-  - id: cost.goal_efficiency
-    series: [cost.total_per_verified_goal]
+  - id: cost.window_cash_per_verified_goal_chart
+    series: [cost.window_cash_per_verified_goal]
     kind: line
     grains: [day, week]
     breakdowns: [time]
@@ -161,20 +163,22 @@ charts:
 
 Use the same ratio operation for owner interactions per verified goal. Resolve both operands
 in the defined scope, requested time window, and dimension slice, then divide their aggregates.
-For window spend per verified goal, spend uses usage time and the count uses verification time.
-They share calendar bounds. [Spend by output](#spend-by-output) defines the separate delivery
-cohort and the evidence needed to measure lifetime spend.
+For **Window cash per verified goal**, use cash on the selected service-period or posted-invoice
+basis and count goals by verification time within the same compatible bounds. A usage-valuation
+quotient buckets its numerator by usage time. [Spend by output](#spend-by-output) defines the
+delivery cohort and the evidence needed to measure lifetime spend.
 Recompute at each grain. Coverage, evidence, and freshness follow both operands. A complete
 zero denominator yields an undefined ratio with a reason. Missing inputs leave a gap and show
 available components. A partial lower bound requires an explicit declaration in the definition
 and source evidence for the bound, such as a known positive denominator and a numerator whose
 omitted contributions can only increase it. Cross-source breakdowns require comparable scope
-and an agreed allocation rule. A time-only cost/goal
-definition can still link to independently labeled spend slices and verified goal evidence.
+and an agreed allocation rule. The time-only window cash quotient can link to independently
+labeled spend slices and verified goal evidence.
 
 A query returns bucket bounds and timezone, values and units, aggregate parts, active definition
-hash, source watermarks, state and cause, and bounded evidence pointers. `zero` requires complete
-source coverage and a measured zero or a proven empty event set. `partial` indicates known gaps.
+and applicable accounting policy hashes, source watermarks, state and cause, and bounded evidence
+pointers. `zero` requires complete source coverage and a measured zero or a proven empty event
+set. `partial` indicates known gaps.
 `missing` means no usable value. Freshness is independent: a previously complete value can be
 `stale`. Calendar buckets use the requested zone with explicit bounds. Source-day billing and
 adoption data retain their native windows and only compose into compatible buckets.
@@ -194,7 +198,7 @@ dimension. Extra breakdowns like currency, channel, and stage are typed fields i
 | Output · Duhem-passed merged PRs | GitHub `repo_id, pr_id, merged_at, merged_head_sha` and verification verdict with `tested_sha, suite_version, result`. Count distinct merges with a required passing verdict for the actual merged change using an attested SHA mapping if needed. Distinguish missing verdict evidence from a recorded failure. | L*, P* |
 | Owner load · Interactions/verified goal | Ostrom normalized owner interaction `interaction_id, occurred_at, kind, actor_class` and verified goals. Distinct interactions divided by distinct verified goals in the same scope/window. Count recorded owner actions and corrections once, deduplicated across surfaces. Exclude automated updates. Coverage of owner actions outside Ostrom is explicit. | L*, P* |
 | Owner load · Pending decisions age, owner corrections | Ostrom decision `requested_at, resolved_at, authority`: age at cutoff for still-pending owner decisions (count, median/p90, oldest). Count distinct explicit correction events by `interaction_id, occurred_at, corrected_ref`; a correction references an earlier decision or delivery claim. | L, P* |
-| Cost · Total fixed + metered infrastructure and token costs, total cost/verified goal | Proposed Semon total-cost fact for one scope, window, and accounting basis. Read the authoritative USD value and its coverage, then divide by verified goals in that same scope and window. Show published components and alternate valuations. | Time only for all-in metrics pending shared cost allocation |
+| Cost · Total cash, window cash per verified goal | Read the proposed authoritative Semon cash fact for the fixed infrastructure, metered infrastructure, and token charge classes with its coverage. Divide by the count of verified goals in the same scope and compatible window. Show published cash components and label usage valuations separately. | Time only for all-in metrics pending shared cost allocation |
 | Cost · Spend slices and price coverage | Semon billing charge classes and normalized `priced_tokens, eligible_tokens, model, harness, host` plus valuation classes and supported spend totals. Divide compatible published counts. Show infrastructure by charge type, service/host where sourced, and currency. Show exact, proxy, range, plan amortization, and list-price equivalents with their bases. | Infra X*; token L*, P*, M, H, X |
 | Flow · Lane idle hours | Ostrom roster eligibility and observed lane state intervals. Union observed idle intervals within enrolled time, with disconnected intervals marked unknown. Expose observed hours alongside eligible hours. | L, P* |
 | Flow · Queue depth and wait | Ostrom queue `item_id, enqueued_at, started_at, ended_at, outcome`. Depth at cutoff or maximum per bucket. Wait percentiles for started items with both timestamps. Show age of still-waiting items separately and keep cancellations classified. | L, P*, X* where queue is bound to a host |
@@ -269,8 +273,8 @@ subtotal of confirmed, attributable, nonoverlapping components, with the reason 
 class or bounds. With no usable components, return a missing value. A subtotal with
 unresolved signed adjustments has no guaranteed direction relative to the final total.
 
-**Time and allocation.** Propose a fixed UTC service-day calendar with half-open midnight
-boundaries, independent of display timezone. Keep source service, posting, and payment
+**Time and allocation.** Use the accounting policy's `fixedBillingCalendar` for half-open
+service-day bounds, independent of display timezone. Keep source service, posting, and payment
 dates distinct. The posted-invoice basis groups reconciled paid charges by posting period.
 The service-period basis groups those charges by their supported service period or by
 explicitly agreed allocations, counted once per basis. Use equal daily allocation only for
@@ -286,8 +290,8 @@ An unsupported source period or grain provides no implicit proration.
 
 Semon publishes totals and components only for agreed combinations of scope, grain, and
 basis, including their coverage and pins. Ostrom caches the published facts by canonical
-key and immutable snapshot and computes ratios from same-cohort operands. A request that
-cannot use a compatible pinned fact returns a missing total with the specific mismatch
+key and immutable snapshot and computes window quotients from compatible bounds and scope.
+A request that cannot use a compatible pinned fact returns a missing total with the specific mismatch
 (scope, window/grain, currency, or basis), plus any available labeled slices.
 
 ### Semon handoff and elapsed-stage accounting
@@ -322,6 +326,33 @@ thinking or idle. For a cohort, sum per-item elapsed with cohort size and covera
 as task-hours, and let the viewer drill into the recorded intervals.
 
 ## Spend by output
+
+### Accounting policy configuration
+
+An operator-controlled YAML document of kind `ostrom.metrics.accounting`, schema version 1,
+uses the [same parsing, hashing, and promotion contract](#metric-definitions-and-query-results)
+as metric definitions. Its root contains `kind`, `version`, a stable namespaced `id`, and the six
+required fields below. These are typed reporting settings consumed by Ostrom and Semon. AWB's
+typed `when` and `decide` rules govern agent actions. The accounting document has one selected
+revision per reporting scope, with no defaults, includes, or implicit overrides.
+
+| Field | Type and required behavior |
+| --- | --- |
+| `outputs` | Closed mapping of `merge`, `goal`, and `task` to string IDs of source-typed delivery criteria. A verified forge merge qualifies as a standalone output at `merged_at`. A verified goal qualifies at accepted `verified_at` and rolls up its owned work. A standalone task qualifies only at a recorded acceptance event for its deliverable. Task closure by itself measures flow. |
+| `coordination` | Closed string enum. Show evidenced coordination and administrative work separately as unallocated overhead. Include direct review when evidence binds it to the output. |
+| `attribution` | Closed string enum. Assign at most one evidenced primary output per canonical event and accounting basis. Report ambiguous or indivisible shared work as unassigned, with its reason. |
+| `correctionWindow` | Required ISO 8601 duration string in positive whole days, within the retained detail horizon. Measure it from accepted delivery time. The lifetime is provisional through the open correction window and finalized at its end. |
+| `headline` | Closed string enum. Compute the headline from complete finalized lifetimes and display finalized and excluded counts adjacent to every headline. |
+| `fixedBillingCalendar` | String ID of a registered service-day calendar defining half-open days for fixed cash allocation. Resolve midnight boundaries independently of the viewer's timezone. |
+
+Validate criterion, mode, and calendar IDs against the supported v1 values. A criterion must
+resolve to the named output type and its authoritative delivery timestamp and evidence. Reject missing fields,
+unknown IDs, incompatible contracts, and durations outside the retention bound. The public
+proposal defines field types and reporting behavior. The operator supplies the selected values
+in private configuration when implementation is ready. Retain the source revision and field
+locations alongside the normalized hash. Semon and Ostrom pin the same policy hash and
+reporting scope with classifications and derived results. Review the effective scope, input
+revisions, and adapter capabilities with the candidate before activation.
 
 ### Source facts and attribution
 
@@ -374,9 +405,9 @@ references, source snapshots, and rule revision. Apply evidence in this order.
 
 ### Lifetime, overhead, and delivery
 
-Give each event one primary destination per basis. It can be a PR, direct task or goal
-work, known overhead, or unassigned. Roll up by distinct event keys. A goal includes
-its distinct owned PRs and direct work, including direct work of owned tasks without
+Apply `attribution` to classify each event as output work, overhead, or unassigned for its
+basis. Roll up by distinct event keys. A goal includes its distinct owned PRs and direct work,
+including direct work of owned tasks without
 a primary PR. A task view can include its owned PRs. A parent or stacked PR may link to
 a child PR, with costs kept at each event's primary PR. Count each key once in a broader
 total even when several links reach it. At each rollup level, count an output under one
@@ -390,8 +421,8 @@ fact after resuming keeps its original key. Genuine new invocations add events e
 the work retries the same step. A new assignment or lane owner takes effect prospectively.
 Historical changes require an evidenced, versioned correction to both affected rollups.
 
-Recommend separate overhead for general coordination, Chief of Staff thread coordination,
-explicitly classified review or admin overhead, and evidenced spend-bearing idle activity.
+Apply `coordination` to general coordination, administrative reviews, and evidenced spend-bearing
+idle activity.
 An explicitly bound unit of delivery work in a coordinating thread can belong to its
 output. A genuine review has a recorded PR-specific assignment or an evidenced link from
 review activity to the exact forge PR or review event. A mention or a reviewer role alone
@@ -399,19 +430,15 @@ leaves the target unknown. General review with evidence of administrative purpos
 overhead. Missing context stays unassigned. Idle time without measured usage contributes
 no spend, and an observation gap remains unknown.
 
-Recommend merge time for PR delivery and accepted verification time for goal delivery.
-Count tasks as an independent output type only if the owner approves a completion criterion
-and durable evidence for standalone deliverables. A task closing timestamp establishes
-closure. Keep in-progress, closed-unmerged, and reopened work outside the delivered cohort
-until the criterion is met. A reopen before delivery keeps the same ID. If accepted delivery
-is formally withdrawn, correct that cohort and count the output once at its next accepted
+Use the configured `outputs` criteria to enter the delivery cohort. Keep in-progress,
+closed-unmerged, and reopened work outside the cohort until its criterion is met. A reopen before
+delivery keeps the same ID. If accepted delivery is formally withdrawn, correct that cohort and
+count the output once at its next accepted
 delivery. Use a new output ID for independently accepted follow-up work.
 
-Propose a 30-day correction window after delivery, within the retained detail horizon.
-For longer-running outputs, lifetime coverage depends on retained contributions from before
-that horizon or on republished source facts. Label the lifetime provisional until
-the window closes. Accept evidenced late events, linked follow-up within the same delivery,
-and pricing or attribution revisions during the window. Close at the boundary with the latest
+For longer-running outputs, lifetime coverage depends on retained contributions or republished
+source facts. During `correctionWindow`, accept evidenced late events, linked follow-up within
+the same delivery, and pricing or attribution revisions. Close at the boundary with the latest
 published coverage, including any unresolved gaps. A later change is a versioned restatement
 from authoritative source facts. Keep the original cohort snapshot addressable within
 retention. Revisions preserve usage and delivery times unless source evidence corrects them.
@@ -425,11 +452,15 @@ retention. Revisions preserve usage and delivery times unless source evidence co
   grain. Keep unknown-time usage outside the time buckets. Report missing coverage where a
   compatible reconciliation is unavailable.
 - **Delivered outputs.** Select distinct outputs of one type by delivery time. Show the median
-  and distribution of individual lifetime spend, including work from earlier days. Show
-  sample size, total delivered, counts with partial, missing, and provisional lifetimes,
-  valuation basis, and source freshness. Start the headline distribution with complete,
-  finalized lifetimes. Show any provisional distribution separately with its own sample
-  size. An output with unknown cost never enters as a zero.
+  and distribution of individual lifetime spend, including work from earlier days. Apply
+  `headline` to the estimate. Place the included sample size, finalized and excluded counts,
+  total delivered, valuation basis, and freshness beside it. `finalized` counts every output
+  past its correction boundary, including finalized outputs excluded for incomplete coverage.
+  Count each excluded output once and show its reasons, including provisional, partial, and
+  missing lifetimes. Beside the estimate, show the finalization lag from completion time using
+  `correctionWindow`. Explain that excluding incomplete lifetimes can bias the median low when
+  long-running work extends beyond retained history. Show any provisional distribution
+  separately with its own sample size. An output with unknown cost never enters as a zero.
 - **Coverage.** For the requested scope, window or lifetime, and basis, show explicitly linked
   and inferred usage events over all eligible distinct canonical events, including overhead
   and unassigned. Show classified overhead and unassigned counts separately. A token-weighted
@@ -440,12 +471,15 @@ retention. Revisions preserve usage and delivery times unless source evidence co
   spend. If the eligible population is unknown, show observed counts and unknown coverage.
   For a partial lifetime, show which periods, sources, or links are missing.
 
-The old ratio divides spend recorded during a window by the number finished during that
-window. Call it **Window spend per completion** if retained. It can rise when work is underway
+**Window spend per completion** divides spend recorded during a window by the number finished
+during that window. Name the measure and completion type when labeling the view, such as
+**Window cash per verified goal**. It can rise when work is underway
 with few deliveries and fall when several outputs finish in a later window than the work
 that incurred most of their spend.
 The numerator includes any overhead and unassigned spend in its defined scope. With zero
 verified completions the ratio is undefined. Lifetime cost needs the event-to-output join.
+
+The following public example illustrates the cohort clock.
 
 Ostrom PR **#1139** (GitHub PR ID `5747688862`) opened at **04:41:02 UTC** on Dec 10, 2026,
 received a recorded review at **04:43:50 UTC**, and merged at **05:58:57 UTC** at merge commit
@@ -457,29 +491,41 @@ the timeline. The public evidence supplies neither that usage join nor a PR cost
 [Review](https://github.com/onsager-ai/ostrom/pull/1139#pullrequestreview-6273910889) ·
 [Merge commit](https://github.com/onsager-ai/ostrom/commit/44750e609932e7bdce3aa00c0a0b2d43965e1c84)
 
-### Owner choices and first slice
+### Semon lineage build plan
 
-- **Outputs and delivery.** Start with merged PRs. Add verified goals once owned PRs and direct
-  work can be joined. Choose whether evidence-backed standalone tasks get their own delivery
-  cohort, and confirm the reopen and finalization rules.
-- **Overhead.** Show it beside output and unassigned spend without spreading it across
-  deliverables. Charging a share to outputs requires an owner-approved allocation and a named
-  reporting basis.
-- **Cross-output work.** Start with one evidenced primary destination per event and leave
-  unresolved shared work unassigned. Splitting work by independently identified steps can
-  assign each step once. Fractional allocation of indivisible events would need approved
-  weights and Semon reconciliation. Multi-output tags can support discovery while additive
-  totals use the primary destination.
+1. **Pin the export contract.** Semon maps the pinned ASI step, turn, session, and T3 lineage
+   fields above into qualified event keys, event time, evidence, and usage and pricing coverage.
+   Agree the supported origins and history, revision and withdrawal rules, and snapshot boundaries.
+   Prove key stability through replay, recovery, and cross-host imports. Use exclusive native
+   model steps and attributed managed Google turns. Ostrom supplies versioned event-to-output
+   classifications from assignment, forge merge and verification evidence, and bounded delegation
+   links. Verify PR delivery first. Goal and task cohorts depend on evidenced ownership and
+   acceptance records respectively.
+2. **Reconcile the seeded slice.** Ostrom owns the fixture below and the cohort assertions.
+   Semon joins classifications below `agg_task_usage`, then checks that output, overhead, and
+   unassigned reconcile to the canonical spend total and coverage on the same snapshot, scope,
+   grain, and basis. Exercise overlapping task paths, corrections, replay, and unknown prices.
+   Duhem checks that the dashboard renders the same result and adjacent headline counts with
+   the existing seeded API gate.
+3. **Shadow before publishing.** With authorized read access, Semon and Ostrom compare candidate
+   event-time totals and coverage alongside the current spend reader. Trace a retained verified
+   merge from deduplicated usage to delivery, including the finalized or excluded state, and
+   account for unmatched keys, missing history, ambiguous lineage, and pricing gaps. Enable the
+   first live cohort only when both source owners sign off on the pinned export and scopes, the
+   fixture and parity checks pass, compatible totals reconcile with explained gaps, and that
+   retained example is reproducible. Keep the prior reader and policy revision available for
+   rollback. Private billing uses its own reconciled cash contract and access decision.
 
 For the first seeded review, use a PR with failed work on an earlier day, a resumed descendant,
-a subsequent review on another day, and merge on a third day. Include duplicate replay, a
-dated reassignment, a task and two goal paths pointing to the same PR, ambiguous shared work,
-an older revision after a correction, and a missing price. Check that unique events reconcile
-across output, overhead, and unassigned, the merge cohort reports the observed lifetime and
-its coverage, and reopens and late corrections change membership or value once. The first
-approved slice would show event-time spend and a PR delivery cohort using explicit links
-and uniquely evidenced lineage. Live use depends on the pinned Semon export and a
-reconciled example.
+a subsequent direct review on another day, and a verified merge on a third day. Include duplicate
+replay, a dated reassignment, a task and two goal paths pointing to the same PR, ambiguous shared
+work, an older revision after a correction, and a missing price. Check that unique events
+reconcile across output, overhead, and unassigned, the merge cohort reports the observed lifetime
+and its coverage, and reopens and late corrections change membership or value once. Query just
+before and at the correction boundary to verify headline eligibility. When goal and task cohorts
+are added, assert that only the owning goal includes the PR and a task closure stays outside the
+cohort until its acceptance event. The first slice shows event-time spend and a PR delivery
+cohort using explicit links and uniquely evidenced lineage.
 
 ## Seeded cases and display
 
@@ -499,8 +545,9 @@ Seed an invoice snapshot with two identical line rows. Reconcile both against th
 and preserve both through replay and whole-invoice replacement. Move a service period in a
 new revision, then verify the old allocation disappears, the replacement and affected totals
 appear together, and a stale replay cannot restore the old value. Ostrom renders the pinned
-fixture facts and computes the ratio. The producer handoff and allocation rules require
-confirmation with both source owners.
+fixture facts and computes window cash per verified goal. Change the viewer's timezone and
+verify that fixed service-day allocation boundaries stay fixed. Confirm the producer handoff
+and which source periods support daily allocation with both source owners.
 
 Keep `adoption_snapshot`, `adoption_traffic_daily`, `adoption_publication_event`, and
 `adoption_page_view` as sources where their keys and windows fit. For cumulative stock, use an
@@ -533,7 +580,7 @@ A selected bucket opens the filtered components, source ages, partial coverage, 
 This text sketch shows the order for a single column.
 
 > **Cost · 7 days**\
-> Total USD per verified goal\
+> Window cash per verified goal · USD\
 > Dec 10 $3.50 · 1 verified goal\
 > Dec 11 Gap · billing snapshot missing\
 > Time ▾  Coverage ▾
@@ -592,9 +639,9 @@ records under their policies. Count days from observation or rollup end, except 
 | --- | --- | --- |
 | Latest normalized observations and Semon fact cache | 90 days, including the boundary counter baseline | Covers monthly review and a prior comparable window with room for corrections. |
 | Superseded revisions and the snapshot manifests that reference them | 30 days after supersession | Supports recent comparisons and correction diagnosis while bounding the extra copies. |
-| Tombstones | 120 days after withdrawal | Keeps delete markers beyond the 90-day detail window and the 30-day correction window. Enforce the accepted ingestion bounds after pruning so an expired replay cannot revive a withdrawn row. |
+| Tombstones | 120 days after withdrawal | Keep delete markers beyond the retained detail horizon and `correctionWindow`. Enforce the accepted ingestion bounds after pruning so an expired replay cannot revive a withdrawn row. |
 | Daily and weekly rollups with coverage and pins | 400 days | Covers year-over-year trends at a lower row count than detailed observations. Corrections outside retained detail require an authoritative republished fact before updating a rollup. |
-| Approved definition and registration revisions | Active revisions while in use, retired revisions for at least 400 days after last use and as long as any retained result references them | Keeps small configuration records available for audit and rollback. |
+| Approved definition, registration, and accounting policy revisions | Active revisions while in use, retired revisions for at least 400 days after last use and as long as any retained result references them | Keeps small configuration records available for audit and rollback. |
 
 For initial sizing, 10,000 normalized observation/revision rows per day at roughly 1 KiB per
 indexed row imply about 0.9 GiB for 90 days of detail before WAL, backups, and rollups. Estimate
@@ -617,7 +664,7 @@ viewer. Restricted evidence is withheld under the existing authorization rules.
 
 ## Review decisions and schedule
 
-1. **Contract and format.** Technical review of the v1 definition and connector registration
+1. **Contract and format.** Technical review of the v1 definition, registration, and accounting policy
    formats, including who approves revisions, and source-owner confirmation of stream guarantees.
 2. **Storage and evidence.** Review SQLite with existing domain projections for the first slice,
    the proposed retention numbers, and which authorized roles may open evidence drill-ins.
@@ -625,13 +672,12 @@ viewer. Restricted evidence is withheld under the existing authorization rules.
    to Semon and ratios to Ostrom. Changing that split would require an explicit owner decision
    to let Ostrom own the all-in USD aggregation from provider and Semon inputs. That alternative
    is outside this proposal's scope.
-4. **Headline metric meanings.** Resolve verification and correction evidence, which actions
-   count as owner interactions, and confirm the proposed UTC service-day calendar separately
-   from the display timezone. Review which source periods support daily allocation and which
-   stay at invoice or native service-period grain, including shared infrastructure and
-   subscriptions. Keep the all-in cost per verified goal ratio time-only until a common
-   allocation supports finer attribution. Confirm the
-   [output, delivery, and overhead choices](#owner-choices-and-first-slice) for usage spend.
+4. **Headline metric meanings.** Confirm source evidence for verification, task acceptance,
+   and corrections, and which actions count as owner interactions. Review which source periods
+   support daily allocation under `fixedBillingCalendar` and which stay at invoice or native
+   service-period grain, including shared infrastructure and subscriptions. Keep **Window cash
+   per verified goal** time-only until a common allocation supports finer attribution. Apply the
+   approved semantics in the [accounting policy contract](#accounting-policy-configuration).
 5. **Live source access.** Source owners confirm fields, evidence scope, and supported dimensions.
    Each live connector requires separate authorization for its permitted data and credentials.
    Private billing awaits provider design and explicit owner authorization.
@@ -645,6 +691,7 @@ ownership, new access or permissions, and live private billing, through the exis
 | Public docs-only draft by Dec 10, 18:00 UTC | 2–4 from brief | Current views and seeded layout available |
 | Architecture and source-owner review, design decisions | 8–24 after draft, availability dependent | Review the contract and confirm source capabilities before implementing the selected design. |
 | Seeded connector, definition, query and parity slice | 12–20 after approval | Approved interfaces, storage and metrics semantics. Uses hosted CI and synthetic API evidence. |
+| Semon output lineage and first delivery cohort | Estimate after the export contract review | Stable qualified keys and scoped evidence, verified merge mapping, hosted fixtures and reconciliation, and an authorized shadow comparison. See the [build plan](#semon-lineage-build-plan). |
 | Semon stage/spend mapping, adoption and optional monitoring | 16–32 after source contracts and scoped approvals | Published fields and alert retention confirmed. Provider access separately authorized. |
 | Total-cost feed and live billing | Estimate after source contracts and access decision | New Semon total-cost contract, provider research, reviewed auth and scope, currency and valuation policy, and source-owner agreement. |
 
