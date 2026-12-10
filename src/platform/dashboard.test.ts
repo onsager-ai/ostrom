@@ -8334,7 +8334,7 @@ test("Analytics Cost shows one Today spend total with comparison dates in Info",
     assert.equal(spendCards[0]?.querySelector(".kpi-val")?.textContent, "$4.00");
     assert.equal(spendCards[0]?.dataset.drillTarget, "spend");
     assert.match(spendCards[0]?.querySelector(".pill")?.textContent ?? "", /^[+-]\d/);
-    assert.match(previewText(panel), /Cost per goal done unavailable — no goals completed in this period/);
+    assert.match(previewText(panel), /Cost per goal done unavailable — spend and goal counts don’t have matching verified time bounds/);
     assert(!panel.querySelectorAll(".analytics-multiple").some(({ dataset }) => dataset.metric === "costPerGoalDone"));
     assertNoCostJargon(panel);
     assert.doesNotMatch(previewText(spendCards[0]!), /as of|updated|synced|UTC|Asia\//i);
@@ -8625,7 +8625,9 @@ test("Analytics Cost sparks only finite hourly observations and keeps the freshn
 test("Analytics Cost shows yesterday’s matching hour and one readable factory error", async (t) => {
   const now = "2026-12-03T15:30:00Z";
   const fixture = analyticsFixture(t, now);
-  fixture.store.createLane({ slug: "release", name: "Release Engineering" });
+  const laneId = fixture.store.createLane({ slug: "release", name: "Release Engineering" }).id;
+  fixture.store.setGoal({ laneId, statement: "Ship the candidate", metricName: "Releases", metricTarget: 1 });
+  fixture.store.completeGoal(laneId);
   const raw = semonSpendV2Fixture(now, { range: "today", granularity: "hour" });
   const report = parseSemonSpendV2({ ...raw, buckets: { ...raw.buckets,
     hourly_48h: [{ bucket: "2026-12-02T14", ...raw.window.prior_comparable }] },
@@ -8652,6 +8654,8 @@ test("Analytics Cost shows yesterday’s matching hour and one readable factory 
   await browserTurn();
   assert.equal(panel.querySelector(".load-error"), undefined);
   assert.equal(panel.querySelector(".kpi-val")?.textContent, "$4.00");
+  assert.match(previewText(panel), /Cost per goal done unavailable — spend and goal counts don’t have matching verified time bounds/);
+  assert(!panel.querySelectorAll(".kpi-cell").some(({ dataset }) => dataset.drillTarget === "cost-per-goal"));
   const chart = panel.querySelectorAll(".analytics-multiple").find(({ dataset }) => dataset.metric === "pricedUsd")!;
   assert.deepEqual(chart.querySelectorAll(".analytics-compare-item").map(previewText), ["Today", "Yesterday"]);
   assert(chart.querySelectorAll("rect").some(({ attrs }) => attrs.get("fill") === "var(--trend-spend)"));
@@ -8672,6 +8676,7 @@ test("Analytics Cost shows yesterday’s matching hour and one readable factory 
   const inspected = chart.dataset.selected;
   lane.events.get("click")?.();
   assert.match(previewText(breakdown), /Semon reporting period \(UTC\).*2026-12-03T00:00:00Z to 2026-12-03T15:20:30Z \(end excluded\) · As of 2026-12-03T15:20:30Z.*Recorded spend \$4\.00/);
+  assert.match(previewText(breakdown), /Prior lane spend is unavailable/);
   previewNodes(breakdown).find(({ textContent }) => textContent === "Back to chart")?.events.get("click")?.();
   assert.equal(selector.value, "Lane");
   assert.equal(chart.dataset.selected, inspected);

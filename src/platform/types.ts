@@ -758,6 +758,8 @@ export interface FactoryRangeMetrics extends CalendarZone {
   range: typeof factoryRanges[number] | "custom";
   from: string;
   to: string;
+  /** Exclusive cutoff used for the Factory goal and merge counts. */
+  countedThrough: string;
   granularity: typeof factoryGranularities[number];
   s5BaselinePerDay: number | null;
   s5BaselinePerBucket: number | null;
@@ -774,6 +776,7 @@ export interface FactoryRangeMetrics extends CalendarZone {
     stale?: boolean; todayStale?: boolean;
     estimatedUsd?: number; usdEstimated?: boolean;
     completedGoals?: number; mergedPrs?: number;
+    goalCostWindowUnverified?: boolean;
     costPerGoalDone: number | null;
     costPerMergedPr: number | null; bucketsWithSpend: number; bucketsMissingSpend: number; partialBackfill: boolean;
     missingReason?: string; missingSince?: string | null };
@@ -958,6 +961,10 @@ export interface AnalyticsSummary extends Pick<FactoryRangeMetrics, "range" | "f
       priorInteractionsPerMergedPr: number | null;
     } | null;
     mergedPrsByRepo: { repository: string; current: number; prior: number }[];
+    repositoryWindow?: {
+      current: { from: string; to: string; total: number };
+      prior: { from: string; to: string; total: number } | null;
+    };
   };
   cost: {
     digest: AnalyticsSpendDigest | null;

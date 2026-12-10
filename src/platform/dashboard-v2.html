@@ -966,8 +966,9 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
 .analytics-info > summary { cursor: pointer; width: fit-content; padding: 10px 8px; min-width: 44px }
 .analytics-info-copy { display: none }
 .analytics-info .analytics-info-copy, .analytics-info-popover .analytics-info-copy { display: block }
-.analytics-breakdown { display: grid; gap: 6px; min-width: 0; overflow-wrap: anywhere }
-.analytics-breakdown label { display: flex; flex-wrap: wrap; align-items: center; gap: 8px }
+.analytics-multiple, .analytics-breakdown { grid-template-columns: minmax(0, 1fr); min-width: 0 }
+.analytics-breakdown { display: grid; gap: 6px; overflow-wrap: anywhere }
+.analytics-breakdown label { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; min-width: 0 }
 .analytics-breakdown select {
   min-width: 44px; max-width: 100%; border: 1px solid var(--muted); border-radius: var(--radius-button);
   padding-inline: 8px; background: var(--surface);
@@ -5231,11 +5232,14 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
   }
   function analyticsChartBreakdown(label, selection, dimension, zone, offset) {
     const { name, unavailable, context, entries = [] } = dimension;
+    if (unavailable) {
+      return { root: group("div", "analytics-breakdown",
+        el("p", `Total only. The source has ${unavailable}.`, "muted analytics-breakdown-limit")) };
+    }
     const picker = el("select");
     picker.setAttribute("aria-label", `${label} breakdown`);
-    const option = el("option", unavailable ? `${name} · ${unavailable}` : name);
+    const option = el("option", name);
     option.value = name;
-    option.disabled = Boolean(unavailable);
     picker.append(el("option", "Total"), option);
     const status = el("p", "", "muted");
     status.setAttribute("role", "status");
@@ -5247,7 +5251,7 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
     let matches = new Map();
     const date = (row) => bucketDisplay(row, zone);
     function render() {
-      const active = !unavailable && selection.breakdown === name;
+      const active = selection.breakdown === name;
       picker.value = active ? name : "Total";
       status.hidden = !active;
       detail.hidden = !active;
@@ -5439,7 +5443,7 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
         ...(badge ? [badge] : []), ...(status ? [note(status)] : []),
         ...(chartHasUnpricedSteps(row)
           ? [note(`Partial pricing · ${number(row.unpricedSteps)} of ${number(row.pricedSteps + row.unpricedSteps)} steps without a price`)] : []));
-      breakdown?.inspect(row, prior[index]);
+      breakdown?.inspect?.(row, prior[index]);
     }
     return { card, inspect };
   }
@@ -5478,7 +5482,7 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
     intervalStatus.setAttribute("role", "status");
     if (breakdowns) selection.updateBreakdown = () => {
       scrub.classList.toggle("analytics-inspected-range", selection.breakdown === "Lane" || selection.breakdown === "Repository" || Boolean(selection.bucket));
-      for (const breakdown of breakdowns) breakdown.render();
+      for (const breakdown of breakdowns) breakdown.render?.();
     };
     function inspect() {
       const row = rows[index];
@@ -5537,11 +5541,13 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
     return { from, through, count: deliveryCount(week) };
   }
   function deliveryRepositoryCoverage(delivery, comparing) {
-    const { mergedPrsByRepo, repositoryCurrentTotal, repositoryPriorTotal } = delivery;
+    const { mergedPrsByRepo, repositoryWindow } = delivery;
+    const repositoryCurrentTotal = repositoryWindow?.current.total ?? null;
+    const repositoryPriorTotal = repositoryWindow?.prior?.total ?? null;
     const included = mergedPrsByRepo.reduce((total, { current }) => total + current, 0);
     const priorIncluded = mergedPrsByRepo.reduce((total, { prior }) => total + prior, 0);
     const inconsistent = repositoryCurrentTotal === null || included > repositoryCurrentTotal;
-    const showPrior = comparing && Number.isFinite(repositoryPriorTotal) && priorIncluded <= repositoryPriorTotal;
+    const showPrior = comparing && !inconsistent && Number.isFinite(repositoryPriorTotal) && priorIncluded <= repositoryPriorTotal;
     const attribution = repositoryCurrentTotal === null ? "Repository attribution is unavailable for these bounds."
       : inconsistent ? `Recorded repository rows sum to ${number(included)}. The selected period contains ${number(repositoryCurrentTotal)} merges.`
       : `Rows cover ${number(included)} of ${number(repositoryCurrentTotal)} merges in the selected period.`;
@@ -5552,6 +5558,7 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
         : "Prior repository attribution is unavailable for these bounds.";
     return { rows: inconsistent ? [] : mergedPrsByRepo, inconsistent, showPrior, attribution, priorAttribution };
   }
+  const repositoryBounds = ({ from, to }) => `${from} to ${to} (end excluded)`;
   function deliveryRepositoryBlock({ rows, inconsistent, showPrior, attribution, priorAttribution }, comparing) {
     const chartRows = rows.filter(({ current }) => showPrior || current > 0)
       .map(({ repository, current, prior }) => analyticsRow(repository,
@@ -5589,14 +5596,24 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
     const week = delivery.priorWeek;
     const cutoff = timestamp(observedEnd);
     const repositories = deliveryRepositoryCoverage(delivery, prior.length > 0);
-    const scope = `Selected window · ${timestamp(factory.from)} to ${timestamp(factory.to)} (end excluded)`;
+    const repositoryWindow = delivery.repositoryWindow;
+    const scope = repositoryWindow ? `Current count · ${repositoryBounds(repositoryWindow.current)}.${
+      Date.parse(repositoryWindow.current.to) < Date.parse(factory.to) ? ` Planned end · ${factory.to}.` : ""}` : "";
+    const priorScope = repositories.showPrior ? `Prior count · ${repositoryBounds(repositoryWindow.prior)}.`
+      : repositories.priorAttribution;
     const repositoryBreakdown = {
       name: "Repository",
-      context: repositories.inconsistent ? repositories.attribution : `${scope}. ${repositories.attribution}`,
-      entries: repositories.rows.filter(({ current }) => current > 0).map(({ repository, current }) => {
-        const count = `${number(current)} ${current === 1 ? "PR merge" : "PR merges"}`;
-        return { id: repository, name: repository, label: `${repository} · ${count}`, lines: [scope, count, repositories.attribution] };
-      }),
+      context: [scope, repositories.attribution, prior.length ? priorScope : ""].filter(Boolean).join(" "),
+      entries: repositories.rows.filter(({ current, prior }) => current > 0 || repositories.showPrior && prior > 0)
+        .map(({ repository, current, prior: previous }) => {
+          const count = `${number(current)} ${current === 1 ? "PR merge" : "PR merges"}`;
+          const priorCount = `${number(previous)} ${previous === 1 ? "PR merge" : "PR merges"}`;
+          return { id: repository, name: repository, label: `${repository} · ${count}`, lines: [
+            scope, count, repositories.attribution,
+            ...(repositories.showPrior ? [priorScope, `Prior · ${priorCount}`, repositories.priorAttribution]
+              : prior.length ? [priorScope] : []),
+          ] };
+        }),
     };
     return [
       analyticsKpis(
@@ -5622,6 +5639,7 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
           ? `Prior calendar week · ${week.from} through ${week.through} (${zone}) · ${number(week.count)} PRs merged.`
           : "Prior calendar week unavailable. Seven complete local days are required.")] : []),
       ...(range === "24h" ? [analyticsInfoCopy(`Selected 24h · ${timestamp(factory.from)} through ${cutoff} · ${number(i.mergedPrs)} PRs merged. Partial hours are excluded from matched comparisons.`)] : []),
+      ...(scope && prior.length ? [analyticsInfoCopy(`Repository coverage · ${scope} ${priorScope}`)] : []),
       ...(pairs && pairs.count === (delta.completeHours ?? delta.completeDays) ? [
         analyticsInfoCopy(`Matched ${delta.completeHours !== undefined ? "hours" : "days"} · ${pairs.current} and ${pairs.prior} (${zone}).`),
         analyticsInfoCopy(`PRs merged ${number(delta.mergedPrs)} and ${number(delta.priorMergedPrs)}. Goals done ${number(delta.completedGoals)} and ${number(delta.priorCompletedGoals)}.`),
@@ -5803,7 +5821,8 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
         target: "cost-per-goal", badge: periodBadge(spend.costPerGoalDone, "costPerGoalDone", "priorCostPerGoalDone"),
       }));
     } else if (Number.isFinite(rangeSpend) || Number.isFinite(spend.costPerMergedPr)) {
-      const reason = goalCount === 0 ? "no goals completed in this period · 0 goals"
+      const reason = spend.goalCostWindowUnverified ? "spend and goal counts don’t have matching verified time bounds"
+        : goalCount === 0 ? "no goals completed in this period · 0 goals"
         : !Number.isFinite(rangeSpend) ? `${spendReason} · ${goalDetail}` : goalDetail;
       unitNotes.push(el("p", `Cost per goal done unavailable — ${reason}`, "muted cost-unit-note"));
     }
@@ -5828,11 +5847,13 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
     const laneScope = bounds
       ? `Semon reporting period (${window.timeZone}) · ${bounds.start} to ${bounds.end} (end excluded) · As of ${bounds.asOf}`
       : `Semon reporting period · ${window?.timeZone} · Exact bounds unavailable from this spend response`;
+    const lanePrior = comparing ? "Prior lane spend is unavailable. Semon doesn’t say what dates or activity the prior lane totals cover." : "";
+    const laneContext = lanes.length ? `Semon reports totals for the selected reporting period. ${laneScope}.`
+      : range === "24h" ? "Lane totals are unavailable for the rolling 24-hour period."
+      : "No lane totals are available for this reporting period.";
     const laneSpend = {
       name: "Lane",
-      context: lanes.length ? `Semon reports totals for the selected reporting period. ${laneScope}.`
-        : range === "24h" ? "Lane totals are unavailable for the rolling 24-hour period."
-        : "No lane totals are available for this reporting period.",
+      context: [laneContext, lanePrior].filter(Boolean).join(" "),
       entries: lanes.map((row) => {
         const { lane, name, totalTokens, totalUnpricedTokens } = row;
         const { amount, status, reason } = costPricing(row);
@@ -5842,6 +5863,7 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
           amount ? `Recorded spend ${amount}` : status,
           ...(reason ? [reason] : []),
           ...(totalTokens > 0 ? [`${number(totalUnpricedTokens)} of ${number(totalTokens)} tokens without a price`] : []),
+          ...(lanePrior ? [lanePrior] : []),
         ] };
       }),
     };
@@ -5890,7 +5912,7 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
         analyticsInfoCopy(`Spend ${spendMoney(costDelta.pricedUsd)} and ${spendMoney(costDelta.priorPricedUsd)}. ${costDelta.comparisonBasis !== "semon_window"
           && pairs && pairs.count === (costDelta.completeHours ?? costDelta.completeDays)
           ? `${pairs.current} and ${pairs.prior} (${spendTimeZone}).`
-          : "The spend feed supplies the matched totals. Exact comparison dates are unavailable."}`),
+          : `${bounds ? `Current window · ${bounds.start} to ${bounds.end} (end excluded, ${window.timeZone}). ` : ""}Exact prior comparison bounds are unavailable.`}`),
         ...(Number.isFinite(costDelta.completedGoals) && Number.isFinite(costDelta.priorCompletedGoals)
           ? [analyticsInfoCopy(`Goals in the spend comparison ${number(costDelta.completedGoals)} and ${number(costDelta.priorCompletedGoals)}.`)] : []),
         ...(Number.isFinite(costDelta.mergedPrs) && Number.isFinite(costDelta.priorMergedPrs)
@@ -6686,20 +6708,17 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
       ]);
       const { ownerInteractionsPerUnit, weeklyGoalsHit, goalCycleTime, s5BaselineLabel, s5BaselinePerDay, s5BaselinePerBucket,
         hourlyAvailable, sourceFreshness } = factory;
-      const { priorRange, completeDelta, mergedPrsByRepo } = summary.delivery;
-      const asOf = Math.min(Date.parse(factory.to), Date.parse(dashboard.generatedAt));
+      const { priorRange, completeDelta, mergedPrsByRepo, repositoryWindow } = summary.delivery;
+      const asOf = Date.parse(factory.countedThrough ?? dashboard.generatedAt);
       const rows = deliveryBuckets(analyticsBuckets(factory, dashboard.generatedAt));
       const prior = deliveryBuckets(priorRange?.series ?? []);
       const sameWindow = factory.from === summary.from && factory.to === summary.to && factory.timeZone === summary.timeZone;
-      const repositoryCurrentTotal = sameWindow && deliveryCount(rows) === ownerInteractionsPerUnit.mergedPrs
-        ? ownerInteractionsPerUnit.mergedPrs : null;
       const delta = completeDelta && (({ pricedUsd, priorPricedUsd, costPerGoalDone, priorCostPerGoalDone,
         costPerMergedPr, priorCostPerMergedPr, ...delivery }) => delivery)(completeDelta);
       return { panelFreshness: [factory, dashboard],
-        factory: { ...rangeFields(factory), from: factory.from, to: factory.to, observedEnd: isoTime(asOf), ownerInteractionsPerUnit, weeklyGoalsHit, goalCycleTime, s5BaselineLabel,
+        factory: { ...rangeFields(factory), from: factory.from, to: factory.to, observedEnd: isoTime(Math.min(Date.parse(factory.to), asOf)), ownerInteractionsPerUnit, weeklyGoalsHit, goalCycleTime, s5BaselineLabel,
           s5BaselinePerDay, s5BaselinePerBucket, hourlyAvailable, sourceFreshness },
-        delivery: { completeDelta: delta, mergedPrsByRepo, repositoryCurrentTotal,
-          repositoryPriorTotal: sameWindow && prior.length ? deliveryCount(prior) : null,
+        delivery: { completeDelta: delta, mergedPrsByRepo, repositoryWindow: sameWindow ? repositoryWindow : null,
           priorWeek: Number.isFinite(asOf) ? priorDeliveryWeek(weeks, factory, asOf) : null },
         rows, comparable: comparison(factory, summary), prior,
       };

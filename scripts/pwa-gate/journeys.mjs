@@ -490,6 +490,53 @@ async function costFromHome(page, { phone }) {
   await at(page, "#home");
 }
 
+async function analyticsBreakdownLayout(page) {
+  const assertLayout = async (panel, scrollTarget, notices, chooser) => {
+    await scrollTarget.locator(".analytics-plot").scrollIntoViewIfNeeded();
+    for (const [metric, reason] of Object.entries(notices)) {
+      const card = panel.locator(`[data-metric="${metric}"]`);
+      const notice = card.locator(".analytics-breakdown-limit");
+      await notice.waitFor();
+      assert.equal(await notice.innerText(), `Total only. The source has ${reason}.`, metric);
+      assert.equal(await card.getByRole("combobox").count(), 0, metric);
+    }
+    await panel.getByRole("combobox", { name: chooser, exact: true }).waitFor();
+    const layout = await panel.evaluate((panel) => {
+      const overflow = [];
+      for (const card of panel.querySelectorAll(".analytics-multiple")) {
+        const { left, right } = card.getBoundingClientRect();
+        for (const node of [card, ...card.querySelectorAll(".analytics-breakdown, .analytics-breakdown-limit, label, select")]) {
+          const bounds = node.getBoundingClientRect();
+          if (bounds.left < left - 1 || bounds.right > right + 1 || bounds.left < -1
+            || bounds.right > innerWidth + 1 || node.scrollWidth > node.clientWidth + 1) {
+            overflow.push(`${card.dataset.metric} ${node.tagName}: ${bounds.left}–${bounds.right}, ${node.scrollWidth}/${node.clientWidth}px`);
+          }
+        }
+      }
+      return { width: innerWidth, height: innerHeight, scrolled: scrollY > 0, documentWidth: document.documentElement.scrollWidth, overflow };
+    });
+    assert.deepEqual(layout, { width: 390, height: 844, scrolled: true, documentWidth: 390, overflow: [] });
+  };
+
+  const delivery = page.locator("#analytics-delivery");
+  await assertLayout(delivery, delivery.locator('[data-metric="interactionsPerMergedPr"]'), {
+    completedGoals: "no goal counts by lane",
+    interactionsPerMergedPr: "no interaction and merge counts by lane",
+    ownerInteractions: "no interaction counts by lane",
+    typedMessages: "no message counts by lane",
+    decisionPrompts: "no prompt counts by lane",
+  }, "PRs merged breakdown");
+  assert.match(await delivery.locator(".analytics-scrub-short").getAttribute("title"), /Inspecting \d{4}-\d{2}-\d{2} vs \d{4}-\d{2}-\d{2}/);
+  assert.equal(await page.locator(".analytics-toggle").getAttribute("aria-pressed"), "true");
+
+  const costHash = "#analytics/cost?range=7d&compare=on";
+  await page.goto(`/${costHash}`);
+  await at(page, costHash, "analytics");
+  const cost = page.locator("#analytics-cost");
+  await assertLayout(cost, cost.locator('[data-metric="costPerGoalDone"]'),
+    { costPerGoalDone: "no goal counts by lane" }, "Daily spend breakdown");
+}
+
 async function lanesAndWorkers(page, { phone }) {
   await pick(page, "Lane filter", "All lanes");
   const idle = button(page, /^Idle \(/);
@@ -2166,6 +2213,10 @@ export async function captureJourneys(browser, candidateUrl, output, { viewport,
   if ([390, 1280].includes(viewport.width)) scheduled.push(...ostromOwnerJourneys);
   if (viewport.width === 390) {
     scheduled.push(...sharedOwnerJourneys);
+    for (const colorScheme of ["light", "dark"]) {
+      scheduled.push([`analytics-breakdown-layout-${colorScheme}`, "#analytics?range=7d&compare=on",
+        analyticsBreakdownLayout, { colorScheme, isMobile: true, hasTouch: true }]);
+    }
     if (browserName === "chromium") {
       scheduled.push(["ostrom-owner-refresh", "#home", ownerRefreshPresentation, {
         isMobile: true, hasTouch: true, reducedMotion: "no-preference",

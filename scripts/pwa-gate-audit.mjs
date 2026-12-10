@@ -330,8 +330,9 @@ function statesFor(selectedFlows, widths) {
   }));
 }
 const chromiumStates = statesFor(flows, viewports);
+const analyticsRoute = (tab) => tab === "delivery" ? "#analytics" : `#analytics/${tab}`;
 for (const tab of ["cost", "delivery"]) {
-  chromiumStates.push(...statesFor([[`analytics-ordinary-${tab}`, `#analytics/${tab}?range=7d&compare=on`, async (page) => {
+  chromiumStates.push(...statesFor([[`analytics-ordinary-${tab}`, `${analyticsRoute(tab)}?range=7d&compare=on`, async (page) => {
     const panel = page.locator(`#analytics-${tab}`);
     await panel.locator(".kpi-val").first().waitFor();
     await panel.locator(".analytics-plot").first().waitFor();
@@ -479,7 +480,7 @@ async function inspectAnalyticsParity(page, tab) {
   await chart.locator(".analytics-hit").nth(5).click();
   if (tab === "cost") {
     await chart.locator(".analytics-unpriced").first().waitFor({ state: "attached" });
-    await panel.locator('[data-metric="costPerGoalDone"] select option[value="Lane"]:disabled').waitFor({ state: "attached" });
+    await panel.locator('[data-metric="costPerGoalDone"] .analytics-breakdown-limit').waitFor();
   } else {
     const repository = "example-org/release";
     const row = chart.getByRole("button", { name: `${repository} · 15 PR merges`, exact: true });
@@ -492,7 +493,7 @@ async function inspectAnalyticsParity(page, tab) {
     const listRow = list.locator(".analytics-row").filter({ hasText: repository });
     await listRow.getByText("15 (13)", { exact: true }).waitFor();
     await listRow.getByText("+15.4%", { exact: true }).waitFor();
-    const unsupported = panel.locator('.analytics-multiple select option[value="Lane"]:disabled');
+    const unsupported = panel.locator(".analytics-multiple .analytics-breakdown-limit:visible");
     if (await unsupported.count() !== 5) throw new Error("Delivery must declare all five unsupported Lane dimensions");
     await page.getByRole("button", { name: "About this tab" }).click();
     const info = page.locator("#analytics-mobile-info");
@@ -502,7 +503,9 @@ async function inspectAnalyticsParity(page, tab) {
     await row.click();
     await chart.getByRole("heading", { name: repository, exact: true }).waitFor();
     await chart.getByText("15 PR merges", { exact: true }).waitFor();
-    await chart.getByText(/Selected window · 2026-11-28 00:00 UTC\+8 to 2026-12-04 22:20 UTC\+8/).last().waitFor();
+    await chart.getByText(/Current count · 2026-11-27T16:00:00.000Z to 2026-12-04T14:20:00.000Z.*Planned end · 2026-12-04T16:00:00.000Z/).last().waitFor();
+    await chart.getByText("Prior · 13 PR merges", { exact: true }).waitFor();
+    await chart.getByText(/Prior count · 2026-11-20T16:00:00.000Z to 2026-11-27T16:00:00.000Z/).last().waitFor();
     if (await chart.getAttribute("data-selected") !== "2026-12-03" ||
         await page.evaluate(() => document.documentElement.scrollWidth > innerWidth)) {
       throw new Error("Repository drill lost the inspected date or overflowed");
@@ -894,7 +897,7 @@ async function capture(browser, label, url, states, visual = true) {
           viewport: { width: innerWidth, height: innerHeight },
         }));
         const { route, range, compare, infoClosed } = state.ordinary;
-        if (route !== `#analytics/${analyticsTab}` || range !== "7d" || compare !== "true" || !infoClosed) {
+        if (route !== analyticsRoute(analyticsTab) || range !== "7d" || compare !== "true" || !infoClosed) {
           throw new Error(`Unexpected Analytics comparison state: ${JSON.stringify(state.ordinary)}`);
         }
       }

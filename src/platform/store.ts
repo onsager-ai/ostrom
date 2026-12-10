@@ -4636,7 +4636,7 @@ export class PlatformStore {
       const verifiedMergedPrs = merges.reduce((total, { verified }) => total + verified, 0);
       const windowDays = (end - start) / dayMs;
       return {
-        range, from, to, granularity, series, timeZone, timeZoneOffset, spendTimeZone, todayPricedUsd, todayTimeZone, todaySpendDate,
+        range, from, to, countedThrough: observedTo, granularity, series, timeZone, timeZoneOffset, spendTimeZone, todayPricedUsd, todayTimeZone, todaySpendDate,
         ...(spendSeries ? { spendSeries } : {}),
         s5BaselinePerDay: promptBaseline?.perDay ?? null, s5BaselineLabel: promptBaseline?.label ?? null,
         s5BaselinePerBucket: promptBaseline === null ? null : hourly ? round1(promptBaseline.perDay / 24) : promptBaseline.perDay,
@@ -4721,7 +4721,12 @@ export class PlatformStore {
         FROM github_merged_pr WHERE merged_at >= ? AND merged_at < ? GROUP BY repository
         HAVING count(*) FILTER (WHERE merged_at >= ?) > 0 OR count(*) FILTER (WHERE merged_at < ?) > 0
         ORDER BY current DESC, prior DESC, repository ASC LIMIT 10`, from, priorTo, priorFrom,
-      new Date(Math.min(Date.parse(to), now + 1)).toISOString(), from, priorTo);
+      current.countedThrough, from, priorTo);
+      const repositoryWindow = {
+        current: { from, to: current.countedThrough, total: current.ownerInteractionsPerUnit.mergedPrs },
+        prior: prior?.from === priorFrom && prior.countedThrough === priorTo
+          ? { from: priorFrom, to: priorTo, total: prior.ownerInteractionsPerUnit.mergedPrs } : null,
+      };
       const digest = includeRollupSpend
         ? this.get<{ payload_json: string }>("SELECT payload_json FROM spend_digest_readout ORDER BY date_utc DESC LIMIT 1") : null;
       return {
@@ -4732,7 +4737,7 @@ export class PlatformStore {
           ...(current.spend.mergedPrs !== undefined && { mergedPrs: current.spend.mergedPrs }),
         } : current.spend,
         ...(!includeRollupSpend && { todayPricedUsd: current.todayPricedUsd, series: current.series }),
-        delivery: { priorRange, completeDelta, mergedPrsByRepo },
+        delivery: { priorRange, completeDelta, mergedPrsByRepo, repositoryWindow },
         cost: liveSpend !== undefined ? liveAnalyticsCost(this, liveSpend, current, priorRange?.series) : {
           digest: digest === null ? null : analyticsSpendDigest(parseSemonDigestCost(JSON.parse(digest.payload_json))),
           completeDelta: costDelta, todayCompare: this.analyticsTodaySpend(now, zone) },

@@ -293,12 +293,15 @@ test("owner spend endpoints share the requested zone and its Today window", asyn
     assert.equal(factory.spend.completedGoals, 1);
     assert.equal(factory.spend.mergedPrs, 1);
     assert.equal(analytics.spend.pricedUsd, current);
+    assert.deepEqual(analytics.delivery.repositoryWindow?.current, {
+      from: midnight, to: new Date(Date.parse(at) + 1).toISOString(), total: 1,
+    });
     assert.deepEqual(analytics.cost.todayCompare, { currentUsd: current, priorUsd: 3, mode: "same_time_yesterday" });
     const { completeDelta, windowBreakdown, unpriced, todayUnpriced } = analytics.cost;
     assert(completeDelta && windowBreakdown && unpriced);
     assert.equal(completeDelta.comparisonBasis, "same_time_yesterday");
-    assert.equal(completeDelta.completedGoals, 1);
-    assert.equal(completeDelta.priorCompletedGoals, 0);
+    assert.equal(completeDelta.completedGoals, undefined);
+    assert.equal(completeDelta.priorCompletedGoals, null);
     assert.equal(completeDelta.mergedPrs, 1);
     assert.equal(completeDelta.priorMergedPrs, 1);
     assert.equal(analytics.spend.completedGoals, 1);
@@ -364,8 +367,8 @@ test("owner spend endpoints share the requested zone and its Today window", asyn
   });
 });
 
-test("Factory and Analytics include cache estimates in metered spend and unit costs", async (t) => {
-  for (const mode of ["combined route estimate", "cache-only route estimate", "harness fallback"]) await t.test(mode, async (t) => {
+test("Factory and Analytics include cache estimates in metered spend and verify goal cost bounds", async (t) => {
+  for (const mode of ["combined route estimate", "cache-only route estimate", "harness fallback", "earlier spend cutoff"]) await t.test(mode, async (t) => {
     const at = "2026-12-04T16:30:00.000Z";
     t.mock.timers.enable({ apis: ["Date"], now: Date.parse(at) });
     const directory = mkdtempSync(join(tmpdir(), "ostrom-cache-estimates-"));
@@ -376,9 +379,11 @@ test("Factory and Analytics include cache estimates in metered spend and unit co
     }, undefined, async (url) => {
       const range = new URL(String(url)).searchParams.get("range")!;
       const report = semonSpendCacheEstimateFixture(at, { range, granularity: range === "today" ? "hour" : "day" });
-      const { by_route: routes, ...window } = report.window;
+      const { by_route: routes, ...baseWindow } = report.window;
+      const end = mode === "earlier spend cutoff" ? "2026-12-04T16:20:00.000Z" : "2026-12-04T16:30:00.001Z";
+      const window = { ...baseWindow, start: "2026-12-04T00:00:00.000Z", end, as_of: "2026-12-04T16:30:00.001Z" };
       if (mode === "harness fallback") return Response.json({ ...report, window });
-      const usd_est = mode === "combined route estimate" ? 10 : null;
+      const usd_est = mode === "cache-only route estimate" ? null : 10;
       return Response.json({ ...report, window: {
         ...window, by_route: [{ ...routes[1]!, usd_est }, ...routes.slice(2)],
       } });
@@ -396,7 +401,10 @@ test("Factory and Analytics include cache estimates in metered spend and unit co
     assert.equal(factory.spend.pricedUsd, 10);
     assert.equal(factory.spend.estimatedUsd, 6);
     assert.equal(factory.spend.usdEstimated, true);
-    assert.equal(factory.spend.costPerGoalDone, 10);
+    assert.equal(factory.countedThrough, "2026-12-04T16:30:00.001Z");
+    assert.equal(factory.spend.completedGoals, 1);
+    assert.equal(factory.spend.costPerGoalDone, mode === "earlier spend cutoff" ? null : 10);
+    assert.equal(factory.spend.goalCostWindowUnverified, mode === "earlier spend cutoff" ? true : undefined);
     assert.equal(factory.spend.costPerMergedPr, 10);
     assert.equal(factory.series.find(({ bucket }) => bucket === "2026-12-04T15")?.pricedUsd, 6);
 
@@ -409,6 +417,8 @@ test("Factory and Analytics include cache estimates in metered spend and unit co
     });
     assert.equal(completeDelta.pricedUsd, 10);
     assert.equal(completeDelta.priorPricedUsd, 5);
+    assert.equal(completeDelta.costPerGoalDone, factory.spend.costPerGoalDone);
+    assert.equal(completeDelta.priorCostPerGoalDone, null);
     assert.equal(completeDelta.estimatedUsd, 6);
     assert.equal(completeDelta.priorEstimatedUsd, 2);
     assert.equal(completeDelta.priorCostPerMergedPr, 5);
@@ -495,7 +505,8 @@ test("live Factory and Analytics spend respect rolling and custom range boundari
   assert.equal(rolling.spend.estimatedUsd, 3);
   assert.equal(rolling.spend.pricedSteps, 3);
   assert.equal(rolling.spend.unpricedSteps, 7);
-  assert.equal(rolling.spend.costPerGoalDone, 19);
+  assert.equal(rolling.spend.costPerGoalDone, null);
+  assert.equal(rolling.spend.goalCostWindowUnverified, true);
   assert.equal(rolling.spend.costPerMergedPr, 19);
   const rollingAnalytics = await client.request<AnalyticsSummaryResponse>("GET", "/v1/analytics/summary?range=24h");
   assert.equal(rollingAnalytics.spend.pricedUsd, 19);

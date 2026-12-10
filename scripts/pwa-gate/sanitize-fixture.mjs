@@ -250,11 +250,12 @@ const rangeInfo = {
 };
 const factory = {
   ...rangeInfo, ...fields("s5BaselinePerDay s5BaselinePerBucket", count), s5BaselineLabel: literal("Nov"),
+  countedThrough: date,
   hourlyAvailable: flag, series: [bucket], spendSeries: [bucket],
   todayPricedUsd: count, todayTimeZone: choices("UTC", timeZone), todaySpendDate: date, sourceFreshness: [freshness],
   spend: {
     ...fields("pricedUsd pricedSteps unpricedSteps unpricedShare completedGoals costPerGoalDone costPerMergedPr bucketsWithSpend bucketsMissingSpend", count),
-    rollupPaused: flag, observedAt: date, todayObservedAt: date, partialBackfill: flag, stale: flag, todayStale: flag,
+    rollupPaused: flag, observedAt: date, todayObservedAt: date, partialBackfill: flag, stale: flag, todayStale: flag, goalCostWindowUnverified: flag,
     missingReason: literal("Unavailable", "No goals done in this range · not measured yet: Ostrom measuring by 2026-12-08"),
     missingSince: date,
   },
@@ -293,6 +294,10 @@ const analytics = {
     completeDelta: { ...comparison,
       ...fields("mergedPrs priorMergedPrs completedGoals priorCompletedGoals ownerInteractions priorOwnerInteractions decisionPrompts priorDecisionPrompts interactionsPerMergedPr priorInteractionsPerMergedPr", count) },
     mergedPrsByRepo: [{ repository, current: count, prior: count }],
+    repositoryWindow: {
+      current: { from: date, to: date, total: count },
+      prior: { from: date, to: date, total: count },
+    },
   },
   cost: {
     digest: {
