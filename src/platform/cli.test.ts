@@ -454,6 +454,19 @@ for (const transport of ["db", "socket", "ssh"]) {
     assert.equal(store.getCheckpoint(shipped.id)?.ownerLine, ownerLine);
     assert.deepEqual(await run("thread-reader", "checkpoint", "list", "--lane", "author", "--kind", "status",
       "--since", checkpoint.createdAt, "--limit", "1"), [checkpoint]);
+    assert.deepEqual(await run("thread-reader", "checkpoint", "show", checkpoint.id),
+      { ...checkpoint, pullRequestUrl: null });
+    const missing = await invoke("thread-reader", "checkpoint", "show", "chk_missing");
+    assert.equal(missing.code, 1);
+    assert.equal(missing.stdout, "");
+    const error = JSON.parse(missing.stderr);
+    assert.equal(error.code, "not_found");
+    assert.equal(error.error, "Checkpoint not found");
+    for (const operands of [[], [checkpoint.id, "extra"], ["--id", checkpoint.id]]) {
+      const malformed = await invoke("thread-reader", "checkpoint", "show", ...operands);
+      assert.equal(malformed.code, 2);
+      assert.equal(JSON.parse(malformed.stderr).code, "invalid_usage");
+    }
     const announcement = await run<Announcement>("thread-author", "announcement", "create", "--title", "Plan", "--body",
       "The plan is ready", "--lanes", "author,reader", "--priority", "action", "--evidence", '{"revision":2}',
       "--expires-at", "2099-11-27T04:00:00Z");
@@ -479,6 +492,8 @@ for (const transport of ["db", "socket", "ssh"]) {
         "--json checkpoint-self --stdin-json",
         "--json checkpoint-self --stdin-json",
         `--json checkpoint list --lane author --kind status --since ${checkpoint.createdAt} --limit 1`,
+        `--json checkpoint show ${checkpoint.id}`,
+        "--json checkpoint show chk_missing",
         "--json announcement-self --stdin-json",
         "--json announcement-self --stdin-json",
         "--json announcement-self --stdin-json",
@@ -488,6 +503,42 @@ for (const transport of ["db", "socket", "ssh"]) {
     }
   });
 }
+
+test("checkpoint list filters by lane before limiting, newest first", async (t) => {
+  const directory = mkdtempSync(join(tmpdir(), "ostrom-checkpoint-list-"));
+  const socketPath = join(directory, "api.sock");
+  let now = "2026-11-27T04:00:00.000Z";
+  const store = PlatformStore.open(":memory:", { now: () => now });
+  const server = await startPlatformApiServer({ store, socketPath });
+  t.after(async () => {
+    try {
+      await server.close();
+    } finally {
+      store.close();
+      rmSync(directory, { recursive: true, force: true });
+    }
+  });
+  for (const slug of ["author", "other"]) {
+    const owner = store.upsertAgent({ id: `${slug}-owner`, role: "manager", connectorKind: "t3", hostId: "east",
+      externalRef: `thread-${slug}`, label: "Manager", status: "active" });
+    store.createLane({ slug, name: slug, ownerAgentId: owner.id });
+  }
+  const checkpoints = Array.from({ length: 21 }, (_, index) => {
+    now = new Date(Date.UTC(2026, 10, 27, 4, index)).toISOString();
+    return store.addCheckpointAsOwner("thread-author", { kind: "status", summary: `Update ${index}` });
+  }).reverse();
+  now = "2026-11-27T05:00:00.000Z";
+  const other = store.addCheckpointAsOwner("thread-other", { kind: "status", summary: "Newer update" });
+  const list = async (...args: string[]) => {
+    const result = await cli(["--socket", socketPath, "--json", "checkpoint", "list", ...args], undefined, runOstromCli, { env: {} });
+    assert.equal(result.code, 0, result.stderr);
+    return JSON.parse(result.stdout);
+  };
+  assert.deepEqual(await list("--limit", "1"), [other]);
+  assert.deepEqual(await list("--lane", "author", "--limit", "2"), checkpoints.slice(0, 2));
+  assert.deepEqual(await list("--lane", "author"), checkpoints.slice(0, 20));
+  assert.deepEqual(await list("--lane=author", "--limit=30"), checkpoints);
+});
 
 test("lane-feed stdin commands reject a caller that differs from the session", async () => {
   for (const command of ["checkpoint-self", "announcement-self"]) {

@@ -53,11 +53,24 @@ which remains on its existing soak-cleanup removal plan.
 Connector setup and checks are commands on the `ostrom` CLI: `ostrom connect` and
 `ostrom connector check`. They are not `ostrom-platform` commands.
 
-Lane updates use caller-scoped `ostrom checkpoint add|list` and
+Lane updates use `ostrom checkpoint add|list|show` and
 `ostrom announcement create|list|read` commands. Their Unix-socket API is
 `/v1/checkpoints` and `/v1/announcements`; the caller identity determines the lane for writes.
 Checkpoints are append-only: SQLite triggers reject updates, deletes, and replacement inserts.
 Announcements are pull-based, with per-lane read receipts in `announcement_reads`.
+
+Use these standalone forms with the Workbench shell allowlist.
+
+```text
+ostrom checkpoint show <id> [--json]
+ostrom checkpoint list [--lane SLUG] [--kind KIND] [--since ISO] [--limit N] [--json]
+```
+
+`show` takes one positional ID and reads `GET /v1/checkpoints?id=<id>`. A missing or extra
+operand exits 2. A checkpoint ID with no matching record exits 1 with `Checkpoint not found`.
+`list` accepts both `--option value` and `--option=value`. It defaults to 20 records and accepts
+limits from 1 through 200. The API applies filters before the limit and orders by creation time,
+then by ID, both descending.
 
 Shipped checkpoints require `--owner-line` in the CLI and `ownerLine` in MCP and HTTP.
 Write one plain sentence of at most 15 words that names the product and the change, with a
