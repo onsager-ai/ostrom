@@ -2,6 +2,7 @@ import type { CapabilityId } from "./capabilities.ts";
 import type { DispatchFields, HandbackFields, ReviewFields } from "../pilot/wire.ts";
 import type { SourceFreshness } from "./freshness.ts";
 import type { DatedQualityAudit } from "./quality-audits.ts";
+import type { SemonCacheEstimate } from "./semon-api.ts";
 import type { SemonBillingHeadline, SemonQuotaHeadroom } from "./spend-digest-cost.ts";
 
 export const decisionAuthorities = ["owner", "chief_pm"] as const;
@@ -803,6 +804,7 @@ export type FactoryResponse = FactoryRangeMetrics & { sourceFreshness: SourceFre
 export interface AnalyticsSpendDigest {
   dateUtc: string;
   generatedAtUtc: string;
+  cacheEstimation?: { today: AnalyticsCacheEstimate; prev_7d: AnalyticsCacheEstimate };
   billingHeadline?: SemonBillingHeadline | null;
   quotaHeadroom?: SemonQuotaHeadroom;
   eodProjection: {
@@ -825,6 +827,16 @@ export interface AnalyticsSpendDigest {
   byModel: { harness: string; model: string; todayUsd: number | null; prev7dDailyAvgUsd: number | null }[];
   byRoute: { route: string; access: string; calls: number; todayUsd: number | null }[];
   antigravityQuota: { quotaPct: number | null; limitHits24h: number | null; nextWeeklyResetUtc: string | null } | null;
+}
+
+export interface AnalyticsCacheEstimate {
+  usd: number | null;
+  range: [number, number] | null;
+  estimatedTokens: number | null;
+  unknownTokens: number | null;
+  estimatedSteps: number | null;
+  unknownSteps: number | null;
+  cohorts: SemonCacheEstimate[];
 }
 
 export interface AnalyticsCacheEstimateSource {
@@ -916,6 +928,7 @@ export interface AnalyticsCostWindowBreakdown {
 export interface AnalyticsTodaySpend {
   exactUsd: number | null;
   knownCacheProxyUsd: number;
+  cacheEstimatedUsd?: number | null;
   cacheUnknownRange: [number, number] | null;
   antigravityListUsd: number;
   partial: boolean;
@@ -980,6 +993,7 @@ export interface AnalyticsSummary extends Pick<FactoryRangeMetrics, "range" | "f
   };
   cost: {
     digest: AnalyticsSpendDigest | null;
+    cacheEstimate?: AnalyticsCacheEstimate | null;
     todayBreakdown?: AnalyticsTodaySpendBreakdown | null;
     unpriced?: AnalyticsCostUnpriced | null;
     todayUnpriced?: AnalyticsCostUnpriced | null;

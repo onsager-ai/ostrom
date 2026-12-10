@@ -8,7 +8,8 @@ import { readSemonFreshness } from "./freshness.ts";
 import { dryRunSemonAnalytics, parseSemonAnalytics, parseSemonSpendV2, readSemonAnalytics, SemonApiUpstreamError, SemonApiValidationError, SemonSyncConfigError,
   syncSemonAnalytics } from "./semon-api.ts";
 import { interactionCount, semonCheckpointsFixture, semonCommunicationFixture, semonCompletenessFixture, semonFixtureTime, semonFixtureToken,
-  semonFixtureUrl, semonOwnerFixture, semonPilotFixture, semonSpendFixture, semonSpendV2Fixture, semonSpendCacheEstimateFixture, semonSpendWindowFixture, semonTasksFixture,
+  semonFixtureUrl, semonOwnerFixture, semonPilotFixture, semonSpendFixture, semonSpendV2Fixture, semonSpendCacheCohortFixture,
+  semonSpendCacheEstimateFixture, semonSpendWindowFixture, semonTasksFixture,
   semonTasksV2Fixture } from "./semon-api.fixture.ts";
 import { semonDigestCost } from "./spend-digest-cost.fixture.ts";
 import { PlatformStore, t3AgentId } from "./store.ts";
@@ -109,6 +110,17 @@ test("spend v2 preserves additive window, scope, model, totals and route fields"
   assert.throws(() => parseSemonSpendV2({ ...raw, window: { ...raw.window, by_route: [
     { ...raw.window.by_route[0], cache_unknown_steps: -1 },
   ] } }), /invalid window\.by_route\[0\]\.cache_unknown_steps$/);
+});
+
+test("spend v2 accepts pinned cache cohorts and omitted legacy midpoints", () => {
+  const raw = semonSpendCacheCohortFixture();
+  const report = parseSemonSpendV2(raw);
+  assert.equal(report.digest.kiro_range.today_usd_midpoint, undefined);
+  assert.equal(report.totals.prev_7d?.cache_estimated_usd, 0.432110874255);
+  assert.equal(report.window.cache_estimation?.[0]?.historical_error?.observed_signed_pct, 20.7);
+  assert.equal(report.pricing_coverage.today.cache_estimation?.[0]?.training_end_utc_exclusive, "2026-12-09");
+  assert.equal(report.pricing_coverage.prev_7d.cache_estimation?.[0]?.cache_estimated_tokens, 1_000_000);
+  assert.equal(parseSemonSpendV2(semonSpendV2Fixture()).window.cache_estimation, undefined);
 });
 
 test("spend v2 preserves historical cache estimates and validates their sources", () => {

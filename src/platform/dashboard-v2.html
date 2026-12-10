@@ -1073,6 +1073,11 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
 .analytics-row.today-spend-row { grid-template-columns: minmax(0, 1fr) fit-content(60%) }
 .analytics-row.today-spend-row > :last-child { min-width: 0; white-space: normal; text-align: end }
 .today-spend-row small { display: block; font-size: 15px; overflow-wrap: anywhere }
+.cache-estimate-details { overflow-wrap: anywhere }
+.cache-estimate-details summary { cursor: pointer }
+.card.cache-estimate-details { padding-inline: 12px }
+.card.cache-estimate-details summary { min-height: 44px }
+.card.cache-estimate-details[open] { padding-bottom: 12px }
 .system-health .analytics-row { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) }
 .system-health .analytics-row > span { min-width: 0; white-space: normal; overflow-wrap: anywhere }
 .system-health .analytics-row > span + span { text-align: end }
@@ -5514,7 +5519,9 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
     const cause = Number.isFinite(pricedSteps) && Number.isFinite(unpricedSteps) && totalSteps > 0
       ? `${number(unpricedSteps)} of ${number(totalSteps)} steps unpriced`
       : unpricedTokens > 0 ? `${number(unpricedTokens)} tokens unpriced` : "step breakdown unavailable — cause unknown";
-    const coverage = hostMeter("Priced tokens", 100 - unpriced);
+    const cacheEstimated = local ? local.total_tokens > 0 ? 100 * (local.cache_estimated_tokens ?? 0) / local.total_tokens : 0
+      : coverageToday.cache_estimated_pct ?? 0;
+    const coverage = hostMeter("Priced tokens", Math.max(0, 100 - unpriced - cacheEstimated));
     coverage.dataset.tone = unpriced > 5 ? "warn" : "good";
     const cap = unpriced > 5 ? "above" : unpriced === 5 ? "at" : "below";
     const last24h = spend.totals["24h"]?.metered_exact_usd;
@@ -5528,7 +5535,8 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
         analyticsKpis(
           kpi("Last 24h", last24h == null ? "Unavailable" : money(last24h), "Metered exact USD in the last 24 hours"),
           kpi("Today", spendMoney(today), `Metered exact USD since midnight ${window?.tz ?? "UTC"}`)),
-        coverage, note(`${number(unpriced)}% unpriced (${cause}; ${cap} 5% alert cap)`)));
+        coverage, note(`${number(unpriced)}% unpriced (${cause}; ${cap} 5% alert cap)`),
+        ...(cacheEstimated > 0 ? [note(`${number(cacheEstimated)}% with an estimated cache split`)] : [])));
   }
   const spendLabel = (label) => label
     .replace(/\bexact[\s\p{Pd}]*priced\b/giu, "recorded")
@@ -5536,19 +5544,46 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
     .replace(/\bcoverage\b/giu, "data")
     .replace(/\bmetered\b/giu, "usage-based")
     .replace(/\bdigest[\s\p{Pd}]*tokens\b/giu, "usage");
-  function todaySpendDisplay({ exactUsd, knownCacheProxyUsd, cacheUnknownRange, antigravityListUsd, partial }) {
+  const cacheRangeLabel = ([low, high]) => `${money(low)}–${money(high)} cache range`;
+  const cacheEstimateLabel = (usd) => `${spendMoney(usd)} estimated (cache split from backtest)`;
+  function cacheEstimateUsage(estimated, unknown, unit) {
+    if (!Number.isFinite(estimated)) return null;
+    return `${number(estimated)}${Number.isFinite(unknown) ? ` of ${number(unknown)} cache-unknown` : ""} ${unit} estimated`;
+  }
+  function cacheEstimateDetails({ range, estimatedTokens, unknownTokens, estimatedSteps, unknownSteps, cohorts }) {
+    const usage = [cacheEstimateUsage(estimatedTokens, unknownTokens, "tokens"),
+      cacheEstimateUsage(estimatedSteps, unknownSteps, "steps")].filter(Boolean).join(" · ");
+    if (!range && !usage && !cohorts.length) return null;
+    return group("details", "card cache-estimate-details",
+      el("summary", "Cache estimate details"),
+      ...(range ? [note(cacheRangeLabel(range))] : []),
+      ...(usage ? [note(usage)] : []),
+      ...cohorts.map((cohort) => {
+        const { model, harness, donor_model: donor, basis, historical_error: error } = cohort;
+        const history = basis === "direct_model" && model === donor && donor === "claude-opus-5-5" ? error : null;
+        return group("div", "stack",
+          el("strong", `${model} · ${harness}`),
+          note(`${cacheEstimateLabel(cohort.cache_estimated_usd)} · ${basis === "direct_model" ? "Direct model" : "Same family"} · Donor ${donor}`),
+          note(`Training window ${cohort.training_start_utc} to ${cohort.training_end_utc_exclusive} UTC (end exclusive)`),
+          ...[cacheEstimateUsage(cohort.cache_estimated_tokens, cohort.cache_unknown_tokens, "tokens"),
+            cacheEstimateUsage(cohort.cache_estimated_steps, cohort.cache_unknown_steps, "steps")].filter(Boolean).map(note),
+          ...(history ? [note(`Historical guarded backtest error ±${number(history.absolute_pct)}% · ${history.test_start_utc} to ${history.test_end_utc_exclusive} UTC (end exclusive)`)] : []));
+      }));
+  }
+  function todaySpendDisplay({ exactUsd, knownCacheProxyUsd, cacheEstimatedUsd, cacheUnknownRange, antigravityListUsd, partial }) {
     const details = [
       ...(partial ? ["Partial"] : []),
       ...(exactUsd !== null && (partial || knownCacheProxyUsd > 0 || antigravityListUsd > 0) ? ["Exact subtotal"] : []),
       ...(knownCacheProxyUsd > 0 ? [exactUsd === null ? "Known-cache proxy" : `${money(knownCacheProxyUsd)} known-cache proxy`] : []),
-      ...(cacheUnknownRange ? [`${money(cacheUnknownRange[0])}–${money(cacheUnknownRange[1])} cache range`] : []),
+      ...(Number.isFinite(cacheEstimatedUsd) ? [cacheEstimateLabel(cacheEstimatedUsd)]
+        : cacheUnknownRange ? [cacheRangeLabel(cacheUnknownRange)] : []),
       ...(antigravityListUsd > 0 ? [`${antigravityListUsd < 0.01 ? "<$0.01" : money(antigravityListUsd)} plan list estimate`] : []),
     ];
     return { amount: exactUsd ?? (knownCacheProxyUsd > 0 ? knownCacheProxyUsd : null), detail: details.join(" · ") };
   }
   function analyticsCost(factory, { cost, delivery }, estimate, rows, prior, selection, comparing) {
     const { spend, range, granularity, spendTimeZone } = factory;
-    const { digest, todayBreakdown } = cost;
+    const { digest, todayBreakdown, cacheEstimate } = cost;
     const today = range === "today";
     const liveToday = today && todayBreakdown !== undefined;
     const todayTotal = liveToday && todayBreakdown ? todaySpendDisplay(todayBreakdown.total) : null;
@@ -5599,6 +5634,10 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
       const row = analyticsRow(name(entry), spendMoney(amount));
       row.classList.toggle("today-spend-row", true);
       if (detail) row.children[1].append(el("small", detail, "muted"));
+      if (Number.isFinite(entry.cacheEstimatedUsd) && entry.cacheUnknownRange) {
+        row.children[1].append(group("details", "cache-estimate-details",
+          el("summary", "Cache range"), el("small", cacheRangeLabel(entry.cacheUnknownRange), "muted")));
+      }
       return row;
     });
     const unavailable = (today ? !todayBreakdown : !digest) ? "Spend breakdown hasn’t arrived." : "No recorded spending in this breakdown.";
@@ -5606,7 +5645,12 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
     const quota = digest?.antigravityQuota;
     const plan = digest || estimate?.planSpend?.observedAt ? estimate?.planSpend : null;
     const spendBadge = liveToday ? todayBadge : periodBadge(total, "pricedUsd", "priorPricedUsd");
-    const spendCard = kpi(today ? "Today's spend" : "Spend", spendMoney(total), todayTotal ? todayTotal.detail : explainSpend(total),
+    const hasCacheEstimate = Number.isFinite(cacheEstimate?.usd);
+    const spendDetail = todayTotal ? todayTotal.detail : [explainSpend(total),
+      hasCacheEstimate ? cacheEstimateLabel(cacheEstimate.usd) : cacheEstimate?.range ? cacheRangeLabel(cacheEstimate.range) : null,
+    ].filter(Boolean).join(" · ");
+    const cacheDetails = hasCacheEstimate ? cacheEstimateDetails(cacheEstimate) : null;
+    const spendCard = kpi(today ? "Today's spend" : "Spend", spendMoney(total), spendDetail,
       { target: "spend", badge: spendBadge });
     if (hourlySpend) {
       const hourlyValues = spendRows.map(({ pricedUsd }) => pricedUsd).filter(Number.isFinite);
@@ -5617,6 +5661,7 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
         ...(!today && Number.isFinite(todaySpend) && todaySpend !== total
           ? [kpi("Today's spend", spendMoney(todaySpend), explainSpend(todaySpend), { badge: todayBadge })] : []),
         ...unitCosts),
+      ...(cacheDetails ? [cacheDetails] : []),
       ...(unitNote ? [unitNote] : []),
       ...(todayBreakdown ? [analyticsMetaNote("The total compares with the same elapsed time yesterday when both periods have exact prices. Lane and model rows show today’s amounts. Plan list prices are separate from usage-based spend.")] : []),
       ...(spendRows.some(({ pricedUsd }) => Number.isFinite(pricedUsd))

@@ -24,7 +24,7 @@ import { markRecent, recentPath, recentSeenPath } from "./recent.ts";
 import { controlModelSpendFixture } from "./control-model-health.fixture.ts";
 import { readControlModelHealth, recordControlModelEvaluation } from "./control-model-health.ts";
 import { parseSemonSpendV2, readSemonAnalytics } from "./semon-api.ts";
-import { semonCompletenessFixture, semonSpendV2Fixture, semonTasksFixture, semonTasksV2Fixture } from "./semon-api.fixture.ts";
+import { semonCompletenessFixture, semonSpendCacheCohortFixture, semonSpendV2Fixture, semonTasksFixture, semonTasksV2Fixture } from "./semon-api.fixture.ts";
 import { projectFactorySpend } from "./semon-spend-view.ts";
 import { seedSpendObservation, spendObservationFixture } from "./spend-observation.fixture.ts";
 import { semonDigestCost } from "./spend-digest-cost.fixture.ts";
@@ -8349,8 +8349,10 @@ test("Analytics Cost shows one Today spend total and keeps timestamps in System 
     assert.match(previewText(spendCards[0]!), /Partial · Exact subtotal/);
     assert.doesNotMatch(previewText(spendCards[0]!), /vs same time yesterday/);
     const models = panel.querySelectorAll(".today-spend-row").map(previewText);
-    assert(models.some((row) => /example-model · codex .*\$4\.00.*Partial.*\$2\.00 known-cache proxy.*\$1\.00–\$2\.00 cache range/.test(row)));
-    assert(models.every((row) => !/\$0\.50/.test(row)));
+    assert(models.some((row) => /example-model · codex .*\$4\.00.*Partial.*\$2\.00 known-cache proxy.*\$0\.50 estimated \(cache split from backtest\)/.test(row)));
+    const modelCache = panel.querySelectorAll(".today-spend-row").map((row) => row.querySelector("details")).find(Boolean);
+    assert.equal(modelCache?.querySelector("summary")?.textContent, "Cache range");
+    assert.match(previewText(modelCache!), /\$1\.00–\$2\.00 cache range/);
     assert(models.some((row) => /example-model · antigravity Unavailable \$2\.00 plan list estimate/.test(row)));
     assert(models.some((row) => /gemini-4-carbon · antigravity Unavailable <\$0\.01 plan list estimate/.test(row)));
     assert.match(previewText(panel), /Cost per goal done unavailable — no goals completed in this period/);
@@ -8743,6 +8745,52 @@ test("Analytics Cost shows yesterday’s matching hour and one readable factory 
   assert.match(previewText(chart.querySelector(".analytics-readout")!), /\$4\.00.*vs \$3\.00.*\+33\.3%/);
   assert(chart.querySelectorAll("rect").some(({ attrs }) => attrs.get("stroke") === "var(--trend-spend)"));
   assertNoCostJargon(panel);
+});
+
+test("Analytics Cost presents the selected cache estimate and its provenance separately from exact spend", async (t) => {
+  const raw = semonSpendCacheCohortFixture();
+  const now = raw.generated_at_utc;
+  const { store, responseFor, globals } = analyticsFixture(t, now);
+  const today = parseSemonSpendV2(raw);
+  const direct = raw.window.cache_estimation[0]!;
+  const { historical_error: _historical, ...donor } = direct;
+  const sameFamily = { ...donor, model: "claude-opus-5-6", basis: "same_family", cache_estimated_usd: 0 };
+  const week = parseSemonSpendV2({ ...raw, window: {
+    ...raw.window, range: "7d", granularity: "day", from_date: "2026-11-27",
+    current: { ...raw.window.current, cache_estimated_usd: 0 }, cache_estimation: [sameFamily],
+  } });
+  const lane = store.createLane({ slug: "ship", name: "Ship" });
+  store.setGoal({ laneId: lane.id, statement: "Release", metricName: "Releases", metricTarget: 1, weekStart: "2026-11-30" });
+  store.completeGoal(lane.id, { metricCurrent: 1 });
+  for (const [range, report, point] of [["today", today, "$0.43"], ["7d", week, "$0.00"]] as const) {
+    const bundle = { today, requested: report };
+    const summary = store.readAnalyticsSummary({ range }, now, bundle);
+    assert.equal(summary.cost.cacheEstimate?.cohorts[0]?.basis, range === "today" ? "direct_model" : "same_family");
+    assert.equal(summary.cost.digest?.cacheEstimation?.today.usd, 0.432110874255);
+    assert.equal(summary.cost.digest?.cacheEstimation?.prev_7d.cohorts[0]?.model, "claude-opus-5-5");
+    assert.equal(summary.spend.costPerGoalDone, 4);
+    const browser = await previewFunctions(true, (path) => {
+      const url = new URL(path, "https://ostrom.invalid");
+      const options = Object.fromEntries(url.searchParams);
+      if (url.pathname === "/v1/factory") return projectFactorySpend(store.readFactoryMetricsForRange(options), bundle);
+      if (url.pathname === "/v1/analytics/summary") return store.readAnalyticsSummary(options, now, bundle);
+      return responseFor(path);
+    }, { hash: `#analytics/cost?range=${range}`, timeZone: "UTC", globals, mobile: true });
+    await browserTurn();
+    const panel = analyticsPanelsOf(browser.element("view"))[1]!;
+    const headline = panel.querySelectorAll(".kpi-cell").find(({ dataset }) => dataset.drillTarget === "spend")!;
+    assert.equal(headline.querySelector(".kpi-val")?.textContent, "$4.00");
+    assert(previewText(headline).includes(`${point} estimated (cache split from backtest)`));
+    assert.doesNotMatch(previewText(headline), /cache range|20\.7%/);
+    const details = panel.querySelector(".cache-estimate-details")!;
+    assert.equal(details.tag, "details");
+    assert.equal(details.querySelector("summary")?.textContent, "Cache estimate details");
+    const text = previewText(details);
+    assert.match(text, /\$0\.20–\$8\.00 cache range/);
+    assert.match(text, /Donor claude-opus-5-5.*Training window 2026-12-02 to 2026-12-09 UTC.*1,000,000.*tokens estimated/);
+    if (range === "today") assert.match(text, /Historical guarded backtest error ±20\.7%/);
+    else assert.doesNotMatch(text, /20\.7%/);
+  }
 });
 
 test("Analytics Today Cost renders local fractional hours and classified spend in the headline, lane and model rows", async (t) => {

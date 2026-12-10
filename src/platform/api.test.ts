@@ -451,6 +451,7 @@ test("live Factory splits spend without duplicating the UTC hour's activity", as
   t.after(() => rmSync(directory, { recursive: true, force: true }));
   const { tokenFile } = semonFixtureToken(directory);
   const at = "2026-04-04T15:45:00.000Z";
+  t.mock.timers.enable({ apis: ["Date"], now: Date.parse(at) });
   const tz = "Australia/Lord_Howe";
   const report = semonSpendV2Fixture(at, { range: "today", granularity: "hour", tz, windowDay: "2026-04-05" });
   const bucket = (label: string, usd: number, partial: boolean) => ({
@@ -522,14 +523,16 @@ test("live Factory and Analytics spend respect rolling and custom range boundari
   ]);
 
   const rolling = await client.request<FactoryRangeMetrics>("GET", "/v1/factory?range=24h");
-  assert.equal(rolling.spend.pricedUsd, 19);
+  assert.equal(rolling.spend.pricedUsd, 16);
   assert.equal(rolling.spend.estimatedUsd, 3);
   assert.equal(rolling.spend.pricedSteps, 3);
   assert.equal(rolling.spend.unpricedSteps, 7);
-  assert.equal(rolling.spend.costPerGoalDone, 19);
-  assert.equal(rolling.spend.costPerMergedPr, 19);
+  assert.equal(rolling.spend.costPerGoalDone, 16);
+  assert.equal(rolling.spend.costPerMergedPr, 16);
   const rollingAnalytics = await client.request<AnalyticsSummaryResponse>("GET", "/v1/analytics/summary?range=24h");
-  assert.equal(rollingAnalytics.spend.pricedUsd, 19);
+  assert.equal(rollingAnalytics.spend.pricedUsd, 16);
+  assert.equal(rollingAnalytics.cost.cacheEstimate?.usd, 3);
+  assert.deepEqual(rollingAnalytics.cost.cacheEstimate?.cohorts, []);
   assert.equal(rollingAnalytics.cost.completeDelta, null);
   assert.equal(rollingAnalytics.cost.windowBreakdown, null);
   assert.equal(rollingAnalytics.cost.unpriced, null);
@@ -538,12 +541,13 @@ test("live Factory and Analytics spend respect rolling and custom range boundari
   const subDay = "from=2026-12-01T14:00:00Z&to=2026-12-01T15:00:00Z";
   const factory = await client.request<FactoryRangeMetrics>("GET", `/v1/factory?${subDay}`);
   assert.deepEqual(factory.series.map(({ bucket, pricedUsd }) => ({ bucket, pricedUsd })),
-    [{ bucket: "2026-12-01T14", pricedUsd: 6 }]);
-  assert.equal(factory.spend.pricedUsd, 6);
+    [{ bucket: "2026-12-01T14", pricedUsd: 4 }]);
+  assert.equal(factory.spend.pricedUsd, 4);
   assert.equal(factory.spend.estimatedUsd, 2);
   assert.equal(factory.spend.usdEstimated, true);
   const analytics = await client.request<AnalyticsSummaryResponse>("GET", `/v1/analytics/summary?${subDay}`);
-  assert.equal(analytics.spend.pricedUsd, 6);
+  assert.equal(analytics.spend.pricedUsd, 4);
+  assert.equal(analytics.cost.cacheEstimate?.usd, 2);
   assert.equal(analytics.cost.completeDelta, null);
   assert.equal(analytics.cost.windowBreakdown, null);
   assert.equal(analytics.cost.unpriced, null);
