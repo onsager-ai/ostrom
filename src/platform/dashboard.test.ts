@@ -4000,7 +4000,7 @@ test("Cost explains a partial drain only for the stale published report it displ
   const cutoff = "2026-12-03T08:59:30.000Z";
   const drain = "The last recorded drain left work pending.";
   const token = "partial_drain_deferred";
-  let selected: { served_from: string; stale: boolean; stale_reason?: string } =
+  let selected: { served_from: string; stale: boolean; stale_reason?: unknown } =
     { served_from: "published_snapshot", stale: true, stale_reason: token };
   let fail = false;
   const browser = await previewFunctions(true, (path) => {
@@ -4039,6 +4039,11 @@ test("Cost explains a partial drain only for the stale published report it displ
   selected = { ...selected, stale_reason: "future_reason" };
   await refresh();
   assert.equal(message(), generic);
+  selected = { ...selected, stale_reason: { reason: token } };
+  await refresh();
+  assert.equal(message(), generic);
+  assert.equal(cost.querySelector(".load-error"), undefined);
+  assert.match(previewText(cost), /Spend \$4\.00/);
   selected = { ...selected, stale: false, stale_reason: token };
   await refresh();
   assert.equal(cost.querySelector(".card-freshness")?.hidden, true);
