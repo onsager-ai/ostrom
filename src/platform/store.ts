@@ -31,6 +31,11 @@ import { SYSTEM_DECISION_OUTBOX_SENDER_SLUG } from "./lane-inbox.ts";
 import type { EnqueueLaneInboxInput, EnqueueLaneInboxResult, EnqueueSystemDecisionNoticeInput, LaneInboxLeaseKey, LaneInboxMessage, LeaseLaneInboxInput, ListLaneInboxFilter } from "./lane-inbox.ts";
 import { isAdoptionPackage, isAdoptionRepository, isAdoptionRequestPath, isAdoptionSlug, isBlueskyActor, isBlueskyHandle, isBlueskyPostUri, isTrackedRepository, loadPlatformDisplayConfig, type PlatformDisplayConfig } from "./config.ts";
 import { ProductCardStore } from "./product-card-store.ts";
+import {
+  readWeeklyPlanDraft, weeklyPlanCanonical, weeklyPlanHeadQuery, weeklyPlanPageLimit, weeklyPlanRevision,
+  weeklyPlanRevisionColumns, weeklyPlanSchemaVersion, weeklyPlanSummary, weeklyPlanWeek,
+  type WeeklyPlanHead, type WeeklyPlanRevisionRow,
+} from "./weekly-plans.ts";
 import { CONNECTOR_DAY_MS, CONNECTOR_MAX_TTL_DAYS, CONNECTOR_MIN_TTL_DAYS, sha256Hex } from "./connector-protocol.ts";
 import { capOutboundConnectorTokenExpiry, readM4ControlSettings, updateM4CredentialTtlSettings } from "./m4-settings-store.ts";
 import type { M4ControlSettings } from "./m4-settings-store.ts";
@@ -3507,6 +3512,101 @@ export class PlatformStore {
       }
       return goalFromRow(row);
     });
+  }
+
+  createWeeklyPlanDraft(input: unknown) {
+    const draft = readWeeklyPlanDraft(input, isoTimestamp);
+    return this.transaction(() => {
+      const lane = this.getLaneBySlug(draft.lane);
+      if (lane === null) throw new PlatformNotFoundError(`lane ${draft.lane} not found`);
+      const existing = this.get<WeeklyPlanRevisionRow & { planId: string }>(
+        `SELECT ${weeklyPlanRevisionColumns}, plan_id AS planId FROM weekly_plan_revision WHERE author = ? AND request_id = ?`,
+        draft.author, draft.requestId);
+      if (existing !== null) {
+        const canonical = weeklyPlanCanonical(draft, existing.planId, existing.revisionId, lane.id);
+        if (canonical !== existing.canonical || draft.changeReason !== existing.changeReason) {
+          throw new PlatformConflictError("weekly plan requestId already used with different input");
+        }
+        return weeklyPlanRevision(existing);
+      }
+
+      const head = this.get<WeeklyPlanHead>(`${weeklyPlanHeadQuery} WHERE p.lane_id = ? AND p.week_start = ?`,
+        lane.id, draft.weekStart);
+      const current = head?.revisionId ?? null;
+      if (current !== draft.expectedRevisionId) {
+        throw new PlatformConflictError(`weekly plan draft changed (current revision: ${current ?? "none"})`);
+      }
+      for (const { goalId, checkpointId } of draft.keyResults) {
+        if (goalId !== null && this.get("SELECT id FROM goal WHERE id = ? AND lane_id = ? AND week_start = ?",
+          goalId, lane.id, draft.weekStart) === null) {
+          throw new PlatformValidationError("goalId must reference a goal for the plan lane and week");
+        }
+        if (checkpointId !== null && this.get("SELECT id FROM lane_checkpoints WHERE id = ? AND lane_id = ?",
+          checkpointId, lane.id) === null) {
+          throw new PlatformValidationError("checkpointId must reference a checkpoint for the plan lane");
+        }
+      }
+      const planId = head?.planId ?? newId("plan");
+      const revisionId = newId("rev");
+      const canonical = weeklyPlanCanonical(draft, planId, revisionId, lane.id);
+      if (head === null) {
+        this.db.prepare("INSERT INTO weekly_plan (id, lane_id, week_start) VALUES (?, ?, ?)").run(planId, lane.id, draft.weekStart);
+      }
+      return weeklyPlanRevision(this.write<WeeklyPlanRevisionRow>(`INSERT INTO weekly_plan_revision
+        (id, plan_id, predecessor_id, schema_version, digest, canonical_json, author, request_id, change_reason, created_at)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING ${weeklyPlanRevisionColumns}`,
+      revisionId, planId, current, weeklyPlanSchemaVersion, sha256Hex(canonical), canonical,
+      draft.author, draft.requestId, draft.changeReason, this.now()));
+    });
+  }
+
+  listWeeklyPlans(week: string | null, laneSlug: string | null, limit: number, cursor: string | null) {
+    const weekStart = weeklyPlanWeek(week);
+    if (!Number.isInteger(limit) || limit < 1 || limit > weeklyPlanPageLimit) {
+      throw new PlatformValidationError(`limit must be an integer from 1 to ${weeklyPlanPageLimit}`);
+    }
+    return this.transaction(() => {
+      const lane = laneSlug === null ? null : this.getLaneBySlug(laneSlug);
+      if (laneSlug !== null && lane === null) throw new PlatformNotFoundError(`lane ${laneSlug} not found`);
+      const { revisions, roster } = this.get<{ revisions: number; roster: number }>(`SELECT
+        (SELECT coalesce(max(sequence), 0) FROM weekly_plan_revision) AS revisions,
+        generation AS roster FROM roster_meta WHERE id = 1`)!;
+      const generation = `${revisions}:${roster}`;
+      let after = "";
+      if (cursor !== null) {
+        if (!/^[A-Za-z0-9_-]{1,256}$/.test(cursor)) throw new PlatformValidationError("invalid weekly plan cursor");
+        const [cursorWeek, cursorLane, cursorGeneration, cursorAfter, ...extra] =
+          Buffer.from(cursor, "base64url").toString("utf8").split("|");
+        if (extra.length > 0 || cursorWeek !== weekStart || cursorLane !== (laneSlug ?? "")
+          || !cursorGeneration || !cursorAfter) throw new PlatformValidationError("invalid weekly plan cursor for this query");
+        pathIdentifier(cursorAfter, "weekly plan cursor position");
+        if (cursorGeneration !== generation) {
+          throw new PlatformConflictError("weekly plan results changed; restart listing without the cursor");
+        }
+        after = cursorAfter;
+      }
+      const rows = this.all<WeeklyPlanHead>(`${weeklyPlanHeadQuery}
+        WHERE p.week_start = ? AND p.id > ? ${lane === null ? "" : "AND p.lane_id = ?"}
+        ORDER BY p.id LIMIT ?`, weekStart, after, ...(lane === null ? [] : [lane.id]), limit + 1);
+      const plans = rows.slice(0, limit).map(weeklyPlanSummary);
+      const nextCursor = rows.length > limit
+        ? Buffer.from([weekStart, laneSlug ?? "", generation, plans.at(-1)!.planId].join("|")).toString("base64url")
+        : null;
+      return { weekStart, generation, plans, nextCursor };
+    }, "read");
+  }
+
+  showWeeklyPlan(planId: string, revisionId: string | null = null) {
+    pathIdentifier(planId, "plan ID");
+    if (revisionId !== null) pathIdentifier(revisionId, "revision ID");
+    return this.transaction(() => {
+      const head = this.get<WeeklyPlanHead>(`${weeklyPlanHeadQuery} WHERE p.id = ?`, planId);
+      if (head === null) throw new PlatformNotFoundError("weekly plan not found");
+      const row = this.get<WeeklyPlanRevisionRow>(`SELECT ${weeklyPlanRevisionColumns}
+        FROM weekly_plan_revision WHERE plan_id = ? AND id = ?`, planId, revisionId ?? head.revisionId);
+      if (row === null) throw new PlatformNotFoundError("weekly plan revision not found");
+      return { ...weeklyPlanSummary(head), revision: weeklyPlanRevision(row) };
+    }, "read");
   }
 
   completeGoal(laneId: string, { weekStart, metricCurrent }: CompleteGoalOptions = {}): Goal {
