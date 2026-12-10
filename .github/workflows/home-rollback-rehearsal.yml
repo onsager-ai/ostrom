@@ -1,0 +1,25 @@
+name: Home rollback rehearsal
+
+on:
+  push:
+    branches: [qa/home-rollback-58-to-57-20261210]
+
+permissions:
+  contents: read
+
+jobs:
+  rollback:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
+        with:
+          node-version-file: .node-version
+          package-manager-cache: false
+      - name: Rehearse stopped schema 58 rollback
+        run: |
+          set -o pipefail
+          python3 -u scripts/home-rollback-rehearsal.py | tee -a "$GITHUB_STEP_SUMMARY"
