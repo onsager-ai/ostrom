@@ -484,7 +484,6 @@ async function inspectAnalyticsParity(page, tab) {
     await ratioChart.locator(".analytics-breakdown-limit").waitFor();
     await ratioChart.getByText("Window spend ÷ goals finished (not per-output cost).", { exact: true }).waitFor();
     await panel.locator('[data-drill-target="cost-per-goal"]').getByText("Window spend ÷ goals finished (not per-output cost).", { exact: true }).waitFor();
-    await panel.locator('[data-drill-target="cost-per-merge"]').getByText("Window spend ÷ PRs merged (not per-output cost).", { exact: true }).waitFor();
     await status.filter({ hasText: /Semon does not report the prior cutoff or which usage was priced by lane/ }).waitFor();
   } else {
     const repository = "example-org/release";
@@ -573,12 +572,15 @@ async function inspectCostPricing(page, screenshot) {
   await page.route(factoryUrl, async (route) => {
     const response = await route.fetch();
     const json = await response.json();
-    json.spend = { ...json.spend, completedGoals: 1, costPerGoalDone: null, goalCostWindowUnverified: true };
+    json.spend = { ...json.spend, completedGoals: 1, costPerGoalDone: null, goalCostWindowUnverified: true,
+      mergedPrs: 20, costPerMergedPr: null, prCostWindowUnverified: true };
     await route.fulfill({ response, json });
   });
   await page.route(summaryUrl, async (route) => {
     const response = await route.fetch();
     const json = await response.json();
+    json.cost.completeDelta = { ...json.cost.completeDelta, comparisonBasis: "semon_window", priorMergedPrs: 18,
+      pricedUsd: 348.9, priorCostPerMergedPr: null, priorPrCostWindowUnverified: true };
     json.cost.windowBreakdown = {
       timeZone,
       byLane: entries.map(([name, coverage], index) => ({ ...baseline, ...coverage, name, lane: `lane-${index}`, status: "active" })),
@@ -590,7 +592,14 @@ async function inspectCostPricing(page, screenshot) {
   await page.goto(new URL("#analytics/cost?range=7d&compare=on", page.url()).href);
   await page.reload();
   await panel.getByText(/Spend ÷ goals finished unavailable .* matching verified time bounds · 1 goal/).waitFor();
-  if (await panel.locator('[data-drill-target="cost-per-goal"]').count()) throw new Error("A ratio appeared without a verified spend window");
+  await panel.getByText(/Spend ÷ PRs merged unavailable .* matching verified time bounds · 20 merged PRs/).waitFor();
+  await panel.locator('[data-drill-target="spend"]').getByText("$348.90", { exact: true }).waitFor();
+  if (await panel.locator('[data-drill-target="cost-per-goal"], [data-drill-target="cost-per-merge"]').count()) {
+    throw new Error("A ratio appeared without a verified spend window");
+  }
+  await page.getByRole("button", { name: "About this tab" }).click();
+  await page.locator("#analytics-mobile-info").getByText(/Prior spend ÷ PRs merged unavailable .* exact prior spend bounds are unavailable · 18 merged PRs/).waitFor();
+  await page.getByRole("button", { name: "About this tab" }).click();
   for (const title of ["Spend by Lane", "Top Models"]) {
     const card = panel.locator(".band").filter({ has: page.getByRole("heading", { name: title, exact: true }) });
     for (const [name, , value, explanation] of entries) {
@@ -902,6 +911,12 @@ async function capture(browser, label, url, states, visual = true) {
         const { route, range, compare, infoClosed } = state.ordinary;
         if (route !== analyticsRoute(analyticsTab) || range !== "7d" || compare !== "true" || !infoClosed) {
           throw new Error(`Unexpected Analytics comparison state: ${JSON.stringify(state.ordinary)}`);
+        }
+        if (analyticsTab === "cost" && label === "candidate" && fixture) {
+          const ratio = page.locator('#analytics-cost [data-drill-target="cost-per-merge"]');
+          await ratio.getByText("Spend ÷ PRs merged", { exact: true }).waitFor();
+          await ratio.getByText("20 merged PRs", { exact: true }).waitFor();
+          await ratio.getByText("Window spend ÷ PRs merged (not per-output cost).", { exact: true }).waitFor();
         }
       }
       if (flow === "home" && label === "candidate") {

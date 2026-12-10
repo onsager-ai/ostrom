@@ -3822,7 +3822,7 @@ test("Analytics panels load independently and Cost retains only the current quer
       const result = { ...factory, todayPricedUsd: 8, todayTimeZone: "UTC", todaySpendDate: now.slice(0, 10),
         ownerInteractionsPerUnit: { ...ownerInteractionsPerUnit, completedGoals: mode === "no goals" ? 0 : ownerInteractionsPerUnit.completedGoals },
         spend: { ...spend, todayObservedAt: now, observedAt: now, pricedUsd,
-          completedGoals: mode === "no goals" ? 0 : 2,
+          completedGoals: mode === "no goals" ? 0 : 2, mergedPrs: 4,
           costPerGoalDone: mode === "priced" ? factoryAmount / 2 : null, costPerMergedPr: pricedUsd === null ? null : pricedUsd / 4,
           missingReason: mode === "degraded" ? "Unavailable" : mode === "no goals" ? "No goals done in this range" : undefined },
       };
@@ -8774,11 +8774,11 @@ test("Analytics Cost uses local Today buckets and preserves historical custom ra
 
 test("Today Cost keeps measured zero and compares only matching totals", async (t) => {
   const fixture = analyticsFixture(t, "2026-12-03T17:00:00Z");
-  for (const { todayObservedAt, observedAt, completeDays, summarySpend } of [
-    { todayObservedAt: "2026-12-03T10:00:00Z", observedAt: "2026-12-03T10:15:00Z", completeDays: 0, summarySpend: 0 },
-    { todayObservedAt: "2026-12-03T16:45:00Z", observedAt: "2026-12-03T16:50:00Z", completeDays: 0, summarySpend: 0 },
-    { todayObservedAt: "2026-12-03T16:45:00Z", observedAt: "2026-12-03T16:50:00Z", completeDays: 1, summarySpend: 61.68 },
-    { todayObservedAt: "2026-12-03T10:00:00Z", observedAt: "2026-12-03T16:50:00Z", completeDays: 0, summarySpend: 0 },
+  for (const { todayObservedAt, observedAt, completeDays, summarySpend, mergedPrs } of [
+    { todayObservedAt: "2026-12-03T10:00:00Z", observedAt: "2026-12-03T10:15:00Z", completeDays: 0, summarySpend: 0, mergedPrs: 1 },
+    { todayObservedAt: "2026-12-03T16:45:00Z", observedAt: "2026-12-03T16:50:00Z", completeDays: 0, summarySpend: 0, mergedPrs: 0 },
+    { todayObservedAt: "2026-12-03T16:45:00Z", observedAt: "2026-12-03T16:50:00Z", completeDays: 1, summarySpend: 61.68, mergedPrs: 1 },
+    { todayObservedAt: "2026-12-03T10:00:00Z", observedAt: "2026-12-03T16:50:00Z", completeDays: 0, summarySpend: 0, mergedPrs: undefined },
   ]) {
     const browser = await previewFunctions(true, (path) => {
       const result = fixture.responseFor(path);
@@ -8786,7 +8786,7 @@ test("Today Cost keeps measured zero and compares only matching totals", async (
         const factory = Object(result);
         return { ...factory, todayPricedUsd: 0, todaySpendDate: "2026-12-04", todayTimeZone: "Asia/Shanghai",
           spend: { ...factory.spend, rollupPaused: false, todayObservedAt, observedAt,
-            pricedUsd: 0, completedGoals: 1, costPerGoalDone: 0, costPerMergedPr: 0 } };
+            pricedUsd: 0, completedGoals: 1, mergedPrs, costPerGoalDone: 0, costPerMergedPr: 0 } };
       }
       if (/^\/v1\/dashboard(?:\?|$)/.test(path)) {
         return { ...Object(result), spend: { ...Object(result).spend, observedAt: "2026-12-03T16:55:00Z" } };
@@ -8800,11 +8800,14 @@ test("Today Cost keeps measured zero and compares only matching totals", async (
       return result;
     }, { hash: "#analytics/cost?range=today", mobile: true, timeZone: "Asia/Shanghai", globals: fixture.globals });
     await browserTurn();
-    const spend = analyticsPanelsOf(browser.element("view"))[1]!.querySelector(".kpi-grid")!.children.slice(0, 4);
+    const panel = analyticsPanelsOf(browser.element("view"))[1]!;
+    const spend = panel.querySelector(".kpi-grid")!.children.slice(0, 4);
     assert.deepEqual(spend.map((card) => card.querySelector(".kpi-lbl")?.textContent),
-      ["Today's spend", "Spend ÷ goals finished", "Spend ÷ PRs merged"]);
+      ["Today's spend", "Spend ÷ goals finished", ...(mergedPrs ? ["Spend ÷ PRs merged"] : [])]);
     assert(spend.every((card) => card.querySelector(".kpi-val")?.textContent === "$0.00"));
     assert.equal(spend[1]?.querySelector(".kpi-foot")?.textContent, "1 goal");
+    if (mergedPrs) assert.equal(spend[2]?.querySelector(".kpi-foot")?.textContent, "1 merged PR");
+    else assert.match(previewText(panel), mergedPrs === 0 ? /unavailable — 0 merged PRs/ : /unavailable — Merge count unavailable/);
     assert(spend.every((card) => !card.querySelector(".pill")));
     assert.doesNotMatch(spend.map(previewText).join(" "), /as of|UTC|Asia\//i);
   }

@@ -289,7 +289,8 @@ test("owner spend endpoints share the requested zone and its Today window", asyn
     assert.equal(factory.todaySpendDate, day);
     assert.equal(factory.todayPricedUsd, current);
     assert.equal(factory.spend.pricedUsd, current);
-    assert.equal(factory.spend.costPerMergedPr, current);
+    assert.equal(factory.spend.costPerMergedPr, null);
+    assert.equal(factory.spend.prCostWindowUnverified, true);
     assert.equal(factory.spend.completedGoals, 1);
     assert.equal(factory.spend.mergedPrs, 1);
     assert.equal(analytics.spend.pricedUsd, current);
@@ -304,6 +305,8 @@ test("owner spend endpoints share the requested zone and its Today window", asyn
     assert.equal(completeDelta.priorCompletedGoals, null);
     assert.equal(completeDelta.mergedPrs, 1);
     assert.equal(completeDelta.priorMergedPrs, 1);
+    assert.equal(completeDelta.costPerMergedPr, null);
+    assert.equal(completeDelta.priorCostPerMergedPr, null);
     assert.equal(analytics.spend.completedGoals, 1);
     assert.equal(analytics.spend.mergedPrs, 1);
     assert.equal(windowBreakdown.comparisonBasis, completeDelta.comparisonBasis);
@@ -367,7 +370,7 @@ test("owner spend endpoints share the requested zone and its Today window", asyn
   });
 });
 
-test("Factory and Analytics include cache estimates in metered spend and verify goal cost bounds", async (t) => {
+test("Factory and Analytics include cache estimates in metered spend and verify unit cost bounds", async (t) => {
   for (const mode of ["combined route estimate", "cache-only route estimate", "harness fallback", "earlier spend cutoff"]) await t.test(mode, async (t) => {
     const at = "2026-12-04T16:30:00.000Z";
     t.mock.timers.enable({ apis: ["Date"], now: Date.parse(at) });
@@ -395,6 +398,7 @@ test("Factory and Analytics include cache estimates in metered spend and verify 
     store.upsertGitHubMergedPrs([
       { repository: semonFixtureRepo, number: 1, mergedAt: "2026-12-04T15:00:00.000Z" },
       { repository: semonFixtureRepo, number: 2, mergedAt: "2026-12-03T00:00:00.000Z" },
+      ...(mode === "earlier spend cutoff" ? [{ repository: semonFixtureRepo, number: 3, mergedAt: at }] : []),
     ]);
     const factory = await client.request<FactoryRangeMetrics>("GET", "/v1/factory?range=today");
     assert.equal(factory.todayPricedUsd, 10);
@@ -405,8 +409,13 @@ test("Factory and Analytics include cache estimates in metered spend and verify 
     assert.equal(factory.spend.completedGoals, 1);
     assert.equal(factory.spend.costPerGoalDone, mode === "earlier spend cutoff" ? null : 10);
     assert.equal(factory.spend.goalCostWindowUnverified, mode === "earlier spend cutoff" ? true : undefined);
-    assert.equal(factory.spend.costPerMergedPr, 10);
-    assert.equal(factory.series.find(({ bucket }) => bucket === "2026-12-04T15")?.pricedUsd, 6);
+    assert.equal(factory.spend.mergedPrs, mode === "earlier spend cutoff" ? 2 : 1);
+    assert.equal(factory.spend.costPerMergedPr, factory.spend.costPerGoalDone);
+    assert.equal(factory.spend.prCostWindowUnverified, factory.spend.goalCostWindowUnverified);
+    const pricedHour = factory.series.find(({ bucket }) => bucket === "2026-12-04T15");
+    assert.equal(pricedHour?.pricedUsd, 6);
+    assert.equal(pricedHour?.mergedPrs, 1);
+    assert.equal(pricedHour?.costPerMergedPr, null);
 
     const analytics = await client.request<AnalyticsSummaryResponse>("GET", "/v1/analytics/summary?range=today");
     assert.equal(analytics.spend.pricedUsd, 10);
@@ -421,8 +430,13 @@ test("Factory and Analytics include cache estimates in metered spend and verify 
     assert.equal(completeDelta.priorCostPerGoalDone, null);
     assert.equal(completeDelta.estimatedUsd, 6);
     assert.equal(completeDelta.priorEstimatedUsd, 2);
-    assert.equal(completeDelta.priorCostPerMergedPr, 5);
-    assert.equal(analytics.delivery.priorRange?.series.find(({ bucket }) => bucket === "2026-12-03T00")?.pricedUsd, 2);
+    assert.equal(completeDelta.costPerMergedPr, factory.spend.costPerMergedPr);
+    assert.equal(completeDelta.priorCostPerMergedPr, null);
+    assert.equal(completeDelta.priorPrCostWindowUnverified, true);
+    assert.equal(completeDelta.priorMergedPrs, 1);
+    const priorHour = analytics.delivery.priorRange?.series.find(({ bucket }) => bucket === "2026-12-03T00");
+    assert.equal(priorHour?.pricedUsd, 2);
+    assert.equal(priorHour?.costPerMergedPr, 2);
     const { byLane, byModel, byRoute, unmapped } = windowBreakdown;
     assert.equal(byLane.reduce((sum, row) => sum + row.totalUsd, unmapped.totalUsd), completeDelta.pricedUsd);
     assert.equal(byLane.reduce((sum, row) => sum + row.priorTotalUsd, unmapped.priorTotalUsd), completeDelta.priorPricedUsd);
@@ -507,7 +521,8 @@ test("live Factory and Analytics spend respect rolling and custom range boundari
   assert.equal(rolling.spend.unpricedSteps, 7);
   assert.equal(rolling.spend.costPerGoalDone, null);
   assert.equal(rolling.spend.goalCostWindowUnverified, true);
-  assert.equal(rolling.spend.costPerMergedPr, 19);
+  assert.equal(rolling.spend.mergedPrs, 1);
+  assert.equal(rolling.spend.costPerMergedPr, null);
   const rollingAnalytics = await client.request<AnalyticsSummaryResponse>("GET", "/v1/analytics/summary?range=24h");
   assert.equal(rollingAnalytics.spend.pricedUsd, 19);
   assert.equal(rollingAnalytics.cost.completeDelta, null);
@@ -516,10 +531,13 @@ test("live Factory and Analytics spend respect rolling and custom range boundari
   assert(rollingAnalytics.cost.todayUnpriced);
 
   const subDay = "from=2026-12-01T14:00:00Z&to=2026-12-01T15:00:00Z";
+  store.upsertGitHubMergedPrs([{ repository: "example/range", number: 2, mergedAt: "2026-12-01T14:30:00.000Z" }]);
   const factory = await client.request<FactoryRangeMetrics>("GET", `/v1/factory?${subDay}`);
   assert.deepEqual(factory.series.map(({ bucket, pricedUsd }) => ({ bucket, pricedUsd })),
     [{ bucket: "2026-12-01T14", pricedUsd: 6 }]);
   assert.equal(factory.spend.pricedUsd, 6);
+  assert.equal(factory.spend.mergedPrs, 1);
+  assert.equal(factory.spend.costPerMergedPr, null);
   assert.equal(factory.spend.estimatedUsd, 2);
   assert.equal(factory.spend.usdEstimated, true);
   const analytics = await client.request<AnalyticsSummaryResponse>("GET", `/v1/analytics/summary?${subDay}`);

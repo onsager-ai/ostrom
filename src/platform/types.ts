@@ -777,6 +777,7 @@ export interface FactoryRangeMetrics extends CalendarZone {
     estimatedUsd?: number; usdEstimated?: boolean;
     completedGoals?: number; mergedPrs?: number;
     goalCostWindowUnverified?: boolean;
+    prCostWindowUnverified?: boolean;
     costPerGoalDone: number | null;
     costPerMergedPr: number | null; bucketsWithSpend: number; bucketsMissingSpend: number; partialBackfill: boolean;
     missingReason?: string; missingSince?: string | null };
@@ -977,6 +978,7 @@ export interface AnalyticsSummary extends Pick<FactoryRangeMetrics, "range" | "f
       completeDays: number;
       completeHours?: number;
       comparisonBasis?: "same_time_yesterday" | "semon_window";
+      priorPrCostWindowUnverified?: boolean;
       completedGoals?: number;
       priorCompletedGoals?: number | null;
       mergedPrs?: number;

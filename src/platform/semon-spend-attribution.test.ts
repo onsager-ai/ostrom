@@ -133,7 +133,7 @@ test("harness routes count cache-unknown calls once and retain unnamed model usa
   ];
 
   const metrics = store.readFactoryMetricsForRange({ range: "today" }, semonFixtureTime);
-  const cost = liveAnalyticsCost(store, { today: report, requested: report }, metrics, undefined);
+  const cost = liveAnalyticsCost(store, { today: report, requested: report }, metrics, null);
   assert(cost.windowBreakdown && cost.unpriced && cost.completeDelta);
   assert.deepEqual(cost.windowBreakdown.byRoute.map(({ label, calls }) => [label, calls]), [["Codex", 1], ["Claude", 2]]);
   assert.deepEqual(cost.windowBreakdown.byModel.map(({ model }) => model), ["example-model"]);

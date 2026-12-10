@@ -5823,6 +5823,9 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
     const unitNotes = [];
     const goalCount = Number.isSafeInteger(spend.completedGoals) && spend.completedGoals >= 0 ? spend.completedGoals : null;
     const goalDetail = goalCount === null ? "Goal count unavailable" : `${number(goalCount)} ${goalCount === 1 ? "goal" : "goals"}`;
+    const mergeCountLabel = (count) => Number.isSafeInteger(count) && count >= 0
+      ? `${number(count)} ${count === 1 ? "merged PR" : "merged PRs"}` : "Merge count unavailable";
+    const prDetail = mergeCountLabel(spend.mergedPrs);
     if (!spend.goalCostWindowUnverified && Number.isFinite(spend.costPerGoalDone) && Number.isFinite(rangeSpend) && goalCount !== 0) {
       unitCosts.push(kpi(goalSpendRatioLabel, spendMoney(spend.costPerGoalDone), goalDetail, {
         description: goalSpendRatioDescription,
@@ -5834,14 +5837,18 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
         : !Number.isFinite(rangeSpend) ? `${spendReason} · ${goalDetail}` : goalDetail;
       unitNotes.push(el("p", `${goalSpendRatioLabel} unavailable — ${reason}`, "muted cost-unit-note"));
     }
-    if (Number.isFinite(spend.costPerMergedPr)) {
-      unitCosts.push(kpi(prSpendRatioLabel, spendMoney(spend.costPerMergedPr), prSpendRatioDescription, {
-        target: "cost-per-merge", badge: periodBadge(spend.costPerMergedPr, "costPerMergedPr", "priorCostPerMergedPr"),
+    if (!spend.prCostWindowUnverified && Number.isFinite(rangeSpend) && Number.isSafeInteger(spend.mergedPrs)
+      && spend.mergedPrs > 0 && Number.isFinite(spend.costPerMergedPr)) {
+      unitCosts.push(kpi(prSpendRatioLabel, spendMoney(spend.costPerMergedPr), prDetail, {
+        description: prSpendRatioDescription, target: "cost-per-merge",
+        badge: costDelta?.priorPrCostWindowUnverified ? null : periodBadge(spend.costPerMergedPr, "costPerMergedPr", "priorCostPerMergedPr"),
       }));
     } else if (Number.isFinite(rangeSpend)) {
-      unitNotes.push(el("p", `${prSpendRatioLabel} unavailable — no merged PRs in this period`, "muted cost-unit-note"));
+      const reason = spend.prCostWindowUnverified && spend.mergedPrs > 0
+        ? `spend and merge counts don’t have matching verified time bounds · ${prDetail}` : prDetail;
+      unitNotes.push(el("p", `${prSpendRatioLabel} unavailable — ${reason}`, "muted cost-unit-note"));
     } else {
-      unitNotes.push(el("p", `Spend ratios unavailable — ${spendReason.toLowerCase()} · ${goalDetail}`,
+      unitNotes.push(el("p", `Spend ratios unavailable — ${spendReason.toLowerCase()} · ${goalDetail} · ${prDetail}`,
         "muted cost-unit-note"));
     }
     const hourlySpend = today && granularity === "hour" && spendRows[0]?.bucket.length === 13;
@@ -5900,6 +5907,12 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
     const spendBadge = periodBadge(total, "pricedUsd", "priorPricedUsd") ?? (today ? todayBadge : null);
     const spendCard = kpi(today ? "Today's spend" : "Spend", spendMoney(total), explainSpend(total), { target: "spend", badge: spendBadge });
     const pairs = costDelta && completePairDates(spendRows, prior, spendTimeZone, { priced: true });
+    const spendComparisonScope = !costDelta ? ""
+      : !costDelta.priorPrCostWindowUnverified && costDelta.comparisonBasis !== "semon_window"
+        && pairs && pairs.count === (costDelta.completeHours ?? costDelta.completeDays)
+        ? `${pairs.current} and ${pairs.prior} (${spendTimeZone}).`
+        : [bounds && `Current window · ${bounds.start} to ${bounds.end} (end excluded, ${window.timeZone}).`,
+          !costDelta.priorPrCostWindowUnverified && "Exact prior comparison bounds are unavailable."].filter(Boolean).join(" ");
     const todayCosts = comparing && Number.isFinite(todaySpend) && todaySpend === cost.todayCompare?.currentUsd && Number.isFinite(cost.todayCompare.priorUsd);
     const cutoff = Math.min(Date.parse(factory.observedEnd), Date.parse(spend.todayObservedAt ?? factory.observedEnd));
     const dailyPair = (timeZone) => {
@@ -5917,15 +5930,14 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
         ...unitCosts),
       ...(todayCosts && Number.isFinite(cutoff) ? [analyticsInfoCopy(`Today's spend ${money(todaySpend)} and ${money(cost.todayCompare.priorUsd)} on ${dailyPair(todaySpendZone(factory))}. ${cost.todayCompare.mode === "same_time_yesterday" ? "Same elapsed time both days." : "Prior value covers the full prior day."}`)] : []),
       ...(costDelta && Number.isFinite(total) && total === costDelta.pricedUsd ? [
-        analyticsInfoCopy(`Spend ${spendMoney(costDelta.pricedUsd)} and ${spendMoney(costDelta.priorPricedUsd)}. ${costDelta.comparisonBasis !== "semon_window"
-          && pairs && pairs.count === (costDelta.completeHours ?? costDelta.completeDays)
-          ? `${pairs.current} and ${pairs.prior} (${spendTimeZone}).`
-          : `${bounds ? `Current window · ${bounds.start} to ${bounds.end} (end excluded, ${window.timeZone}). ` : ""}Exact prior comparison bounds are unavailable.`}`),
+        analyticsInfoCopy([`Spend ${spendMoney(costDelta.pricedUsd)} and ${spendMoney(costDelta.priorPricedUsd)}.`, spendComparisonScope].filter(Boolean).join(" ")),
         ...(Number.isFinite(costDelta.completedGoals) && Number.isFinite(costDelta.priorCompletedGoals)
           ? [analyticsInfoCopy(`Goals in the spend comparison ${number(costDelta.completedGoals)} and ${number(costDelta.priorCompletedGoals)}.`)] : []),
-        ...(Number.isFinite(costDelta.mergedPrs) && Number.isFinite(costDelta.priorMergedPrs)
+        ...(!costDelta.priorPrCostWindowUnverified && Number.isFinite(costDelta.mergedPrs) && Number.isFinite(costDelta.priorMergedPrs)
           ? [analyticsInfoCopy(`PRs in the spend comparison ${number(costDelta.mergedPrs)} and ${number(costDelta.priorMergedPrs)}.`)] : []),
       ] : []),
+      ...(costDelta?.priorPrCostWindowUnverified ? [analyticsInfoCopy(
+        `Prior ${prSpendRatioLabel.toLowerCase()} unavailable — exact prior spend bounds are unavailable · ${mergeCountLabel(costDelta.priorMergedPrs)}.`)] : []),
       ...(hourlySpend ? [analyticsInfoCopy(`Recorded hourly spend sums to ${spendMoney(spendRows.some(({ pricedUsd }) => Number.isFinite(pricedUsd))
         ? spendRows.reduce((sum, { pricedUsd }) => sum + (pricedUsd ?? 0), 0) : null)}. Hours without a value are excluded.`)] : []),
       ...(Number.isFinite(spend.pricedSteps) && Number.isFinite(spend.unpricedSteps) && spend.pricedSteps + spend.unpricedSteps > 0

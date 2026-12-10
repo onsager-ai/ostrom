@@ -254,8 +254,9 @@ const factory = {
   hourlyAvailable: flag, series: [bucket], spendSeries: [bucket],
   todayPricedUsd: count, todayTimeZone: choices("UTC", timeZone), todaySpendDate: date, sourceFreshness: [freshness],
   spend: {
-    ...fields("pricedUsd pricedSteps unpricedSteps unpricedShare completedGoals costPerGoalDone costPerMergedPr bucketsWithSpend bucketsMissingSpend", count),
-    rollupPaused: flag, observedAt: date, todayObservedAt: date, partialBackfill: flag, stale: flag, todayStale: flag, goalCostWindowUnverified: flag,
+    ...fields("pricedUsd pricedSteps unpricedSteps unpricedShare completedGoals mergedPrs costPerGoalDone costPerMergedPr bucketsWithSpend bucketsMissingSpend", count),
+    rollupPaused: flag, observedAt: date, todayObservedAt: date, partialBackfill: flag, stale: flag, todayStale: flag,
+    goalCostWindowUnverified: flag, prCostWindowUnverified: flag,
     missingReason: literal("Unavailable", "No goals done in this range · not measured yet: Ostrom measuring by 2026-12-08"),
     missingSince: date,
   },
@@ -315,7 +316,7 @@ const analytics = {
       byRoute: [{ route: literal("direct-api"), access: choices("api", "login"), calls: count, todayUsd: count }],
       antigravityQuota: { quotaPct: count, limitHits24h: count, nextWeeklyResetUtc: date },
     },
-    completeDelta: comparison,
+    completeDelta: { ...comparison, ...fields("mergedPrs priorMergedPrs", count), priorPrCostWindowUnverified: flag },
     todayCompare: { currentUsd: count, priorUsd: count, mode: choices("same_time_yesterday", "yesterday") },
   },
   quality: {

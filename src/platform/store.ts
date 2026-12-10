@@ -4748,7 +4748,7 @@ export class PlatformStore {
         series: current.series,
         ...(!includeRollupSpend && { todayPricedUsd: current.todayPricedUsd }),
         delivery: { currentRange, priorRange, completeDelta, mergedPrsByRepo, repositoryWindow },
-        cost: liveSpend !== undefined ? liveAnalyticsCost(this, liveSpend, current, priorRange?.series) : {
+        cost: liveSpend !== undefined ? liveAnalyticsCost(this, liveSpend, current, repositoryWindow.prior?.total ?? null) : {
           digest: digest === null ? null : analyticsSpendDigest(parseSemonDigestCost(JSON.parse(digest.payload_json))),
           completeDelta: costDelta, todayCompare: this.analyticsTodaySpend(now, zone) },
         quality: this.readAnalyticsQuality(from, to, priorFrom, priorTo),
