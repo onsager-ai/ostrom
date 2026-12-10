@@ -6414,8 +6414,8 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
           // Semon's Today comparison uses time elapsed since local midnight. UTC history can only cover whole hours.
           const priorStart = Date.parse(priorRange.from);
           const currentStart = Date.parse(factory.from);
-          const elapsed = new Map(prior.map((row) => [bucketStart(row) - priorStart, row]));
-          const paired = spendRows.map((row) => row.spendInterval || !Number.isFinite(row.pricedUsd) ? undefined
+          const elapsed = new Map(prior.filter((row) => !row.partial).map((row) => [bucketStart(row) - priorStart, row]));
+          const paired = spendRows.map((row) => row.partial || row.spendInterval || !Number.isFinite(row.pricedUsd) ? undefined
             : elapsed.get(bucketStart(row) - currentStart));
           prior = paired.some((row) => Number.isFinite(row?.pricedUsd)) ? paired : [];
         }

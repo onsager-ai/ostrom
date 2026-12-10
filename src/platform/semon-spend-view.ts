@@ -204,14 +204,14 @@ export function projectPriorHourlySpend(prior: FactoryRangeMetrics, { requested,
   const hours = new Map(report.buckets.hourly_48h.map((row) => [row.bucket, row]));
   return prior.series.map((row) => {
     const measured = hours.get(row.bucket);
-    if (!measured) return row;
+    if (!measured || row.partial) return row;
     const start = Date.parse(`${row.bucket}:00:00Z`);
     if (!zone.hourLabel(start).endsWith(":00") || zone.offsetAt(start) !== zone.offsetAt(start + hourMs - 1)) return row;
-    const pricedUsd = todayMeteredUsd(measured, row.partial ? undefined : measured);
+    const pricedUsd = todayMeteredUsd(measured, measured);
     return { ...row, pricedUsd, spendObservedAt: pricedUsd === null ? null : report.generated_at_utc,
       pricedSteps: measured.priced_steps, unpricedSteps: measured.unpriced_steps,
-      costPerGoalDone: pricedUsd === null || row.partial ? null : ratio(pricedUsd, row.completedGoals),
-      costPerMergedPr: pricedUsd === null || row.partial ? null : ratio(pricedUsd, row.mergedPrs),
+      costPerGoalDone: pricedUsd === null ? null : ratio(pricedUsd, row.completedGoals),
+      costPerMergedPr: pricedUsd === null ? null : ratio(pricedUsd, row.mergedPrs),
     };
   });
 }

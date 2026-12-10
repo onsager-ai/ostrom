@@ -3175,7 +3175,8 @@ test("Today projects metered prior hours and distinguishes empty hours from unpr
     { requested: report, today: emptyHistory }, { requested: emptyHistory, today: report }, { requested: null, today: report },
   ]) {
     const { series, delivery, cost } = store.readAnalyticsSummary({ range: "today" }, now, bundle);
-    assert.deepEqual(delivery.priorRange?.series.map(({ pricedUsd }) => pricedUsd), [2, 0, null, 3]);
+    // The positive $3 history row covers a whole hour, but the prior window clips it at 03:30.
+    assert.deepEqual(delivery.priorRange?.series.map(({ pricedUsd }) => pricedUsd), [2, 0, null, null]);
     assert.equal(delivery.priorRange?.series.at(-1)?.partial, true);
     const current = series?.[0]?.pricedUsd;
     const previous = delivery.priorRange?.series[0]?.pricedUsd;
