@@ -439,7 +439,7 @@ test("dashboard Recent receipts require verified same-origin viewers and stay pr
   assert.equal((await send(first, payload, { "sec-fetch-site": "cross-site" })).status, 403);
   assert.equal((await send({ host: new URL(origin).host }, payload)).status, 403);
   const service = credentials(token("service", "service@example.test", { common_name: "fixture-service" }));
-  assert.equal((await feed(service, 2)).canMarkSeen, false);
+  assert.equal((await read(url, recentPath, service)).status, 403);
   assert.equal((await send(service, payload)).status, 403);
   assert.equal((await send(first, { ...payload, viewer: "viewer-two" })).status, 400);
   const marked = await send(first, payload);

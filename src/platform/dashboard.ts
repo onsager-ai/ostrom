@@ -11,6 +11,7 @@ import { dirname, join, resolve } from "node:path";
 
 import { cloudflareAccessVerifier } from "./cloudflare-access.ts";
 import type { CloudflareAccessOptions } from "./cloudflare-access.ts";
+import { dashboardAccessRole, isDashboardServiceRead } from "./dashboard-read-access.ts";
 import { loadDashboardV2 } from "./dashboard-v2-source.ts";
 import {
   hayekAssertionHeader, hayekDecisionActionAllowed, hayekDeepRequestPath, hayekDeepRequestsPath, hayekPrefix,
@@ -47,7 +48,7 @@ export function renderServiceWorker(swTemplate: Buffer | string, shellInputs: re
 
 export async function startPlatformDashboard({
   socketPath, port = 0, listenHost = "127.0.0.1", readOnly = false, publicUrl, tokenFile, cfAccess, hayekAccess,
-  hayekServiceTokenCommonName, allowedDecisionOrigins = [], ownerLogDbPath, ownerLogOptions = {},
+  hayekServiceTokenCommonName, readAccessClientId, allowedDecisionOrigins = [], ownerLogDbPath, ownerLogOptions = {},
   reviewDir = join(dirname(resolve(socketPath)), "review"),
 }: {
   socketPath: string;
@@ -59,6 +60,7 @@ export async function startPlatformDashboard({
   cfAccess?: CloudflareAccessOptions;
   hayekAccess?: CloudflareAccessOptions;
   hayekServiceTokenCommonName?: string;
+  readAccessClientId?: string;
   allowedDecisionOrigins?: readonly string[];
   reviewDir?: string;
   ownerLogDbPath?: string;
@@ -130,6 +132,9 @@ export async function startPlatformDashboard({
   ]);
   const classicGzip = gzipSync(classic);
   const dashboardGzip = gzipSync(dashboard);
+  const servicePage = readAccessClientId && verifyAccess
+    ? Buffer.from(dashboard.toString().replace('<html lang="en"', '<html lang="en" data-dashboard-readonly="1"')) : undefined;
+  const serviceGzip = servicePage && gzipSync(servicePage);
   const serviceWorker = renderServiceWorker(swTemplate, [dashboard, ...assets.map(([, { body }]) => body)]);
   const pwaAssets = new Map<string, { body: Buffer; contentType: string }>(assets);
   const csp = "default-src 'none'; connect-src 'self'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'";
@@ -231,6 +236,31 @@ export async function startPlatformDashboard({
     const { host, origin, authorization } = incoming.headers;
     let path = incoming.url ?? "/";
     let pathname = path.split("?", 1)[0]!;
+    const assertions = incoming.headersDistinct["cf-access-jwt-assertion"];
+    const access = assertions === undefined ? undefined : await verifyAccess?.(assertions);
+    const role = dashboardAccessRole(access, readAccessClientId);
+    const gzip = acceptsGzip(incoming.headers["accept-encoding"]);
+    const missingPublicToken = publicOrigin !== undefined && tokenFile !== undefined && !authorized(authorization);
+    if (role === "read-only") {
+      if (incoming.method !== "GET" || incoming.headersDistinct.host?.length !== 1 ||
+          (incoming.headersDistinct.origin?.length ?? 0) > 1 || !trusted(host, origin)) {
+        return sendJsonForbidden(outgoing);
+      }
+      if (missingPublicToken) return send(outgoing, 401, "Unauthorized");
+      if (pathname === "/" && servicePage && serviceGzip) {
+        outgoing.setHeader("Content-Security-Policy", dashboardCsp);
+        return sendHtml(outgoing, gzip, servicePage, serviceGzip);
+      }
+      const asset = pwaAssets.get(pathname === "/apple-touch-icon.png" ? "/icons/apple-touch-icon.png" : pathname);
+      if (asset !== undefined) return sendAsset(outgoing, asset);
+      if (!isDashboardServiceRead(incoming.method, path)) return sendJsonForbidden(outgoing);
+      // The socket independently verifies the signed assertion and projects the response.
+      return proxy(outgoing, path, gzip, { assertion: assertions?.[0] });
+    }
+    if (access && role === "denied") {
+      if (isOwnerLogPath(pathname)) return ownerLogError(outgoing, 403, "forbidden");
+      return send(outgoing, 403, "Forbidden");
+    }
     if (readOnly) {
       outgoing.setHeader("X-Robots-Tag", "noindex, nofollow");
       if (pathname.startsWith("/preview/") && pathname !== "/preview/") {
@@ -253,8 +283,7 @@ export async function startPlatformDashboard({
       }
     }
     if (isOwnerLogPath(pathname)) {
-      const access = await verifyAccess?.(incoming.headersDistinct["cf-access-jwt-assertion"]);
-      if (!access || !access.email?.trim() || access.common_name || incoming.headersDistinct.host?.length !== 1 ||
+      if (role !== "user" || incoming.headersDistinct.host?.length !== 1 ||
           (incoming.headersDistinct.origin?.length ?? 0) > 1 || !trusted(host, origin)) {
         return ownerLogError(outgoing, 403, "forbidden");
       }
@@ -271,7 +300,6 @@ export async function startPlatformDashboard({
         },
       });
     }
-    const gzip = acceptsGzip(incoming.headers["accept-encoding"]);
     if (pathname.startsWith(hayekPrefix)) {
       const method = hayekRouteMethod(pathname);
       if (method === undefined) return send(outgoing, 404, "Not found");
@@ -286,7 +314,8 @@ export async function startPlatformDashboard({
       const assertion = assertions?.[0];
       if (assertion === undefined) return send(outgoing, 403, "Forbidden");
       const claims = await verifyHayekAccess?.(assertions);
-      if (deepRequest ? !hayekServiceIdentity(claims, expectedHayekServiceName)
+      const hayekService = deepRequest ? hayekServiceIdentity(claims, expectedHayekServiceName) : undefined;
+      if (deepRequest ? !hayekService || hayekService === readAccessClientId
         : !claims || claims.common_name || !claims.email?.trim() || !claims.sub) return send(outgoing, 403, "Forbidden");
       const requestIds = deepRequest ? undefined : incoming.headersDistinct[hayekRequestIdHeader];
       if ((requestIds?.length ?? 0) > 1) return send(outgoing, 400, "Expected a single Hayek request ID");
@@ -337,11 +366,8 @@ export async function startPlatformDashboard({
     const trustedOrigin = trusted(host, origin);
     if (!trustedOrigin && readCorsOrigin === undefined && writeCorsOrigin === undefined) return send(outgoing, 403, "Forbidden");
     if (readCorsOrigin !== undefined) setDecisionCors(outgoing, readCorsOrigin);
-    const missingPublicToken = publicOrigin !== undefined && tokenFile !== undefined && !authorized(authorization);
     if (missingPublicToken && writeCorsOrigin === undefined) return send(outgoing, 401, "Unauthorized");
-    const assertions = incoming.headersDistinct["cf-access-jwt-assertion"];
-    const access = await verifyAccess?.(assertions);
-    if (access === false && !writeM4) return send(outgoing, 403, "Forbidden");
+    if (verifyAccess !== undefined && !access && !writeM4) return send(outgoing, 403, "Forbidden");
     if (access && access.sub !== undefined) {
       const scope = createHash("sha256").update(`ostrom-cache-scope-v1:${access.sub}`).digest("hex").slice(0, 24);
       outgoing.setHeader("X-Ostrom-Cache-Scope", scope);
@@ -396,7 +422,7 @@ export async function startPlatformDashboard({
       } catch { return send(outgoing, 404, "Not found"); }
     }
     if (writeM4) {
-      const missingWriteToken = access === undefined && !authorized(authorization);
+      const missingWriteToken = verifyAccess === undefined && !authorized(authorization);
       if (writeCorsOrigin === undefined && missingWriteToken) return send(outgoing, 401, "Unauthorized");
       const fetchSite = incoming.headers["sec-fetch-site"];
       const mediaType = incoming.headers["content-type"]?.split(";", 1)[0]?.trim().toLowerCase();
@@ -421,7 +447,7 @@ export async function startPlatformDashboard({
         if (!isRecord(body)) return invalidWrite(400, "Expected a JSON object");
         decisionWrite = isOwnerDecisionWrite(pathname, body.action);
         if (decisionWrite && writeCorsOrigin !== undefined) setDecisionCors(outgoing, writeCorsOrigin);
-        if (!decisionWrite && (!trustedOrigin || !validM4Headers || access === false || (pathname.startsWith("/v1/m4/decisions/") && origin === undefined))) {
+        if (!decisionWrite && (!trustedOrigin || !validM4Headers || (verifyAccess !== undefined && !access) || (pathname.startsWith("/v1/m4/decisions/") && origin === undefined))) {
           return send(outgoing, 403, "Forbidden");
         }
         if (missingPublicToken || missingWriteToken) return send(outgoing, 401, "Unauthorized");
@@ -429,7 +455,7 @@ export async function startPlatformDashboard({
           ? decisionRequestOrigin(incoming.headersDistinct, publicOrigin?.origin ?? `http://${authority}`, allowedOrigins)
           : null;
         if (decisionWrite && decisionOrigin === null) return send(outgoing, 403, "Forbidden");
-        const assertion = access !== false && assertions?.length === 1 ? assertions[0] : undefined;
+        const assertion = role === "user" && assertions?.length === 1 ? assertions[0] : undefined;
         return proxy(outgoing, pathname, gzip, { body: JSON.stringify(body), assertion, decisionOrigin: decisionOrigin ?? undefined });
       } catch {
         return invalidWrite(400, "Invalid M4 request");
@@ -454,8 +480,7 @@ export async function startPlatformDashboard({
     }
     const asset = pwaAssets.get(pathname === "/apple-touch-icon.png" ? "/icons/apple-touch-icon.png" : pathname);
     if (asset !== undefined) {
-      outgoing.writeHead(200, { "Content-Type": asset.contentType }).end(asset.body);
-      return;
+      return sendAsset(outgoing, asset);
     }
     if (!path.startsWith("/v1/") || pathname === "/v1/goals/audit" || pathname === telegramDeliveryStatusPath ||
         pathname.startsWith("/v1/decisions/audit/") || pathname === weeklyPlansPath || pathname.startsWith(`${weeklyPlansPath}/`)) {
@@ -468,12 +493,17 @@ export async function startPlatformDashboard({
     const forwardAccess = snapshot || pathname === "/v1/dashboard" || pathname === recentPath
       || pathname === "/v1/health/summary" || pathname.startsWith("/v1/m4/");
     proxy(outgoing, snapshot ? pathname : path, gzip, {
-      assertion: forwardAccess && assertions?.length === 1 ? assertions[0] : undefined,
+      assertion: forwardAccess && role === "user" && assertions?.length === 1 ? assertions[0] : undefined,
       ifNoneMatch: snapshot ? incoming.headersDistinct["if-none-match"]?.join(",") : undefined,
     });
   });
   // Node delivers CONNECT outside the ordinary request handler.
-  server.on("connect", (_incoming, socket) => {
+  server.on("connect", async (incoming, socket) => {
+    const assertions = incoming.headersDistinct["cf-access-jwt-assertion"];
+    if (assertions !== undefined && dashboardAccessRole(await verifyAccess?.(assertions), readAccessClientId) === "read-only") {
+      socket.end("HTTP/1.1 403 Forbidden\r\nCache-Control: no-store\r\nConnection: close\r\nContent-Length: 0\r\n\r\n");
+      return;
+    }
     if (readOnly) {
       socket.end("HTTP/1.1 403 Forbidden\r\nX-Robots-Tag: noindex, nofollow\r\nCache-Control: no-store\r\nConnection: close\r\nContent-Length: 17\r\n\r\nRead-only preview");
       return;
@@ -577,4 +607,12 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 
 function send(response: ServerResponse, status: number, text: string): void {
   response.writeHead(status, { "Content-Type": "text/plain; charset=utf-8" }).end(text);
+}
+
+function sendAsset(response: ServerResponse, asset: { body: Buffer; contentType: string }): void {
+  response.writeHead(200, { "Content-Type": asset.contentType }).end(asset.body);
+}
+
+function sendJsonForbidden(response: ServerResponse): void {
+  response.writeHead(403, { "Content-Type": "application/json" }).end('{"code":"forbidden","error":"Forbidden"}');
 }

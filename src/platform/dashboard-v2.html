@@ -1527,6 +1527,7 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
 
   const proxyAuth = document.documentElement.dataset.auth === "proxy";
   const readOnlyPreview = document.documentElement?.dataset?.previewReadonly === "1";
+  const readOnlyService = document.documentElement?.dataset?.dashboardReadonly === "1";
   const apiPrefix = readOnlyPreview && (location.pathname === "/preview" || location.pathname.startsWith("/preview/")) ? "/preview" : "";
   const tokenFragment = location.hash.startsWith("#token=");
   const token = !proxyAuth && tokenFragment ? new URLSearchParams(location.hash.slice(1)).get("token") : null;
@@ -2010,7 +2011,7 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
     }, { passive: false });
     return reset;
   }
-  const sessionChannel = typeof BroadcastChannel === "function" ? new BroadcastChannel("ostrom-session") : null;
+  const sessionChannel = !readOnlyService && typeof BroadcastChannel === "function" ? new BroadcastChannel("ostrom-session") : null;
   sessionChannel?.addEventListener("message", ({ data }) => {
     if (data === "ended") endSession(false);
     else if (proxyAuth && data?.type === "scope-changed") {
@@ -6560,7 +6561,7 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
     const delivery = decision.ownerDeliveryStatus === "delivered"
       ? decisionDeliveryTarget ? `Delivered to ${decisionDeliveryTarget}` : "Delivered"
       : decisionDeliveryLabels[decision.ownerDeliveryStatus];
-    const pending = proxyAuth && decision.authority === "owner" && decision.status === "pending";
+    const pending = proxyAuth && !readOnlyService && decision.authority === "owner" && decision.status === "pending";
     if (!pending && !delivery) return null;
     const controls = el("div", "", "acts");
     const panel = el("div", "", "confirm-strip");
@@ -8343,7 +8344,7 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
         spend?.status === "available" ? spend.coverage : "", spendObservationLabel(spend)].filter(Boolean).join(" · ") });
       focusAgent(focusSession || focusedAgent);
     } });
-    for (const [panel, projection] of [[goal, weekly], [policy, policyProjection]]) {
+    for (const [panel, projection] of readOnlyService ? [] : [[goal, weekly], [policy, policyProjection]]) {
       registerPanelLoad(panel, key, async (reads, signal) => {
         const [[detail, health], digest] = await Promise.all([primary(reads), panelRead(reads, digestPath, signal)]);
         return detail ? projection(detail, health, digest) : panel.state.lastGood;
@@ -9235,7 +9236,7 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
     const linked = el("ul", "", "owner-log-links owner-log-list");
     const linkedHeading = el("h3", "Linked decisions");
     linkedHeading.tabIndex = -1;
-    const edit = !readOnlyPreview;
+    const edit = !readOnlyPreview && !readOnlyService;
     let choices = [];
     let writing = false;
     const decisionRecords = new Map((item.linkedDecisions ?? []).map((decision) => [decision.id, decision]));
@@ -9856,7 +9857,7 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
   window.addEventListener("hashchange", () => {
     if (started && location.hash !== currentPage().hash) openRoute(location.hash, { fromHashChange: true });
   });
-  hydrated = (token || proxyAuth) ? hydrateSnapshots().catch(() => {}) : undefined;
+  hydrated = !readOnlyService && (token || proxyAuth) ? hydrateSnapshots().catch(() => {}) : undefined;
   if (hydrated && (globalThis.indexedDB || !proxyAuth && globalThis.crypto?.subtle)) {
     // Give the device cache a moment so a cold launch opens on the last snapshot rather than placeholders.
     void Promise.race([hydrated, new Promise((resolve) => setTimeout(resolve, 150))]).then(() => {
@@ -9885,7 +9886,7 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
     window.addEventListener("visibilitychange", revalidate);
   }
   try {
-    if (!readOnlyPreview && typeof navigator !== "undefined" && "serviceWorker" in navigator) {
+    if (!readOnlyPreview && !readOnlyService && typeof navigator !== "undefined" && "serviceWorker" in navigator) {
       const reload = byId("shell-reload");
       const worker = navigator.serviceWorker;
       let controller = worker.controller;

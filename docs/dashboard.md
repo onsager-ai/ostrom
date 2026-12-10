@@ -6,6 +6,43 @@ the Access JWT, and `ostrom-dashboard.service` verifies the edge-issued JWT loca
 `cloudflareAccessVerifier` (`data-auth="proxy"`); API routes retain their own authorization checks. See
 [Architecture](architecture.md) for its place in the platform.
 
+## Read-only Access service principal
+
+Ostrom can admit one Cloudflare Access service token for live dashboard checks. Set
+`OSTROM_DASHBOARD_READ_ACCESS_CLIENT_ID` to the exact existing token Client ID in the private runtime
+environment of **both** `ostrom-dashboard.service` and `ostrom-platform.service`. The setting is a
+single string and defaults to disabled. Use the full case-sensitive value Cloudflare signs as
+`common_name` (illustrative shape `00000000000000000000000000000001.access`). Retrieve the approved
+token's Client ID from authorized Access metadata. Keep the real ID in private configuration. The
+application setting contains only the Client ID. The test client needs its separately managed
+credentials and a fresh browser profile.
+
+Both processes verify the JWT signature, issuer, application audience, and expiry. The allowed
+service shape has `type: "app"`, `sub: ""`, no email claim, and the configured `common_name`.
+Cloudflare documents this claim as the full `CF-Access-Client-Id` string in the signed application JWT.
+The request header, human-readable token name, token resource UUID, and Client Secret are separate values.
+See Cloudflare's [Application token](https://developers.cloudflare.com/cloudflare-one/access-controls/applications/http-apps/authorization-cookie/application-token/#service-token-authentication)
+and [Service tokens](https://developers.cloudflare.com/cloudflare-one/access-controls/service-credentials/service-tokens/).
+
+The service can GET the dashboard shell, manifest, icons, and these dashboard API reads:
+
+- Health, health summary, dashboard, Recent feed, and host status.
+- Lane list and detail, goals, decision list, linked PRs, and checkpoints.
+- Factory and analytics summaries, adoption summary, and Semon spend and checkpoint coverage.
+
+The response projections carry display fields and aggregates. Owner Log, review artifacts, the raw
+digest, decision detail and audit, incident detail, M4 and Hayek routes, and unlisted routes are
+outside the service's access. All writes return 403 before dispatch. Recent receipts remain tied to
+people, and service reads skip the host monitoring callback that persists incidents. The service
+shell keeps snapshots in memory for the current page and skips offline storage and worker registration.
+
+Before enabling a matching Access policy, deploy the application and confirm the exact Client ID in
+both environments. Access policy changes go through the separate Access rollout. To disable the app
+role, unset the setting in both services and restart them. If a code rollback is needed, restore the
+previous deployed SHA captured by the promotion tool using the [standard rollback command](running.md#roll-back-a-release).
+Disable the QA Service Auth path before restoring a build without the app role. This change requires
+no database migration.
+
 ## Home: Traffic-Light Pulse
 
 The `#home` view opens with a three-second verdict hero. It uses shape and color SVG icons and no
