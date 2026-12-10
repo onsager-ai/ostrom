@@ -54,9 +54,10 @@ severity change currently creates a different key and condition. If paging shoul
 same incident across severity changes, define and verify a deliberate paging-key normalization
 before wiring; do not silently remove labels from condition identity.
 
-Count only source evidence that distinguishes observations. Annotation-only updates and
-volatile values must not be presented as delivery counts; preserve them as distinguishable
-source evidence only when the source gives them stable identity or time. Bound accepted label
+Count the first firing of an occurrence once. The condition store currently counts later
+firings only when each has a distinct, verified source observation time. A source with a
+stable native observation identity could also distinguish firings. Changes to annotations
+or other volatile values alone never increase the count. Bound accepted label
 count and size, and bound receipt retention consistently with the retention limits proposed
 in [#1135](https://github.com/onsager-ai/ostrom/pull/1135). Retention must preserve enough
 replay evidence to reject duplicates and stale firing events, so pruning cannot let a replay
@@ -91,7 +92,7 @@ restoring the previous route.
 
 ## Later alert delivery in lane turns
 
-Key-based batching and wake are part of the [lane queue pilot](lane-inbox-doorbell.md).
+The [lane inbox and doorbell design](lane-inbox-doorbell.md) covers key-based batching and wake.
 After native enforcement is verified and the owner authorizes the wake actor, Ostrom can
 publish alert wake intents and expose open conditions through recipient-authorized reads.
 Ostrom sends nothing to T3. The AWB hook reads open conditions from Ostrom and pending peer

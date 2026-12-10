@@ -40,14 +40,36 @@ test("an alert keeps its identity across groups, label order and equivalent sour
   assert.equal(store.getAlertCondition("other-example-source", labels)?.count, 1);
 });
 
-test("distinct firing evidence counts once and older evidence cannot move lastSeen backward", (t) => {
+test("annotation changes without a new source time leave firing state unchanged", (t) => {
   const store = memory(t);
-  const initial = { ...firing, annotations: { summary: "Initial", detail: "Example" } };
-  const latest = { ...firing, observedAt: repeat, annotations: { summary: "Latest" } };
+  const initial = { ...firing, annotations: { summary: "Initial" } };
   store.recordAlertCondition(initial);
+  store.recordAlertCondition({ ...firing, annotations: { summary: "Changed" } });
+  store.recordAlertCondition({ ...firing, observedAt: first, annotations: { summary: "Changed" } });
+  assert.deepEqual(store.getAlertCondition(source, labels), {
+    startsAt: first, count: 1, lastSeen: first, resolvedAt: null, annotations: { summary: "Initial" },
+  });
+});
+
+test("an undated retry cannot add a firing after a timestamped first detection", (t) => {
+  const store = memory(t);
+  const latest = { ...firing, observedAt: repeat, annotations: { summary: "Latest" } };
   store.recordAlertCondition(latest);
-  store.recordAlertCondition({ ...initial, annotations: { detail: "Example", summary: "Initial" } });
-  store.recordAlertCondition({ ...firing, annotations: { summary: "Changed with no source timestamp" } });
+  store.recordAlertCondition({ ...firing, annotations: { summary: "Changed" } });
+  assert.deepEqual(store.getAlertCondition(source, labels), {
+    startsAt: first, count: 1, lastSeen: repeat, resolvedAt: null, annotations: { summary: "Latest" },
+  });
+});
+
+test("distinct source times count once and older observations cannot replace the latest details", (t) => {
+  const store = memory(t);
+  store.recordAlertCondition(firing);
+  store.recordAlertCondition({ ...firing, observedAt: repeat, annotations: { summary: "Latest" } });
+  store.recordAlertCondition({
+    ...firing, observedAt: "2026-12-10T01:02:00+01:00", annotations: { summary: "Changed" },
+  });
+  store.recordAlertCondition({ ...firing, observedAt: next, annotations: { summary: "Earlier" } });
+  store.recordAlertCondition({ ...firing, observedAt: next, annotations: { summary: "Changed" } });
   assert.deepEqual(store.getAlertCondition(source, labels), {
     startsAt: first, count: 3, lastSeen: repeat, resolvedAt: null, annotations: { summary: "Latest" },
   });
@@ -99,7 +121,7 @@ test("receipts survive reopening the database and roll back with condition state
     rmSync(directory, { recursive: true, force: true });
   });
   assert.equal(store.getAlertCondition(source, labels)?.count, 1);
-  store.recordAlertCondition(firing);
+  store.recordAlertCondition({ ...firing, observedAt: first });
   assert.equal(store.getAlertCondition(source, labels)?.count, 1);
 
   db.exec(`CREATE TRIGGER reject_condition_update BEFORE UPDATE OF count ON alert_condition

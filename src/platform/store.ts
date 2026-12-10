@@ -3702,13 +3702,15 @@ export class PlatformStore {
         return;
       }
 
-      const annotationsJson = canonicalJson(observation.annotations ?? {});
-      const evidenceKey = sha256Hex(canonicalJson([evidenceAt, annotationsJson]));
+      // The occurrence start establishes the first firing. Further firings need their own source time.
+      if (current?.startsAt === startsAt && observation.observedAt === undefined) return;
+
       const receipt = this.db.prepare(`INSERT INTO alert_condition_evidence (source, condition_key, evidence_key)
-        VALUES (?, ?, ?) ON CONFLICT DO NOTHING`).run(source, key, evidenceKey);
+        VALUES (?, ?, ?) ON CONFLICT DO NOTHING`).run(source, key, evidenceAt);
       if (receipt.changes === 0) return;
+      const annotationsJson = canonicalJson(observation.annotations ?? {});
       this.db.prepare(`UPDATE alert_condition SET count = count + 1,
-        annotations_json = CASE WHEN last_seen IS NULL OR ? >= last_seen THEN ? ELSE annotations_json END,
+        annotations_json = CASE WHEN last_seen IS NULL OR ? > last_seen THEN ? ELSE annotations_json END,
         last_seen = max(coalesce(last_seen, ?), ?) WHERE source = ? AND condition_key = ?`)
         .run(evidenceAt, annotationsJson, evidenceAt, evidenceAt, source, key);
     });
