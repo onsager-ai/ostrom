@@ -8480,6 +8480,46 @@ test("Cost groups model variants and omits technical spend labels", async (t) =>
   ]);
 });
 
+test("Analytics Cost sparks only finite hourly observations and keeps the freshness control separate", async (t) => {
+  const now = "2026-12-03T15:30:00.000Z";
+  const observedAt = "2026-12-03T14:10:00.000Z";
+  for (const { name, observations, total, commands } of [
+    { name: "no observations", observations: [], total: "Unavailable", commands: undefined },
+    { name: "one zero observation", observations: [[11, 0]], total: "$0.00", commands: undefined },
+    { name: "two consecutive observations including zero", observations: [[11, 0], [12, 2]], total: "$2.00", commands: ["M", "L"] },
+    { name: "two isolated observations including zero", observations: [[11, 0], [14, 2]], total: "$2.00", commands: ["M", "L"] },
+    { name: "a missing hour connects recorded observations", observations: [[11, 0], [13, 2], [14, 1]], total: "$3.00", commands: ["M", "L", "L"] },
+  ] as const) await t.test(name, async (t) => {
+    const { store, globals, responseFor } = analyticsFixture(t, now);
+    if (observations.length) {
+      const pricedUsd = observations.reduce<number>((sum, [, usd]) => sum + usd, 0);
+      store.upsertSpendRollup({ scopeKind: "team", scopeId: null, period: "daily", source: "semon",
+        since: "2026-12-03T00:00:00.000Z", until: observedAt, observedAt,
+        sessionCount: observations.length, unpricedCount: 0, incompleteCount: 0, usdEst: pricedUsd, sourceReportedUsd: null,
+        billedUsd: null, preferredUsd: pricedUsd, coverage: "partial", snapshotId: null, asOf: null,
+        buckets: observations.map(([hour, usd]) => ({ granularity: "hour", bucket: `2026-12-03T${hour}`,
+          source: "semon", pricedSteps: 1, unpricedSteps: 0, pricedUsd: usd, observedAt })),
+      });
+    }
+    const browser = await previewFunctions(true, responseFor, { hash: "#analytics/cost?range=today", globals, timeZone: "UTC" });
+    await browserTurn();
+    const panel = analyticsPanelsOf(browser.element("view"))[1]!;
+    const card = panel.querySelectorAll(".kpi-cell").find(({ dataset }) => dataset.drillTarget === "spend");
+    assert(card);
+    assert.equal(card.querySelector(".kpi-lbl")?.textContent, "Today's spend");
+    assert.equal(card.querySelector(".kpi-val")?.textContent, total);
+    const spark = card.querySelector(".pulse-spark");
+    const path = spark?.querySelector("path")?.attrs.get("d");
+    assert.deepEqual(path?.match(/[MLh]/g), commands);
+    if (commands) assert.equal(spark?.attrs.get("aria-hidden"), "true");
+    else assert.equal(spark, undefined);
+    if (observations.length) {
+      assert.equal(panel.dataset.freshnessState, "stale");
+      assert.match(card.querySelector(".stale-dot-btn")?.attrs.get("aria-label") ?? "", /^Spend data is .* old$/);
+    }
+  });
+});
+
 test("Analytics Cost shows yesterday’s matching hour and one readable factory error", async (t) => {
   const now = "2026-12-03T15:30:00Z";
   const fixture = analyticsFixture(t, now);
@@ -8508,10 +8548,14 @@ test("Analytics Cost shows yesterday’s matching hour and one readable factory 
   assert.equal(panel.querySelector(".load-error"), undefined);
   assert.equal(panel.querySelector(".kpi-val")?.textContent, "$4.00");
   const chart = panel.querySelectorAll(".analytics-multiple").find(({ dataset }) => dataset.metric === "pricedUsd")!;
+  assert.deepEqual(chart.querySelectorAll(".analytics-compare-item").map(previewText), ["Today", "Yesterday"]);
+  assert(chart.querySelectorAll("rect").some(({ attrs }) => attrs.get("fill") === "var(--trend-spend)"));
+  assert(chart.querySelectorAll("rect").some(({ attrs }) =>
+    attrs.get("fill") === "transparent" && attrs.get("stroke") === "var(--trend-spend)"));
   const hit = chart.querySelectorAll("rect").filter(({ attrs }) => attrs.get("class") === "analytics-hit").at(-2);
   hit?.events.get("click")?.();
   assert.match(previewText(chart.querySelector(".analytics-readout")!), /\$4\.00.*vs \$3\.00.*\+33\.3%/);
-  assert(chart.querySelectorAll("rect").some(({ attrs }) => attrs.get("stroke") === "var(--series-baseline)"));
+  assert(chart.querySelectorAll("rect").some(({ attrs }) => attrs.get("stroke") === "var(--trend-spend)"));
   assertNoCostJargon(panel);
 });
 

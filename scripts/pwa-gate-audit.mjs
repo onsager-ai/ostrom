@@ -409,6 +409,28 @@ async function inspectAnalyticsTabs(page, state, label, visual) {
         await info.click();
       }
     }
+    if (name === "Cost") {
+      await selectRange("Today");
+      const cost = page.locator("#analytics-cost");
+      const chart = cost.locator('[data-metric="pricedUsd"]');
+      await chart.waitFor();
+      const freshness = cost.locator(".stale-dot-btn:visible");
+      if (await freshness.count() && (!(await freshness.first().isEnabled())
+        || !(await freshness.first().getAttribute("aria-label")))) {
+        throw new Error("Cost Today must keep a rendered freshness control accessible");
+      }
+      if (label === "candidate") {
+        const legend = chart.locator(".analytics-compare-legend");
+        await legend.waitFor();
+        const labels = (await legend.locator(".analytics-compare-item").allInnerTexts()).map((text) => text.trim());
+        if (labels.join(",") !== "Today,Yesterday") throw new Error(`Hourly spend comparison labels are ${labels.join(", ")}`);
+      }
+      if (visual && state.width === 390) {
+        const screenshot = `${label}/analytics-cost-today-390-${state.colorScheme}.png`;
+        await page.screenshot({ path: join(output, screenshot), fullPage: true, animations: "disabled" });
+        state.costTodayScreenshot = screenshot;
+      }
+    }
     if (name === "Quality") {
       const breakdown = page.locator("#analytics-quality .dated-quality-audit summary");
       if (await breakdown.isVisible()) {
@@ -694,6 +716,12 @@ const pairs = chromiumStates.map(({ flow, width, height, colorScheme }, index) =
   flow, width, height, colorScheme,
   candidate: candidate.states[index]?.screenshot ?? null,
   base: base?.states[index]?.screenshot ?? null,
+  ...(flow === "analytics" && width === 390 ? {
+    costToday: {
+      candidate: candidate.states[index]?.costTodayScreenshot ?? null,
+      base: base?.states[index]?.costTodayScreenshot ?? null,
+    },
+  } : {}),
 }));
 const manifest = {
   candidateSha, baseSha, visualChanges: Boolean(baseUrl),
