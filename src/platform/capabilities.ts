@@ -34,7 +34,7 @@ export const scopedExceptions = {
   E23: { surface: "Roster snapshot transport", reason: "Sync clients use raw HTTP response bytes and conditional reads." },
   E24: { surface: "Manager inbox routing controls", reason: "Pausing and resuming inbox routing require direct operator access to the private socket." },
   E25: { surface: "Dashboard Recent and seen receipts", reason: "Recent is a dashboard view. Seen receipts require a verified same-origin dashboard viewer." },
-  E26: { surface: "Weekly plan drafts", reason: "Draft writes use the private operator socket and record asserted author attribution." },
+  E26: { surface: "Weekly plan drafts", reason: "Draft writes use the private operator socket. Each accepted new draft appends a revision with asserted author attribution as its audit record. Retries and rejected attempts append neither a revision nor a capability audit entry." },
 } as const;
 
 export const callerIdentityFields = ["callerThread", "caller_thread", "decidedBy", "decided_by", "actor"] as const;
