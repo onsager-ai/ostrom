@@ -1943,7 +1943,7 @@ interface PreviewTestElement {
   events: Map<string, () => void>;
   dataset: Record<string, string>;
   style: { setProperty(): void; position?: string; top?: string; transform?: string; transition?: string };
-  classList: { toggle(name: string, force?: boolean): boolean; contains(name: string): boolean; add(): void; remove(): void };
+  classList: { toggle(name: string, force?: boolean): boolean; contains(name: string): boolean; add(...names: string[]): void; remove(): void };
   textContent: string;
   title?: string;
   id?: string;
@@ -2002,7 +2002,9 @@ function mockPreviewElement(tag: string): PreviewTestElement {
         return enabled;
       },
       contains(name): boolean { return element.className.split(/\s+/).includes(name); },
-      add() {},
+      add(...names) {
+        for (const name of names) element.classList.toggle(name, true);
+      },
       remove() {},
     },
     textContent: "", value: "", className: "", hidden: false, isConnected: true,
@@ -8702,20 +8704,24 @@ test("Analytics Cost sparks only finite hourly observations and keeps the freshn
 
 test("Analytics Cost shows yesterday’s matching hour and one readable factory error", async (t) => {
   const now = "2026-12-03T15:30:00Z";
+  const observedAt = "2026-12-03T15:20:30Z";
   const fixture = analyticsFixture(t, now);
   const laneId = fixture.store.createLane({ slug: "release", name: "Release Engineering" }).id;
   fixture.store.setGoal({ laneId, statement: "Ship the candidate", metricName: "Releases", metricTarget: 1 });
   fixture.store.completeGoal(laneId);
-  const raw = semonSpendV2Fixture(now, { range: "today", granularity: "hour" });
-  const covered = { cache_unknown_steps: 0, cache_unknown_tokens: 0, unpriced_steps: 0, unpriced_tokens: 0, antigravity_list_usd: 0 };
-  const yesterday = { ...raw.window.prior_comparable, ...covered, metered_exact_plus_proxy_usd: 3, exact_plus_proxy_usd: 3 };
-  const report = parseSemonSpendV2({ ...raw, buckets: { ...raw.buckets,
-    hourly_48h: [{ bucket: "2026-12-02T14", ...yesterday }] },
-    window: { ...raw.window, start: "2026-12-03T00:00:00Z", end: "2026-12-03T15:20:30Z", as_of: "2026-12-03T15:20:30Z",
-      current: { ...raw.window.current, ...covered, metered_exact_plus_proxy_usd: 4 },
+  const raw = semonSpendV2Fixture(observedAt, { range: "today", granularity: "hour" });
+  const exact = (usd: number) => ({ exact_usd: usd, metered_exact_usd: usd, metered_exact_plus_proxy_usd: usd,
+    exact_plus_proxy_usd: usd, antigravity_list_usd: 0, total_tokens: 10, priced_steps: 3, unpriced_steps: 0, unpriced_tokens: 0,
+    cache_unknown_steps: 0, cache_unknown_tokens: 0 });
+  const today = exact(4);
+  const yesterday = exact(3);
+  const report = parseSemonSpendV2({ ...raw, totals: { ...raw.totals, today, same_time_yesterday: yesterday },
+    buckets: { ...raw.buckets, hourly_48h: [{ bucket: "2026-12-02T14", ...yesterday }] },
+    window: { ...raw.window, start: "2026-12-03T00:00:00Z", end: observedAt, as_of: observedAt,
+      current: today,
       prior_comparable: yesterday,
-      by_harness_model: raw.window.by_harness_model.map((row) => ({ ...row, ...covered, metered_exact_plus_proxy_usd: 4 })),
-      by_scope: raw.window.by_scope.map((row) => ({ ...row, ...covered, lane: "Release Engineering", metered_exact_plus_proxy_usd: 4 })),
+      by_harness_model: raw.window.by_harness_model.map((row) => ({ ...row, ...today })),
+      by_scope: raw.window.by_scope.map((row) => ({ ...row, ...today, lane: "Release Engineering" })),
       buckets: [{ ...raw.window.buckets[0]!, bucket: "2026-12-03T14:00Z", partial: false }],
     } });
   const bundle = { today: report, requested: report };
@@ -8737,8 +8743,9 @@ test("Analytics Cost shows yesterday’s matching hour and one readable factory 
   browser.element("refresh-view").events.get("click")?.();
   await browserTurn();
   assert.equal(panel.querySelector(".load-error"), undefined);
-  assert.equal(panel.querySelector(".kpi-val")?.textContent, "$4.00");
-  assert.equal(panel.querySelector(".kpi-cell .comparison-badge")?.textContent, "+33.3%");
+  const headline = panel.querySelector(".kpi-cell")!;
+  assert.equal(headline.querySelector(".kpi-val")?.textContent, "$4.00");
+  assert.equal(headline.querySelector(".comparison-badge")?.textContent, "+33.3%");
   browser.element("analytics-topbar-view").querySelector(".analytics-info-btn")?.events.get("click")?.();
   const info = previewText(browser.element("analytics-topbar-view").querySelector(".analytics-info-popover")!);
   assert.match(info, /Today's spend \$4\.00 and \$3\.00 on 2026-12-03 and 2026-12-02 \(UTC\)\. Same elapsed time both days/);
@@ -8884,6 +8891,7 @@ test("Analytics Today Cost renders local fractional hours and classified spend i
   const panel = analyticsPanelsOf(browser.element("view"))[1]!;
   const headline = panel.querySelector(".kpi-cell")!;
   assert.equal(headline.querySelector(".kpi-val")?.textContent, "$4.00");
+  assert.equal(headline.querySelector(".comparison-badge"), undefined);
   assert.match(previewText(headline), /Pricing incomplete · Exact subtotal · \$2\.00 known-cache proxy · \$2\.00 plan list estimate/);
   assert.doesNotMatch(previewText(headline), /cache range|estimated \(cache split/);
   const cache = panel.querySelector(".cache-estimate-details");
