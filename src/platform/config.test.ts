@@ -15,8 +15,8 @@ test("lane display metadata loads only an explicitly configured, valid YAML file
   const env = { OSTROM_LANE_DISPLAY_FILE: path };
   await assert.rejects(loadLaneDisplayMetadata(env), /cannot read OSTROM_LANE_DISPLAY_FILE/);
   writeFileSync(path, `lanes:
-  example: {canonicalRepo: example-org/core, ownerProjectId: sample-project}
-  another: {logoRepo: example-org/assets, logoPath: icons/mark.svg}
+  example: {canonicalRepo: Example-Org/Core, ownerProjectId: sample-project}
+  another: {logoRepo: Example-Org/Assets, logoPath: icons/mark.svg}
   third: {}
 `);
   assert.deepEqual(await loadLaneDisplayMetadata(env), new Map<string, object>([
@@ -36,10 +36,14 @@ test("lane display metadata loads only an explicitly configured, valid YAML file
     ["lanes: {example: {ownerProjectId: 42}}", /ownerProjectId/],
     ["lanes: {example: {logoRepo: example-org/assets}}", /must be set together/],
     ["lanes: {example: {logoRepo: example-org/assets, logoPath: ../mark.svg}}", /logoPath/],
+    [`lanes: {example: {ownerProjectId: ${"x".repeat(257)}}}`, /ownerProjectId/],
+    [`lanes: {example: {ownerProjectId: ${"x".repeat(129)}}}`, /at most 128 characters/],
   ] as const) {
     writeFileSync(path, source);
     await assert.rejects(loadLaneDisplayMetadata(env), error);
   }
+  writeFileSync(path, "x".repeat(64 * 1024 + 1));
+  await assert.rejects(loadLaneDisplayMetadata(env), /no larger than 65536 bytes/);
 });
 
 test("display configuration defaults to unrestricted digest owners and no aliases or prompt baseline", () => {

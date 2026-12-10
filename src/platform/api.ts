@@ -1267,7 +1267,13 @@ export async function startPlatformApiServer({
   controlModelIntervalMs?: number;
   ownerSubPinPath?: string;
 }): Promise<PlatformApiServer> {
-  const laneDisplayMetadata = await loadLaneDisplayMetadata(env);
+  let laneDisplayMetadata: Awaited<ReturnType<typeof loadLaneDisplayMetadata>>;
+  try {
+    laneDisplayMetadata = await loadLaneDisplayMetadata(env);
+  } catch {
+    console.error("Lane display metadata disabled because its configuration could not be loaded.");
+    laneDisplayMetadata = undefined;
+  }
   const verifyIdentity = createIdentityShadowVerifier(identityAudience(instanceId, env),
     (keyId) => store.getIdentityKey(keyId), now);
   function shadowRequest(request: IncomingMessage, path: string) {

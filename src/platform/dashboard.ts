@@ -241,8 +241,14 @@ export async function startPlatformDashboard({
       if (pathname === "/sw.js" || pathname.startsWith(hayekPrefix)) return send(outgoing, 404, "Not found");
     }
     if (pathname === productsPath || pathname.startsWith(`${productsPath}/`)) return send(outgoing, 404, "Not found");
-    if (pathname === rosterPeersPath && new URLSearchParams(path.slice(pathname.length + 1)).has(rosterDisplayQuery)) {
-      return send(outgoing, 404, "Not found");
+    if (pathname === rosterPeersPath) {
+      const queryAt = path.indexOf("?");
+      if (queryAt !== -1) {
+        const query = new URLSearchParams(path.slice(queryAt + 1));
+        query.delete(rosterDisplayQuery);
+        const encoded = query.toString();
+        path = encoded ? `${pathname}?${encoded}` : pathname;
+      }
     }
     if (isOwnerLogPath(pathname)) {
       const access = await verifyAccess?.(incoming.headersDistinct["cf-access-jwt-assertion"]);

@@ -179,8 +179,13 @@ function configJson(encoded: string, field: string): Record<string, unknown> {
   return configRecord(parseConfigJson(encoded, field), field);
 }
 
+const laneDisplayFileMaxBytes = 64 * 1024;
+const laneDisplayTextMaxLength = 256;
+const laneDisplayIdentifierMaxLength = 128;
+
 function displayText(value: unknown): value is string {
-  return typeof value === "string" && value.length > 0 && value === value.trim() && !/\p{Cc}/u.test(value);
+  return typeof value === "string" && value.length > 0 && value.length <= laneDisplayTextMaxLength
+    && value === value.trim() && !/\p{Cc}/u.test(value);
 }
 
 export async function loadLaneDisplayMetadata(
@@ -190,10 +195,23 @@ export async function loadLaneDisplayMetadata(
   const path = env[field]?.trim();
   if (!path) return undefined;
   let source: string;
+  let file;
   try {
-    source = await readFile(path, "utf8");
+    file = await open(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
   } catch (cause) {
     throw new Error(`cannot read ${field}: ${path}`, { cause });
+  }
+  try {
+    const stat = await file.stat();
+    if (!stat.isFile() || stat.size > laneDisplayFileMaxBytes) {
+      throw new Error(`${field} must be a regular file no larger than ${laneDisplayFileMaxBytes} bytes`);
+    }
+    source = await file.readFile("utf8");
+    if (Buffer.byteLength(source, "utf8") > laneDisplayFileMaxBytes) {
+      throw new Error(`${field} must be no larger than ${laneDisplayFileMaxBytes} bytes`);
+    }
+  } finally {
+    await file.close();
   }
   const { parseDocument } = await import("yaml");
   let value: unknown;
@@ -212,8 +230,8 @@ export async function loadLaneDisplayMetadata(
     if (canonicalRepo !== undefined && (!displayText(canonicalRepo) || !isAdoptionRepository(canonicalRepo))) {
       throw new Error(`invalid ${entry}.canonicalRepo: expected owner/repo`);
     }
-    if (ownerProjectId !== undefined && !displayText(ownerProjectId)) {
-      throw new Error(`invalid ${entry}.ownerProjectId: expected non-empty text`);
+    if (ownerProjectId !== undefined && (!displayText(ownerProjectId) || ownerProjectId.length > laneDisplayIdentifierMaxLength)) {
+      throw new Error(`invalid ${entry}.ownerProjectId: expected non-empty text of at most ${laneDisplayIdentifierMaxLength} characters`);
     }
     if ((logoRepo === undefined) !== (logoPath === undefined)) {
       throw new Error(`invalid ${entry}: logoRepo and logoPath must be set together`);
@@ -226,9 +244,9 @@ export async function loadLaneDisplayMetadata(
       throw new Error(`invalid ${entry}.logoPath: expected a repository-relative file path`);
     }
     return [slug, {
-      ...(canonicalRepo === undefined ? {} : { canonicalRepo }),
+      ...(canonicalRepo === undefined ? {} : { canonicalRepo: canonicalRepo.toLowerCase() }),
       ...(ownerProjectId === undefined ? {} : { ownerProjectId }),
-      ...(logoRepo === undefined ? {} : { logoRepo }),
+      ...(logoRepo === undefined ? {} : { logoRepo: logoRepo.toLowerCase() }),
       ...(logoPath === undefined ? {} : { logoPath }),
     }] as const;
   }));

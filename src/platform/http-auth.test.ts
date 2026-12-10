@@ -363,7 +363,13 @@ test("lane display metadata is limited to explicit private roster reads", async 
   const { start, tokens, store, directory, socketPath } = fixture(t);
   const metadataPath = join(directory, "lanes.yml");
   const env = { OSTROM_LANE_DISPLAY_FILE: metadataPath };
-  await assert.rejects(start(undefined, undefined, env), /cannot read OSTROM_LANE_DISPLAY_FILE/);
+  const unavailableMetadata = await startPlatformApiServer({ store, socketPath: join(directory, "optional.sock"),
+    env: { XDG_STATE_HOME: directory, XDG_RUNTIME_DIR: directory, ...env } });
+  try {
+    assert.deepEqual(await new PlatformApiClient(join(directory, "optional.sock")).request("GET", "/v1/health"), { ok: true });
+  } finally {
+    await unavailableMetadata.close();
+  }
   const metadata = { canonicalRepo: "example-org/core", ownerProjectId: "sample-project",
     logoRepo: "example-org/assets", logoPath: "icons/mark.svg" };
   writeFileSync(metadataPath, `lanes:
@@ -410,12 +416,26 @@ test("lane display metadata is limited to explicit private roster reads", async 
   const url = new URL(preview.url);
   const dashboardToken = new URLSearchParams(url.hash.slice(1)).get("token");
   const dashboardHeaders = { authorization: `Bearer ${dashboardToken}` };
-  for (const blocked of [optIn, `/preview${path}?%69ncludeDisplay=1`]) {
-    assert.equal((await fetch(new URL(blocked, url), { headers: dashboardHeaders })).status, 404);
+  for (const stripped of [
+    `${optIn}&limit=1`, `/preview${path}?%69ncludeDisplay=1&limit=1&includeDisplay=true`,
+  ]) {
+    const response = await fetch(new URL(stripped, url), { headers: dashboardHeaders });
+    assert.equal(response.status, 200);
+    assert.equal((await response.json() as PeersMarkdownResponse).peers.length, 1);
   }
   const dashboardLegacy = await fetch(new URL(path, url), { headers: dashboardHeaders });
   assert.equal(dashboardLegacy.status, 200);
   assert.deepEqual((await dashboardLegacy.json() as PeersMarkdownResponse).peers, legacy.peers);
+
+  const dashboard = await startPlatformDashboard({ socketPath });
+  t.after(() => dashboard.close());
+  const dashboardUrl = new URL(dashboard.url);
+  const dashboardToken = new URLSearchParams(dashboardUrl.hash.slice(1)).get("token");
+  const ordinaryResponse = await fetch(new URL(`${path}?limit=1&includeDisplay=true`, dashboardUrl), {
+    headers: { authorization: `Bearer ${dashboardToken}` },
+  });
+  assert.equal(ordinaryResponse.status, 200);
+  assert.equal((await ordinaryResponse.json() as PeersMarkdownResponse).peers.length, 1);
 });
 
 test("a read bearer token can revalidate a roster snapshot without downloading it", async (t) => {
