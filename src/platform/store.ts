@@ -1414,6 +1414,14 @@ export class PlatformStore {
     return new ProductCardStore(this.db).list();
   }
 
+  getGitHubMainMergeTime(repository: string, mergeSha: string): string | null {
+    const rows = this.all<{ mergedAt: string }>(`
+      SELECT merged_at AS mergedAt FROM github_merged_pr
+      WHERE pr_host = 'github.com' AND repository = ? AND base_ref = 'main' AND merge_sha = ?
+      LIMIT 2`, repository.toLowerCase(), mergeSha);
+    return rows.length === 1 ? rows[0]!.mergedAt : null;
+  }
+
   private constructor(db: DatabaseSync, clock: () => Date | string, displayConfig: Partial<PlatformDisplayConfig> = {}) {
     this.displayConfig = { ...loadPlatformDisplayConfig({}), ...displayConfig };
     this.db = db;
