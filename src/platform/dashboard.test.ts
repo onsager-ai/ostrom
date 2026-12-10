@@ -2801,7 +2801,7 @@ test("phone Analytics shows a single title and shares range and comparison setti
   assert(browser.calls.some(({ path }) => path === "/v1/factory?range=today"));
   assert.equal(compare.hidden, false);
   assert.equal(cost.querySelector(".analytics-compare-note"), undefined);
-  assert.match(previewText(delivery), /Partial day · \d+ complete hours so far \(vs same time yesterday\)/);
+  assert.doesNotMatch(previewText(delivery), /vs same time yesterday/);
   range.events.get("click")?.();
   rangeItems[1]?.events.get("click")?.();
   await browserTurn();
@@ -3069,22 +3069,20 @@ test("phone Analytics shortens scrub dates and moves the active tab’s metadata
   const info = browser.element("analytics-topbar-view").querySelector(".analytics-info-popover");
   const about = browser.element("analytics-topbar-view").querySelector(".analytics-info-btn");
   assert(info && about);
-  assert.equal(short(), "Dec 3 vs Nov 26");
+  assert.equal(short(), "Dec 3");
   assert.equal(delivery.querySelector(".analytics-scrub-full")?.textContent,
-    "Inspecting 2026-12-03 vs 2026-11-26 · Asia/Shanghai, UTC+8");
+    "Inspecting 2026-12-03 · Asia/Shanghai, UTC+8");
   assert.equal(info.hidden, true);
   about.events.get("click")?.();
   const meta = () => info.querySelectorAll(".analytics-meta-note").map(({ textContent }) => textContent);
-  assert.deepEqual(meta(), ["Days in Asia/Shanghai, UTC+8"]);
-  const comparison = delivery.querySelector(".analytics-compare-note");
-  assert.match(comparison?.textContent ?? "", /Comparing 6 complete days vs prior 6 in Asia\/Shanghai, UTC\+8 · today excluded/);
+  assert.deepEqual(meta(), ["Days in Asia/Shanghai, UTC+8", "Comparison basis: 6 complete days before this range in Asia/Shanghai, UTC+8 · today excluded"]);
+  const comparison = delivery.querySelectorAll(".analytics-meta-note")[1];
   assert.equal(comparison?.hidden, false);
   assert.deepEqual(delivery.querySelectorAll(".analytics-meta-note").map(({ textContent }) => textContent), meta());
   browser.element("analytics-topbar-controls").querySelectorAll("button")
     .find((item) => item.getAttribute("role") === "menuitemcheckbox")?.events.get("click")?.();
   assert.equal(short(), "Dec 3");
   assert.deepEqual(meta(), ["Days in Asia/Shanghai, UTC+8"]);
-  assert.equal(delivery.querySelector(".analytics-compare-note"), undefined);
 
   const tabs = analyticsTabsOf(view);
   tabs[1]?.events.get("click")?.();
@@ -3114,12 +3112,12 @@ test("Delivery renders all six measures once and scrubs every chart from any buc
   assert(cards.every((card) => card.querySelector(".analytics-plot")?.querySelectorAll("text").length === 0));
   assert.match(previewText(cards[5]!), /Dotted line · Fixed Nov baseline 53 per bucket/);
   const scrub = delivery.querySelector(".analytics-scrub-full");
-  assert.match(scrub?.textContent ?? "", /Inspecting 2026-12-02 vs 2026-11-25 · UTC/);
+  assert.match(scrub?.textContent ?? "", /Inspecting 2026-12-02 · UTC/);
   const hits = cards[4]?.querySelectorAll("rect").filter(({ attrs }) => attrs.get("class") === "analytics-hit") ?? [];
   assert.equal(hits.length, 7);
   hits[1]?.events.get("click")?.();
   assert(cards.every(({ dataset }) => dataset.selected === "2026-11-28"));
-  assert.match(scrub?.textContent ?? "", /Inspecting 2026-11-28 vs 2026-11-21 · UTC/);
+  assert.match(scrub?.textContent ?? "", /Inspecting 2026-11-28 · UTC/);
   const previous = delivery.querySelectorAll("button").find(({ attrs }) => attrs.get("aria-label") === "Previous bucket");
   const next = delivery.querySelectorAll("button").find(({ attrs }) => attrs.get("aria-label") === "Next bucket");
   assert(previous && next);
@@ -3168,10 +3166,11 @@ test("Analytics draws partial bars and lines and only compares complete days in 
   assert(line?.querySelectorAll("circle").some(({ attrs }) => attrs.get("fill") === "var(--surface)"));
   const headlines = delivery.querySelectorAll(".kpi-cell").map(previewText);
   assert.equal(headlines[0], "Goals done 0");
-  assert.match(headlines[1] ?? "", /PRs merged 0% vs prior 6d 3/);
-  assert.match(headlines[2] ?? "", /Interactions \/ merged PR -25% vs prior 6d/);
-  assert.match(headlines[3] ?? "", /Decision Prompts 0% vs prior 6d.*\/ day.*Fixed Nov baseline · 53\/day/);
-  assert.match(previewText(delivery), /Comparing 6 complete days vs prior 6 in UTC · today excluded/);
+  assert.match(headlines[1] ?? "", /PRs merged 0% 3/);
+  assert.match(headlines[2] ?? "", /Interactions \/ merged PR -25%/);
+  assert.match(headlines[3] ?? "", /Decision Prompts 0%.*\/ day.*Fixed Nov baseline · 53\/day/);
+  assert.doesNotMatch(headlines.slice(0, 4).join(" "), /vs prior|vs same time/);
+  assert.match(previewText(delivery), /Comparison basis: 6 complete days before this range in UTC · today excluded/);
 });
 
 test("flexible Factory trends select seven series, retain exact values and persist only preferences", async () => {
@@ -8234,13 +8233,15 @@ test("Analytics Cost shows one Today spend total and keeps timestamps in System 
     assert.equal(spendCards.length, 1);
     assert.equal(spendCards[0]?.querySelector(".kpi-val")?.textContent, "$4.00");
     assert.equal(spendCards[0]?.dataset.drillTarget, "spend");
-    assert.match(previewText(spendCards[0]!), /vs same time yesterday/);
+    assert.doesNotMatch(previewText(spendCards[0]!), /vs same time yesterday/);
+    assert.match(spendCards[0]?.querySelector(".pill")?.textContent ?? "", /^\+\d+%$/);
     assert.match(previewText(panel), /Cost per goal done unavailable — no goals completed in this period/);
     assert(!panel.querySelectorAll(".analytics-multiple").some(({ dataset }) => dataset.metric === "costPerGoalDone"));
     assertNoCostJargon(panel);
     assert.doesNotMatch(previewText(panel.querySelector(".panel-body")!), /as of|updated|synced|UTC|Asia\//i);
     assert(previewText(browser.element("analytics-topbar-controls")).includes(`Today · ${tz}`));
     browser.element("analytics-topbar-view").querySelector(".analytics-info-btn")?.events.get("click")?.();
+    assert.match(previewText(browser.element("analytics-topbar-view").querySelector(".analytics-info-popover")!), /Comparison basis: same elapsed time yesterday/);
     assert.doesNotMatch(previewText(browser.element("analytics-topbar-view").querySelector(".analytics-info-popover")!), costJargon);
 
     browser.navigate("#system?tab=data-health");
