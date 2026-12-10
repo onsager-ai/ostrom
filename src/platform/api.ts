@@ -14,6 +14,13 @@ import { callerIdentityFields, matchCapabilityWrite, routePattern } from "./capa
 import type { CapabilityMethod as Method } from "./capabilities.ts";
 import { cloudflareAccessVerifier } from "./cloudflare-access.ts";
 import type { AccessClaims, CloudflareAccessOptions } from "./cloudflare-access.ts";
+import { isReadOnlyDashboardRoute } from "./dashboard-read-routes.ts";
+import {
+  projectDashboardAdoption, projectDashboardAvailability, projectDashboardCheckpoint, projectDashboardDecision,
+  projectDashboardFreshness, projectDashboardGoal, projectDashboardHealth, projectDashboardHost,
+  projectDashboardLane, projectDashboardLaneDetail, projectDashboardLaneTimeline, projectDashboardPr, projectDashboardRecent,
+  projectDashboardSemon,
+} from "./dashboard-read-projection.ts";
 import { spendMethodShares } from "./dashboard-spend.ts";
 import { ConnectorError, ConnectorHub, parseConnectorListen, startConnectorEdgeServer } from "./connector-edge.ts";
 import { loadOrCreateServerSigningKey, sha256Hex } from "./connector-protocol.ts";
@@ -495,9 +502,31 @@ export async function dispatchPlatformRequest(
 
 const weeklyPlanItemPattern = routePattern(weeklyPlanItemPath);
 
+// Trusted in-process entrypoint for the restricted projection. No listener calls it.
+export function createReadOnlyDashboardReader(store: PlatformStore, env: NodeJS.ProcessEnv = {}) {
+  const readouts: Readouts = {
+    ...defaultReadouts, readAvailability: availabilityReader(env), readHostMetrics: hostMetricsReader(env),
+  };
+  return async (method: string | undefined, path: string): Promise<PlatformResponse> => {
+    const headers = { "cache-control": "no-store" };
+    if (!isReadOnlyDashboardRoute(method, path)) {
+      return { status: 403, body: new PlatformApiError(403, "Forbidden").payload(), headers };
+    }
+    try {
+      const result = await dispatch(store, method, path, async () => {
+        throw new PlatformForbiddenError("A dashboard read cannot take a request body");
+      }, undefined, readouts, { interface: "http" }, {}, true);
+      return { ...result, headers };
+    } catch (error) {
+      const { status } = apiError(error);
+      return { status, body: new PlatformApiError(status, "Dashboard read failed").payload(), headers };
+    }
+  };
+}
+
 async function dispatch(
   store: PlatformStore, method: string | undefined, path: string, readBody: (allowEmpty?: boolean) => Promise<unknown>,
-  m4: M4Dispatch | undefined, readouts: Readouts, identity: RequestIdentity, options: PlatformRequestOptions,
+  m4: M4Dispatch | undefined, readouts: Readouts, identity: RequestIdentity, options: PlatformRequestOptions, restrictedRead = false,
 ): Promise<PlatformResponse> {
   // Split the query before decoding identifiers so dot segments reach store validation.
   const separator = path.indexOf("?");
@@ -535,7 +564,8 @@ async function dispatch(
     }
     const range = recentRange(query.get("range"));
     await readouts.readHostMetrics(new Date(now));
-    return ok(readRecent(store, now, range, readLimit(query, recentMaxItems) ?? 12, options.recentViewer));
+    const recent = readRecent(store, now, range, readLimit(query, recentMaxItems) ?? 12, options.recentViewer);
+    return ok(restrictedRead ? projectDashboardRecent(recent) : recent);
   }
   const managerControl = post ? /^\/v1\/managers\/([^/]+)\/(pause|resume)$/.exec(route) : null;
   if (managerControl) {
@@ -600,7 +630,8 @@ async function dispatch(
     const product = productItemPattern.exec(route);
     if (product !== null || route === productsPath) {
       const now = options.now?.() ?? Date.now();
-      const project = (card: Parameters<typeof projectProductCard>[0]) => projectProductCard(card, now, readouts.readProductGitHub);
+      const project = (card: Parameters<typeof projectProductCard>[0]) =>
+        projectProductCard(card, now, readouts.readProductGitHub, (repository, mergeSha) => store.getGitHubMainMergeTime(repository, mergeSha));
       const condition = options.headers?.["if-none-match"];
       if (product === null) return productReadResponse(await Promise.all(store.listProductCards().map(project)), condition);
       const card = store.getProductCard(decodeRouteParam(product[1]!));
@@ -627,7 +658,10 @@ async function dispatch(
   const m4Route = await dispatchM4Route(store, method, route, query, m4, identity,
     body, ok, (params) => readLimit(params));
   if (m4Route !== undefined) return m4Route;
-  if (get && route === "/v1/hosts") return ok(store.listT3HostStates(readLimit(query)));
+  if (get && route === "/v1/hosts") {
+    const hosts = store.listT3HostStates(readLimit(query));
+    return ok(restrictedRead ? hosts.map(projectDashboardHost) : hosts);
+  }
   if (get && route === "/v1/waits") return ok(store.listOpenT3Waits(undefined, undefined, readLimit(query)));
   if (get && route === "/v1/eta") return ok(store.readEtaReport(query.get("lane") ?? undefined));
   if (post && route === "/v1/eta/start") {
@@ -657,9 +691,10 @@ async function dispatch(
     if (openOrSince !== null && filter.state !== undefined) {
       throw new PlatformValidationError("openOrSince requires state=all or no state filter");
     }
-    return ok(store.listT3ThreadPrs(undefined, undefined, {
+    const prs = store.listT3ThreadPrs(undefined, undefined, {
       ...filter, limit: filter.limit ?? 200, offset, ...(openOrSince === null ? {} : { openOrSince }),
-    }));
+    });
+    return ok(restrictedRead ? prs.map(projectDashboardPr) : prs);
   }
   if (get && route === "/v1/github/prs") {
     const filter = readPrFilter(store, query);
@@ -697,7 +732,8 @@ async function dispatch(
   if (get && route === "/v1/semon/analytics") {
     const zone = viewerZone(query);
     const bundle = await semonSpend?.readBundle(undefined, zone.timeZone);
-    return ok(readSemonAnalytics(store, bundle?.today, bundle?.stale?.today));
+    const analytics = readSemonAnalytics(store, bundle?.today, bundle?.stale?.today);
+    return ok(restrictedRead ? projectDashboardSemon(analytics) : analytics);
   }
   if (get && route === "/v1/semon/parity") {
     return ok(store.listSemonParitySamples(semonParityFilters(query.get("kind"), query.get("limit"))));
@@ -731,10 +767,13 @@ async function dispatch(
       const [report, observation] = await Promise.all([live, readouts.readQualityAudits()]);
       const summary = report === undefined ? cachedRead(store, route, query, () => store.readAnalyticsSummary(rangeOptions), day)
         : store.readAnalyticsSummary(rangeOptions, now.toISOString(), report);
-      return ok({
+      const analytics = {
         ...summary,
         quality: { ...summary.quality, datedAudits: observation.audits, qualityAuditsStatus: observation.status, auditFreshness: qualityAuditFreshness(observation, new Date()) },
-      } satisfies AnalyticsSummaryResponse);
+      } satisfies AnalyticsSummaryResponse;
+      if (restrictedRead) return ok({ ...analytics, quality: { ...analytics.quality, datedAudits: [],
+        openFriction: [], auditFreshness: projectDashboardFreshness(analytics.quality.auditFreshness) } });
+      return ok(analytics);
     }
     const report = await live;
     const data = cachedRead(store, route, query, () => {
@@ -742,11 +781,14 @@ async function dispatch(
         : store.readFactoryMetricsForRange(rangeOptions, now.toISOString(), undefined, false);
       return { ...metrics, sourceFreshness: readFactoryFreshness(store, now, metrics.ownerInteractionsPerUnit.source) } satisfies FactoryResponse;
     }, day);
-    return ok(report === undefined ? data : { ...projectFactorySpend(data, report), sourceFreshness: data.sourceFreshness });
+    const factory = report === undefined ? data : { ...projectFactorySpend(data, report), sourceFreshness: data.sourceFreshness };
+    return ok(restrictedRead ? { ...factory, sourceFreshness: factory.sourceFreshness.map(projectDashboardFreshness) } : factory);
   }
   if (get && route === "/v1/adoption") {
     const adoption = cachedRead(store, route, query, () => store.readAdoptionSummary());
-    return ok({ ...adoption, sourceFreshness: [adoptionFreshness(adoption, adoption.observedAt)] });
+    const freshness = adoptionFreshness(adoption, adoption.observedAt);
+    return ok(restrictedRead ? { ...projectDashboardAdoption(adoption), sourceFreshness: [projectDashboardFreshness(freshness)] }
+      : { ...adoption, sourceFreshness: [freshness] });
   }
   if (get && route === "/v1/adoption/detail") return ok(store.readAdoptionDetail(query.get("kind"), query.get("key")));
   if (post && route === "/v1/adoption/snapshots") {
@@ -886,8 +928,20 @@ async function dispatch(
         ...(dashboard ? { spend: liveDashboardSpend(bundle, now, zone) } : { planSpend: livePlanSpend(report) }),
       };
     })();
-    return ok({ ...base, ...spend, generatedAt, availability, hostMetrics, build: readouts.build,
-      sourceFreshness: [...spend.sourceFreshness, qualityAuditFreshness(qualityAudits, now)] });
+    const sourceFreshness = [...spend.sourceFreshness, qualityAuditFreshness(qualityAudits, now)];
+    if (restrictedRead) {
+      const { displayConfig: { repoAliases }, ownerActionSlo, timeZone, timeZoneOffset, staleThresholdMinutes } = base;
+      const materialize = hostMetrics?.semonMaterializeDaemon;
+      const { cause: _materializeCause, ...materializeStatus } = materialize ?? {};
+      return ok({ ...projectDashboardHealth(base), ...spend, displayConfig: { repoAliases }, ownerActionSlo, timeZone,
+        timeZoneOffset, staleThresholdMinutes, generatedAt, build: readouts.build, availability: projectDashboardAvailability(availability),
+        hostMetrics: hostMetrics && { observedAt: hostMetrics.observedAt, hosts: hostMetrics.hosts,
+          hostsAvailable: hostMetrics.hostsAvailable, alertsAvailable: hostMetrics.alertsAvailable,
+          alerts: hostMetrics.alerts.map(({ summary: _summary, ...alert }) => alert),
+          semonMaterializeDaemon: materialize ? materializeStatus : null },
+        sourceFreshness: sourceFreshness.map(projectDashboardFreshness) });
+    }
+    return ok({ ...base, ...spend, generatedAt, availability, hostMetrics, build: readouts.build, sourceFreshness });
   }
   if (get && route === "/v1/control-model/health") {
     return ok(readControlModelHealth(store, await controlModelSources(new Date(options.now?.() ?? Date.now()), readouts, semonSpend)));
@@ -933,12 +987,13 @@ async function dispatch(
       if (!checkpoint || (query.has("lane") && checkpoint.laneSlug !== query.get("lane"))) {
         throw new PlatformNotFoundError("Checkpoint not found");
       }
-      return ok(checkpoint);
+      return ok(restrictedRead ? projectDashboardCheckpoint(checkpoint) : checkpoint);
     }
-    return ok(store.listCheckpoints({
+    const checkpoints = store.listCheckpoints({
       laneSlug: query.get("lane") ?? undefined, kind: query.get("kind") ?? undefined,
       since: query.get("since") ?? undefined, limit: feedLimit(query),
-    }));
+    });
+    return ok(restrictedRead ? checkpoints.map(projectDashboardCheckpoint) : checkpoints);
   }
   if (post && route === "/v1/announcements/self") {
     const input = await body<CreateAnnouncementInput & { callerThread: string }>();
@@ -967,14 +1022,17 @@ async function dispatch(
     return ok(result);
   }
   if (get) {
-    const response = decisionReadRoute(store, route, query, readLimit);
+    const response = decisionReadRoute(store, route, query, readLimit, restrictedRead ? projectDashboardDecision : undefined);
     if (response !== undefined) return response;
   }
   const decisionWrite = await decisionWriteRoute(store, method, route, identity, body, callerThread, callerActor,
     (status, message) => new PlatformApiError(status, message));
   if (decisionWrite !== undefined) return decisionWrite;
   if (route === "/v1/lanes") {
-    if (get) return ok(store.listLanes(readLimit(query)));
+    if (get) {
+      const lanes = store.listLanes(readLimit(query));
+      return ok(restrictedRead ? lanes.map(projectDashboardLane) : lanes);
+    }
     if (post) {
       const input = await body<CreateLaneInput & { callerThread?: string }>();
       if (isPrivilegedLane(input.slug, input.role)) requireLaneOwnerIdentity();
@@ -1015,10 +1073,10 @@ async function dispatch(
   }
   if (get && route === "/v1/goals") {
     const slug = query.get("lane");
-    if (slug === null) return ok(store.listGoals());
-    const entry = store.getLaneBySlug(slug);
+    const entry = slug === null ? undefined : store.getLaneBySlug(slug);
     if (entry === null) throw new PlatformNotFoundError(`lane ${slug} not found`);
-    return ok(store.listGoals(entry.id));
+    const goals = store.listGoals(entry?.id);
+    return ok(restrictedRead ? goals.map(projectDashboardGoal) : goals);
   }
   if (get && route === "/v1/goals/audit") {
     const slug = query.get("lane");
@@ -1106,14 +1164,16 @@ async function dispatch(
       const { alertSourceStatus, hostAlerts } = alertSource(readouts.readHostMetrics.configured, hostMetrics);
       const readSpend = bundle && liveSpendReader(store, now, bundle);
       const detail = readLaneDetail(store, entry, now, store.displayConfig.repoAliases, hostMetrics?.threadContexts, readLimit(query, 100),
-        { alertSourceStatus, monitoringAlerts: laneAlerts(entry, hostAlerts) }, readSpend);
-      if (detail.goal?.metricSource !== "ostrom:uptime_24h") return ok(detail);
+        { alertSourceStatus, monitoringAlerts: laneAlerts(entry, hostAlerts) }, readSpend,
+        restrictedRead ? projectDashboardLaneTimeline : undefined);
+      const respond = (result: typeof detail) => ok(restrictedRead ? projectDashboardLaneDetail(result) : result);
+      if (detail.goal?.metricSource !== "ostrom:uptime_24h") return respond(detail);
       const availability = await readouts.readAvailability(now);
       const metricInput = store.evaluateGoalMetricSource(detail.goal, {
         availabilityUptime24h: availability.window24h.uptimePct,
         availabilityObservedAt: availability.latest?.ts ?? null,
       });
-      return ok({ ...detail, goal: { ...detail.goal, ...metricInput } });
+      return respond({ ...detail, goal: { ...detail.goal, ...metricInput } });
     }
     if (get && laneAction === "goal") {
       const goal = store.getLatestGoal(entry.id);

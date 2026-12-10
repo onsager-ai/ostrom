@@ -352,7 +352,7 @@ export function summarizeControlModelHealth(health: ControlModelHealthSnapshot) 
   return {
     banner: "shadow · read-only · no actuation",
     measures: [
-      { label: "Cost / merged PR (7d)", signal: cost,
+      { label: "Window spend ÷ PRs merged (not per-output cost) · 7d", signal: cost,
         text: `exact real [${exact.status}] ${perPr(exact.perMergedPr7d)} · flat-plan shadow [${flat.status}] ${perPr(flat.perMergedPr7d)} · `
           + `proxy & cache-unknown band [${proxy.status}]${proxy.gap ? ` · ${proxy.gap}` : ""}` },
       { label: "Quality", signal: quality,

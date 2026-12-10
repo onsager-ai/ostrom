@@ -7,6 +7,7 @@ type Release = { tag: string; publishedAt: number };
 const graceMs = 7 * 24 * 60 * 60 * 1000;
 const maxReleaseRows = 30;
 const maxTagObjects = 5;
+const maxComparedCommits = 100;
 
 function object(value: unknown): Record<string, unknown> {
   if (typeof value !== "object" || value === null || Array.isArray(value)) throw new Error("invalid GitHub object");
@@ -102,10 +103,43 @@ async function firstNewerPublication(read: RepoReader, reviewed: string, latest:
   return latest.publishedAt;
 }
 
+async function firstMainSuccessor(read: RepoReader, reviewed: string, main: string): Promise<string> {
+  const comparison = object(await read(`compare/${reviewed}...${main}?per_page=${maxComparedCommits}`));
+  const commits = comparison["commits"];
+  if (comparison["status"] !== "ahead" || comparison["behind_by"] !== 0
+    || object(comparison["merge_base_commit"])["sha"] !== reviewed
+    || !Array.isArray(commits) || commits.length === 0 || commits.length > maxComparedCommits
+    || comparison["total_commits"] !== commits.length || comparison["ahead_by"] !== commits.length) {
+    throw new Error("incomplete GitHub comparison");
+  }
+
+  // Compare lists all reachable commits in the range, including merged side branches.
+  const firstParents = new Map<string, string>();
+  for (const entry of commits) {
+    const commit = object(entry);
+    const commitSha = sha(commit["sha"]);
+    const parents = commit["parents"];
+    if (commitSha === reviewed || firstParents.has(commitSha) || !Array.isArray(parents) || parents.length === 0) {
+      throw new Error("invalid GitHub comparison commits");
+    }
+    firstParents.set(commitSha, sha(object(parents[0])["sha"]));
+  }
+  for (let child = main; ;) {
+    const parent = firstParents.get(child);
+    if (parent === reviewed) return child;
+    if (parent === undefined) throw new Error("incomplete GitHub main first-parent history");
+    firstParents.delete(child);
+    child = parent;
+  }
+}
+
 const current: Freshness = { stale: false, staleReason: null };
 const stale = (staleReason: string): Freshness => ({ stale: true, staleReason });
 
-export async function projectProductCard(card: ProductCard, now: number, github: typeof readGitHub = readGitHub) {
+export async function projectProductCard(
+  card: ProductCard, now: number, github: typeof readGitHub = readGitHub,
+  getMainMergeTime: (repository: string, mergeSha: string) => string | null = () => null,
+) {
   const signal = AbortSignal.timeout(8_000);
   const repository = card.links.repo;
   const read: RepoReader = (path) => github(`repos/${repository}/${path}`, signal);
@@ -128,15 +162,23 @@ export async function projectProductCard(card: ProductCard, now: number, github:
     }
     if (card.reviewedAtRef === null) freshness = stale("The card has never been reviewed.");
     else if (card.reviewedAtRef === version.sha) freshness = current;
-    else if (latest === null) freshness = stale("The landing time for the main commit is unknown.");
-    else if (!await isNewer(read, sha(card.reviewedAtRef), version.sha)) freshness = stale("The latest release is not a descendant of the reviewed commit.");
+    else if (latest === null) {
+      const successor = await firstMainSuccessor(read, sha(card.reviewedAtRef), version.sha);
+      const mergedAt = getMainMergeTime(repository, successor);
+      const landing = new Date(mergedAt ?? "");
+      if (mergedAt === null || landing.toJSON() !== mergedAt || landing.getTime() > now) {
+        throw new Error("invalid or missing main merge time");
+      }
+      freshness = now - landing.getTime() >= graceMs ? stale("A newer main commit landed at least seven days ago.") : current;
+    } else if (!await isNewer(read, sha(card.reviewedAtRef), version.sha)) freshness = stale("The latest release is not a descendant of the reviewed commit.");
     else {
       const publishedAt = await firstNewerPublication(read, card.reviewedAtRef, latest, now);
       freshness = now - publishedAt >= graceMs ? stale("A newer release was published at least seven days ago.") : current;
     }
   } catch {
     freshness = stale(version === null ? "The effective GitHub version could not be verified."
-      : "The first newer release or its publication time could not be verified.");
+      : version.kind === "main" ? "The landing time for the first newer main commit is unknown."
+        : "The first newer release or its publication time could not be verified.");
   }
   return { ...card, version, ...freshness };
 }

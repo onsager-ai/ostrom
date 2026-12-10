@@ -376,6 +376,15 @@ append shipped checkpoints during the rollback period. Those rows use the legacy
 fallback after v58 returns. Reapplying v58 preserves the retained owner lines, merge metadata,
 incidents and seen receipts.
 
+#### Prepare a stopped rollback from schema 60 to 59
+
+Schema 60 adds alert-condition persistence after weekly-plan schema 59. Stop Ostrom and all
+platform database writers, make an SQLite online backup, verify its marker is 60, and remove
+only marker 60 from the copy. Keep alert-condition rows, weekly-plan tables, rows, indexes and
+triggers. Restore the copy with the standard rollback script targeting a schema-59 commit.
+Reapplying schema 60 preserves alert state and plan history. Restoring the copy discards writes
+made after the backup; the rollback script retains its own safety copy.
+
 ## Dashboard decision delivery
 
 On the platform service host, run `ostrom decision outbox-auth`, open the printed URL, and choose

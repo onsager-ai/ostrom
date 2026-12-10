@@ -6,6 +6,18 @@ the Access JWT, and `ostrom-dashboard.service` verifies the edge-issued JWT loca
 `cloudflareAccessVerifier` (`data-auth="proxy"`); API routes retain their own authorization checks. See
 [Architecture](architecture.md) for its place in the platform.
 
+## Read-only dashboard projection
+
+`createReadOnlyDashboardReader` gives trusted, in-process code a restricted view of existing dashboard
+data. Fixtures call it directly. The dashboard and API listeners have no entrypoint to this reader.
+
+The reader allows GET for health and dashboard summaries, Recent, hosts, lanes and lane details,
+goals, decision lists, PRs, checkpoints, Factory, analytics, adoption, and Semon analytics. It returns
+403 before dispatch for every write and for other reads, including the Owner Log, raw digest,
+decision detail and audit, incident detail, review artifacts, and M4 routes. The projections omit
+private evidence and operational internals such as wait questions, endpoint URLs, and host errors.
+Reading monitoring data through this reader skips incident persistence.
+
 ## Home: Traffic-Light Pulse
 
 The `#home` view opens with a three-second verdict hero. It uses shape and color SVG icons and no
@@ -15,8 +27,9 @@ open the relevant `#system`, `#lanes`, or `#freshness-sheet` detail.
 
 The compact pending-decisions row disappears when there are no pending decisions. Decision cards
 and the 20-item paginated History are on `#decisions`. When there are no problems, a collapsed
-“All clear” row expands to show all six health areas. Three sparkline tiles show “Goals done”, “PRs merged”, and
-“Cost per goal done”.
+“All clear” row expands to show all six health areas. Home shows today’s goals done, PRs merged,
+and spend. Analytics Cost shows window spend ÷ goals finished and window spend ÷ PRs merged
+(not per-output cost).
 
 A compact Announcements strip links to `#lanes`. When a live feed is unavailable, the strip keeps
 showing saved announcements and identifies that the live update failed.

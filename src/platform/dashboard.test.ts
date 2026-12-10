@@ -2696,7 +2696,7 @@ test("Analytics switches between five accessible panels with shared range contro
   assert.equal(browser.focused, tabs[1]);
   assert.equal(cost.querySelector(".analytics-controls"), rangeControls);
   assert.deepEqual(cost.querySelectorAll(".analytics-multiple").map(({ dataset }) => dataset.metric), []);
-  assert.match(previewText(cost), /Spend Unavailable.*Cost per goal done and Cost per merged PR unavailable — spend data hasn’t arrived/);
+  assert.match(previewText(cost), /Spend Unavailable.*Spend ÷ goals finished and Spend ÷ PRs merged unavailable — spend data hasn’t arrived/);
   assert.doesNotMatch(previewText(cost), /Drivers|Overview|Normalized/);
   for (const index of [2, 3, 4, 0]) {
     tabs[index]?.events.get("click")?.();
@@ -3268,8 +3268,12 @@ test("flexible Factory trends select seven series, retain exact values and persi
     ["Goals done", "PRs merged", "Decision prompts", "Total interactions"]);
   assert.match(previewText(chart), /20% of recorded steps unpriced/);
   assert.match(previewText(chart), /Partial spend history/);
+  const ratioNote = chart.children.at(-1);
+  assert(ratioNote?.hidden);
   toggles[5]?.events.get("click")?.();
   toggles[6]?.events.get("click")?.();
+  assert.equal(ratioNote.hidden, false);
+  assert.equal(ratioNote.textContent, "Window spend ÷ goals finished (not per-output cost).");
   assert.match(previewText(chart.children[5]!), /\$[\d.]+/, "the USD axis appears for dollar series");
   const normalized = previewNodes(chart).find((node) => node.tag === "button" && node.textContent === "Normalized");
   normalized?.events.get("click")?.();
@@ -3279,7 +3283,7 @@ test("flexible Factory trends select seven series, retain exact values and persi
   assert.equal(spendPoints.length, 1, "unavailable spend leaves a gap");
   chart.children[6]?.children[0]?.events.get("click")?.();
   assert.match(previewText(chart), /Spend: \$12\.50/);
-  assert.match(previewText(chart), /Cost per goal done: \$12\.50/);
+  assert.match(previewText(chart), /Spend ÷ goals finished: \$12\.50/);
   assert.equal(storage.get("ostrom-preview-trends-normalized"), "true");
   assert.deepEqual(JSON.parse(storage.get("ostrom-preview-trends-series") ?? "[]"),
     ["completedGoals", "mergedPrs", "decisionPrompts", "ownerInteractions", "pricedUsd", "costPerGoalDone"]);
@@ -3891,7 +3895,7 @@ test("Analytics panels load independently and Cost retains only the current quer
   refresh();
   await browserTurn();
   assert.deepEqual(values(), ["$24.00", "$8.00", "$6.00"]);
-  assert.match(previewText(body), /Cost per goal done unavailable — no goals completed in this period/);
+  assert.match(previewText(body), /Spend ÷ goals finished unavailable — no goals completed in this period/);
   assert.doesNotMatch(previewText(cost), /Spend is out of date/);
   assert.equal(panelCounts(panels).cost, good.cost! + 1);
 
@@ -8355,7 +8359,7 @@ test("Analytics Cost shows one Today spend total and keeps timestamps in System 
     assert.match(previewText(modelCache!), /\$1\.00–\$2\.00 cache range/);
     assert(models.some((row) => /example-model · antigravity Unavailable \$2\.00 plan list estimate/.test(row)));
     assert(models.some((row) => /gemini-4-carbon · antigravity Unavailable <\$0\.01 plan list estimate/.test(row)));
-    assert.match(previewText(panel), /Cost per goal done unavailable — no goals completed in this period/);
+    assert.match(previewText(panel), /Spend ÷ goals finished unavailable — no goals completed in this period/);
     assert(!panel.querySelectorAll(".analytics-multiple").some(({ dataset }) => dataset.metric === "costPerGoalDone"));
     assertNoCostJargon(panel);
     const routeCard = panel.querySelectorAll(".band").find((card) => previewText(card).startsWith("By Route & Access"))!;
@@ -8423,8 +8427,8 @@ test("Today Cost preserves observed zero with matching native pricing coverage",
     const panel = analyticsPanelsOf(browser.element("view"))[1]!;
     const priced = expected === 0;
     assert.equal(panel.querySelector(".kpi-val")?.textContent, priced ? "$0.00" : "Unavailable");
-    if (priced) assert.match(previewText(panel), /Cost per merged PR \$0\.00/);
-    else assert.match(previewText(panel), /Cost per merged PR unavailable — no usage-based price reported/);
+    if (priced) assert.match(previewText(panel), /Spend ÷ PRs merged \$0\.00/);
+    else assert.match(previewText(panel), /Spend ÷ PRs merged unavailable — no usage-based price reported/);
     assert.equal(panel.querySelectorAll(".analytics-multiple").some(({ dataset }) => dataset.metric === "pricedUsd"), priced);
   });
 });
@@ -8531,7 +8535,7 @@ test("System Data Health keeps rollups and freshness, and Adoption keeps its dri
   const [, spend, quality] = analyticsPanelsOf(view);
   assert(spend && quality);
   tabs[1]?.events.get("click")?.();
-  assert.match(previewText(spend), /Spend Unavailable.*Cost per goal done and Cost per merged PR unavailable/);
+  assert.match(previewText(spend), /Spend Unavailable.*Spend ÷ goals finished and Spend ÷ PRs merged unavailable/);
   assert.match(previewText(spend), /Plan allocation No plan allocation reported\./);
   assertNoCostJargon(spend);
   assert.match(previewText(quality), /CI-Verified Merges.*CI Failure Rate/);
@@ -9042,7 +9046,9 @@ test("Today Cost keeps measured zero and compares only matching totals", async (
     await browserTurn();
     const spend = analyticsPanelsOf(browser.element("view"))[1]!.querySelector(".kpi-grid")!.children.slice(0, 4);
     assert.deepEqual(spend.map((card) => card.querySelector(".kpi-lbl")?.textContent),
-      ["Today's spend", "Cost per goal done", "Cost per merged PR"]);
+      ["Today's spend", "Spend ÷ goals finished", "Spend ÷ PRs merged"]);
+    assert.deepEqual(spend.slice(1).map((card) => card.querySelector(".kpi-foot")?.textContent),
+      ["Window spend ÷ goals finished (not per-output cost).", "Window spend ÷ PRs merged (not per-output cost)."]);
     assert(spend.every((card) => card.querySelector(".kpi-val")?.textContent === "$0.00"));
     assert(spend.every((card) => !card.querySelector(".pill")));
     assert.doesNotMatch(spend.map(previewText).join(" "), /as of|UTC|Asia\//i);
@@ -9084,7 +9090,10 @@ test("Shanghai Cost keeps prior comparisons on their measured windows", async (t
   const kpis = () => cost.querySelector(".kpi-grid")!.children;
   const badges = () => kpis().flatMap((cell) => cell.querySelectorAll(".pill"));
   assert.deepEqual(kpis().map((cell) => cell.querySelector(".kpi-lbl")?.textContent),
-    ["Spend", "Today's spend", "Cost per goal done", "Cost per merged PR"]);
+    ["Spend", "Today's spend", "Spend ÷ goals finished", "Spend ÷ PRs merged"]);
+  const goalRatioChart = cost.querySelectorAll(".analytics-multiple").find(({ dataset }) => dataset.metric === "costPerGoalDone");
+  assert.equal(goalRatioChart?.querySelector("h2")?.textContent, "Spend ÷ goals finished");
+  assert.match(previewText(goalRatioChart!), /Window spend ÷ goals finished \(not per-output cost\)\./);
   assert.deepEqual(badges(), []);
   const topbar = browser.element("analytics-topbar-controls");
   assert.equal(browser.element("snapshot-age").textContent, "2 data sources are delayed");
@@ -10632,7 +10641,7 @@ test("spend views preserve each backing source's observation time and availabili
           assert.equal(kpis.filter((cell) => /spend$/i.test(cell.querySelector(".kpi-lbl")?.textContent ?? "")).length, 1);
           assert.doesNotMatch(previewText(cost.querySelector(".panel-body")!), /as of|synced/i);
           if (!unequal) {
-            assert.match(previewText(cost), /Cost per goal done and Cost per merged PR unavailable — spend updates are paused/);
+            assert.match(previewText(cost), /Spend ÷ goals finished and Spend ÷ PRs merged unavailable — spend updates are paused/);
             assert.equal(cost.querySelectorAll(".analytics-multiple").length, 0);
           }
           browser.navigate("#system?tab=data-health");
@@ -10687,7 +10696,7 @@ test("Analytics Health renders distinct cost classes, observations, and the shad
   assert.equal(panel.hidden, false);
   const cards = panel.querySelectorAll(".band");
   assert.deepEqual(cards.map((card) => card.querySelector("h2")?.textContent), [
-    "System Health (Shadow)", "Cost per accepted deliverable", "Quality", "Throughput", "Delivery flow", "Coordination load",
+    "System Health (Shadow)", "Spend ÷ outputs finished", "Quality", "Throughput", "Delivery flow", "Coordination load",
     "Advisory Rules (R1–R6 · Shadow Only)",
   ]);
   assert.match(previewText(cards[0]!), /Shadow mode · Read-only · No actuation.*Known signal gaps.*Per-agent identity.*Semon rework-to-deliverable join/);
@@ -10696,6 +10705,7 @@ test("Analytics Health renders distinct cost classes, observations, and the shad
   assert.match(exact!, /Exact real compute.*\$6\.00\/PR.*live/);
   assert.match(plan!, /Subscription list-price shadow.*\$10\.00\/PR.*partial/);
   assert.equal(proxy, "Proxy & cache-unknown band band held after 3 QA fails on legacy-producer rollups missing");
+  assert.match(previewText(cards[1]!), /Window spend ÷ outputs finished \(not per-output cost\)\./);
   assert.doesNotMatch(previewText(cards[1]!), /\$16\.00\/PR/);
   assert.match(previewText(cards[1]!), /Semon \/api\/analytics\/spend.*observed just now.*fleet-wide accepted-deliverable denominator/);
   const pills = panel.querySelectorAll(".pill");
@@ -10809,7 +10819,7 @@ test("Analytics Health distinguishes uncomputed values from measured zero in all
     "Routine direct", "Mean pickup", "Chief p90 queue wait", "Lane to Chief / Chief to owner", "Queue backlog"]) {
     assert.equal(emptyRows.get(label), "Not computed yet", label);
   }
-  assert.equal(emptyRows.get("Cost denominators (7d)"), "0 PRs · 0 goals");
+  assert.equal(emptyRows.get("Outputs finished (7d)"), "0 PRs · 0 goals");
   assert.match(emptyRows.get("Merged PRs (7d)") ?? "", /^0 · 0 PRs\/day/);
   assert.match(emptyRows.get("Completed goals (7d)") ?? "", /^0 · 0 goals\/day/);
   assert.match(emptyRows.get("Rework") ?? "", /^0 multi-fail/);

@@ -313,8 +313,8 @@ installed Semon readout and access to the private Ostrom socket. The producer co
 ```
 
 Each UTC date keeps its latest snapshot. The 01:00Z and 13:00Z digests use that day's snapshot or
-label a prior-date snapshot within 36 hours. Cost per merged PR uses tracked GitHub merges for
-the snapshot's UTC dates. Semon v1 supplies a total token average for the previous seven days and
+label a prior-date snapshot within 36 hours. The window spend ÷ PRs merged ratio uses tracked
+GitHub merges for the snapshot's UTC dates. Semon v1 supplies a total token average for the previous seven days and
 an input, output, and cache breakdown for the snapshot date.
 
 GitHub traffic shows the latest complete Monday-aligned bucket available at collection time, or a
