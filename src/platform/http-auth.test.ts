@@ -414,14 +414,20 @@ test("lane display metadata is limited to explicit private roster reads", async 
   const preview = await startPlatformDashboard({ socketPath, readOnly: true });
   t.after(() => preview.close());
   const url = new URL(preview.url);
-  const dashboardToken = new URLSearchParams(url.hash.slice(1)).get("token");
-  const dashboardHeaders = { authorization: `Bearer ${dashboardToken}` };
+  const previewDashboardToken = new URLSearchParams(url.hash.slice(1)).get("token");
+  const dashboardHeaders = { authorization: `Bearer ${previewDashboardToken}` };
   for (const stripped of [
     `${optIn}&limit=1`, `/preview${path}?%69ncludeDisplay=1&limit=1&includeDisplay=true`,
   ]) {
     const response = await fetch(new URL(stripped, url), { headers: dashboardHeaders });
     assert.equal(response.status, 200);
-    assert.equal((await response.json() as PeersMarkdownResponse).peers.length, 1);
+    const strippedResponse = await response.json() as PeersMarkdownResponse;
+    assert.equal(strippedResponse.peers.length, 1);
+    for (const peer of strippedResponse.peers) {
+      for (const field of ["canonicalRepo", "ownerProjectId", "logoRepo", "logoPath"] as const) {
+        assert(!Object.hasOwn(peer, field), `${field} must be absent from stripped dashboard peers`);
+      }
+    }
   }
   const dashboardLegacy = await fetch(new URL(path, url), { headers: dashboardHeaders });
   assert.equal(dashboardLegacy.status, 200);
@@ -430,9 +436,9 @@ test("lane display metadata is limited to explicit private roster reads", async 
   const dashboard = await startPlatformDashboard({ socketPath });
   t.after(() => dashboard.close());
   const dashboardUrl = new URL(dashboard.url);
-  const dashboardToken = new URLSearchParams(dashboardUrl.hash.slice(1)).get("token");
+  const ordinaryDashboardToken = new URLSearchParams(dashboardUrl.hash.slice(1)).get("token");
   const ordinaryResponse = await fetch(new URL(`${path}?limit=1&includeDisplay=true`, dashboardUrl), {
-    headers: { authorization: `Bearer ${dashboardToken}` },
+    headers: { authorization: `Bearer ${ordinaryDashboardToken}` },
   });
   assert.equal(ordinaryResponse.status, 200);
   assert.equal((await ordinaryResponse.json() as PeersMarkdownResponse).peers.length, 1);
