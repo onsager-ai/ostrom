@@ -47,6 +47,30 @@ function comparison(status = "ahead") {
   return { status, merge_base_commit: { sha: reviewed } };
 }
 
+function comparedCommit(sha: string, ...parents: string[]) {
+  return { sha, parents: parents.map((sha) => ({ sha })) };
+}
+
+function mainComparison(commits: ReturnType<typeof comparedCommit>[]) {
+  return { ...comparison(), ahead_by: commits.length, behind_by: 0, total_commits: commits.length, commits };
+}
+
+const mainComparePath = `compare/${reviewed}...${latestCommit}?per_page=100`;
+const mainHistory = mainComparison([
+  comparedCommit(nextCommit, reviewed),
+  comparedCommit(firstCommit, reviewed),
+  comparedCommit(latestCommit, firstCommit, nextCommit),
+]);
+const firstLandedAt = "2026-12-03T00:00:00.000Z";
+const latestLandedAt = "2026-12-08T00:00:00.000Z";
+
+function useUntaggedMain(rows: Record<string, unknown>, main = latestCommit) {
+  rows["releases/latest"] = 404;
+  rows["git/ref/heads/main"] = gitRef("heads/main", main);
+  rows["tags?per_page=1"] = [];
+  rows[mainComparePath] = mainHistory;
+}
+
 function mockGitHub() {
   const history = "releases?per_page=31";
   const rows: Record<string, unknown> = {
@@ -124,15 +148,16 @@ test("equal SHAs are current and unknown release evidence stays stale", async ()
 
 test("only a readable untagged repository resolves to main", async () => {
   const { rows, calls, read } = mockGitHub();
-  rows["releases/latest"] = 404;
-  rows["git/ref/heads/main"] = gitRef("heads/main", reviewed);
-  rows["tags?per_page=1"] = [];
+  useUntaggedMain(rows, reviewed);
   const equal = await projectProductCard(card, atGrace, read);
   assert.deepEqual(equal.version, { kind: "main", sha: reviewed });
   assert.equal(equal.stale, false);
-  const unequal = await projectProductCard({ ...card, reviewedAtRef: firstCommit }, atGrace, read);
-  assert.equal(unequal.stale, true);
-  assert.match(unequal.staleReason!, /landing time.*unknown/);
+  assert.deepEqual(calls, ["releases/latest", "git/ref/heads/main", "tags?per_page=1"]);
+  calls.length = 0;
+  const unreviewed = await projectProductCard({ ...card, reviewedAtRef: null }, atGrace, read);
+  assert.equal(unreviewed.stale, true);
+  assert.match(unreviewed.staleReason!, /never been reviewed/);
+  assert.deepEqual(calls, ["releases/latest", "git/ref/heads/main", "tags?per_page=1"]);
   rows["tags?per_page=1"] = [{ name: "bare-tag" }];
   const bareTag = await projectProductCard(card, atGrace, read);
   assert.equal(bareTag.version, null);
@@ -149,6 +174,42 @@ test("only a readable untagged repository resolves to main", async () => {
   calls.length = 0;
   assert.equal((await projectProductCard(card, atGrace, read)).version, null);
   assert.deepEqual(calls, ["releases/latest"]);
+});
+
+test("unproven main ancestry or merge timestamps leave freshness unknown", async () => {
+  const { rows, read } = mockGitHub();
+  useUntaggedMain(rows);
+  const assertUnknown = (result: Awaited<ReturnType<typeof projectProductCard>>) => {
+    assert.deepEqual(result.version, { kind: "main", sha: latestCommit });
+    assert.equal(result.stale, true);
+    assert.match(result.staleReason!, /landing time.*unknown/);
+  };
+  for (const evidence of [
+    { ...mainHistory, total_commits: 101, ahead_by: 101 },
+    { ...mainHistory, commits: mainHistory.commits.slice(1) },
+    { ...mainHistory, status: "diverged", behind_by: 1 },
+    mainComparison([comparedCommit(latestCommit, firstCommit, reviewed)]),
+    mainComparison([comparedCommit(latestCommit, reviewed), comparedCommit(latestCommit, firstCommit)]),
+    403, 404, 503,
+  ]) {
+    rows[mainComparePath] = evidence;
+    let mergeTimeQueried = false;
+    assertUnknown(await projectProductCard(card, beforeGrace, read, () => {
+      mergeTimeQueried = true;
+      return firstLandedAt;
+    }));
+    assert.equal(mergeTimeQueried, false);
+  }
+  rows[mainComparePath] = mainHistory;
+  for (const mergedAt of [null, "unparseable", "2026-11-31T00:00:00.000Z", "2026-12-11T00:00:00.000Z"]) {
+    const lookups: string[][] = [];
+    const result = await projectProductCard(card, beforeGrace, read, (repository, commit) => {
+      lookups.push([repository, commit]);
+      return mergedAt;
+    });
+    assertUnknown(result);
+    assert.deepEqual(lookups, [[card.links.repo, firstCommit]]);
+  }
 });
 
 async function platformFixture(t: TestContext) {
@@ -177,7 +238,7 @@ async function platformFixture(t: TestContext) {
     rmSync(directory, { recursive: true, force: true });
   });
   assert(server.httpUrl);
-  return { ...github, env, directory, socketPath, httpUrl: server.httpUrl, tokenFile, readToken, wrongScope,
+  return { ...github, store, env, directory, socketPath, httpUrl: server.httpUrl, tokenFile, readToken, wrongScope,
     setClock: (time: number) => { now = time; }, storedCard: { ...saved, reviewedAtRef: reviewed } };
 }
 
@@ -215,6 +276,51 @@ test("internal CLI, operator MCP and HTTP return the same product records", asyn
       assert.equal(reply.result.isError, undefined);
       assert.deepEqual(JSON.parse(reply.result.content[0]!.text), expected);
     }
+  }
+});
+
+test("main freshness and HTTP validators use the first observed landing at the seven-day boundary", async (t) => {
+  const { httpUrl, readToken, rows, store, setClock, storedCard } = await platformFixture(t);
+  useUntaggedMain(rows);
+  const merge = { repository: "Example/Product", baseRef: "main", mergedAt: firstLandedAt, mergeSha: firstCommit };
+  store.upsertGitHubMergedPrs([
+    { ...merge, number: 1, mergedAt: latestLandedAt, mergeSha: latestCommit },
+    { ...merge, number: 2, repository: "Example/Other" },
+    { ...merge, number: 3, baseRef: "other" },
+    { ...merge, number: 4, prHost: "github.example.test" },
+    { ...merge, number: 5, headSha: firstCommit, mergeSha: null },
+  ]);
+  const headers = { authorization: `Bearer ${readToken}` };
+  const detail = new URL(`/v1/products/${card.id}`, httpUrl);
+  const unknown = await fetch(detail, { headers });
+  assert.equal(unknown.status, 200);
+  const version = { kind: "main" as const, sha: latestCommit };
+  assert.deepEqual(await unknown.json(), {
+    ...storedCard,
+    version,
+    stale: true,
+    staleReason: "The landing time for the first newer main commit is unknown.",
+  });
+
+  store.upsertGitHubMergedPrs([{ ...merge, number: 6 }]);
+  const expected = { ...storedCard, version, stale: false, staleReason: null };
+  const validators = new Map<URL, string>();
+  for (const [url, body] of [[detail, expected], [new URL("/v1/products", httpUrl), [expected]]] as const) {
+    const response = await fetch(url, { headers });
+    assert.equal(response.status, 200);
+    assert.deepEqual(await response.json(), body);
+    const etag = response.headers.get("etag");
+    assert(etag);
+    validators.set(url, etag);
+  }
+  setClock(atGrace);
+  for (const [url, etag] of validators) {
+    const response = await fetch(url, { headers: { ...headers, "if-none-match": etag } });
+    assert.equal(response.status, 200);
+    assert.notEqual(response.headers.get("etag"), etag);
+    const body = await response.json();
+    const result = Array.isArray(body) ? body[0] : body;
+    assert.deepEqual(result, { ...expected, stale: true, staleReason: "A newer main commit landed at least seven days ago." });
   }
 });
 

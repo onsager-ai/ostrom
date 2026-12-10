@@ -630,7 +630,8 @@ async function dispatch(
     const product = productItemPattern.exec(route);
     if (product !== null || route === productsPath) {
       const now = options.now?.() ?? Date.now();
-      const project = (card: Parameters<typeof projectProductCard>[0]) => projectProductCard(card, now, readouts.readProductGitHub);
+      const project = (card: Parameters<typeof projectProductCard>[0]) =>
+        projectProductCard(card, now, readouts.readProductGitHub, (repository, mergeSha) => store.getGitHubMainMergeTime(repository, mergeSha));
       const condition = options.headers?.["if-none-match"];
       if (product === null) return productReadResponse(await Promise.all(store.listProductCards().map(project)), condition);
       const card = store.getProductCard(decodeRouteParam(product[1]!));
