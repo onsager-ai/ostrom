@@ -4732,8 +4732,10 @@ export class PlatformStore {
       };
       const { countedThrough, ownerInteractionsPerUnit, weeklyGoalsHit, goalCycleTime, s5BaselineLabel,
         s5BaselinePerDay, s5BaselinePerBucket, hourlyAvailable } = current;
-      const currentRange = { countedThrough, ownerInteractionsPerUnit, weeklyGoalsHit, goalCycleTime, s5BaselineLabel,
-        s5BaselinePerDay, s5BaselinePerBucket, hourlyAvailable };
+      const currentRange = { countedThrough, ownerInteractionsPerUnit, weeklyGoalsHit, goalCycleTime,
+        ...(s5BaselineLabel !== undefined ? { s5BaselineLabel } : {}),
+        s5BaselinePerDay, s5BaselinePerBucket,
+        ...(hourlyAvailable !== undefined ? { hourlyAvailable } : {}) };
       const digest = includeRollupSpend
         ? this.get<{ payload_json: string }>("SELECT payload_json FROM spend_digest_readout ORDER BY date_utc DESC LIMIT 1") : null;
       return {
