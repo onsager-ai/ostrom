@@ -17,7 +17,7 @@ import type { AccessClaims, CloudflareAccessOptions } from "./cloudflare-access.
 import { spendMethodShares } from "./dashboard-spend.ts";
 import { ConnectorError, ConnectorHub, parseConnectorListen, startConnectorEdgeServer } from "./connector-edge.ts";
 import { loadOrCreateServerSigningKey, sha256Hex } from "./connector-protocol.ts";
-import { defaultConnectorT3TokenPath } from "./config.ts";
+import { defaultConnectorT3TokenPath, loadLaneDisplayMetadata } from "./config.ts";
 import { defaultLocalT3Url, readPrivateConnectorFile } from "./connector-state.ts";
 import { readControlModelHealth, recordControlModelEvaluation } from "./control-model-health.ts";
 import { controlModelWindowMs } from "./control-model-rules.ts";
@@ -66,12 +66,12 @@ import type {
 import { startTelegramLoopback, type TelegramLoopbackOptions } from "./telegram-loopback.ts";
 import { telegramDeliveryStatusPath } from "./telegram-protocol.ts";
 import { T3AdapterError, T3OrchestratorAdapter, T3PairingError } from "./t3-orchestrator-adapter.ts";
-import { controlModelRuleIds, dashboardSpendWindows, rosterPeersMaxRows, spendWindow } from "./types.ts";
+import { controlModelRuleIds, dashboardSpendWindows, rosterDisplayQuery, rosterPeersMaxRows, rosterPeersPath, spendWindow } from "./types.ts";
 import type {
   AdoptionCapture, AdoptionPublishedPostCapture, AnalyticsSummaryResponse, FactoryRangeOptions, FactoryResponse, FrictionKind, FrictionStatus, SpendRollup, SpendSummaryFilter,
   GitHubMergedPrInput, OwnerInteractionRollupInput, SyncDigestRemindersInput, UpdateFrictionInput,
   AddCheckpointInput, CapabilityInterface, CreateAnnouncementInput, EtaDoneInput, EtaEstimateInput, EtaStartInput,
-  IdentityShadowAttribution,
+  IdentityShadowAttribution, LaneDisplayMetadata,
 } from "./types.ts";
 
 const bodyLimit = 1024 * 1024;
@@ -83,6 +83,7 @@ type Readouts = {
   readHostMetrics: ReturnType<typeof hostMetricsReader>;
   readQualityAudits: ReturnType<typeof qualityAuditsReader>;
   readProductGitHub?: typeof readGitHub | undefined;
+  laneDisplayMetadata?: ReadonlyMap<string, LaneDisplayMetadata> | undefined;
 };
 const defaultReadouts: Readouts = {
   build: unknownBuild, readAvailability: availabilityReader(), readHostMetrics: hostMetricsReader({}),
@@ -959,7 +960,17 @@ async function dispatch(
     const result = store.readLaneNudgeCandidates(options);
     return ok({ ...result, candidates: result.candidates.slice(0, limit) });
   }
-  if (get && route === "/v1/roster/peers") return ok(store.renderPeersMarkdown(new Date(), readLimit(query, rosterPeersMaxRows)));
+  if (get && route === rosterPeersPath) {
+    const includeDisplay = querySwitch(query, rosterDisplayQuery);
+    const roster = store.renderPeersMarkdown(new Date(), readLimit(query, rosterPeersMaxRows));
+    const metadata = readouts?.laneDisplayMetadata;
+    if (includeDisplay && metadata !== undefined) {
+      roster.peers = roster.peers.map((peer) => ({ ...peer, ...metadata.get(peer.slug) }));
+    }
+    return includeDisplay
+      ? { ...ok(roster), headers: { "cache-control": "private, no-store" } }
+      : ok(roster);
+  }
   if (get && route === "/v1/goals") {
     const slug = query.get("lane");
     if (slug === null) return ok(store.listGoals());
@@ -1256,6 +1267,13 @@ export async function startPlatformApiServer({
   controlModelIntervalMs?: number;
   ownerSubPinPath?: string;
 }): Promise<PlatformApiServer> {
+  let laneDisplayMetadata: Awaited<ReturnType<typeof loadLaneDisplayMetadata>>;
+  try {
+    laneDisplayMetadata = await loadLaneDisplayMetadata(env);
+  } catch {
+    console.error("Lane display metadata disabled because its configuration could not be loaded.");
+    laneDisplayMetadata = undefined;
+  }
   const verifyIdentity = createIdentityShadowVerifier(identityAudience(instanceId, env),
     (keyId) => store.getIdentityKey(keyId), now);
   function shadowRequest(request: IncomingMessage, path: string) {
@@ -1422,7 +1440,7 @@ export async function startPlatformApiServer({
   }
 
   const readouts: Readouts = {
-    readProductGitHub,
+    readProductGitHub, laneDisplayMetadata,
     build: readPlatformBuild(), readAvailability: availabilityReader(env), readHostMetrics: hostMetricsReader(env),
     readQualityAudits: qualityAuditsReader(env),
   };

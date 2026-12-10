@@ -1,8 +1,50 @@
 import assert from "node:assert/strict";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { test } from "node:test";
 
-import { loadPlatformDisplayConfig } from "./config.ts";
+import { loadLaneDisplayMetadata, loadPlatformDisplayConfig } from "./config.ts";
 import { invertRepoAliases, repositoriesForLane } from "./repo-aliases.ts";
+
+test("lane display metadata loads only an explicitly configured, valid YAML file", async (t) => {
+  assert.equal(await loadLaneDisplayMetadata({}), undefined);
+  const dir = mkdtempSync(join(tmpdir(), "ostrom-lane-display-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const path = join(dir, "lanes.yml");
+  const env = { OSTROM_LANE_DISPLAY_FILE: path };
+  await assert.rejects(loadLaneDisplayMetadata(env), /cannot read OSTROM_LANE_DISPLAY_FILE/);
+  writeFileSync(path, `lanes:
+  example: {canonicalRepo: Example-Org/Core, ownerProjectId: sample-project}
+  another: {logoRepo: Example-Org/Assets, logoPath: icons/mark.svg}
+  third: {}
+`);
+  assert.deepEqual(await loadLaneDisplayMetadata(env), new Map<string, object>([
+    ["example", { canonicalRepo: "example-org/core", ownerProjectId: "sample-project" }],
+    ["another", { logoRepo: "example-org/assets", logoPath: "icons/mark.svg" }],
+    ["third", {}],
+  ]));
+
+  for (const [source, error] of [
+    ["lanes: {", /invalid YAML in OSTROM_LANE_DISPLAY_FILE/],
+    ["lanes: {example: {}, example: {}}", /invalid YAML in OSTROM_LANE_DISPLAY_FILE/],
+    ["version: 1", /OSTROM_LANE_DISPLAY_FILE.lanes/],
+    ["lanes: []", /OSTROM_LANE_DISPLAY_FILE.lanes/],
+    ["lanes: {Bad: {}}", /invalid lane slug/],
+    ["lanes: {example: null}", /expected an object/],
+    ["lanes: {example: {canonicalRepo: https://example.com/repo}}", /canonicalRepo/],
+    ["lanes: {example: {ownerProjectId: 42}}", /ownerProjectId/],
+    ["lanes: {example: {logoRepo: example-org/assets}}", /must be set together/],
+    ["lanes: {example: {logoRepo: example-org/assets, logoPath: ../mark.svg}}", /logoPath/],
+    [`lanes: {example: {ownerProjectId: ${"x".repeat(257)}}}`, /ownerProjectId/],
+    [`lanes: {example: {ownerProjectId: ${"x".repeat(129)}}}`, /at most 128 characters/],
+  ] as const) {
+    writeFileSync(path, source);
+    await assert.rejects(loadLaneDisplayMetadata(env), error);
+  }
+  writeFileSync(path, "x".repeat(64 * 1024 + 1));
+  await assert.rejects(loadLaneDisplayMetadata(env), /no larger than 65536 bytes/);
+});
 
 test("display configuration defaults to unrestricted digest owners and no aliases or prompt baseline", () => {
   const config = loadPlatformDisplayConfig({

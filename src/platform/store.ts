@@ -64,7 +64,7 @@ import { TelegramStore, type TelegramDeliveryStatus } from "./telegram-store.ts"
 import {
   adoptionDeltaFields, adoptionPageViewDeltaFields, adoptionPostDeltaFields, agentRoles, agentStatuses, budgetPeriods, budgetScopes, connectorKinds, decisionAuthorities,
   decisionCategories, decisionQuickActions, decisionStatuses, decisionUrgencies, factoryGranularities, factoryRanges, frictionKinds, frictionStatuses,
-  dashboardSpendWindows, isSemonKey, laneHarnesses, laneRoles, laneStatuses, runStatuses, spendSources, spendWindow,
+  dashboardSpendWindows, isSemonKey, laneHarnesses, laneRoles, laneSlugPattern, laneStatuses, runStatuses, spendSources, spendWindow,
   announcementPriorities, checkpointKinds, controlModelRuleIds, etaBasis, etaWaitReasons,
   identityShadowStatuses, rosterPeersMaxRows,
 } from "./types.ts";
@@ -2931,7 +2931,7 @@ export class PlatformStore {
 
   createLane(input: CreateLaneInput, actor?: VerifiedOwnerActor, caller?: LaneGroupCaller): Lane {
     if (typeof input.slug !== "string" || input.slug !== input.slug.trim()
-      || !/^[a-z0-9](?:[a-z0-9-]{0,62}[a-z0-9])?$/.test(input.slug)) {
+      || !laneSlugPattern.test(input.slug)) {
       throw new PlatformValidationError("lane slug must be 1 to 64 lowercase letters, digits or hyphens and start and end with a letter or digit");
     }
     if (input.slug === "checkin" || input.slug === "nudges") {

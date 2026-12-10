@@ -12,6 +12,7 @@ import { test, type TestContext } from "node:test";
 import { PlatformApiClient, PlatformApiError, startPlatformApiServer } from "./api.ts";
 import { runPlatformCli } from "./cli.ts";
 import { runOstromCli } from "./ostrom-cli.ts";
+import { startPlatformDashboard } from "./dashboard.ts";
 import { createHttpToken, parseHttpApiUrl, type TokenBindings } from "./http-tokens.ts";
 import type { EnqueueLaneInboxResult, LaneInboxMessage } from "./lane-inbox.ts";
 import { PlatformStore } from "./store.ts";
@@ -29,9 +30,9 @@ function fixture(t: TestContext) {
     store.close();
     rmSync(directory, { recursive: true, force: true });
   });
-  const start = async (httpListen?: string, httpTokensFile?: string) => {
+  const start = async (httpListen?: string, httpTokensFile?: string, env: NodeJS.ProcessEnv = {}) => {
     const server = await startPlatformApiServer({ store, socketPath, httpListen, httpTokensFile,
-      env: { XDG_STATE_HOME: directory, XDG_RUNTIME_DIR: directory } });
+      env: { XDG_STATE_HOME: directory, XDG_RUNTIME_DIR: directory, ...env } });
     servers.push(server);
     return server;
   };
@@ -108,6 +109,8 @@ test("host-bound HTTP tokens accept headerless reads and restrict writes to enro
   assert.match(peers.markdown, /Example \| host-a \| env-a \| thread-a/);
   assert.equal(peers.truncated, false);
   assert.equal(peers.peers.find(({ slug }) => slug === lane.slug)?.threadId, "thread-a");
+  const display = await client.request<PeersMarkdownResponse>("GET", "/v1/roster/peers?includeDisplay=true");
+  assert.deepEqual(display.peers, peers.peers);
   const checkin = await client.request<{ lanes: unknown[] }>("GET", "/v1/lanes/checkin");
   assert(checkin.lanes.length > 0);
 
@@ -354,6 +357,91 @@ test("HTTP enforces bearer scopes, keeps authority private, and audits writes by
 
   const socket = new PlatformApiClient(socketPath);
   assert.deepEqual(await socket.request("GET", "/v1/health"), { ok: true });
+});
+
+test("lane display metadata is limited to explicit private roster reads", async (t) => {
+  const { start, tokens, store, directory, socketPath } = fixture(t);
+  const metadataPath = join(directory, "lanes.yml");
+  const env = { OSTROM_LANE_DISPLAY_FILE: metadataPath };
+  const unavailableMetadata = await startPlatformApiServer({ store, socketPath: join(directory, "optional.sock"),
+    env: { XDG_STATE_HOME: directory, XDG_RUNTIME_DIR: directory, ...env } });
+  try {
+    assert.deepEqual(await new PlatformApiClient(join(directory, "optional.sock")).request("GET", "/v1/health"), { ok: true });
+  } finally {
+    await unavailableMetadata.close();
+  }
+  const metadata = { canonicalRepo: "example-org/core", ownerProjectId: "sample-project",
+    logoRepo: "example-org/assets", logoPath: "icons/mark.svg" };
+  writeFileSync(metadataPath, `lanes:
+  example-lane: ${JSON.stringify({ ...metadata, ownerThreadId: "ignored-config-thread" })}
+  config-only: {canonicalRepo: example-org/unregistered}
+`);
+  const lane = seedInboxLanes(store);
+  store.setLaneRoster(lane.slug, { repositories: ["example-org/attribution"], projectPaths: ["/fixture/project"] });
+  const compact = store.readRosterSnapshot();
+  const reader = createHttpToken(tokens, "display-reader", "read").token;
+  const writer = createHttpToken(tokens, "display-writer", "lane-write", { lane: lane.slug }).token;
+  const { httpUrl } = await start("127.0.0.1:0", tokens, env);
+  assert(httpUrl);
+  writeFileSync(metadataPath, "invalid during runtime");
+
+  const path = "/v1/roster/peers";
+  const optIn = path + "?includeDisplay=true";
+  const socket = new PlatformApiClient(socketPath);
+  const legacy = await socket.request<PeersMarkdownResponse>("GET", path);
+  const expected = legacy.peers.map((peer) => peer.slug === lane.slug ? { ...peer, ...metadata } : peer);
+  const enriched = await socket.request<PeersMarkdownResponse>("GET", optIn);
+  assert.deepEqual(enriched, { ...legacy, generatedAt: enriched.generatedAt, peers: expected });
+  const record = enriched.peers.find((peer) => peer.slug === lane.slug);
+  assert.equal(record?.threadId, "thread-a");
+  assert.deepEqual(record?.repositories, ["example-org/attribution"]);
+  assert.deepEqual(record?.projectPaths, ["/fixture/project"]);
+  assert(!Object.hasOwn(legacy.peers.find((peer) => peer.slug === lane.slug)!, "canonicalRepo"));
+  assert(!enriched.peers.some((peer) => peer.slug === "config-only"));
+  await assert.rejects(socket.request("GET", path + "?includeDisplay=all"), expectsStatus(400));
+
+  assert.equal((await fetch(new URL(optIn, httpUrl))).status, 401);
+  assert.equal((await fetch(new URL(optIn, httpUrl), { headers: { authorization: `Bearer ${writer}` } })).status, 403);
+  const headers = { authorization: `Bearer ${reader}` };
+  const full = await fetch(new URL(optIn, httpUrl), { headers });
+  assert.equal(full.status, 200);
+  assert.equal(full.headers.get("cache-control"), "private, no-store");
+  assert.deepEqual((await full.json() as PeersMarkdownResponse).peers, expected);
+  const compactResult = await fetch(new URL("/v1/roster/snapshot?includeDisplay=true", httpUrl), { headers });
+  assert.equal(compactResult.headers.get("etag"), compact.etag);
+  assert.deepEqual(Buffer.from(await compactResult.arrayBuffer()), compact.body);
+
+  const preview = await startPlatformDashboard({ socketPath, readOnly: true });
+  t.after(() => preview.close());
+  const url = new URL(preview.url);
+  const previewDashboardToken = new URLSearchParams(url.hash.slice(1)).get("token");
+  const dashboardHeaders = { authorization: `Bearer ${previewDashboardToken}` };
+  for (const stripped of [
+    `${optIn}&limit=1`, `/preview${path}?%69ncludeDisplay=1&limit=1&includeDisplay=true`,
+  ]) {
+    const response = await fetch(new URL(stripped, url), { headers: dashboardHeaders });
+    assert.equal(response.status, 200);
+    const strippedResponse = await response.json() as PeersMarkdownResponse;
+    assert.equal(strippedResponse.peers.length, 1);
+    for (const peer of strippedResponse.peers) {
+      for (const field of ["canonicalRepo", "ownerProjectId", "logoRepo", "logoPath"] as const) {
+        assert(!Object.hasOwn(peer, field), `${field} must be absent from stripped dashboard peers`);
+      }
+    }
+  }
+  const dashboardLegacy = await fetch(new URL(path, url), { headers: dashboardHeaders });
+  assert.equal(dashboardLegacy.status, 200);
+  assert.deepEqual((await dashboardLegacy.json() as PeersMarkdownResponse).peers, legacy.peers);
+
+  const dashboard = await startPlatformDashboard({ socketPath });
+  t.after(() => dashboard.close());
+  const dashboardUrl = new URL(dashboard.url);
+  const ordinaryDashboardToken = new URLSearchParams(dashboardUrl.hash.slice(1)).get("token");
+  const ordinaryResponse = await fetch(new URL(`${path}?limit=1&includeDisplay=true`, dashboardUrl), {
+    headers: { authorization: `Bearer ${ordinaryDashboardToken}` },
+  });
+  assert.equal(ordinaryResponse.status, 200);
+  assert.equal((await ordinaryResponse.json() as PeersMarkdownResponse).peers.length, 1);
 });
 
 test("a read bearer token can revalidate a roster snapshot without downloading it", async (t) => {
