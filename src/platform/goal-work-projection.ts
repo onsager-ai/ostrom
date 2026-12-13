@@ -23,7 +23,24 @@ type Acceptance = AttemptKey & Target & {
   receiptRevision: string;
   checkpoint: Pick<LaneCheckpoint, "id" | "laneId" | "createdAt">;
 };
-type Cost = { usageId: string; incurredAt: string; valuationClass: "exact_metered" | "proxy"; usd: number };
+type UsageKey = { producerOrigin: string } & (
+  { grain: "fact_step"; stepUid: string } | { grain: "turn_fact_without_steps"; turnFactId: string }
+);
+type Valuation = { incurredAt: string; valuationClass: "exact_metered" | "proxy"; usd: number };
+type ExcludedUsage = {
+  observationId: string;
+  reason: "copied_usage" | "overlapping_usage" | "unproven_usage_grain";
+};
+type UsageGap = ExcludedUsage | { usage: UsageKey; reason: "unverified_producer_origin" | "conflicting_usage_values" };
+type UsageObservation = Valuation & (
+  { usage: UsageKey; evidence: "verified_exclusive" } | ExcludedUsage
+);
+type CostSource = {
+  revision: string;
+  coverage: "complete_synthetic_fixture";
+  asOf: string;
+  window: Window;
+};
 
 export type GoalWorkProjectionInput = {
   window: Window;
@@ -34,8 +51,10 @@ export type GoalWorkProjectionInput = {
     runs: readonly Run[];
     verifiedOrigins: readonly { machine_key: string; environment_id: string; child_machine_key: string }[];
   };
-  costs: readonly Cost[];
-  costLinks: readonly (AttemptKey & { usageId: string })[];
+  costSource: CostSource;
+  verifiedCostOrigins: readonly string[];
+  usageObservations: readonly UsageObservation[];
+  costLinks: readonly (AttemptKey & { usage: UsageKey })[];
   goal: Pick<Goal, "id" | "laneId" | "weekStart" | "approvedDecisionId">;
   revision: Pick<ReturnType<typeof weeklyPlanRevision>, "content" | "digest">;
   approval: Approval | null;
@@ -48,6 +67,9 @@ const attemptKey = ({ machine_key, child_thread_id, child_run_id }: AttemptKey) 
   JSON.stringify([machine_key, child_thread_id, child_run_id]);
 const targetKey = ({ goalId, planId, revisionId, digest, krId }: Target) =>
   JSON.stringify([goalId, planId, revisionId, digest, krId]);
+const usageKey = (usage: UsageKey) => JSON.stringify([
+  usage.producerOrigin, usage.grain, usage.grain === "fact_step" ? usage.stepUid : usage.turnFactId,
+]);
 
 function includes({ since, until }: Window, time: string): boolean {
   const instant = Date.parse(time);
@@ -88,7 +110,7 @@ function projectLineage({ dispatches, runEdges, runs, verifiedOrigins }: GoalWor
         attempts.push({ dispatch, attempt, run, evidence: "verified_remote_origin", edgeGeneration: dispatch._gen });
         continue;
       }
-      reason = "remote_run_unmatched";
+      reason = "remote_run_coverage_unknown";
     }
     unresolved.push({ dispatch: { machine_key, delegate_id }, remote_environment_id, remote_thread_id, remote_run_id,
       reason, rowGeneration: dispatch._gen });
@@ -96,9 +118,36 @@ function projectLineage({ dispatches, runEdges, runs, verifiedOrigins }: GoalWor
   return { attempts, unresolved };
 }
 
+function normalizeUsage({ usageObservations, verifiedCostOrigins }: GoalWorkProjectionInput) {
+  const values = [];
+  const gaps: UsageGap[] = [];
+  const candidates = usageObservations.flatMap((observation) => {
+    if ("usage" in observation) return [observation];
+    gaps.push({ observationId: observation.observationId, reason: observation.reason });
+    return [];
+  });
+  const byUsage = Map.groupBy(candidates, ({ usage }) => usageKey(usage));
+  for (const facts of byUsage.values()) {
+    // Map.groupBy only creates nonempty groups.
+    const { usage, incurredAt, valuationClass, usd } = facts[0]!;
+    if (!verifiedCostOrigins.includes(usage.producerOrigin)) {
+      gaps.push({ usage, reason: "unverified_producer_origin" });
+    } else if (facts.some((fact) =>
+      fact.incurredAt !== incurredAt || fact.valuationClass !== valuationClass || fact.usd !== usd)) {
+      gaps.push({ usage, reason: "conflicting_usage_values" });
+    } else {
+      values.push({ usage, incurredAt, valuationClass, usd });
+    }
+  }
+  return { values, gaps };
+}
+
 // One explicitly bound output and one independently recorded acceptance for the pinned case.
 export function projectGoalWork(input: GoalWorkProjectionInput) {
-  const { window, lineage, goal, revision, approval, assignment, acceptance } = input;
+  const { window, costSource, lineage, goal, revision, approval, assignment, acceptance } = input;
+  if (costSource.window.since !== window.since || costSource.window.until !== window.until) {
+    throw new Error("Cost source and projection require the same UTC window");
+  }
   const { content, digest } = revision;
   const kr = content.keyResults.find(({ id }) => id === assignment.krId);
   const target = { goalId: goal.id, planId: content.planId, revisionId: content.revisionId, digest, krId: assignment.krId };
@@ -111,18 +160,18 @@ export function projectGoalWork(input: GoalWorkProjectionInput) {
     && dispatchKey(dispatch) === dispatchKey(assignment) && includes(assignment.effective, at)
     && includes(approval.effective, at);
   const attemptsByKey = Map.groupBy(attempts, ({ attempt }) => attemptKey(attempt));
-  const linksByUsage = Map.groupBy(input.costLinks, ({ usageId }) => usageId);
+  const { values, gaps: usageGaps } = normalizeUsage(input);
+  const linksByUsage = Map.groupBy(input.costLinks, ({ usage }) => usageKey(usage));
   const incurred = new Map<string, (typeof attempts)[number]>();
-  const costs = input.costs.filter(({ incurredAt }) => includes(window, incurredAt)).map(({ usageId, incurredAt, valuationClass, usd }) => {
-    const cost = { usageId, incurredAt, valuationClass, usd };
-    const keys = new Set(linksByUsage.get(usageId)?.map(attemptKey));
+  const costs = values.filter(({ incurredAt }) => includes(window, incurredAt)).map((cost) => {
+    const keys = new Set(linksByUsage.get(usageKey(cost.usage))?.map(attemptKey));
     const [key] = keys;
     const matches = key === undefined ? undefined : attemptsByKey.get(key);
     const [match] = matches ?? [];
     let reason: string;
     if (keys.size > 1 || (matches?.length ?? 0) > 1) reason = "ambiguous_attempt";
     else if (match === undefined || key === undefined) reason = "unmatched_attempt";
-    else if (!assigned(match.dispatch, incurredAt)) {
+    else if (!assigned(match.dispatch, cost.incurredAt)) {
       reason = "no_effective_assignment";
     } else {
       incurred.set(key, match);
@@ -143,7 +192,7 @@ export function projectGoalWork(input: GoalWorkProjectionInput) {
 
   const dispatch = incurred.values().next().value?.dispatch ?? (accepted === null ? undefined : acceptedAttempt?.dispatch);
   return {
-    window, manifestGeneration: lineage.manifestGeneration, unresolved, costs,
+    window, manifestGeneration: lineage.manifestGeneration, unresolved, costSource, costs, usageGaps,
     output: dispatch === undefined ? null : {
       target, approvalDecisionId: goal.approvedDecisionId, assignmentRevision: assignment.assignmentRevision,
       dispatch: { machine_key: dispatch.machine_key, delegate_id: dispatch.delegate_id,

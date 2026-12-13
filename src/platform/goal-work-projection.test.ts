@@ -9,6 +9,14 @@ const dispatchKey = { machine_key: machine, delegate_id: "delegate-first" };
 const initial = { machine_key: machine, child_thread_id: "thread-claude", child_run_id: "run-claude" };
 const retry = { ...initial, child_run_id: "run-claude-retry" };
 const orphan = { ...initial, child_run_id: "run-orphan" };
+const costOrigin = "fixture-cost-origin";
+const initialUsage = { producerOrigin: costOrigin, grain: "fact_step", stepUid: "step-initial" } as const;
+const retryUsage = { ...initialUsage, stepUid: "step-retry" };
+const orphanUsage = { ...initialUsage, stepUid: "step-orphan" };
+const costSource = {
+  revision: "synthetic-compute-valuations-v1", coverage: "complete_synthetic_fixture",
+  asOf: "2026-12-02T01:00:00Z", window,
+} satisfies GoalWorkProjectionInput["costSource"];
 
 // Scalar projection witness from Semon #967 at 04d1e5bc453a88ff909305a9bc6598a3e5164de1.
 // The initial run is bound by consumed spawn-1. The retry continues that run.
@@ -83,13 +91,17 @@ function agreement(t: TestContext) {
     approval: { ...target, decisionId: decision.id, effective: window },
     assignment: { ...target, ...dispatchKey, effective: window, assignmentRevision: "assignment-fixture-v1" },
     acceptance: { ...target, ...retry, receiptRevision: "receipt-fixture-v1", checkpoint },
-    costs: [
-      { usageId: "usage-initial", incurredAt: "2026-11-30T23:05:00Z", valuationClass: "exact_metered", usd: 1.25 },
-      { usageId: "usage-retry", incurredAt: "2026-12-01T00:12:00Z", valuationClass: "proxy", usd: 0.75 },
-      { usageId: "usage-orphan", incurredAt: "2026-12-01T00:30:00Z", valuationClass: "exact_metered", usd: 0.25 },
-    ],
-    costLinks: [{ ...initial, usageId: "usage-initial" }, { ...retry, usageId: "usage-retry" },
-      { ...orphan, usageId: "usage-orphan" }],
+    costSource, verifiedCostOrigins: [costOrigin],
+    usageObservations: [
+      { usage: initialUsage, evidence: "verified_exclusive",
+        incurredAt: "2026-11-30T23:05:00Z", valuationClass: "exact_metered", usd: 1.25 },
+      { usage: retryUsage, evidence: "verified_exclusive",
+        incurredAt: "2026-12-01T00:12:00Z", valuationClass: "proxy", usd: 0.75 },
+      { usage: orphanUsage, evidence: "verified_exclusive",
+        incurredAt: "2026-12-01T00:30:00Z", valuationClass: "exact_metered", usd: 0.25 },
+    ] as const,
+    costLinks: [{ ...initial, usage: initialUsage }, { ...retry, usage: retryUsage },
+      { ...orphan, usage: orphanUsage }],
   } satisfies GoalWorkProjectionInput;
 }
 
@@ -108,10 +120,22 @@ test("verified dispatch work joins a pinned KR, disjoint usage events and the in
   assert.equal(result.output?.assignmentRevision, "assignment-fixture-v1");
   assert.deepEqual(result.output?.accepted, { attempt: retry, receiptRevision: "receipt-fixture-v1",
     checkpointId: input.acceptance.checkpoint.id, acceptedAt: "2026-12-01T01:00:00.000Z" });
-  assert.deepEqual(result.costs.map(({ usageId, valuationClass, usd, reason }) => [usageId, valuationClass, usd, reason]), [
-    ["usage-initial", "exact_metered", 1.25, null], ["usage-retry", "proxy", 0.75, null],
-    ["usage-orphan", "exact_metered", 0.25, "unmatched_attempt"],
+  assert.deepEqual(result.costSource, {
+    revision: "synthetic-compute-valuations-v1", coverage: "complete_synthetic_fixture",
+    asOf: "2026-12-02T01:00:00Z", window: { since: "2026-11-30T00:00:00Z", until: "2026-12-02T00:00:00Z" },
+  });
+  assert.deepEqual(result.usageGaps, []);
+  assert.deepEqual(result.costs.map(({ usage, valuationClass, usd, reason }) => [usage, valuationClass, usd, reason]), [
+    [initialUsage, "exact_metered", 1.25, null], [retryUsage, "proxy", 0.75, null],
+    [orphanUsage, "exact_metered", 0.25, "unmatched_attempt"],
   ]);
+  const exact = result.costs.filter(({ valuationClass }) => valuationClass === "exact_metered");
+  const proxy = result.costs.filter(({ valuationClass }) => valuationClass === "proxy");
+  const total = (costs: typeof result.costs) => costs.reduce((sum, { usd }) => sum + usd, 0);
+  const attributed = (costs: typeof result.costs) => total(costs.filter(({ reason }) => reason === null));
+  const unassigned = (costs: typeof result.costs) => total(costs.filter(({ reason }) => reason !== null));
+  assert.deepEqual([attributed(exact), unassigned(exact), total(exact)], [1.25, 0.25, 1.50]);
+  assert.deepEqual([attributed(proxy), unassigned(proxy), total(proxy)], [0.75, 0, 0.75]);
   assert.deepEqual(result.unresolved, [
     { attempt: orphan, reason: "delegate_unmatched", rowGeneration: 19 },
     { dispatch: { machine_key: machine, delegate_id: "delegate-remote" }, remote_environment_id: "env-fixture",
@@ -121,17 +145,79 @@ test("verified dispatch work joins a pinned KR, disjoint usage events and the in
 
 test("cost links are idempotent and competing attempt keys keep the usage unassigned", (t) => {
   const input = agreement(t);
-  const link = { ...retry, usageId: "usage-retry" };
+  const link = { ...retry, usage: retryUsage };
   assert.deepEqual(projectGoalWork({ ...input, costLinks: [...input.costLinks, link] }), projectGoalWork(input));
   const conflicting = projectGoalWork({ ...input, costLinks: [...input.costLinks, { ...link, ...initial }] });
-  assert.equal(conflicting.costs.find(({ usageId }) => usageId === link.usageId)?.reason, "ambiguous_attempt");
+  assert.equal(conflicting.costs[1]?.reason, "ambiguous_attempt");
+});
+
+test("identical qualified usage normalizes once and conflicting values are excluded in either order", (t) => {
+  const input = agreement(t);
+  const [first] = input.usageObservations;
+  assert.deepEqual(projectGoalWork({
+    ...input, usageObservations: [...input.usageObservations, { ...first }],
+  }), projectGoalWork(input));
+
+  for (const conflicting of [
+    { ...first, usd: 2 }, { ...first, valuationClass: "proxy" as const }, { ...first, incurredAt: window.until },
+  ]) {
+    for (const usageObservations of [[first, conflicting], [conflicting, first]]) {
+      const result = projectGoalWork({ ...input, usageObservations });
+      assert.deepEqual(result.costs, []);
+      assert.deepEqual(result.usageGaps, [{ usage: initialUsage, reason: "conflicting_usage_values" }]);
+    }
+  }
+});
+
+test("producer origin and fact grain qualify both values and links", (t) => {
+  const input = agreement(t);
+  const [first] = input.usageObservations;
+  const otherOrigin = "another-verified-cost-origin";
+  const otherUsage = { ...initialUsage, producerOrigin: otherOrigin };
+  const turnUsage = { producerOrigin: costOrigin, grain: "turn_fact_without_steps",
+    turnFactId: initialUsage.stepUid } as const;
+  const result = projectGoalWork({
+    ...input, verifiedCostOrigins: [costOrigin, otherOrigin],
+    usageObservations: [
+      first, { ...first, usage: otherUsage, incurredAt: "2026-12-01T00:11:00Z" },
+      { ...first, usage: turnUsage, incurredAt: "2026-12-01T00:30:00Z" },
+    ],
+    costLinks: [{ ...initial, usage: initialUsage }, { ...retry, usage: otherUsage }, { ...orphan, usage: turnUsage }],
+  });
+  assert.deepEqual(result.costs.map(({ usage, attempt, reason }) => [usage, attempt, reason]), [
+    [initialUsage, initial, null], [otherUsage, retry, null], [turnUsage, null, "unmatched_attempt"],
+  ]);
+});
+
+test("copies, overlapping facts, unknown grain and unverified origins carry no value into the projection", (t) => {
+  const input = agreement(t);
+  const [first] = input.usageObservations;
+  const { incurredAt, valuationClass, usd } = first;
+  const unverified = { ...initialUsage, producerOrigin: "unverified-origin" };
+  const result = projectGoalWork({
+    ...input,
+    usageObservations: [
+      ...input.usageObservations, { ...first, usage: unverified },
+      { incurredAt, valuationClass, usd, observationId: "copy", reason: "copied_usage" },
+      { incurredAt, valuationClass, usd, observationId: "turn-with-steps", reason: "overlapping_usage" },
+      { incurredAt, valuationClass, usd, observationId: "unknown", reason: "unproven_usage_grain" },
+    ],
+    costLinks: [...input.costLinks, { ...initial, usage: unverified }],
+  });
+  assert.deepEqual(result.costs, projectGoalWork(input).costs);
+  assert.deepEqual(result.usageGaps, [
+    { observationId: "copy", reason: "copied_usage" },
+    { observationId: "turn-with-steps", reason: "overlapping_usage" },
+    { observationId: "unknown", reason: "unproven_usage_grain" },
+    { usage: unverified, reason: "unverified_producer_origin" },
+  ]);
 });
 
 test("a remote child requires a mapping for the dispatch origin and the exact destination run", (t) => {
   const input = agreement(t);
   const mapping = { machine_key: machine, environment_id: "env-fixture", child_machine_key: "other-origin" };
   const missingRun = projectGoalWork({ ...input, lineage: { ...lineage, verifiedOrigins: [mapping] } });
-  assert.equal(missingRun.unresolved.find(({ reason }) => reason === "remote_run_unmatched")?.rowGeneration, 17);
+  assert.deepEqual(missingRun.unresolved[1], { ...projectGoalWork(input).unresolved[1], reason: "remote_run_coverage_unknown" });
   const remoteRun = { machine_key: "other-origin", thread_id: "thread-custom", run_id: "run-custom",
     status: "cancelled", requested_at: "2026-12-01T02:30:00.789Z", _gen: 16 };
   const runs = [...lineage.runs, remoteRun];
@@ -147,14 +233,19 @@ test("a remote child requires a mapping for the dispatch origin and the exact de
 test("the full UTC window includes its first instant and excludes its end", (t) => {
   const input = agreement(t);
   const result = projectGoalWork({
-    ...input, costs: [
-      { usageId: "usage-start", incurredAt: window.since, valuationClass: "exact_metered", usd: 1 },
-      { usageId: "usage-end", incurredAt: window.until, valuationClass: "proxy", usd: 1 },
+    ...input, usageObservations: [
+      { usage: { ...initialUsage, stepUid: "step-start" }, evidence: "verified_exclusive",
+        incurredAt: window.since, valuationClass: "exact_metered", usd: 1 },
+      { usage: { ...initialUsage, stepUid: "step-end" }, evidence: "verified_exclusive",
+        incurredAt: window.until, valuationClass: "proxy", usd: 1 },
     ],
     acceptance: { ...input.acceptance, checkpoint: { ...input.acceptance.checkpoint, createdAt: window.until } },
   });
-  assert.deepEqual(result.costs.map(({ usageId }) => usageId), ["usage-start"]);
+  assert.deepEqual(result.costs.map(({ usage }) => usage), [{ ...initialUsage, stepUid: "step-start" }]);
   assert.equal(result.output, null);
+  assert.throws(() => projectGoalWork({
+    ...input, costSource: { ...costSource, window: { ...window, until: "2026-12-03T00:00:00Z" } },
+  }), /require the same UTC window/);
 });
 
 test("the completed retry needs its own exact receipt and the plan needs its own approval binding", (t) => {
@@ -162,5 +253,5 @@ test("the completed retry needs its own exact receipt and the plan needs its own
   assert.equal(projectGoalWork({ ...input, acceptance: null }).output?.accepted, null);
   assert.equal(projectGoalWork({ ...input, acceptance: { ...input.acceptance, machine_key: "other-origin" } }).output?.accepted, null);
   assert.equal(projectGoalWork({ ...input, approval: null }).output, null);
-  assert.equal(projectGoalWork({ ...input, costs: [] }).output?.accepted?.receiptRevision, "receipt-fixture-v1");
+  assert.equal(projectGoalWork({ ...input, usageObservations: [] }).output?.accepted?.receiptRevision, "receipt-fixture-v1");
 });
