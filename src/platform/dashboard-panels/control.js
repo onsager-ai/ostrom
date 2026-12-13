@@ -20,7 +20,8 @@
     confirmation.hidden = true;
     const contents = el("div");
     const authRequired = controlAuthRequired;
-    target.append(group("div", tab === "pairing" ? "control control-pairing" : "control", tabs, warnings,
+    analyticsTopbarView.append(tabs);
+    target.append(group("div", tab === "pairing" ? "control control-pairing" : "control", warnings,
       ...(authRequired ? [note(authRequired)] : []), confirmation, contents));
 
     let hosts = [];

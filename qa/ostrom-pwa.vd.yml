@@ -133,7 +133,7 @@ flows:
   lanes_filter_desktop:
     steps:
       - uses: ui/click
-        with: { locator: { css: '#analytics-topbar-controls .fleet-filter button:text-is("All lanes")' } }
+        with: { locator: { css: '#view .fleet-filter button:text-is("All lanes")' } }
   lanes:
     steps:
       - uses: ui/assert-element
@@ -267,7 +267,7 @@ flows:
   analytics_desktop:
     steps:
       - uses: ui/assert-element
-        with: { locator: { css: '#view [role="tab"][aria-selected="true"]:has(.tab-label:text-is("Delivery"))' }, expected: visible }
+        with: { locator: { css: '.topbar .analytics-page-picker button:has-text("Delivery")' }, expected: visible }
       - uses: ui/assert-element
         with: { locator: { css: '#analytics-delivery .kpi-lbl:text-is("Goals done")' }, expected: visible }
       - uses: ui/assert-element
@@ -283,9 +283,11 @@ flows:
       - uses: ui/assert-element
         with: { locator: { css: '#analytics-delivery [data-metric="decisionPrompts"] .analytics-plot' }, expected: visible }
       - uses: ui/click
-        with: { locator: { css: '#view [role="tab"]:has(.tab-label:text-is("Cost"))' } }
+        with: { locator: { css: '.topbar .analytics-page-picker button' } }
+      - uses: ui/click
+        with: { locator: { css: '#analytics-mobile-tabs [role="menuitem"]:text-is("Cost")' } }
       - uses: ui/assert-element
-        with: { locator: { css: '#analytics-cost > .analytics-panel-head .cost-zone' }, expected: visible }
+        with: { locator: { css: '.topbar .analytics-range-caption' }, expected: visible }
       - uses: ui/assert-element
         with: { locator: { css: '#analytics-cost [data-metric="pricedUsd"] .analytics-plot' }, expected: visible }
       - uses: ui/assert-element
@@ -295,19 +297,25 @@ flows:
       - uses: ui/assert-element
         with: { locator: { css: '#analytics-cost :is(details.data-health, .live-semon-spend)' }, expected: not_exists }
       - uses: ui/click
-        with: { locator: { css: '#view [role="tab"]:has(.tab-label:text-is("Quality"))' } }
+        with: { locator: { css: '.topbar .analytics-page-picker button' } }
+      - uses: ui/click
+        with: { locator: { css: '#analytics-mobile-tabs [role="menuitem"]:text-is("Quality")' } }
       - uses: ui/assert-element
         with: { locator: { css: '#analytics-quality .kpi-lbl:text-is("CI-Verified Merges")' }, expected: visible }
       - uses: ui/assert-element
         with: { locator: { css: '#analytics-quality .kpi-lbl:text-is("CI Failure Rate")' }, expected: visible }
       - uses: ui/click
-        with: { locator: { css: '#view [role="tab"]:has(.tab-label:text-is("Adoption"))' } }
+        with: { locator: { css: '.topbar .analytics-page-picker button' } }
+      - uses: ui/click
+        with: { locator: { css: '#analytics-mobile-tabs [role="menuitem"]:text-is("Adoption")' } }
       - uses: ui/assert-element
         with: { locator: { css: '#analytics-adoption a[href="#adoption/product"]' }, expected: visible }
       - uses: ui/click
         with: { locator: { css: '#rail-secondary a[href="#system"]' } }
       - uses: ui/click
-        with: { locator: { css: '#system-data-health-tab' } }
+        with: { locator: { css: '.topbar .system-picker button' } }
+      - uses: ui/click
+        with: { locator: { css: '#system-mobile-sections [role="menuitem"]:has-text("Data Health")' } }
       - *system_spend_diagnostics
       - uses: ui/back
   lane_detail:
@@ -337,7 +345,7 @@ flows:
   lane_detail_view_desktop:
     steps:
       - uses: ui/click
-        with: { locator: { css: '#view .lane-detail-tabs .desktop-only button:text-is("Workers & Runs")' } }
+        with: { locator: { css: '.topbar .lane-detail-tabs .desktop-only button:text-is("Workers & Runs")' } }
   lane_detail_workers:
     steps:
       - uses: ui/assert-element

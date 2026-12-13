@@ -29,6 +29,8 @@
       folders.forEach(([value], index) => folderControls.children[index].setAttribute("aria-pressed", String(value === tab)));
     }
     const header = group("div", "inbox-head", folderControls);
+    const mobileHeader = el("div", "", "phone-only");
+    placeTopbarControl(header, mobileHeader);
     if (!reading && entry) {
       const laneReset = group("div", "lineup inbox-lane-filter");
       attachFilterClear(entry, { keys: ["lane"], desktop: laneReset, label: "Decision lane", reset: () => {
@@ -37,8 +39,8 @@
         selected = undefined;
         renderInbox();
       } });
-      target.append(header, laneReset, inbox);
-    } else target.append(header, inbox);
+      target.append(mobileHeader, laneReset, inbox);
+    } else target.append(mobileHeader, inbox);
     inbox.classList.toggle("reading", reading);
 
     function turnHistoryPage(offset) {

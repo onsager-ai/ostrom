@@ -42,8 +42,8 @@ async function pressBack(page, kind, origin) {
 }
 
 async function pick(page, label, option, desktop = page) {
-  if (page.viewportSize().width <= 720) {
-    const trigger = button(page, label);
+  const trigger = button(page, label);
+  if (await trigger.isVisible()) {
     const menu = page.locator(`#${await trigger.getAttribute("aria-controls")}`);
     const bounds = await trigger.boundingBox();
     assert(bounds?.width >= 44 && bounds?.height >= 44, `${label} should be a 44 px touch target`);
@@ -556,7 +556,7 @@ async function lanesAndWorkers(page, { phone }) {
     .map((title) => heading(page, title).locator('svg[data-ui-icon="ostrom"] path').getAttribute("d")));
   assert(paths.every((path) => path && path !== "M3 6h18M3 12h18M3 18h18") && new Set(paths).size === paths.length,
     "Lane detail section headings should have distinct icons");
-  const laneTabs = page.locator("#view .lane-detail-tabs");
+  const laneTabs = page.locator(phone ? "#view .lane-detail-tabs" : ".topbar .lane-detail-tabs");
   const workers = phone ? button(laneTabs, "Lane detail") : button(laneTabs, "Workers & Runs");
   if (phone) {
     await workers.waitFor();
@@ -720,7 +720,7 @@ async function uptimeAndBack(page) {
   const availabilityCard = heading(page, "Ostrom Availability").locator("..");
   const systemUptime = await availabilityCard.getByText(/over 24h/).innerText();
   assert.equal(systemUptime.split(" over 24h")[0], homeUptime, "System should show Home's uptime");
-  await heading(page.getByRole("tabpanel", { name: "Hosts", exact: true }), "Hosts").waitFor();
+  await heading(page.locator("#system-hosts"), "Hosts").waitFor();
   await pressBack(page, "browser");
   await at(page, "#home");
   await tileLink.waitFor();
@@ -948,10 +948,10 @@ async function v32Surfaces(page, { phone }) {
     await link(page, "System & Health").click();
   }
   await at(page, "#system");
-  await systemSection(page, "Data Health", phone);
+  await systemSection(page, "Data Health");
   const spend = heading(page.locator("#system-data-health"), "Live Semon Spend & Pricing Coverage").locator("..");
   await spend.getByText("3.6% unpriced (360 of 10,360 steps unpriced; below 5% alert cap)", { exact: true }).waitFor();
-  await systemSection(page, "Hosts", phone);
+  await systemSection(page, "Hosts");
   const fallback = page.locator(".system-host").filter({ has: page.getByText("Metrics not connected yet.", { exact: true }) });
   await fallback.getByText(/^Connected in T3, but Prometheus host telemetry/).waitFor();
   const metered = page.locator(".system-host").filter({ has: page.getByText("host-alpha", { exact: true }) });
@@ -1481,8 +1481,7 @@ async function homeDrillins(page, { phone }) {
     await target.waitFor();
     const position = await target.evaluate((node) => {
       const rect = node.getBoundingClientRect();
-      const stickyTabs = document.querySelector(".analytics-switch-sticky")?.getBoundingClientRect();
-      const top = document.querySelector(".topbar").getBoundingClientRect().bottom + (stickyTabs?.height ?? 0);
+      const top = document.querySelector(".topbar").getBoundingClientRect().bottom;
       const nav = document.querySelector("#mobile-nav").getBoundingClientRect();
       const bottom = nav.height ? nav.top : window.innerHeight;
       const outline = getComputedStyle(node).outlineStyle;
@@ -1792,11 +1791,9 @@ async function ownerStatusIcon(page) {
   }
 }
 
-async function systemSection(page, name, phone) {
-  if (phone) {
-    await page.locator("#analytics-topbar-view .analytics-picker-btn").click();
-    await page.locator("#system-mobile-sections").getByRole("menuitem", { name: new RegExp(`^${name}\\b`) }).click();
-  } else await page.getByRole("tab", { name, exact: true }).click();
+async function systemSection(page, name) {
+  await page.locator(".system-picker .analytics-picker-btn").click();
+  await page.locator("#system-mobile-sections").getByRole("menuitem", { name: new RegExp(`^${name}\\b`) }).click();
 }
 
 async function assertCostCopy(page) {
@@ -1931,7 +1928,7 @@ async function alertsAndClearance(page, { now, phone }) {
   await page.goto("/#analytics/cost?range=today");
   samples.push(await clearance(page.locator('#analytics-cost [data-drill-target="spend"]')));
   await page.goto("/#decisions");
-  samples.push(await clearance(page.locator(".inbox-head")));
+  samples.push(await clearance(page.locator(phone ? ".inbox-head" : ".inbox-list")));
   const dueDates = [-1, 7, 8].map((days) => new Date(now.getTime() + days * 86_400_000).toISOString());
   const dueAlerts = dueDates.map((dueAt, index) => ({
     id: `reminder-${index}`, ruleCode: "digest_reminder", createdAt: now.toISOString(),
@@ -2144,13 +2141,12 @@ const ostromOwnerJourneys = [
 async function analyticsRangeClear(page, { phone }) {
   const menu = page.locator("#analytics-mobile-ranges");
   const desktop = page.locator(".analytics-range");
+  const rangeTrigger = page.locator(".topbar .analytics-range-btn");
   const clear = phone ? menu.getByRole("menuitem", { name: "Clear range", exact: true }) : button(desktop, "Clear range");
-  const compare = phone ? menu.getByRole("menuitemcheckbox", { name: "Compare prior period", exact: true }) : button(desktop, "Compare prior");
+  const compare = phone ? menu.getByRole("menuitemcheckbox", { name: "Compare prior period", exact: true })
+    : button(desktop, "Compare prior period");
   const compareState = phone ? "aria-checked" : "aria-pressed";
-  const range = page.getByRole("group", { name: "Analytics time range", exact: true });
-  const openRange = async (name) => {
-    if (phone) await mobileAnalyticsRange(page, name).click();
-  };
+  const openRange = async () => { if (phone) await rangeTrigger.click(); };
   const enter = async (hash) => {
     await page.evaluate((hash) => { location.hash = hash; }, hash);
     await at(page, hash, "analytics");
@@ -2159,41 +2155,145 @@ async function analyticsRangeClear(page, { phone }) {
   const pref = "ostrom-analytics-compare";
   await page.evaluate((key) => localStorage.setItem(key, "off"), pref);
   await enter("#analytics?compare=on");
-  await openRange("7d");
+  await merged.getByText("20", { exact: true }).waitFor();
+  await rangeTrigger.click();
   assert.equal(await compare.getAttribute(compareState), "true");
   assert.equal(await clear.isVisible(), false, "A comparison override alone must not show Clear range");
-  await (phone ? menu.getByRole("menuitem", { name: "30d", exact: true }) : button(range, "30d")).click();
+  await menu.getByRole("menuitem", { name: "30d", exact: true }).click();
   await at(page, "#analytics?compare=on&range=30d", "analytics");
   await merged.getByText("41", { exact: true }).waitFor();
-  await openRange("30d");
+  await openRange();
   const bounds = await clear.boundingBox();
   assert(bounds?.width >= 44 && bounds?.height >= 44, "Clear range should be a 44 px target");
-  assert.equal(await desktop.locator("summary").count(), 0);
   if (phone) {
     await assertFeedLayout(page, "#analytics-mobile-ranges", "button");
     await page.keyboard.press("End");
     assert.equal(await clear.evaluate((node) => node === document.activeElement), true);
   }
   await clear.press("Enter");
-  await page.waitForURL((url) => url.hash === "#analytics");
-  const defaultRange = phone ? mobileAnalyticsRange(page, "7d") : range.getByRole("button", { name: "7d", exact: true, pressed: true });
-  await defaultRange.waitFor();
-  assert.equal(await defaultRange.evaluate((node) => node === document.activeElement), true);
+  await page.waitForURL((url) => url.hash === (phone ? "#analytics" : "#analytics?compare=on"));
+  assert.equal(await rangeTrigger.evaluate((node) => node === document.activeElement), true);
   await merged.getByText("20", { exact: true }).waitFor();
-  await openRange("7d");
-  assert.equal(await compare.getAttribute(compareState), "false");
+  await openRange();
+  assert.equal(await compare.getAttribute(compareState), String(!phone));
   assert.equal(await page.evaluate((key) => localStorage.getItem(key), pref), "off");
   assert.equal(await clear.isVisible(), false);
 
   await enter("#analytics/quality?range=custom&from=2026-12-02&to=2026-12-05&compare=on&filter=failing&target=failing-prs");
-  await page.getByLabel("From", { exact: true }).waitFor();
-  await openRange("Custom");
+  await page.getByLabel("From", { exact: true }).waitFor({ state: phone ? "visible" : "hidden" });
+  await openRange();
   await clear.click();
-  await page.waitForURL((url) => url.hash === "#analytics/quality?filter=failing");
+  await page.waitForURL((url) => url.hash === (phone ? "#analytics/quality?filter=failing" : "#analytics/quality?compare=on&filter=failing"));
   await heading(page.locator("#analytics-quality"), "Failing Open PRs").waitFor();
   await page.getByLabel("From", { exact: true }).waitFor({ state: "hidden" });
-  await openRange("7d");
+  await openRange();
   assert.equal(await clear.isVisible(), false, "A Quality filter alone must not show Clear range");
+}
+
+async function desktopTopbar(page, _options, state) {
+  const topbar = page.locator(".topbar");
+  const width = page.viewportSize().width;
+  const picker = topbar.locator(".analytics-page-picker .analytics-picker-btn");
+  const tabs = topbar.getByRole("tablist", { name: "Analytics", exact: true });
+  const info = button(topbar, "About this tab");
+  async function assertFits(locator = topbar) {
+    const { x, width: controlWidth } = await locator.boundingBox();
+    assert(x >= 0 && x + controlWidth <= width + 1, `Control extends outside ${width}px: ${locator}`);
+    assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), width);
+  }
+  state.fold = [];
+  for (const [name, key, metrics, disclosure] of [
+    ["Delivery", "delivery", ["completedGoals", "mergedPrs"], /PRs merged 17 and 15/],
+    ["Cost", "cost", ["pricedUsd", "costPerGoalDone"], /Prices are available for/],
+  ]) {
+    if (width === 1744) {
+      await tabs.getByRole("tab", { name, exact: true }).waitFor();
+      if (name === "Cost") {
+        await tabs.getByRole("tab", { name: "Delivery" }).press("ArrowRight");
+        assert.equal(await tabs.getByRole("tab", { name: "Cost" }).evaluate((node) => node === document.activeElement), true);
+      }
+    } else {
+      if (name === "Cost") {
+        await picker.press("ArrowDown");
+        await page.locator("#analytics-mobile-tabs").getByRole("menuitem", { name: "Cost", exact: true }).press("Enter");
+      }
+      await picker.filter({ hasText: name }).waitFor();
+    }
+    const panel = page.locator(`#analytics-${key}`);
+    const plots = metrics.map((metric) => panel.locator(`[data-metric="${metric}"] .analytics-plot`));
+    for (const plot of plots) await plot.waitFor();
+    if (key === "delivery") {
+      const rows = await panel.locator(".kpi-grid .kpi-cell").evaluateAll((nodes) =>
+        [...new Set(nodes.map((node) => Math.round(node.getBoundingClientRect().top)))]);
+      assert.equal(rows.length, 1, "All five Delivery KPIs should share a row");
+    } else {
+      assert.match(await topbar.locator(".analytics-range-caption").innerText(), /\d.* · \S+/);
+    }
+    for (const open of [false, true]) {
+      if (open) {
+        await info.press("Enter");
+        const popover = page.locator("#analytics-mobile-info");
+        await popover.getByText(disclosure).waitFor();
+        await assertFits(popover);
+      }
+      const plotTop = await Promise.all(plots.map(async (plot) => (await plot.boundingBox()).y));
+      assert(plotTop.every((y) => y < page.viewportSize().height), `${name} plots begin below the fold: ${plotTop}`);
+      await assertFits();
+      state.fold.push({ tab: key, infoOpen: open, plotTop });
+    }
+    await page.keyboard.press("Escape");
+    assert.equal(await info.evaluate((node) => node === document.activeElement), true);
+  }
+  const range = topbar.locator(".analytics-range-btn");
+  await range.press("ArrowDown");
+  const rangeMenu = page.locator("#analytics-mobile-ranges");
+  await assertFits(rangeMenu);
+  await rangeMenu.getByRole("menuitem", { name: "Custom", exact: true }).press("Enter");
+  const from = page.getByLabel("From", { exact: true });
+  await from.waitFor();
+  await from.press("Escape");
+  assert.equal(await range.evaluate((node) => node === document.activeElement), true);
+
+  const summary = (url) => url.pathname === "/v1/analytics/summary";
+  await page.route(summary, async (route) => {
+    const response = await route.fetch();
+    const data = await response.json();
+    await route.fulfill({ response, json: { ...data, delivery: { ...data.delivery, priorRange: null } } });
+  });
+  await page.goto("/#analytics?range=7d", { waitUntil: "domcontentloaded" });
+  await kpi(page, "delivery", "PRs merged").getByText("20", { exact: true }).waitFor();
+  assert.equal(await button(topbar, "Comparison unavailable").isDisabled(), true);
+  await topbar.getByText("Comparable prior-period data is unavailable.", { exact: true }).waitFor();
+  await page.unroute(summary);
+
+  const lane = "#lane/release-engineering";
+  await page.goto("/#lanes");
+  await page.locator(`a.fleet-card[href="${lane}"]`).click();
+  await at(page, lane, "lane-detail");
+  await topbar.getByRole("button", { name: "Workers & Runs", exact: true }).press("Enter");
+  const panel = heading(page, "Assigned Agents");
+  await panel.waitFor();
+  await page.waitForFunction(() => {
+    const item = [...document.querySelectorAll("h2")].find(({ textContent }) => textContent === "Assigned Agents");
+    const bar = document.querySelector(".topbar");
+    return item?.getBoundingClientRect().top >= bar.getBoundingClientRect().bottom && item.getBoundingClientRect().top < innerHeight;
+  });
+  assert.equal(await topbar.getByRole("button", { name: "Workers & Runs", exact: true })
+    .evaluate((node) => node === document.activeElement), true);
+  await pressBack(page, "app", "Lanes");
+  await at(page, "#lanes");
+  for (const [hash, selector] of [
+    ["#system?tab=alerts", ".topbar .system-alert-count"],
+    ["#lanes/topology/release-engineering", ".topbar .fleet-picker"],
+    ["#decisions", ".topbar .inbox-head"],
+    ["#control", ".topbar .control-tabs"],
+    ["#adoption/product", ".topbar .adoption-tabs"],
+    ["#factory", ".topbar [aria-controls='factory-range-menu']"],
+  ]) {
+    await page.goto(`/${hash}`);
+    await page.locator(selector).waitFor();
+    await assertFits();
+  }
 }
 
 const journeys = [
@@ -2264,8 +2364,9 @@ export async function captureJourneys(browser, candidateUrl, output, { viewport,
     timeZone, calendar: "iso8601", year: "numeric", month: "2-digit", day: "2-digit",
   }).format(now);
 
-  const scheduled = [...journeys];
-  if ([390, 1280].includes(viewport.width)) {
+  const topbarWidths = viewport.width === 1744 || viewport.width === 1280 && viewport.height === 800;
+  const scheduled = topbarWidths ? [["desktop-topbar", "#analytics?range=7d&compare=on", desktopTopbar]] : [...journeys];
+  if (!topbarWidths && [390, 1280].includes(viewport.width)) {
     scheduled.push(["analytics-range-clear", "#analytics", analyticsRangeClear], ...ostromOwnerJourneys);
   }
   if (viewport.width === 390) {
@@ -2308,7 +2409,7 @@ export async function captureJourneys(browser, candidateUrl, output, { viewport,
       page.setDefaultTimeout(4_000);
       finishPayloads = monitorPollingPayloads(page, app.origin);
       const errors = [];
-      if ([wave3Feeds, v32Surfaces, ownerDecisionExpiry, filterPersistence, homeDrillins].includes(check)) {
+      if ([wave3Feeds, v32Surfaces, ownerDecisionExpiry, filterPersistence, homeDrillins, desktopTopbar].includes(check)) {
         page.on("pageerror", (error) => errors.push(error.message));
       }
       if (check === wave3Feeds || check === v32Surfaces) {
