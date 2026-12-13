@@ -17,6 +17,16 @@ const promptBaseline = { perDay: 53, label: "Brief #17", source: null };
 
 const semonSection = (markdown: string) => markdown.split("### Semon cost readout\n\n")[1]?.split("\n") ?? [];
 
+test("the subscription projection status appears once in the weekly digest only", (t) => {
+  const store = PlatformStore.open(":memory:");
+  t.after(() => store.close());
+  const status = "Subscription quota and burn are pending Semon’s first verified projection.";
+  for (const window of ["01:00Z", "13:00Z", "weekly"] as const) {
+    const { markdown } = generateOwnerDigest(store, { window, now });
+    assert.equal(markdown.split("\n").filter((line) => line === status).length, window === "weekly" ? 1 : 0);
+  }
+});
+
 test("the live digest uses Semon's report time and never substitutes an old digest", (t) => {
   const store = PlatformStore.open(":memory:", { now: () => now });
   t.after(() => store.close());

@@ -20,7 +20,7 @@ import { defaultTrackedReposPath, loadTrackedRepos } from "./config.ts";
 import { runOstromCli } from "./ostrom-cli.ts";
 import { ProductCardStore } from "./product-card-store.ts";
 import { createServerWritePolicyConfig, verifyDecisionOwner } from "./m4-write-policy.ts";
-import { semonFixtureToken, semonFixtureUrl, semonSpendFixture } from "./semon-api.fixture.ts";
+import { semonFixtureToken, semonFixtureUrl, semonSpendFixture, semonSpendV2Fixture } from "./semon-api.fixture.ts";
 import { semonDigestCost } from "./spend-digest-cost.fixture.ts";
 import { semonPricingPilot } from "./spend.fixture.ts";
 import { PlatformStore, t3AgentId, type T3PrInput } from "./store.ts";
@@ -38,6 +38,67 @@ async function cli(argv: string[], input?: string, run = runPlatformCli,
   });
   return { code, stdout, stderr };
 }
+
+test("cost-outcomes reads Semon on the exact UTC window and keeps recorded goals separate from a verified denominator", async (t) => {
+  const directory = mkdtempSync(join(tmpdir(), "ostrom-cost-outcomes-cli-"));
+  const socketPath = join(directory, "api.sock");
+  const { token, tokenFile } = semonFixtureToken(directory);
+  const start = "2026-11-30T00:00:00.000Z";
+  const end = "2026-12-07T00:00:00.000Z";
+  let recordedAt = start;
+  const store = PlatformStore.open(":memory:", { now: () => recordedAt });
+  const lane = store.createLane({ slug: "alpha", name: "Alpha" });
+  store.createLane({ slug: "beta", name: "Beta" });
+  store.setGoal({ id: "goal-inside", laneId: lane.id, statement: "Example goal", metricName: "PRs", metricTarget: 3, metricUnit: "PRs" });
+  store.completeGoal(lane.id);
+  store.setGoal({ id: "goal-at-end", laneId: lane.id, statement: "Another goal", metricName: "PRs", metricTarget: 4 });
+  recordedAt = end;
+  store.completeGoal(lane.id, { weekStart: "2026-11-30" });
+  const asOf = "2026-12-07T01:00:00.000Z";
+  const fixture = semonSpendV2Fixture(asOf, { range: null, windowDay: "2026-12-06" });
+  const scope = { ...fixture.window.by_scope[0]!, lane: " Alpha ", cache_estimated_usd: 0.5, usd_range: [1, 2] };
+  const report = { ...fixture, window: { ...fixture.window,
+    start, end, as_of: asOf, from_date: "2026-11-30", current: scope, by_scope: [scope], buckets: [],
+  } };
+  const requested: string[] = [];
+  const server = await startPlatformApiServer({
+    store, socketPath, now: () => Date.parse(asOf), env: {},
+    semonSpendOptions: { baseUrl: semonFixtureUrl, tokenFile },
+    semonFetch: async (input, options) => {
+      assert.equal(new Headers(options?.headers).get("authorization"), `Bearer ${token}`);
+      requested.push(String(input));
+      return Response.json(report);
+    },
+  });
+  t.after(async () => {
+    await server.close();
+    store.close();
+    rmSync(directory, { recursive: true, force: true });
+  });
+  const run = (...args: string[]) => cli(["--socket", socketPath, ...args], undefined, runOstromCli, { env: {} });
+  const result = await run("lane", "cost-outcomes", "--lane", "alpha", "--json");
+  assert.equal(result.code, 0, result.stderr);
+  const data = JSON.parse(result.stdout);
+  assert.deepEqual(requested, [`${semonFixtureUrl}/api/analytics/spend?from=2026-11-30&to=2026-12-06&granularity=day&tz=UTC`]);
+  assert.deepEqual(data.window, { start, end, timeZone: "UTC" });
+  assert.equal(data.lanes.length, 1);
+  assert.equal(data.lanes[0].lane, "alpha");
+  assert.deepEqual(data.lanes[0].cost, {
+    exactUsd: 4, proxyUsd: 1, subscriptionListUsd: 2, estimateUsd: 0.5, rangeUsd: [1, 2],
+    totalTokens: 10, unpricedTokens: 0, pricedSteps: 3, unpricedSteps: 0, planUsd: null,
+  });
+  assert.deepEqual(Object.fromEntries(data.lanes[0].outcome.goals.map((goal: { goalId: string; completedAt: string | null }) =>
+    [goal.goalId, goal.completedAt])), { "goal-inside": start, "goal-at-end": null });
+  assert.equal(data.lanes[0].costPerOutcomeUsd, null);
+  assert.match((await run("lane", "cost-outcomes", "--lane", "beta")).stdout, /beta · cost missing/);
+  const invalid = await run("lane", "cost-outcomes", "--from", "2026-11-30");
+  assert.notEqual(invalid.code, 0);
+  assert.match(invalid.stderr, /from and to must be YYYY-MM-DD UTC dates/);
+  const subscriptions = await run("subscription", "list", "--json");
+  assert.equal(subscriptions.code, 0, subscriptions.stderr);
+  assert.deepEqual(JSON.parse(subscriptions.stdout), { status: "unavailable", plans: [],
+    reason: "Subscription quota and burn are pending Semon’s first verified projection." });
+});
 
 test("manager pause and resume use the daemon socket and report errors", async (t) => {
   const directory = mkdtempSync(join(tmpdir(), "ostrom-manager-cli-"));

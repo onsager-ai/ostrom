@@ -7,6 +7,7 @@ import { digestCostLines, liveDigestCostLines } from "./digest-cost-lines.ts";
 import { isChiefPmTriageAlert, isDigestReminderAlert, isLaneManagerAlert, isOwnerPageAlert,
   ownerQuestionCardsByDay as questionCardsByDay, pendingDecisions, readPlatformHealth } from "./policy-observer.ts";
 import type { PlatformStore } from "./store.ts";
+import { pendingSubscriptionProjection } from "./subscription.ts";
 import type { SharedSpendBundle } from "./semon-spend-client.ts";
 import { liveSpendReader } from "./semon-spend-view.ts";
 import { createScopeLaneMapper } from "./semon-spend-attribution.ts";
@@ -210,6 +211,7 @@ ${adoption.products.map(({ latest, wow }) => [
 | --- | ---: | ---: | ---: |
 ${pageViewTableRows(adoption.pageViews, markdownText).map((row) => `| ${row.join(" | ")} |`).join("\n")}`] : []),
     "## Budgets & Spend",
+    ...(window === "weekly" ? [pendingSubscriptionProjection] : []),
     bullets(sections.budgets.map((budget) => `${budget.scopeKind} ${markdownText(budget.scopeId ?? "")} · `
       + `${budget.period} cap USD ${budget.capUsd}${budget.enabled ? "" : " · disabled"} · `
       + (liveSpend === undefined || budget.spend.source !== "semon" ? spendLine(budget.spend)

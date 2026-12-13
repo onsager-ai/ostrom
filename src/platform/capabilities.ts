@@ -1,6 +1,8 @@
 import { ownerLineRule } from "./checkpoint-validation.ts";
 import { digestWindows } from "./digest.ts";
 import { hayekDeepRequestsPath } from "./hayek-routes.ts";
+import { laneCostOutcomesPath } from "./lane-cost-outcomes.ts";
+import { subscriptionsPath } from "./subscription.ts";
 import { productItemPath, productsPath } from "./product-read-routes.ts";
 import { weeklyPlanItemPath, weeklyPlanPageLimit, weeklyPlansPath } from "./weekly-plans.ts";
 import {
@@ -35,6 +37,7 @@ export const scopedExceptions = {
   E24: { surface: "Manager inbox routing controls", reason: "Pausing and resuming inbox routing require direct operator access to the private socket." },
   E25: { surface: "Dashboard Recent and seen receipts", reason: "Recent is a dashboard view. Seen receipts require a verified same-origin dashboard viewer." },
   E26: { surface: "Weekly plan drafts", reason: "Draft writes use the private operator socket. Each accepted new draft appends a revision with asserted author attribution as its audit record. Retries and rejected attempts append neither a revision nor a capability audit entry." },
+  E27: { surface: "Subscription and lane cost reports", reason: "Reports are available through authenticated HTTP and the CLI." },
 } as const;
 
 export const callerIdentityFields = ["callerThread", "caller_thread", "decidedBy", "decided_by", "actor"] as const;
@@ -682,6 +685,16 @@ export const capabilities: readonly Capability[] = [
       objective: str, scopeRefs: list(str), keyResults: list({ type: "object" }) },
     ["lane", "weekStart", "expectedRevisionId", "author", "requestId", "changeReason", "objective", "keyResults"]),
     { exception: "E26", reason: scopedExceptions.E26.reason }),
+  capability("CAP-121", "subscription_list", "Budgets & Spend", "read", "authenticated_reader",
+    "Read subscription quota and burn availability.",
+    cli("subscription list", 0, "", "subscription list", { remote: true }),
+    { method: "GET", path: subscriptionsPath }, plannedUi, schema({}),
+    { exception: "E27", reason: scopedExceptions.E27.reason }),
+  capability("CAP-122", "lane_cost_outcomes", "Budgets & Spend", "read", "authenticated_reader",
+    "Read lane cost and outcome evidence for a window. Defaults to the previous complete UTC week. The to date is exclusive.",
+    cli("lane cost-outcomes", 0, "lane from to", "lane cost-outcomes [--lane SLUG] [--from YYYY-MM-DD --to YYYY-MM-DD]", { remote: true }),
+    { method: "GET", path: laneCostOutcomesPath }, plannedUi, schema({ lane: str, from: str, to: str }),
+    { exception: "E27", reason: scopedExceptions.E27.reason }),
 ];
 
 interface LifecycleCommand {
