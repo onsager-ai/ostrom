@@ -1,12 +1,13 @@
 import { isAdoptionDay, offsetDay } from "./adoption.ts";
-import { createScopeLaneMapper, sumNullable, sumUsdRange, trulyUnpricedTokens, unestimatedCacheTokens } from "./semon-spend-attribution.ts";
-import { semonSpendDayLimit, type SemonSpendClient } from "./semon-spend-client.ts";
-import type { SemonSpendV2 } from "./semon-api.ts";
+import type { SemonSpendLaneDaily } from "./semon-api.ts";
+import { sumNullable, sumUsdRange } from "./semon-spend-attribution.ts";
+import type { SemonSpendClient } from "./semon-spend-client.ts";
 import { PlatformNotFoundError, PlatformValidationError, weekOf, type PlatformStore } from "./store.ts";
 
 export const laneCostOutcomesPath = "/v1/lane-cost-outcomes";
 
 const midnight = (day: string) => `${day}T00:00:00.000Z`;
+const maxReportingDays = 90;
 
 export function laneReportingWindow(now: number, from: string | null, to: string | null) {
   const today = new Date(now).toISOString().slice(0, 10);
@@ -16,126 +17,120 @@ export function laneReportingWindow(now: number, from: string | null, to: string
   } else if (!isAdoptionDay(from) || !isAdoptionDay(to) || from >= to || to > today) {
     throw new PlatformValidationError("from and to must be YYYY-MM-DD UTC dates in ascending order, with to exclusive and no later than today");
   }
-  const maxDays = semonSpendDayLimit("day");
-  const lastDay = offsetDay(to, -1);
-  if ((Date.parse(to) - Date.parse(from)) / 86_400_000 > maxDays) {
-    throw new PlatformValidationError(`cost-outcomes supports up to ${maxDays} calendar days`);
+  if ((Date.parse(to) - Date.parse(from)) / 86_400_000 > maxReportingDays) {
+    throw new PlatformValidationError(`cost-outcomes supports up to ${maxReportingDays} calendar days`);
   }
-  return { start: midnight(from), end: midnight(to), from, lastDay, timeZone: "UTC" as const };
+  return { start: midnight(from), end: midnight(to), timeZone: "UTC" as const };
 }
 
-function readCostWindow(readout: Awaited<ReturnType<SemonSpendClient["read"]>> | undefined,
-  { start, end, from, lastDay }: ReturnType<typeof laneReportingWindow>) {
-  if (readout === undefined || readout.status === "unconfigured") {
-    return { report: null, reason: "Semon spend read transport is unconfigured." };
-  }
-  if (readout.status === "unavailable") return { report: null, reason: "Semon spend read is unavailable." };
-  if (readout.stale) return { report: null, reason: "Semon spend response is stale." };
-  const { report } = readout;
-  const { window } = report;
-  const wholeSeconds = (value: string | undefined) => value?.replace(/\.0+Z$/, "Z");
-  if (window.tz !== "UTC" || window.from_date !== from || window.to_date !== lastDay
-    || wholeSeconds(window.start) !== wholeSeconds(start) || wholeSeconds(window.end) !== wholeSeconds(end)
-    || !(Date.parse(window.as_of ?? "") >= Date.parse(end))) {
-    return { report: null, reason: "Semon spend bounds do not match the reporting window." };
-  }
-  return { report, reason: null };
-}
+type DayLane = SemonSpendLaneDaily["days"][number]["lanes"][number];
 
-type ScopeSpend = SemonSpendV2["window"]["by_scope"][number];
-
-function costTotals(rows: ScopeSpend[]) {
-  let exactUsd = 0;
-  let proxyUsd = 0;
-  let subscriptionListUsd = 0;
-  let estimateUsd: number | null = null;
-  let rangeUsd: [number, number] | null = null;
+function costTotals(rows: DayLane[] | undefined) {
+  if (!rows?.length) return null;
+  let exactUsd: number | null = null;
+  let proxyUsd: number | null = null;
+  let subscriptionListUsd: number | null = null;
+  let pointEstimateUsd: number | null = null;
+  let cacheUnknownRangeUsd: [number, number] | null = null;
   let rangeCoverageMissing = false;
-  let unpricedTokens = 0;
   let totalTokens = 0;
-  let unpricedSteps = 0;
+  let unpricedTokens = 0;
   let pricedSteps = 0;
-  for (const row of rows) {
-    exactUsd += row.metered_exact_usd;
-    proxyUsd += Math.max(0, row.metered_exact_plus_proxy_usd - row.metered_exact_usd);
-    subscriptionListUsd += row.antigravity_list_usd;
-    estimateUsd = sumNullable(estimateUsd, row.cache_estimated_usd ?? null);
-    const range = row.usd_range ?? row.cache_unknown_usd_range;
-    rangeUsd = sumUsdRange(rangeUsd, range);
-    rangeCoverageMissing ||= range == null && unestimatedCacheTokens(row) > 0;
-    unpricedTokens += trulyUnpricedTokens(row);
-    totalTokens += row.total_tokens;
-    unpricedSteps += row.unpriced_steps;
-    pricedSteps += row.priced_steps;
+  let unpricedSteps = 0;
+  let cacheUnknownTokens = 0;
+  let cacheUnknownSteps = 0;
+  let usageRows = 0;
+  for (const { cost } of rows) {
+    exactUsd = sumNullable(exactUsd, cost.verified_metered_usd);
+    proxyUsd = sumNullable(proxyUsd, cost.metered_proxy_usd);
+    subscriptionListUsd = sumNullable(subscriptionListUsd, cost.subscription_list_usd);
+    pointEstimateUsd = sumNullable(pointEstimateUsd, cost.usd_est);
+    cacheUnknownRangeUsd = sumUsdRange(cacheUnknownRangeUsd, cost.cache_unknown_usd_range);
+    rangeCoverageMissing ||= cost.cache_unknown_usd_range === null && cost.cache_unknown_steps > 0;
+    totalTokens += cost.total_tokens;
+    unpricedTokens += cost.unpriced_tokens;
+    pricedSteps += cost.priced_steps;
+    unpricedSteps += cost.unpriced_steps;
+    cacheUnknownTokens += cost.cache_unknown_tokens;
+    cacheUnknownSteps += cost.cache_unknown_steps;
+    usageRows += cost.usage_rows;
   }
   return {
-    exactUsd, proxyUsd, subscriptionListUsd, estimateUsd, rangeUsd: rangeCoverageMissing ? null : rangeUsd,
-    totalTokens, unpricedTokens, pricedSteps, unpricedSteps, planUsd: null,
+    exactUsd, proxyUsd, subscriptionListUsd, pointEstimateUsd,
+    cacheUnknownRangeUsd: rangeCoverageMissing ? null : cacheUnknownRangeUsd,
+    totalTokens, unpricedTokens, pricedSteps, unpricedSteps, cacheUnknownTokens, cacheUnknownSteps, usageRows, planUsd: null,
   };
 }
 
 export async function readLaneCostOutcomes(
-  store: PlatformStore, client: Pick<SemonSpendClient, "read"> | undefined, window: ReturnType<typeof laneReportingWindow>, laneSlug: string | null,
+  store: PlatformStore, client: Pick<SemonSpendClient, "readLaneDaily"> | undefined,
+  window: ReturnType<typeof laneReportingWindow>, laneSlug: string | null,
 ) {
   const lanes = store.listLanes();
   const selected = laneSlug === null ? lanes : lanes.filter(({ slug }) => slug === laneSlug);
   if (laneSlug !== null && selected.length === 0) throw new PlatformNotFoundError(`lane ${laneSlug} not found`);
-  const { start, end, timeZone, from, lastDay } = window;
-  const { report, reason } = readCostWindow(await client?.read({ from, to: lastDay, granularity: "day", tz: timeZone }), window);
-  const grouped = new Map<string, ScopeSpend[]>();
-  let scopeCoveragePartial = false;
-  let pricingPartial = false;
-  let unassigned = null;
-  if (report !== null) {
-    const { mapScopeToLane } = createScopeLaneMapper(store, lanes);
-    const { by_scope: scopes, current, buckets } = report.window;
-    // Semon includes scopes present only in its comparison windows with no current usage.
-    for (const row of scopes.filter((row) => row.total_tokens > 0 || row.priced_steps > 0 || row.unpriced_steps > 0
-      || row.exact_plus_proxy_usd > 0 || row.cache_unknown_usd_range != null || row.usd_range != null || (row.cache_estimated_usd ?? 0) > 0)) {
-      const lane = mapScopeToLane(row);
-      const rows = grouped.get(lane);
-      if (rows) rows.push(row);
-      else grouped.set(lane, [row]);
-    }
-    const totals = costTotals(scopes);
-    scopeCoveragePartial = buckets.some(({ partial }) => partial)
-      || totals.totalTokens !== current.total_tokens || totals.pricedSteps !== current.priced_steps
-      || totals.unpricedSteps !== current.unpriced_steps;
-    pricingPartial = current.unpriced_steps > 0 || trulyUnpricedTokens(current) > 0;
-    const unmapped = grouped.get("unassigned");
-    if (unmapped) unassigned = costTotals(unmapped);
-  }
+  const { start, end } = window;
+  const readout = await client?.readLaneDaily();
+  const report = readout?.status === "ok" ? readout.report : null;
+
+  const days = report?.days.filter(({ date }) => midnight(date) >= start && midnight(date) < end) ?? [];
+  const completeDays = days.filter(({ coverage }) => coverage === "complete");
+  const grouped = Map.groupBy(completeDays.flatMap(({ lanes }) => lanes), ({ lane }) => lane);
+  const unassigned = costTotals(grouped.get("unassigned"));
+
+  const publishedStart = report?.window.start ?? end;
+  const publishedEnd = report?.window.end ?? start;
+  const observedStart = publishedStart > start ? publishedStart : start;
+  const observedEnd = publishedEnd < end ? publishedEnd : end;
+  const observedWindow = observedStart < observedEnd ? { start: observedStart, end: observedEnd } : null;
+  const uncovered = observedWindow === null ? [{ start, end }] : [
+    ...(start < observedStart ? [{ start, end: observedStart }] : []),
+    ...(observedEnd < end ? [{ start: observedEnd, end }] : []),
+  ];
+  const partial = days.find(({ coverage }) => coverage === "partial");
+  const partialDay = partial === undefined ? null : {
+    start: midnight(partial.date),
+    end: publishedEnd,
+    lanes: partial.lanes.filter(({ lane }) => lane !== "unassigned" && (laneSlug === null || lane === laneSlug))
+      .map((row) => ({ lane: row.lane, cost: costTotals([row])! })),
+    unassigned: costTotals(partial.lanes.filter(({ lane }) => lane === "unassigned")),
+  };
+
   const completedInWindow = (completedAt: string | null) => completedAt !== null
     && Date.parse(completedAt) >= Date.parse(start) && Date.parse(completedAt) < Date.parse(end);
   const goalsByLane = Map.groupBy(store.listGoals().filter(({ weekStart, completedAt }) =>
     (midnight(weekStart) >= start && midnight(weekStart) < end)
     || completedInWindow(completedAt)), ({ laneId }) => laneId);
   const reasons = [
-    ...(reason === null ? [] : [reason]),
-    ...(scopeCoveragePartial ? ["Semon reports an incomplete window or incomplete scope totals."] : []),
-    ...(unassigned === null ? [] : ["Some Semon spend has no lane attribution."]),
-    ...(pricingPartial ? ["Semon reports usage without a price."] : []),
+    ...(readout === undefined || readout.status === "unconfigured" ? ["Semon spend read transport is unconfigured."] : []),
+    ...(readout?.status === "unavailable" ? ["Semon daily lane spend is unavailable."] : []),
+    ...(report?.stale ? ["Semon marks the spend snapshot stale."] : []),
   ];
   return {
-    window: { start, end, timeZone },
-    spendObservedAt: report?.generated_at_utc ?? null,
-    spendStatus: report === null ? "missing" : reasons.length > 0 ? "partial" : "observed",
+    window,
+    spendObservedAt: report?.generated_at ?? null,
+    spendAsOf: report?.as_of ?? null,
+    spendStale: report?.stale ?? null,
+    spendStatus: observedWindow === null ? "missing" : uncovered.length > 0 ? "partial" : "observed",
     spendReasons: reasons,
+    observedWindow,
+    uncovered,
+    completeDays: completeDays.length,
+    partialDay,
     planCostReason: "Semon spend does not provide lane-level plan allocations for this window.",
     unassigned,
     lanes: selected.map(({ id, slug }) => {
-      const rows = slug === "unassigned" ? undefined : grouped.get(slug);
-      const cost = rows === undefined ? null : costTotals(rows);
+      const cost = slug === "unassigned" ? null : costTotals(grouped.get(slug));
       const goals = (goalsByLane.get(id) ?? []).map(({ id, weekStart, metricTarget, metricUnit, approvedDecisionId, completedAt }) => ({
         goalId: id, weekStart, target: metricTarget, unit: metricUnit, approvedDecisionId,
         completedAt: completedInWindow(completedAt) ? completedAt : null,
       }));
       return {
         lane: slug,
-        costStatus: cost === null ? "missing"
-          : scopeCoveragePartial || unassigned !== null || cost.unpricedTokens > 0 || cost.unpricedSteps > 0 ? "partial" : "observed",
+        costStatus: cost === null ? uncovered.length === 0 ? "no_usage" : "missing"
+          : uncovered.length > 0 ? "partial" : "observed",
         cost,
-        outcome: { status: "missing", reason: "Verified outcome denominator unavailable for this lane and window.", goals },
+        outcome: { status: "missing", reason: "Verified O1–O6 outcome evidence for this lane and window is unavailable.", goals },
         costPerOutcomeUsd: null,
       };
     }),
@@ -148,18 +143,27 @@ export function laneCostOutcomesText(result: Awaited<ReturnType<typeof readLaneC
   });
   const money = (value: number | null) => value === null ? "—" : usd.format(value);
   const costText = (cost: NonNullable<(typeof result)["unassigned"]>) =>
-    `exact ${money(cost.exactUsd)} · metered proxy ${money(cost.proxyUsd)} · subscription list equivalent `
-    + `${money(cost.subscriptionListUsd)} · estimate ${money(cost.estimateUsd)} · range `
-    + `${cost.rangeUsd?.map(money).join("–") ?? "—"} · ${cost.unpricedTokens} unpriced of ${cost.totalTokens} tokens`;
+    `verified metered ${money(cost.exactUsd)} · metered proxy ${money(cost.proxyUsd)} · subscription list equivalent `
+    + `${money(cost.subscriptionListUsd)} · point estimate ${money(cost.pointEstimateUsd)} · cache-unknown range `
+    + `${cost.cacheUnknownRangeUsd?.map(money).join("–") ?? "—"} · ${cost.unpricedTokens} unpriced of ${cost.totalTokens} tokens `
+    + `· ${cost.cacheUnknownTokens} cache-unknown tokens`;
   const { start, end } = result.window;
+  const { partialDay } = result;
   return [
     `Lane cost and outcomes · ${start} to ${end} (exclusive)`,
-    `Spend ${result.spendStatus}${result.spendObservedAt === null ? "" : ` · Semon report ${result.spendObservedAt}`}`,
+    `Spend ${result.spendStatus} · ${result.completeDays} complete UTC days`
+      + (result.spendAsOf === null ? "" : ` · Semon cutoff ${result.spendAsOf}`),
     ...result.spendReasons,
+    ...result.uncovered.map(({ start, end }) => `Uncovered · ${start} to ${end} (exclusive)`),
     result.planCostReason,
     ...(result.unassigned === null ? [] : [`Unassigned · ${costText(result.unassigned)}`]),
+    ...(partialDay === null ? [] : [
+      `Partial day shown separately · ${partialDay.start} to ${partialDay.end} (exclusive)`,
+      ...partialDay.lanes.map(({ lane, cost }) => `  ${lane} · ${costText(cost)}`),
+      ...(partialDay.unassigned === null ? [] : [`  Unassigned · ${costText(partialDay.unassigned)}`]),
+    ]),
     ...result.lanes.flatMap(({ lane, costStatus, cost, outcome }) => [
-      `${lane} · cost ${costStatus}${cost === null ? "" : ` · ${costText(cost)}`}`,
+      `${lane} · cost ${costStatus === "no_usage" ? "no recorded usage" : costStatus}${cost === null ? "" : ` · ${costText(cost)}`}`,
       ...outcome.goals.map(({ goalId, weekStart, target, unit, approvedDecisionId, completedAt }) =>
         `  Goal ${goalId} · week of ${weekStart} · target ${target}${unit === null ? "" : ` ${unit}`}`
         + (approvedDecisionId === null ? "" : ` · plan decision ${approvedDecisionId}`)

@@ -193,7 +193,7 @@ To roll back to a v51 daemon, stop the daemon and back up the database. Run `DEL
 | CAP-119 | Weekly Plans | `weekly_plan_show` | read | `authenticated_reader` | Read a weekly lane plan or an exact revision. | `plan show <id> [--revision ID]` | `weekly_plan_show` | `GET /v1/plans/:id` | planned_p2 |
 | CAP-120 | Weekly Plans | `weekly_plan_draft` | write | `operator_socket` | Append a pending weekly lane plan revision. | `plan draft --stdin-json` | E26 | `POST /v1/plans` | planned_p2 |
 | CAP-121 | Budgets & Spend | `subscription_list` | read | `authenticated_reader` | Read subscription quota and burn availability. | `subscription list` | E27 | `GET /v1/subscriptions` | planned_p2 |
-| CAP-122 | Budgets & Spend | `lane_cost_outcomes` | read | `authenticated_reader` | Read lane cost and outcome evidence for a window. Defaults to the previous complete UTC week. The to date is exclusive. | `lane cost-outcomes [--lane SLUG] [--from YYYY-MM-DD --to YYYY-MM-DD]` | E27 | `GET /v1/lane-cost-outcomes` | planned_p2 |
+| CAP-122 | Budgets & Spend | `lane_cost_outcomes` | read | `authenticated_reader` | Read lane cost for complete UTC days and report uncovered time and outcome evidence. Defaults to the previous complete UTC week. The to date is exclusive. | `lane cost-outcomes [--lane SLUG] [--from YYYY-MM-DD --to YYYY-MM-DD]` | E27 | `GET /v1/lane-cost-outcomes` | planned_p2 |
 
 ## External OAuth MCP tools
 

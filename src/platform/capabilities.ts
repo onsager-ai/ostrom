@@ -691,7 +691,7 @@ export const capabilities: readonly Capability[] = [
     { method: "GET", path: subscriptionsPath }, plannedUi, schema({}),
     { exception: "E27", reason: scopedExceptions.E27.reason }),
   capability("CAP-122", "lane_cost_outcomes", "Budgets & Spend", "read", "authenticated_reader",
-    "Read lane cost and outcome evidence for a window. Defaults to the previous complete UTC week. The to date is exclusive.",
+    "Read lane cost for complete UTC days and report uncovered time and outcome evidence. Defaults to the previous complete UTC week. The to date is exclusive.",
     cli("lane cost-outcomes", 0, "lane from to", "lane cost-outcomes [--lane SLUG] [--from YYYY-MM-DD --to YYYY-MM-DD]", { remote: true }),
     { method: "GET", path: laneCostOutcomesPath }, plannedUi, schema({ lane: str, from: str, to: str }),
     { exception: "E27", reason: scopedExceptions.E27.reason }),

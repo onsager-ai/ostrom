@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { writeFileSync } from "node:fs";
+import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { offsetDay } from "./adoption.ts";
 import type { SemonTasksV2 } from "./semon-api.ts";
@@ -7,6 +7,11 @@ import type { SemonTasksV2 } from "./semon-api.ts";
 export const semonFixtureUrl = "https://semon.example.test";
 export const semonFixtureTime = "2026-12-04T12:00:00.000Z";
 export const semonFixtureRepo = "example-org/example";
+
+// Unmodified synthetic rollover example from onsager-ai/semon@4f6eeed129a1aec01e4ccc20505df953f7018f4f.
+export function semonSpendLaneDailyFixture(): unknown {
+  return JSON.parse(readFileSync(new URL("./fixtures/spend-lane-daily-v1/30d-utc.json", import.meta.url), "utf8"));
+}
 
 export function semonFixtureToken(directory: string, key = "readToken", mode = 0o600) {
   const tokenFile = join(directory, "semon-read-token.json");

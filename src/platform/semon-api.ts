@@ -130,6 +130,57 @@ const completeness = fields({
 
 const usdRange = checked((value): value is [number, number] => Array.isArray(value) && value.length === 2
   && value.every((v) => typeof v === "number" && Number.isFinite(v) && v >= 0));
+
+// onsager-ai/semon@4f6eeed129a1aec01e4ccc20505df953f7018f4f,
+// docs/reference/schemas/analytics-spend-lane-daily-v1.schema.json.
+export const semonLaneDailyPath = "/api/analytics/spend/lane-daily";
+const laneDailyTimestamp = checked((value): value is string => typeof value === "string" && /\.\d{3}Z$/.test(value)
+  && new Date(value).toJSON() === value);
+const laneDailyCost = fields({
+  verified_metered_usd: nullable(amount), metered_proxy_usd: nullable(amount), subscription_list_usd: nullable(amount),
+  cache_unknown_usd_range: nullable(usdRange), usd_est: nullable(amount), total_tokens: count, unpriced_tokens: count,
+  priced_steps: count, unpriced_steps: count, cache_unknown_tokens: count, cache_unknown_steps: count, usage_rows: count,
+}, { exact: true });
+const spendLaneDaily = fields({
+  schema: oneOf("semon-analytics-spend-lane-daily/v1"),
+  manifest_generation: count, as_of: laneDailyTimestamp, evaluated_at: laneDailyTimestamp, generated_at: laneDailyTimestamp,
+  window: fields({ range: oneOf("30d"), tz: oneOf("UTC"),
+    start: laneDailyTimestamp, end: laneDailyTimestamp, calendar_end: laneDailyTimestamp }, { exact: true }),
+  days: rows(fields({
+    date: day, coverage: oneOf("complete", "partial", "unobserved"),
+    lanes: rows(fields({
+      lane: checked((value): value is string => typeof value === "string" && value.length <= 64 && /^[a-z0-9]+(-[a-z0-9]+)*$/.test(value)),
+      cost: laneDailyCost,
+    }, { exact: true })),
+  }, { exact: true })),
+  served_from: oneOf("published_snapshot"), refresh_interval_seconds: oneOf(300), snapshot_age_seconds: count,
+  stale: bool, stale_after_seconds: oneOf(900),
+}, { exact: true });
+
+export type SemonSpendLaneDaily = ReturnType<typeof spendLaneDaily>;
+
+export function parseSemonSpendLaneDaily(value: unknown): SemonSpendLaneDaily {
+  const invalid = (at: string): never => { throw new Error(`Semon ${semonLaneDailyPath}: invalid ${at || "response"}`); };
+  const report = spendLaneDaily(value, "", invalid);
+  const midnight = (date: string) => Date.parse(`${date}T00:00:00.000Z`);
+  const evaluationDate = report.evaluated_at.slice(0, 10);
+  const firstDate = offsetDay(evaluationDate, -29);
+  const start = midnight(firstDate);
+  const calendarEnd = midnight(offsetDay(evaluationDate, 1));
+  const cutoff = Date.parse(report.as_of);
+  if (Date.parse(report.window.start) !== start || Date.parse(report.window.calendar_end) !== calendarEnd
+    || Date.parse(report.window.end) !== Math.min(calendarEnd, Math.max(start, cutoff))
+    || Date.parse(report.generated_at) < Date.parse(report.evaluated_at)) invalid("window");
+  if (report.days.length !== 30) invalid("days");
+  for (const [index, entry] of report.days.entries()) {
+    const date = offsetDay(firstDate, index);
+    const expected = cutoff >= midnight(offsetDay(date, 1)) ? "complete" : cutoff > midnight(date) ? "partial" : "unobserved";
+    if (entry.date !== date || entry.coverage !== expected || (expected === "unobserved" && entry.lanes.length > 0)
+      || entry.lanes.some(({ lane }, position) => position > 0 && entry.lanes[position - 1]!.lane >= lane)) invalid(`days[${index}]`);
+  }
+  return report;
+}
+
 const cacheUnknownFields = {
   cache_unknown_tokens: optional(count), cache_unknown_steps: optional(count),
   cache_unknown_usd_range: optional(nullable(usdRange)),
