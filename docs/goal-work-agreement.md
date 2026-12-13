@@ -1,13 +1,18 @@
 # Goal work attribution agreement case
 
 Dec 20, 12:00 UTC review. The fixture uses Semon #967 development revision
-`f3b33d55a444387a93abdbcd27d37d2dd687a819`.
+`72f0da0088fd1cdf9b2bc6eeffd87b393fa869f5` (static check PASS; interface and shared
+fixture unchanged from `f3b33d55a444387a93abdbcd27d37d2dd687a819`).
 Semon owns the scalar T3 identities, dispatch and run evidence, and source coverage.
 Ostrom's test supplies synthetic projected rows, including endpoint observations and their
 publication generations, along with synthetic origin mappings, cost and binding records.
-[Semon lineage reference](https://github.com/onsager-ai/semon/blob/f3b33d55a444387a93abdbcd27d37d2dd687a819/docs/reference/t3-delegation.md) ·
-[Semon delegation fixture](https://github.com/onsager-ai/semon/blob/f3b33d55a444387a93abdbcd27d37d2dd687a819/tests/fixtures/compatibility/t3-delegation.sql) ·
-[Semon base telemetry fixture](https://github.com/onsager-ai/semon/blob/f3b33d55a444387a93abdbcd27d37d2dd687a819/tests/fixtures/compatibility/t3-telemetry.sql)
+[Semon lineage reference](https://github.com/onsager-ai/semon/blob/72f0da0088fd1cdf9b2bc6eeffd87b393fa869f5/docs/reference/t3-delegation.md) ·
+[Semon delegation fixture](https://github.com/onsager-ai/semon/blob/72f0da0088fd1cdf9b2bc6eeffd87b393fa869f5/tests/fixtures/compatibility/t3-delegation.sql) ·
+[Semon base telemetry fixture](https://github.com/onsager-ai/semon/blob/72f0da0088fd1cdf9b2bc6eeffd87b393fa869f5/tests/fixtures/compatibility/t3-telemetry.sql)
+
+Runtime status: the separately approved consumer remains at Ostrom PR #1150 head
+`40967202d7cd1b6f2fb703c52d6ca38ca728fc7f`. This documentation pin does not claim a
+runtime or production update.
 
 For the complete synthetic window `[2026-11-30T00:00:00Z, 2026-12-02T00:00:00Z)`,
 one assigned dispatch (`delegate-first`) on `thread-codex/run-codex` owns two incurred
@@ -71,8 +76,11 @@ lineage and Ostrom receipt. The full $0.75 then remains unassigned, and the atte
 acceptance, unresolved remote reference and $1.50 exact metered reconciliation stay the
 same.
 
-AWB #422 at `092111e8d86bece3a1129c4ef338621d73e7c641` allows rule and invocation rows
-to interleave. Semon #968 documents replay of the monitored rule at the producer boundary.
+Semon #968's immutable provenance retains the historical AWB #422 pin
+`092111e8d86bece3a1129c4ef338621d73e7c641`. The reviewed AWB #422 integration draft is
+`ba58251762c90e5df0ed54a2aaa948191312afab`, with the same JSONL SHA-256
+`d75d9f80836df969dde96658c1134cddbb68fa240125ac8a16c0b1fd0e939803`; it allows rule and
+invocation rows to interleave. Semon #968 documents replay of the monitored rule at the producer boundary.
 The Ostrom test exercises repeated and reordered **resolved** usage observations and links
 at the internal projection. Evaluation and deduplication of raw hook rows belong to the
 upstream evidence path. [AWB #422](https://github.com/onsager-ai/agent-workbench/pull/422)
