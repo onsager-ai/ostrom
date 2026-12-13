@@ -1,6 +1,7 @@
 {
   "schema": "semon-analytics-spend-lane-daily/v1",
   "manifest_generation": 1,
+  "lane_map_revision": "d06ee1728bfd0e6b6c35b0310a81f7987ba0ad5f50cf9fdb044d512ca491a71b",
   "as_of": "2026-12-03T12:00:00.000Z",
   "evaluated_at": "2026-12-04T00:00:00.000Z",
   "generated_at": "2026-12-04T00:00:01.000Z",

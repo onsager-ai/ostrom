@@ -1,0 +1,160 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Semon analytics subscriptions v1",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema", "evaluated_at", "spend_snapshot", "subscriptions", "gateway_overlay", "billing"],
+  "properties": {
+    "schema": {"const": "semon-analytics-subscriptions/v1"},
+    "evaluated_at": {"type": "string", "format": "date-time", "pattern": "Z$"},
+    "spend_snapshot": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["as_of", "stale"],
+      "properties": {
+        "as_of": {"type": "string", "format": "date-time", "pattern": "Z$"},
+        "stale": {"type": "boolean"}
+      }
+    },
+    "subscriptions": {"type": "array", "minItems": 1, "maxItems": 1, "items": {"$ref": "#/$defs/subscription"}},
+    "gateway_overlay": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["fetched_at", "stale", "unknown_reason", "unassigned_quotas"],
+      "properties": {
+        "fetched_at": {"$ref": "#/$defs/nullable_utc"},
+        "stale": {"type": ["boolean", "null"]},
+        "unknown_reason": {"type": ["string", "null"]},
+        "unassigned_quotas": {"type": "array", "maxItems": 4, "items": {"$ref": "#/$defs/gateway_quota"}}
+      }
+    },
+    "billing": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["window", "exact_billed_usd", "exact_billed_unknown_reason", "verified_metered_usd", "subscription_list_equivalent", "recorded_plan_prices"],
+      "properties": {
+        "window": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["start", "end"],
+          "properties": {
+            "start": {"$ref": "#/$defs/nullable_utc"},
+            "end": {"$ref": "#/$defs/nullable_utc"}
+          }
+        },
+        "exact_billed_usd": {"$ref": "#/$defs/nullable_number"},
+        "exact_billed_unknown_reason": {"type": ["string", "null"]},
+        "verified_metered_usd": {"$ref": "#/$defs/nullable_number"},
+        "subscription_list_equivalent": {"type": "array", "maxItems": 4, "items": {"$ref": "#/$defs/list_equivalent"}},
+        "recorded_plan_prices": {"type": "array", "maxItems": 4, "items": {"$ref": "#/$defs/plan_price"}}
+      }
+    }
+  },
+  "$defs": {
+    "nullable_number": {"type": ["number", "null"], "minimum": 0},
+    "nullable_utc": {"anyOf": [{"type": "string", "format": "date-time", "pattern": "Z$"}, {"type": "null"}]},
+    "observation": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["source", "observed_at", "stale", "used", "remaining", "limit"],
+      "properties": {
+        "source": {"enum": ["antigravity_quota_cache", "magpie_quota_cache"]},
+        "observed_at": {"$ref": "#/$defs/nullable_utc"},
+        "stale": {"type": ["boolean", "null"]},
+        "used": {"$ref": "#/$defs/nullable_number"},
+        "remaining": {"$ref": "#/$defs/nullable_number"},
+        "limit": {"$ref": "#/$defs/nullable_number"}
+      }
+    },
+    "subscription": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["subscription_id", "provider", "plan_id", "plan_label", "lane_slugs", "lane_assignment", "lane_unknown_reason", "quota_unknown_reason", "quotas"],
+      "properties": {
+        "subscription_id": {"type": "string"},
+        "provider": {"const": "google"},
+        "plan_id": {"const": "google_ai_ultra"},
+        "plan_label": {"const": "Google AI Ultra"},
+        "lane_slugs": {"type": "array", "maxItems": 0, "items": {"type": "string"}},
+        "lane_assignment": {"const": "unassigned"},
+        "lane_unknown_reason": {"type": "string"},
+        "quota_unknown_reason": {"type": ["string", "null"]},
+        "quotas": {"type": "array", "maxItems": 3, "items": {"$ref": "#/$defs/quota"}}
+      }
+    },
+    "quota": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["bucket_id", "label", "unit", "window", "used", "remaining", "limit", "reset_at", "observation", "current_unknown_reason", "observed_burn_per_hour", "burn_lookback_seconds", "time_to_exhaustion_seconds", "burn_unknown_reason"],
+      "properties": {
+        "bucket_id": {"enum": ["gemini-5h", "gemini-weekly", "3p-weekly"]},
+        "label": {"type": "string"},
+        "unit": {"const": "percent"},
+        "window": {"enum": ["5h", "weekly"]},
+        "used": {"$ref": "#/$defs/nullable_number"},
+        "remaining": {"$ref": "#/$defs/nullable_number"},
+        "limit": {"$ref": "#/$defs/nullable_number"},
+        "reset_at": {"$ref": "#/$defs/nullable_utc"},
+        "observation": {"$ref": "#/$defs/observation"},
+        "current_unknown_reason": {"enum": ["quota_reset_missing", "quota_reset_invalid", "quota_reset_elapsed", "observation_in_future", "provider_reading_stale", null]},
+        "observed_burn_per_hour": {"$ref": "#/$defs/nullable_number"},
+        "burn_lookback_seconds": {"type": ["integer", "null"], "minimum": 0},
+        "time_to_exhaustion_seconds": {"$ref": "#/$defs/nullable_number"},
+        "burn_unknown_reason": {"type": ["string", "null"]}
+      }
+    },
+    "gateway_quota": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["provider", "subscription_id", "lane_slugs", "lane_assignment", "assignment_unknown_reason", "window_unknown_reason", "bucket_id", "label", "unit", "window", "used", "remaining", "limit", "reset_at", "observation", "current_unknown_reason", "observed_burn_per_hour", "burn_lookback_seconds", "time_to_exhaustion_seconds", "burn_unknown_reason"],
+      "properties": {
+        "provider": {"enum": ["copilot", "kiro", "codex", "grok"]},
+        "subscription_id": {"type": "null"},
+        "lane_slugs": {"type": "array", "maxItems": 0, "items": {"type": "string"}},
+        "lane_assignment": {"const": "unassigned"},
+        "assignment_unknown_reason": {"type": "string"},
+        "window_unknown_reason": {"type": "string"},
+        "bucket_id": {"type": "null"},
+        "label": {"type": "string"},
+        "unit": {"enum": ["percent", "credits"]},
+        "window": {"type": "null"},
+        "used": {"$ref": "#/$defs/nullable_number"},
+        "remaining": {"$ref": "#/$defs/nullable_number"},
+        "limit": {"$ref": "#/$defs/nullable_number"},
+        "reset_at": {"$ref": "#/$defs/nullable_utc"},
+        "observation": {"$ref": "#/$defs/observation"},
+        "current_unknown_reason": {"const": "provider_observation_time_unavailable"},
+        "observed_burn_per_hour": {"$ref": "#/$defs/nullable_number"},
+        "burn_lookback_seconds": {"type": ["integer", "null"], "minimum": 0},
+        "time_to_exhaustion_seconds": {"$ref": "#/$defs/nullable_number"},
+        "burn_unknown_reason": {"type": ["string", "null"]}
+      }
+    },
+    "list_equivalent": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["provider", "route", "kind", "today_usd", "today_usd_range", "unknown_reason"],
+      "properties": {
+        "provider": {"enum": ["google", "codex", "copilot", "kiro"]},
+        "route": {"enum": ["antigravity", "codex", "copilot", "kiro"]},
+        "kind": {"enum": ["point", "range"]},
+        "today_usd": {"$ref": "#/$defs/nullable_number"},
+        "today_usd_range": {"anyOf": [{"type": "null"}, {"type": "array", "minItems": 2, "maxItems": 2, "items": {"type": "number", "minimum": 0}}]},
+        "unknown_reason": {"type": ["string", "null"]}
+      }
+    },
+    "plan_price": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["provider", "plan_id", "label", "monthly_usd", "daily_amortized_usd", "unknown_reason"],
+      "properties": {
+        "provider": {"enum": ["google", "codex", "copilot", "kiro"]},
+        "plan_id": {"enum": ["google_ai_ultra", null]},
+        "label": {"type": "string"},
+        "monthly_usd": {"$ref": "#/$defs/nullable_number"},
+        "daily_amortized_usd": {"$ref": "#/$defs/nullable_number"},
+        "unknown_reason": {"type": ["string", "null"]}
+      }
+    }
+  }
+}

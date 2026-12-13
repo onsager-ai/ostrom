@@ -34,7 +34,7 @@ import { startLaneInboxRouter } from "./lane-inbox-router.ts";
 import type { LaneInboxStatus } from "./lane-inbox.ts";
 import { generateOwnerDigest, isDigestWindow } from "./digest.ts";
 import { laneCostOutcomesPath, laneReportingWindow, readLaneCostOutcomes } from "./lane-cost-outcomes.ts";
-import { subscriptionView, subscriptionsPath } from "./subscription.ts";
+import { readSubscriptions, subscriptionsPath } from "./subscription.ts";
 import { GoalDriftConfigError, GoalDriftJudgeError, runGoalDriftAudit } from "./goal-drift.ts";
 import {
   hayekAssertionHeader, hayekDecisionActionAllowed, hayekDeepRequestIdPattern, hayekDeepRequestPath, hayekDeepRequestsPath,
@@ -539,7 +539,7 @@ async function dispatch(
   const post = method === "POST";
   const put = method === "PUT";
   const ok = (body: unknown) => ({ status: 200, body });
-  if (get && route === subscriptionsPath) return ok(subscriptionView([]));
+  if (get && route === subscriptionsPath) return ok(await readSubscriptions(semonSpend));
   if (get && route === laneCostOutcomesPath) {
     const seen = new Set<string>();
     for (const key of query.keys()) {

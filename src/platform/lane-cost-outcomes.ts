@@ -72,14 +72,21 @@ export async function readLaneCostOutcomes(
   const { start, end } = window;
   const readout = await client?.readLaneDaily();
   const report = readout?.status === "ok" ? readout.report : null;
+  const laneMapRevision = report?.lane_map_revision ?? null;
+  const laneMapStatus = laneMapRevision === null ? "unknown"
+    : laneMapRevision === "unconfigured" ? "unconfigured" : "configured";
+  const roster = new Set(lanes.map(({ slug }) => slug));
+  const attribution = ({ lane }: DayLane) =>
+    laneMapStatus === "configured" && roster.has(lane) ? lane : "unassigned";
 
   const days = report?.days.filter(({ date }) => midnight(date) >= start && midnight(date) < end) ?? [];
   const completeDays = days.filter(({ coverage }) => coverage === "complete");
-  const grouped = Map.groupBy(completeDays.flatMap(({ lanes }) => lanes), ({ lane }) => lane);
+  const grouped = Map.groupBy(completeDays.flatMap(({ lanes }) => lanes), attribution);
   const unassigned = costTotals(grouped.get("unassigned"));
 
   const publishedStart = report?.window.start ?? end;
-  const publishedEnd = report?.window.end ?? start;
+  const publishedEnd = report === null ? start
+    : report.as_of < report.window.calendar_end ? report.as_of : report.window.calendar_end;
   const observedStart = publishedStart > start ? publishedStart : start;
   const observedEnd = publishedEnd < end ? publishedEnd : end;
   const observedWindow = observedStart < observedEnd ? { start: observedStart, end: observedEnd } : null;
@@ -88,12 +95,13 @@ export async function readLaneCostOutcomes(
     ...(observedEnd < end ? [{ start: observedEnd, end }] : []),
   ];
   const partial = days.find(({ coverage }) => coverage === "partial");
+  const partialGroups = Map.groupBy(partial?.lanes ?? [], attribution);
   const partialDay = partial === undefined ? null : {
     start: midnight(partial.date),
     end: publishedEnd,
-    lanes: partial.lanes.filter(({ lane }) => lane !== "unassigned" && (laneSlug === null || lane === laneSlug))
-      .map((row) => ({ lane: row.lane, cost: costTotals([row])! })),
-    unassigned: costTotals(partial.lanes.filter(({ lane }) => lane === "unassigned")),
+    lanes: [...partialGroups].filter(([lane]) => lane !== "unassigned" && (laneSlug === null || lane === laneSlug))
+      .map(([lane, rows]) => ({ lane, cost: costTotals(rows)! })),
+    unassigned: costTotals(partialGroups.get("unassigned")),
   };
 
   const completedInWindow = (completedAt: string | null) => completedAt !== null
@@ -105,12 +113,19 @@ export async function readLaneCostOutcomes(
     ...(readout === undefined || readout.status === "unconfigured" ? ["Semon spend read transport is unconfigured."] : []),
     ...(readout?.status === "unavailable" ? ["Semon daily lane spend is unavailable."] : []),
     ...(report?.stale ? ["Semon marks the spend snapshot stale."] : []),
+    ...(laneMapStatus === "unconfigured" ? ["Semon has no configured lane mapping. Observed spend is unassigned."] : []),
   ];
   return {
     window,
     spendObservedAt: report?.generated_at ?? null,
     spendAsOf: report?.as_of ?? null,
     spendStale: report?.stale ?? null,
+    spendSource: report === null ? null : {
+      servedFrom: report.served_from, evaluatedAt: report.evaluated_at, snapshotAgeSeconds: report.snapshot_age_seconds,
+      staleAfterSeconds: report.stale_after_seconds, manifestGeneration: report.manifest_generation,
+    },
+    laneMapStatus,
+    laneMapRevision,
     spendStatus: observedWindow === null ? "missing" : uncovered.length > 0 ? "partial" : "observed",
     spendReasons: reasons,
     observedWindow,
@@ -127,7 +142,7 @@ export async function readLaneCostOutcomes(
       }));
       return {
         lane: slug,
-        costStatus: cost === null ? uncovered.length === 0 ? "no_usage" : "missing"
+        costStatus: cost === null ? uncovered.length === 0 && laneMapStatus === "configured" ? "no_usage" : "missing"
           : uncovered.length > 0 ? "partial" : "observed",
         cost,
         outcome: { status: "missing", reason: "Verified O1–O6 outcome evidence for this lane and window is unavailable.", goals },
@@ -153,6 +168,10 @@ export function laneCostOutcomesText(result: Awaited<ReturnType<typeof readLaneC
     `Lane cost and outcomes · ${start} to ${end} (exclusive)`,
     `Spend ${result.spendStatus} · ${result.completeDays} complete UTC days`
       + (result.spendAsOf === null ? "" : ` · Semon cutoff ${result.spendAsOf}`),
+    ...(result.spendSource === null ? [] : [
+      `Semon snapshot ${result.spendStale ? "stale" : "fresh"} · ${result.spendSource.snapshotAgeSeconds}s old at ${result.spendSource.evaluatedAt}`,
+    ]),
+    `Semon lane map ${result.laneMapStatus}${result.laneMapStatus === "configured" ? ` · revision ${result.laneMapRevision}` : ""}`,
     ...result.spendReasons,
     ...result.uncovered.map(({ start, end }) => `Uncovered · ${start} to ${end} (exclusive)`),
     result.planCostReason,

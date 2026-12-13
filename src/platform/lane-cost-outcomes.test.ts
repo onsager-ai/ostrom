@@ -21,6 +21,10 @@ test("rollover clips both edges and keeps partial-day pricing and attribution se
   const rollover = await read("2026-11-04", "2026-12-05");
   assert.equal(rollover.spendStatus, "partial");
   assert.equal(rollover.spendStale, true);
+  assert.equal(rollover.spendAsOf, cutoff);
+  assert.equal(rollover.spendSource?.snapshotAgeSeconds, report.snapshot_age_seconds);
+  assert.equal(rollover.laneMapStatus, "configured");
+  assert.equal(rollover.laneMapRevision, report.lane_map_revision);
   assert.equal(rollover.completeDays, 28);
   assert.deepEqual(rollover.observedWindow, { start: midnight("2026-11-05"), end: cutoff });
   assert.deepEqual(rollover.uncovered, [
@@ -94,13 +98,59 @@ test("missing snapshots leave the selected window uncovered", async (t) => {
     assert.equal(result.spendStatus, "missing");
     assert.deepEqual(result.uncovered, [{ start: window.start, end: window.end }]);
     assert.equal(result.spendStale, null);
+    assert.equal(result.laneMapStatus, "unknown");
+    assert.equal(result.laneMapRevision, null);
     assert.equal(result.lanes[0]?.cost, null);
     assert.equal(result.lanes[0]?.costPerOutcomeUsd, null);
   }
 });
 
+test("producer slugs outside the roster stay unassigned in complete and partial days", async (t) => {
+  const store = PlatformStore.open(":memory:");
+  t.after(() => store.close());
+  store.createLane({ slug: "example-primary", name: "Example primary" });
+  const report = parseSemonSpendLaneDaily(semonSpendLaneDailyFixture());
+  const unknownLane = { ...report.days.at(-3)!.lanes[0]!, lane: "retired-example" };
+  const withUnknown = parseSemonSpendLaneDaily({
+    ...report,
+    days: report.days.map((day) => {
+      if (day.date === "2026-12-02") return { ...day, lanes: [...day.lanes, unknownLane] };
+      if (day.date === "2026-12-03") return { ...day, lanes: [unknownLane, ...day.lanes] };
+      return day;
+    }),
+  });
+  const window = laneReportingWindow(now, "2026-12-02", "2026-12-05");
+  const read = (report: typeof withUnknown) => readLaneCostOutcomes(store,
+    { readLaneDaily: async () => ({ status: "ok", report }) }, window, "example-primary");
+  const result = await read(withUnknown);
+  assert.equal(result.lanes[0]?.cost?.exactUsd, 1);
+  assert.equal(result.unassigned?.exactUsd, 1);
+  assert.equal(result.partialDay?.unassigned?.exactUsd, 1);
+  assert.equal(result.partialDay?.unassigned?.proxyUsd, 2);
+  assert.deepEqual(result.partialDay?.lanes, []);
+
+  const revision = await read({ ...withUnknown, lane_map_revision: "b".repeat(64) });
+  assert.equal(revision.laneMapRevision, "b".repeat(64));
+  assert.equal(revision.spendSource?.manifestGeneration, result.spendSource?.manifestGeneration);
+  assert.equal(revision.spendAsOf, result.spendAsOf);
+
+  const unconfigured = await read(parseSemonSpendLaneDaily({
+    ...report, lane_map_revision: "unconfigured",
+    days: report.days.map((day) => ({
+      ...day, lanes: day.lanes.map((row) => ({ ...row, lane: "unassigned" })),
+    })),
+  }));
+  assert.equal(unconfigured.laneMapStatus, "unconfigured");
+  assert.equal(unconfigured.laneMapRevision, "unconfigured");
+  assert.equal(unconfigured.lanes[0]?.costStatus, "missing");
+  assert.equal(unconfigured.unassigned?.exactUsd, 1);
+});
+
 test("the pinned parser rejects incorrect bounds, missing dates and invalid pricing rows", () => {
   const report = parseSemonSpendLaneDaily(semonSpendLaneDailyFixture());
+  for (const lane_map_revision of [undefined, report.manifest_generation, "configured", "A".repeat(64)]) {
+    assert.throws(() => parseSemonSpendLaneDaily({ ...report, lane_map_revision }), /invalid lane_map_revision/);
+  }
   assert.throws(() => parseSemonSpendLaneDaily({
     ...report, window: { ...report.window, end: report.generated_at },
   }), /invalid window/);

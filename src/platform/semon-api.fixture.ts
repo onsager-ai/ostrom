@@ -8,9 +8,14 @@ export const semonFixtureUrl = "https://semon.example.test";
 export const semonFixtureTime = "2026-12-04T12:00:00.000Z";
 export const semonFixtureRepo = "example-org/example";
 
-// Unmodified synthetic rollover example from onsager-ai/semon@4f6eeed129a1aec01e4ccc20505df953f7018f4f.
+// Unmodified synthetic rollover example from onsager-ai/semon@347c16f40d749567d30d84d3a94dbcfc2539caf3.
 export function semonSpendLaneDailyFixture(): unknown {
   return JSON.parse(readFileSync(new URL("./fixtures/spend-lane-daily-v1/30d-utc.json", import.meta.url), "utf8"));
+}
+
+// Unmodified synthetic example from onsager-ai/semon@a9801c622d0a108753cec63b0831595c92770bab.
+export function semonSubscriptionsFixture(): unknown {
+  return JSON.parse(readFileSync(new URL("./fixtures/subscriptions-v1/today-utc.json", import.meta.url), "utf8"));
 }
 
 export function semonFixtureToken(directory: string, key = "readToken", mode = 0o600) {

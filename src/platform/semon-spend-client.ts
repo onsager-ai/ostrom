@@ -2,7 +2,10 @@ import { isAbsolute } from "node:path";
 
 import { isAdoptionDay, offsetDay } from "./adoption.ts";
 import { SEMON_STALE_THRESHOLD_MS } from "./freshness.ts";
-import { parseSemonSpendLaneDaily, parseSemonSpendV2, readSemonReadToken, semonLaneDailyPath, semonOrigin, type SemonSpendV2 } from "./semon-api.ts";
+import {
+  parseSemonSpendLaneDaily, parseSemonSpendV2, parseSemonSubscriptions, readSemonReadToken,
+  semonLaneDailyPath, semonOrigin, semonSubscriptionsPath, type SemonSpendV2,
+} from "./semon-api.ts";
 import { calendarZone, PlatformValidationError } from "./store.ts";
 
 export type SemonSpendQuery = {
@@ -169,6 +172,11 @@ export function createSemonSpendClient({
 
   return {
     configured,
+    async readSubscriptions() {
+      if (!configured) return { status: "unconfigured" as const };
+      const report = await fetchSpend(semonSubscriptionsPath, Math.min(waitMs, upstreamTimeoutMs), parseSemonSubscriptions);
+      return report === null ? { status: "unavailable" as const } : { status: "ok" as const, report };
+    },
     async readLaneDaily() {
       if (!configured) return { status: "unconfigured" as const };
       const report = await fetchSpend(semonLaneDailyPath, Math.min(waitMs, upstreamTimeoutMs), parseSemonSpendLaneDaily);
