@@ -18,7 +18,7 @@ const costSource = {
   asOf: "2026-12-02T01:00:00Z", window,
 } satisfies GoalWorkProjectionInput["costSource"];
 
-// Scalar projection witness from Semon #967 at 04d1e5bc453a88ff909305a9bc6598a3e5164de1.
+// Scalar projection witness from Semon #967 at 41533efa0074273f03b2b21fd18933cab456abb0.
 // The initial run is bound by consumed spawn-1. The retry continues that run.
 const localDispatch = {
   ...dispatchKey, parent_thread_id: "thread-codex", parent_run_id: "run-codex", parent_node_id: "root-codex",
@@ -47,6 +47,7 @@ const lineage = {
     { machine_key: machine, thread_id: "thread-custom", run_id: "run-custom", status: "cancelled",
       requested_at: "2026-12-01T02:30:00.789Z", _gen: 18 },
   ],
+  lineageSources: [{ machine_key: machine, lineage_coverage: "supported", runs_truncated: false, _gen: 16 }],
   verifiedOrigins: [],
 } satisfies GoalWorkProjectionInput["lineage"];
 
@@ -109,6 +110,9 @@ test("verified dispatch work joins a pinned KR, disjoint usage events and the in
   const input = agreement(t);
   const result = projectGoalWork(input);
   assert.equal(result.manifestGeneration, 20);
+  assert.deepEqual(result.lineageSources, [
+    { machine_key: machine, lineage_coverage: "supported", runs_truncated: false, _gen: 16 },
+  ]);
   assert.deepEqual(result.output?.dispatch, { ...dispatchKey, parent_thread_id: "thread-codex",
     parent_run_id: "run-codex", parent_node_id: "root-codex", rowGeneration: 17 });
   assert.deepEqual(result.output?.incurredAttempts, [
@@ -213,21 +217,98 @@ test("copies, overlapping facts, unknown grain and unverified origins carry no v
   ]);
 });
 
-test("a remote child requires a mapping for the dispatch origin and the exact destination run", (t) => {
+const mapping = { machine_key: machine, environment_id: "env-fixture", child_machine_key: "other-origin" };
+const destinationSource = { machine_key: mapping.child_machine_key, lineage_coverage: "unavailable", _gen: 15 } as const;
+const remoteRun = { machine_key: mapping.child_machine_key, thread_id: "thread-custom", run_id: "run-custom",
+  status: "cancelled", requested_at: "2026-12-01T02:30:00.789Z", _gen: 16 };
+
+test("an exact remote match survives trimmed destination runs", (t) => {
   const input = agreement(t);
-  const mapping = { machine_key: machine, environment_id: "env-fixture", child_machine_key: "other-origin" };
-  const missingRun = projectGoalWork({ ...input, lineage: { ...lineage, verifiedOrigins: [mapping] } });
-  assert.deepEqual(missingRun.unresolved[1], { ...projectGoalWork(input).unresolved[1], reason: "remote_run_coverage_unknown" });
-  const remoteRun = { machine_key: "other-origin", thread_id: "thread-custom", run_id: "run-custom",
-    status: "cancelled", requested_at: "2026-12-01T02:30:00.789Z", _gen: 16 };
+  const trimmedSource = { ...destinationSource, runs_truncated: true };
   const runs = [...lineage.runs, remoteRun];
+  const mappedLineage = { ...lineage, runs, verifiedOrigins: [mapping],
+    lineageSources: [...lineage.lineageSources, trimmedSource] };
   const wrongOrigin = projectGoalWork({
-    ...input, lineage: { ...lineage, runs, verifiedOrigins: [{ ...mapping, machine_key: "unrelated-origin" }] },
+    ...input, lineage: { ...mappedLineage, verifiedOrigins: [{ ...mapping, machine_key: "unrelated-origin" }] },
   });
   assert(wrongOrigin.unresolved.some(({ reason }) => reason === "remote_origin_unmapped"));
-  const mapped = projectGoalWork({ ...input, lineage: { ...lineage, runs, verifiedOrigins: [mapping] } });
+  const mapped = projectGoalWork({ ...input, lineage: mappedLineage });
   assert.deepEqual(mapped.unresolved, [{ attempt: orphan, reason: "delegate_unmatched", rowGeneration: 19 }]);
-  assert.equal(mapped.output?.dispatch.delegate_id, "delegate-first");
+  assert.deepEqual(mapped.output, projectGoalWork(input).output);
+  assert.deepEqual(mapped.lineageSources[1], { ...trimmedSource, _gen: 15 });
+
+  const remoteAttempt = { machine_key: remoteRun.machine_key, child_thread_id: remoteRun.thread_id,
+    child_run_id: remoteRun.run_id };
+  const assignedRemote = projectGoalWork({
+    ...input, lineage: mappedLineage, assignment: { ...input.assignment, delegate_id: remoteDispatch.delegate_id },
+    usageObservations: [{ ...input.usageObservations[0], incurredAt: "2026-12-01T02:31:00Z" }],
+    costLinks: [{ ...remoteAttempt, usage: initialUsage }],
+  });
+  assert.deepEqual(assignedRemote.output?.incurredAttempts, [
+    { ...remoteAttempt, status: "cancelled", evidence: "verified_remote_origin", edgeGeneration: 17, runGeneration: 16 },
+  ]);
+});
+
+test("a missing exact remote run is unmatched only with explicitly complete destination run coverage", (t) => {
+  const input = agreement(t);
+  const runs = [...lineage.runs, { ...remoteRun, thread_id: "different-thread" }];
+  const unmapped = projectGoalWork(input).unresolved[1];
+  for (const [sources, reason] of [
+    [[], "remote_run_coverage_incomplete"],
+    [[destinationSource], "remote_run_coverage_incomplete"],
+    [[{ ...destinationSource, runs_truncated: null }], "remote_run_coverage_incomplete"],
+    [[{ ...destinationSource, runs_truncated: true }], "remote_run_coverage_incomplete"],
+    [[{ ...destinationSource, runs_truncated: false }], "remote_run_unmatched"],
+  ] as const) {
+    const lineageSources = [...lineage.lineageSources, ...sources];
+    const result = projectGoalWork({
+      ...input, lineage: { ...lineage, runs, lineageSources, verifiedOrigins: [mapping] },
+    });
+    assert.deepEqual(result.unresolved[1], { ...unmapped, reason });
+    assert.deepEqual(result.lineageSources, lineageSources);
+  }
+});
+
+test("complete destination run coverage leaves an absent source run ID unresolved", (t) => {
+  const input = agreement(t);
+  const oldRemote = { ...remoteDispatch, delegate_id: "delegate-remote-old", remote_run_id: null,
+    ambiguity_reason: "remote_run_missing" };
+  const result = projectGoalWork({ ...input, lineage: {
+    ...lineage, dispatches: [localDispatch, oldRemote], runs: [...lineage.runs, remoteRun],
+    verifiedOrigins: [mapping], lineageSources: [...lineage.lineageSources, { ...destinationSource, runs_truncated: false }],
+  } });
+  assert.deepEqual(result.unresolved[1], {
+    dispatch: { machine_key: machine, delegate_id: oldRemote.delegate_id }, remote_environment_id: "env-fixture",
+    remote_thread_id: "thread-custom", remote_run_id: null, reason: "remote_run_missing", rowGeneration: 17,
+  });
+});
+
+test("invalid source identifiers are coverage evidence without a dispatch ancestry claim", (t) => {
+  const input = agreement(t);
+  const lineageSources = [{ machine_key: machine, lineage_coverage: "invalid_identifiers",
+    runs_truncated: false, _gen: 16 }] as const;
+  const result = projectGoalWork({
+    ...input, lineage: { ...lineage, lineageSources, dispatches: [], runEdges: [] },
+  });
+  assert.deepEqual(result.lineageSources, lineageSources);
+  assert.equal(result.output, null);
+  assert(result.costs.every(({ reason }) => reason === "unmatched_attempt"));
+});
+
+test("a cancellation link preserves the exact incurred attempt without counting acceptance", (t) => {
+  const input = agreement(t);
+  const result = projectGoalWork({
+    ...input, acceptance: { ...input.acceptance, ...initial }, lineage: {
+      ...lineage,
+      runEdges: lineage.runEdges.map((row) => row.child_run_id === initial.child_run_id
+        ? { ...row, evidence: "cancelled_run_id" } : row),
+      runs: lineage.runs.map((row) => row.run_id === initial.child_run_id ? { ...row, status: "cancelled" } : row),
+    },
+  });
+  assert.deepEqual(result.output?.incurredAttempts[0],
+    { ...initial, status: "cancelled", evidence: "cancelled_run_id", edgeGeneration: 18, runGeneration: 17 });
+  assert.equal(result.output?.accepted, null);
+  assert.deepEqual(result.costs, projectGoalWork(input).costs);
 });
 
 test("the full UTC window includes its first instant and excludes its end", (t) => {

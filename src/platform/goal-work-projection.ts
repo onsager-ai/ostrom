@@ -13,6 +13,12 @@ type RunEdge = AttemptKey & {
   delegate_id: string | null; evidence: string | null; ambiguity_reason: string | null; _gen: number;
 };
 type Run = { machine_key: string; thread_id: string; run_id: string; status: string; requested_at: string; _gen: number };
+type LineageSource = {
+  machine_key: string;
+  lineage_coverage: "unavailable" | "unsupported" | "partial" | "supported" | "omitted_for_size" | "invalid_identifiers";
+  runs_truncated?: boolean | null;
+  _gen: number;
+};
 type Target = { goalId: string; planId: string; revisionId: string; digest: string; krId: string };
 type Window = { since: string; until: string };
 
@@ -49,6 +55,7 @@ export type GoalWorkProjectionInput = {
     dispatches: readonly Dispatch[];
     runEdges: readonly RunEdge[];
     runs: readonly Run[];
+    lineageSources: readonly LineageSource[];
     verifiedOrigins: readonly { machine_key: string; environment_id: string; child_machine_key: string }[];
   };
   costSource: CostSource;
@@ -76,9 +83,10 @@ function includes({ since, until }: Window, time: string): boolean {
   return Date.parse(since) <= instant && instant < Date.parse(until);
 }
 
-function projectLineage({ dispatches, runEdges, runs, verifiedOrigins }: GoalWorkProjectionInput["lineage"]) {
+function projectLineage({ dispatches, runEdges, runs, lineageSources, verifiedOrigins }: GoalWorkProjectionInput["lineage"]) {
   const runByKey = new Map(runs.map((row) => [JSON.stringify([row.machine_key, row.thread_id, row.run_id]), row]));
   const dispatchByKey = new Map(dispatches.map((row) => [dispatchKey(row), row]));
+  const sourceByMachine = new Map(lineageSources.map((row) => [row.machine_key, row]));
   const attempts = [];
   const unresolved = [];
   for (const row of runEdges) {
@@ -110,7 +118,8 @@ function projectLineage({ dispatches, runEdges, runs, verifiedOrigins }: GoalWor
         attempts.push({ dispatch, attempt, run, evidence: "verified_remote_origin", edgeGeneration: dispatch._gen });
         continue;
       }
-      reason = "remote_run_coverage_unknown";
+      reason = sourceByMachine.get(childOrigin)?.runs_truncated === false
+        ? "remote_run_unmatched" : "remote_run_coverage_incomplete";
     }
     unresolved.push({ dispatch: { machine_key, delegate_id }, remote_environment_id, remote_thread_id, remote_run_id,
       reason, rowGeneration: dispatch._gen });
@@ -183,6 +192,7 @@ export function projectGoalWork(input: GoalWorkProjectionInput) {
   const receiptMatches = acceptance === null ? [] : attemptsByKey.get(attemptKey(acceptance)) ?? [];
   const [acceptedAttempt] = receiptMatches;
   const accepted = acceptance !== null && receiptMatches.length === 1 && acceptedAttempt !== undefined
+    && acceptedAttempt.run.status !== "cancelled"
     && targetKey(acceptance) === targetKey(target) && acceptance.checkpoint.laneId === goal.laneId
     && includes(window, acceptance.checkpoint.createdAt) && Date.parse(acceptedAttempt.run.requested_at) <= Date.parse(acceptance.checkpoint.createdAt)
     && assigned(acceptedAttempt.dispatch, acceptedAttempt.run.requested_at)
@@ -192,7 +202,8 @@ export function projectGoalWork(input: GoalWorkProjectionInput) {
 
   const dispatch = incurred.values().next().value?.dispatch ?? (accepted === null ? undefined : acceptedAttempt?.dispatch);
   return {
-    window, manifestGeneration: lineage.manifestGeneration, unresolved, costSource, costs, usageGaps,
+    window, manifestGeneration: lineage.manifestGeneration, lineageSources: lineage.lineageSources,
+    unresolved, costSource, costs, usageGaps,
     output: dispatch === undefined ? null : {
       target, approvalDecisionId: goal.approvedDecisionId, assignmentRevision: assignment.assignmentRevision,
       dispatch: { machine_key: dispatch.machine_key, delegate_id: dispatch.delegate_id,

@@ -1,11 +1,11 @@
 # Goal work attribution agreement case
 
-Dec 20, 12:00 UTC review. The fixture uses the Semon #967 development pin
-`04d1e5bc453a88ff909305a9bc6598a3e5164de1`.
-[Semon lineage reference](https://github.com/onsager-ai/semon/blob/04d1e5bc453a88ff909305a9bc6598a3e5164de1/docs/reference/t3-delegation.md)
-and [source fixture](https://github.com/onsager-ai/semon/blob/04d1e5bc453a88ff909305a9bc6598a3e5164de1/tests/fixtures/compatibility/t3-delegation.sql)
-pin the scalar T3 identities. Ostrom's test supplies the corresponding projected rows and
-synthetic cost and binding records.
+Dec 20, 12:00 UTC review. The fixture uses Semon #967 development revision
+`41533efa0074273f03b2b21fd18933cab456abb0`, pending CI and review on that revision.
+Semon owns the scalar T3 identities, dispatch and run evidence, and source coverage.
+Ostrom's test supplies synthetic projected rows and cost and binding records.
+[Semon lineage reference](https://github.com/onsager-ai/semon/blob/41533efa0074273f03b2b21fd18933cab456abb0/docs/reference/t3-delegation.md) ·
+[Semon source fixture](https://github.com/onsager-ai/semon/blob/41533efa0074273f03b2b21fd18933cab456abb0/tests/fixtures/compatibility/t3-delegation.sql)
 
 For the complete synthetic window `[2026-11-30T00:00:00Z, 2026-12-02T00:00:00Z)`,
 one assigned dispatch (`delegate-first`) on `thread-codex/run-codex` owns two incurred
@@ -27,10 +27,17 @@ valuation classes, and amounts for a qualified key normalize to one value. Any d
 rejects that key with a conflict gap before window filtering. Repeated links to the same qualified
 attempt count once. Competing or missing attempt links leave a valid value unassigned.
 
-The orphan and the unmapped remote reference remain unresolved. A same-named local run does
-not resolve the remote reference. With a verified target mapping and no destination run in
-the fixture, the result remains unknown. Evidence of target coverage is pending the Semon
-#967 repin.
+The orphan and remote references with missing native IDs or no verified origin mapping
+remain unresolved. A verified mapping and an exact destination thread and run pair resolve
+the remote reference even if the destination trimmed unrelated runs. When the exact pair is
+absent, `remote_run_unmatched` requires an explicit `runs_truncated=false` from the mapped
+destination. A true, null, or absent flag gives `remote_run_coverage_incomplete`.
+
+Semon's `dim_t3_lineage_source` row records `lineage_coverage`, `runs_truncated`, and its own
+`_gen`. `invalid_identifiers` records a scalar lineage validation failure. Base run facts
+remain available and ancestry requires separate lineage evidence. A local edge with
+`cancelled_run_id` can identify the exact incurred attempt. Its cancelled status supplies
+neither a completion nor an acceptance.
 
 The provisional AWB #422 behavior at `092111e8d86bece3a1129c4ef338621d73e7c641` allows
 rule and invocation rows to interleave. `invocation_id` fans out rule rows only. Neither row
@@ -39,7 +46,7 @@ supplies a valuation. [AWB #422](https://github.com/onsager-ai/agent-workbench/p
 
 | Check before freezing | Field semantics exercised here |
 | --- | --- |
-| Semon lineage | A dispatch uses `(machine_key, delegate_id)`. A local attempt uses `(machine_key, child_thread_id, child_run_id)`. The remote candidate needs a verified mapping scoped to the parent machine and linked environment, plus the exact destination thread and run. Keep the query's manifest generation and each dispatch, link and run row's `_gen` distinct. |
+| Semon lineage | A dispatch uses `(machine_key, delegate_id)`. A local attempt uses `(machine_key, child_thread_id, child_run_id)`. The remote candidate needs a verified mapping scoped to the parent machine and linked environment, plus the exact destination thread and run. The manifest generation pins the query. The dispatch, link, run, and source coverage rows each carry their own publication generation. |
 | Semon usage | Each normalized usage fact has an incurred time and one valuation class. Confirm the live usage-to-run binding and valuation coverage against the producer. |
 | Ostrom plan and AWB work assignment | The supplied assignment revision binds the qualified dispatch to the exact goal, plan revision ID and digest, and KR. Its effective interval and the separate synthetic approval interval govern attribution at incurred time. Confirm who can verify and publish the mapping, scope and effective bounds. |
 | Ostrom and AWB acceptance | A separate receipt revision binds a same-lane checkpoint and its acceptance time to the exact attempt and target. The acceptance window uses the checkpoint time. Completion and cost links alone supply no acceptance. Confirm who can attest acceptance, the binding to the work, and how revisions and corrections should be represented. |
