@@ -6623,7 +6623,7 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
       const cost = state.active === 1;
       const { factory } = data ?? {};
       const spendZone = factory?.spendTimeZone ?? factory?.timeZone ?? activeTimeZone();
-      const costDelta = data?.cost?.completeDelta === undefined && data?.prior.length
+      const costDelta = data?.cost?.completeDelta === undefined && data?.prior?.length
         ? data.delivery.completeDelta : data?.cost?.completeDelta;
       const available = cost
         ? Number.isFinite(data?.cost.todayCompare?.priorUsd) && todayMetered(factory) === data.cost.todayCompare.currentUsd
@@ -6818,7 +6818,10 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
       const failures = opsBand("Failing Open PRs", prRows(failing, "quality"), "No failing open PRs.");
       drillTarget(failures.querySelector("h2"), "failing-prs");
       return filter === "failing" ? [failures] : [...analyticsQuality(factory, quality, dashboard, semonResult), failures];
-    }, { project: ({ panelFreshness, ...value }) => value.filter === "failing" ? { filter: value.filter, failing: value.failing } : value });
+    }, {
+      project: ({ panelFreshness, ...value }) => value.filter === "failing" ? { filter: value.filter, failing: value.failing } : value,
+      onStatus: updateHeader,
+    });
     const adoptionPanel = panel(3, ({ adoption, summary }) => {
       const source = cardSource(adoption.sourceFreshness, "adoption");
       showCardFreshness(analyticsFreshness[3], containers[3], source);
