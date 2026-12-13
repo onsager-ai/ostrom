@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { test, type TestContext } from "node:test";
+import { hookLineage } from "./fixtures/semon-hook-lineage-positive-excerpt.ts";
 import { projectGoalWork, type GoalWorkProjectionInput } from "./goal-work-projection.ts";
 import { PlatformStore } from "./store.ts";
 
@@ -11,10 +12,20 @@ const retry = { ...initial, child_run_id: "run-claude-retry" };
 const orphan = { ...initial, child_run_id: "run-orphan" };
 const costOrigin = "fixture-cost-origin";
 const initialUsage = { producerOrigin: costOrigin, grain: "fact_step", stepUid: "step-initial" } as const;
-const retryUsage = { ...initialUsage, stepUid: "step-retry" };
+const { fact_step: retryStep, valuation: retryValuation } = hookLineage.step_and_valuation;
+const retryUsage = {
+  producerOrigin: hookLineage.collector_origin_crosswalk.origin_id, grain: "fact_step", stepUid: retryStep.step_uid,
+} as const;
+const retryObservation = {
+  usage: retryUsage, evidence: "verified_exclusive", incurredAt: retryValuation.incurred_at,
+  valuationClass: retryValuation.valuation_class, usd: retryValuation.usd,
+} as const;
+const { origin_id: retryRunOrigin, run_key: retryRunKey } = hookLineage.t3_run_to_native_session;
+const retryCostLink = { machine_key: retryRunOrigin, child_thread_id: retryRunKey.thread_id,
+  child_run_id: retryRunKey.run_id, usage: retryUsage };
 const orphanUsage = { ...initialUsage, stepUid: "step-orphan" };
 const costSource = {
-  revision: "synthetic-compute-valuations-v1", coverage: "complete_synthetic_fixture",
+  revision: "synthetic-compute-valuations-v2", coverage: "complete_synthetic_fixture",
   asOf: "2026-12-02T01:00:00Z", window,
 } satisfies GoalWorkProjectionInput["costSource"];
 
@@ -92,16 +103,15 @@ function agreement(t: TestContext) {
     approval: { ...target, decisionId: decision.id, effective: window },
     assignment: { ...target, ...dispatchKey, effective: window, assignmentRevision: "assignment-fixture-v1" },
     acceptance: { ...target, ...retry, receiptRevision: "receipt-fixture-v1", checkpoint },
-    costSource, verifiedCostOrigins: [costOrigin],
+    costSource, verifiedCostOrigins: [costOrigin, retryUsage.producerOrigin],
     usageObservations: [
       { usage: initialUsage, evidence: "verified_exclusive",
         incurredAt: "2026-11-30T23:05:00Z", valuationClass: "exact_metered", usd: 1.25 },
-      { usage: retryUsage, evidence: "verified_exclusive",
-        incurredAt: "2026-12-01T00:12:00Z", valuationClass: "proxy", usd: 0.75 },
+      retryObservation,
       { usage: orphanUsage, evidence: "verified_exclusive",
         incurredAt: "2026-12-01T00:30:00Z", valuationClass: "exact_metered", usd: 0.25 },
     ] as const,
-    costLinks: [{ ...initial, usage: initialUsage }, { ...retry, usage: retryUsage },
+    costLinks: [{ ...initial, usage: initialUsage }, retryCostLink,
       { ...orphan, usage: orphanUsage }],
   } satisfies GoalWorkProjectionInput;
 }
@@ -125,7 +135,7 @@ test("verified dispatch work joins a pinned KR, disjoint usage events and the in
   assert.deepEqual(result.output?.accepted, { attempt: retry, receiptRevision: "receipt-fixture-v1",
     checkpointId: input.acceptance.checkpoint.id, acceptedAt: "2026-12-01T01:00:00.000Z" });
   assert.deepEqual(result.costSource, {
-    revision: "synthetic-compute-valuations-v1", coverage: "complete_synthetic_fixture",
+    revision: "synthetic-compute-valuations-v2", coverage: "complete_synthetic_fixture",
     asOf: "2026-12-02T01:00:00Z", window: { since: "2026-11-30T00:00:00Z", until: "2026-12-02T00:00:00Z" },
   });
   assert.deepEqual(result.usageGaps, []);
@@ -145,6 +155,77 @@ test("verified dispatch work joins a pinned KR, disjoint usage events and the in
     { dispatch: { machine_key: machine, delegate_id: "delegate-remote" }, remote_environment_id: "env-fixture",
       remote_thread_id: "thread-custom", remote_run_id: "run-custom", reason: "remote_origin_unmapped", rowGeneration: 17 },
   ]);
+});
+
+test("the pinned Semon retry valuation attaches through the resolved link to the independently accepted attempt", (t) => {
+  const { collector_origin_crosswalk: registration, native_tool: native, call_to_step: call,
+    step_and_valuation: { native_metering_source: metering }, t3_run_to_native_session: runLink,
+    ostrom_continuation: continuation, measured_turn_context: context } = hookLineage;
+  assert.equal(registration.provenance.linkage_status, "verified");
+  assert.deepEqual(call.call_key, {
+    origin_id: registration.origin_id, harness: native.harness,
+    harness_session_id: native.request.sessionId, call_id: native.request.content_block.id,
+  });
+  assert.equal(native.origin_id, registration.origin_id);
+  assert.equal(native.result.sessionId, native.request.sessionId);
+  assert.equal(native.result.content_block.tool_use_id, call.call_key.call_id);
+  assert.equal(native.result.content_block.is_error, false);
+  assert.equal(call.provenance.linkage_status, "verified");
+  assert.equal(call.source_join.native_message_id, native.request.message_id);
+  assert.deepEqual(metering, { origin_id: native.origin_id, harness: native.harness,
+    sessionId: native.request.sessionId, message_id: native.request.message_id });
+  assert.equal(call.step_uid, retryStep.step_uid);
+  assert.equal(retryStep.usage_owner, "exclusive");
+  assert.equal(retryValuation.step_uid, retryStep.step_uid);
+  assert.equal(retryValuation.usage_id, call.usage_id);
+  assert.equal(retryValuation.usage_id, continuation.usage_id);
+  assert.notEqual(retryValuation.usage_id, retryStep.step_uid);
+  assert.equal(context.source_step_uid, retryStep.step_uid);
+  assert.equal(context.context_tokens, 42_000);
+  assert.equal(runLink.provenance.linkage_status, "verified");
+  assert.equal(runLink.harness_session_id, native.request.sessionId);
+  assert.equal(continuation.delegate_id, dispatchKey.delegate_id);
+  assert.deepEqual([continuation.machine_key, continuation.child_thread_id, continuation.child_run_id],
+    [retryRunOrigin, retryRunKey.thread_id, retryRunKey.run_id]);
+
+  const input = agreement(t);
+  const result = projectGoalWork(input);
+  assert.deepEqual(result.costs.filter(({ valuationClass }) => valuationClass === "proxy"), [{
+    usage: { producerOrigin: "fixture-origin", grain: "fact_step", stepUid: "step-fixture-retry" },
+    incurredAt: "2026-12-01T00:12:00Z", valuationClass: "proxy", usd: 0.75,
+    assignmentRevision: input.assignment.assignmentRevision, attempt: retry, reason: null,
+  }]);
+  assert.equal(projectGoalWork({ ...input, acceptance: null }).output?.accepted, null);
+});
+
+test("the ambient-only Semon variant leaves the retry value unassigned and preserves attempts and acceptance", (t) => {
+  const { ambiguous_run_variant: ambient } = hookLineage;
+  assert.equal(ambient.provenance.linkage_status, "ambient_hint");
+  assert.equal(ambient.thread_id, retry.child_thread_id);
+  assert.deepEqual(ambient.candidate_run_ids, [initial.child_run_id, retry.child_run_id]);
+  const input = agreement(t);
+  const verified = projectGoalWork(input);
+  // The hook-side ambiguity removes only the usage link. The attempt edges and Ostrom receipt stay in scope.
+  const result = projectGoalWork({ ...input, costLinks: input.costLinks.filter((link) => link !== retryCostLink) });
+  assert.deepEqual(result.output, verified.output);
+  assert.deepEqual(result.unresolved, verified.unresolved);
+  assert.deepEqual(result.usageGaps, []);
+  assert.deepEqual(result.costs, verified.costs.map((cost) => cost.valuationClass === "proxy"
+    ? { ...cost, attempt: null, assignmentRevision: null, reason: "unmatched_attempt" } : cost));
+});
+
+test("repeated and reordered resolved retry facts and links preserve usage, attempts and acceptance", (t) => {
+  const input = agreement(t);
+  // Exercise Ostrom deduplication at the resolved seam. Hook rule replay is upstream of these inputs.
+  const replay = projectGoalWork({
+    ...input,
+    usageObservations: [...input.usageObservations, { ...retryObservation }].reverse(),
+    costLinks: [...input.costLinks, { ...retryCostLink }].reverse(),
+  });
+  const result = projectGoalWork(input);
+  assert.deepEqual({
+    ...replay, costs: replay.costs.toSorted((a, b) => a.incurredAt.localeCompare(b.incurredAt)),
+  }, result);
 });
 
 test("cost links are idempotent and competing attempt keys keep the usage unassigned", (t) => {
@@ -313,8 +394,13 @@ test("a cancellation link preserves the exact incurred attempt without counting 
 
 test("the full UTC window includes its first instant and excludes its end", (t) => {
   const input = agreement(t);
+  const runs = lineage.runs.map((run) => {
+    if (run.run_id === initial.child_run_id) return { ...run, requested_at: window.since };
+    if (run.run_id === retry.child_run_id) return { ...run, requested_at: window.until };
+    return run;
+  });
   const result = projectGoalWork({
-    ...input, usageObservations: [
+    ...input, lineage: { ...lineage, runs }, usageObservations: [
       { usage: { ...initialUsage, stepUid: "step-start" }, evidence: "verified_exclusive",
         incurredAt: window.since, valuationClass: "exact_metered", usd: 1 },
       { usage: { ...initialUsage, stepUid: "step-end" }, evidence: "verified_exclusive",
@@ -323,7 +409,10 @@ test("the full UTC window includes its first instant and excludes its end", (t) 
     acceptance: { ...input.acceptance, checkpoint: { ...input.acceptance.checkpoint, createdAt: window.until } },
   });
   assert.deepEqual(result.costs.map(({ usage }) => usage), [{ ...initialUsage, stepUid: "step-start" }]);
-  assert.equal(result.output, null);
+  assert.deepEqual(result.output?.incurredAttempts, [
+    { ...initial, status: "failed", evidence: "spawn_transfer", edgeGeneration: 18, runGeneration: 17 },
+  ]);
+  assert.equal(result.output?.accepted, null);
   assert.throws(() => projectGoalWork({
     ...input, costSource: { ...costSource, window: { ...window, until: "2026-12-03T00:00:00Z" } },
   }), /require the same UTC window/);

@@ -169,9 +169,12 @@ export function projectGoalWork(input: GoalWorkProjectionInput) {
     && dispatchKey(dispatch) === dispatchKey(assignment) && includes(assignment.effective, at)
     && includes(approval.effective, at);
   const attemptsByKey = Map.groupBy(attempts, ({ attempt }) => attemptKey(attempt));
+  const incurredAttempts = attempts.filter(({ dispatch, attempt, run }) =>
+    attemptsByKey.get(attemptKey(attempt))?.length === 1
+    && includes(window, run.requested_at) && assigned(dispatch, run.requested_at));
   const { values, gaps: usageGaps } = normalizeUsage(input);
   const linksByUsage = Map.groupBy(input.costLinks, ({ usage }) => usageKey(usage));
-  const incurred = new Map<string, (typeof attempts)[number]>();
+  let costDispatch: Dispatch | undefined;
   const costs = values.filter(({ incurredAt }) => includes(window, incurredAt)).map((cost) => {
     const keys = new Set(linksByUsage.get(usageKey(cost.usage))?.map(attemptKey));
     const [key] = keys;
@@ -179,11 +182,11 @@ export function projectGoalWork(input: GoalWorkProjectionInput) {
     const [match] = matches ?? [];
     let reason: string;
     if (keys.size > 1 || (matches?.length ?? 0) > 1) reason = "ambiguous_attempt";
-    else if (match === undefined || key === undefined) reason = "unmatched_attempt";
+    else if (match === undefined) reason = "unmatched_attempt";
     else if (!assigned(match.dispatch, cost.incurredAt)) {
       reason = "no_effective_assignment";
     } else {
-      incurred.set(key, match);
+      costDispatch ??= match.dispatch;
       return { ...cost, assignmentRevision: assignment.assignmentRevision, attempt: match.attempt, reason: null };
     }
     return { ...cost, assignmentRevision: null, attempt: null, reason };
@@ -200,7 +203,8 @@ export function projectGoalWork(input: GoalWorkProjectionInput) {
         acceptedAt: acceptance.checkpoint.createdAt, attempt: acceptedAttempt.attempt }
     : null;
 
-  const dispatch = incurred.values().next().value?.dispatch ?? (accepted === null ? undefined : acceptedAttempt?.dispatch);
+  const dispatch = incurredAttempts[0]?.dispatch ?? costDispatch
+    ?? (accepted === null ? undefined : acceptedAttempt?.dispatch);
   return {
     window, manifestGeneration: lineage.manifestGeneration, lineageSources: lineage.lineageSources,
     unresolved, costSource, costs, usageGaps,
@@ -209,7 +213,7 @@ export function projectGoalWork(input: GoalWorkProjectionInput) {
       dispatch: { machine_key: dispatch.machine_key, delegate_id: dispatch.delegate_id,
         parent_thread_id: dispatch.parent_thread_id, parent_run_id: dispatch.parent_run_id,
         parent_node_id: dispatch.parent_node_id, rowGeneration: dispatch._gen },
-      incurredAttempts: [...incurred.values()].map(({ attempt, run, evidence, edgeGeneration }) =>
+      incurredAttempts: incurredAttempts.map(({ attempt, run, evidence, edgeGeneration }) =>
         ({ ...attempt, status: run.status, evidence, edgeGeneration, runGeneration: run._gen })),
       accepted,
     },

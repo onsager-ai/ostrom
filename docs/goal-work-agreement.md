@@ -14,9 +14,11 @@ continuation is `run-claude-retry`. Only the retry has a dated, independent acce
 receipt. Three exclusive model-step facts carry synthetic compute valuations. Exact metered
 reconciles to $1.50 ($1.25 attributed to the failed attempt plus $0.25 unassigned for the orphan).
 Proxy reconciles separately to $0.75, all attributed to the retry. These amounts are fixture
-values. Their source revision is `synthetic-compute-valuations-v1`, with complete synthetic
+values. Their source revision is `synthetic-compute-valuations-v2`, with complete synthetic
 fixture coverage as of `2026-12-02T01:00:00Z` over the same half-open UTC window. The projection
 returns that source metadata with the values and rejects a different source window.
+Attempt membership uses the verified run edges, run request times, and effective assignment
+and approval. Usage attribution uses its own verified attempt link and incurred time.
 
 The canonical usage key combines a verified producer origin with the exclusive
 `fact_step.step_uid`. When exclusive model-step facts are unavailable for the usage, an
@@ -39,10 +41,35 @@ remain available and ancestry requires separate lineage evidence. A local edge w
 `cancelled_run_id` can identify the exact incurred attempt. Its cancelled status supplies
 neither a completion nor an acceptance.
 
-The provisional AWB #422 behavior at `092111e8d86bece3a1129c4ef338621d73e7c641` allows
-rule and invocation rows to interleave. `invocation_id` fans out rule rows only. Neither row
-supplies usage, cost, or billing evidence. Only the independently verified qualified usage fact
-supplies a valuation. [AWB #422](https://github.com/onsager-ai/agent-workbench/pull/422)
+Semon #968 separately pins the retry's hook and usage evidence at
+`cc95565d979d343e8c7704a0a51561f454553de1`. The full `positive.json` SHA-256 is
+`4f44f568449a0600167cf7ae287a15c1bb2ba2055f6e198d1c533aa05b0da0aa`.
+The local excerpt supplies the resolved evidence for this consumer test.
+[Pinned fixture](https://github.com/onsager-ai/semon/blob/cc95565d979d343e8c7704a0a51561f454553de1/docs/reference/fixtures/hook-lineage-v1/positive.json) ·
+[Semon fixture reference](https://github.com/onsager-ai/semon/blob/cc95565d979d343e8c7704a0a51561f454553de1/docs/reference/hook-lineage-fixture.md) ·
+[Local excerpt](../src/platform/fixtures/semon-hook-lineage-positive-excerpt.ts)
+
+The registered delivery source gives producer origin `fixture-origin`. A successful
+native Claude tool result establishes execution. The originating assistant message links
+the call to exclusive `fact_step` `step-fixture-retry`. The source valuation ID
+`usage-retry` identifies the valuation record. The projection keys the $0.75 metered proxy
+fact at `2026-12-01T00:12:00Z` by producer origin and step identity. The independent T3
+run-to-native-session link and #967 continuation bind the fact to
+`delegate-first / thread-claude / run-claude-retry`. Ostrom's checkpoint supplies
+acceptance. The 42,000 measured turn context tokens describe the evidence. Shared parent
+overhead remains outside the valuation, with no residual allocation.
+
+With only the ambient thread hint, the hook evidence can refer to either Claude run.
+The consumer test drops the verified usage-to-attempt link while retaining the #967
+lineage and Ostrom receipt. The full $0.75 then remains unassigned, and the attempts,
+acceptance, unresolved remote reference and $1.50 exact metered reconciliation stay the
+same.
+
+AWB #422 at `092111e8d86bece3a1129c4ef338621d73e7c641` allows rule and invocation rows
+to interleave. Semon #968 documents replay of the monitored rule at the producer boundary.
+The Ostrom test exercises repeated and reordered **resolved** usage observations and links
+at the internal projection. Evaluation and deduplication of raw hook rows belong to the
+upstream evidence path. [AWB #422](https://github.com/onsager-ai/agent-workbench/pull/422)
 
 | Check before freezing | Field semantics exercised here |
 | --- | --- |
