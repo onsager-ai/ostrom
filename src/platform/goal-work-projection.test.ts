@@ -29,7 +29,7 @@ const costSource = {
   asOf: "2026-12-02T01:00:00Z", window,
 } satisfies GoalWorkProjectionInput["costSource"];
 
-// Scalar projection witness from Semon #967 at 41533efa0074273f03b2b21fd18933cab456abb0.
+// Synthetic projection from Semon #967 at f3b33d55a444387a93abdbcd27d37d2dd687a819.
 // The initial run is bound by consumed spawn-1. The retry continues that run.
 const localDispatch = {
   ...dispatchKey, parent_thread_id: "thread-codex", parent_run_id: "run-codex", parent_node_id: "root-codex",
@@ -48,7 +48,14 @@ const lineage = {
     { ...retry, delegate_id: "delegate-first", evidence: "continuation", ambiguity_reason: null, _gen: 19 },
     { ...orphan, delegate_id: null, evidence: null, ambiguity_reason: "delegate_unmatched", _gen: 19 },
   ],
+  threads: [
+    { machine_key: machine, thread_id: "thread-codex", _gen: 14 },
+    { machine_key: machine, thread_id: "thread-claude", _gen: 15 },
+    { machine_key: machine, thread_id: "thread-custom", _gen: 15 },
+  ],
   runs: [
+    { machine_key: machine, thread_id: "thread-codex", run_id: "run-codex", status: "completed",
+      requested_at: "2026-11-30T22:45:00Z", _gen: 16 },
     { machine_key: machine, thread_id: "thread-claude", run_id: "run-claude", status: "failed",
       requested_at: "2026-11-30T23:00:00Z", _gen: 17 },
     { machine_key: machine, thread_id: "thread-claude", run_id: "run-claude-retry", status: "completed",
@@ -124,10 +131,11 @@ test("verified dispatch work joins a pinned KR, disjoint usage events and the in
     { machine_key: machine, lineage_coverage: "supported", runs_truncated: false, _gen: 16 },
   ]);
   assert.deepEqual(result.output?.dispatch, { ...dispatchKey, parent_thread_id: "thread-codex",
-    parent_run_id: "run-codex", parent_node_id: "root-codex", rowGeneration: 17 });
+    parent_run_id: "run-codex", parent_node_id: "root-codex", rowGeneration: 17,
+    parentThreadGeneration: 14, parentRunGeneration: 16 });
   assert.deepEqual(result.output?.incurredAttempts, [
-    { ...initial, status: "failed", evidence: "spawn_transfer", edgeGeneration: 18, runGeneration: 17 },
-    { ...retry, status: "completed", evidence: "continuation", edgeGeneration: 19, runGeneration: 18 },
+    { ...initial, status: "failed", evidence: "spawn_transfer", edgeGeneration: 18, threadGeneration: 15, runGeneration: 17 },
+    { ...retry, status: "completed", evidence: "continuation", edgeGeneration: 19, threadGeneration: 15, runGeneration: 18 },
   ]);
   assert.equal(result.output?.target.revisionId, input.revision.revisionId);
   assert.equal(result.output?.target.krId, "catalog");
@@ -155,6 +163,27 @@ test("verified dispatch work joins a pinned KR, disjoint usage events and the in
     { dispatch: { machine_key: machine, delegate_id: "delegate-remote" }, remote_environment_id: "env-fixture",
       remote_thread_id: "thread-custom", remote_run_id: "run-custom", reason: "remote_origin_unmapped", rowGeneration: 17 },
   ]);
+});
+
+test("verified local edges remain unresolved without their exact endpoint rows", (t) => {
+  const input = agreement(t);
+  for (const endpoints of [
+    { threads: lineage.threads.map((row) => row.thread_id === "thread-codex"
+      ? { ...row, machine_key: "other-origin" } : row) },
+    { threads: lineage.threads.filter((row) => row.thread_id !== "thread-claude") },
+    { runs: lineage.runs.map((row) => row.run_id === "run-codex"
+      ? { ...row, thread_id: "thread-claude" } : row) },
+  ]) {
+    const result = projectGoalWork({ ...input, lineage: { ...lineage, ...endpoints } });
+    assert.equal(result.output, null);
+    assert.deepEqual(result.unresolved.slice(0, 2), [
+      { attempt: initial, reason: "unmatched_local_run", rowGeneration: 18 },
+      { attempt: retry, reason: "unmatched_local_run", rowGeneration: 19 },
+    ]);
+    assert.deepEqual(result.costs.map(({ usd, reason }) => [usd, reason]), [
+      [1.25, "unmatched_attempt"], [0.75, "unmatched_attempt"], [0.25, "unmatched_attempt"],
+    ]);
+  }
 });
 
 test("the pinned Semon retry valuation attaches through the resolved link to the independently accepted attempt", (t) => {
@@ -300,6 +329,7 @@ test("copies, overlapping facts, unknown grain and unverified origins carry no v
 
 const mapping = { machine_key: machine, environment_id: "env-fixture", child_machine_key: "other-origin" };
 const destinationSource = { machine_key: mapping.child_machine_key, lineage_coverage: "unavailable", _gen: 15 } as const;
+const remoteThread = { machine_key: mapping.child_machine_key, thread_id: "thread-custom", _gen: 14 };
 const remoteRun = { machine_key: mapping.child_machine_key, thread_id: "thread-custom", run_id: "run-custom",
   status: "cancelled", requested_at: "2026-12-01T02:30:00.789Z", _gen: 16 };
 
@@ -307,7 +337,7 @@ test("an exact remote match survives trimmed destination runs", (t) => {
   const input = agreement(t);
   const trimmedSource = { ...destinationSource, runs_truncated: true };
   const runs = [...lineage.runs, remoteRun];
-  const mappedLineage = { ...lineage, runs, verifiedOrigins: [mapping],
+  const mappedLineage = { ...lineage, threads: [...lineage.threads, remoteThread], runs, verifiedOrigins: [mapping],
     lineageSources: [...lineage.lineageSources, trimmedSource] };
   const wrongOrigin = projectGoalWork({
     ...input, lineage: { ...mappedLineage, verifiedOrigins: [{ ...mapping, machine_key: "unrelated-origin" }] },
@@ -326,12 +356,27 @@ test("an exact remote match survives trimmed destination runs", (t) => {
     costLinks: [{ ...remoteAttempt, usage: initialUsage }],
   });
   assert.deepEqual(assignedRemote.output?.incurredAttempts, [
-    { ...remoteAttempt, status: "cancelled", evidence: "verified_remote_origin", edgeGeneration: 17, runGeneration: 16 },
+    { ...remoteAttempt, status: "cancelled", evidence: "verified_remote_origin", edgeGeneration: 17,
+      threadGeneration: 14, runGeneration: 16 },
   ]);
+});
+
+test("a retained destination run cannot resolve a remote reference when the destination thread was trimmed", (t) => {
+  const input = agreement(t);
+  const baseline = projectGoalWork(input);
+  const result = projectGoalWork({
+    ...input,
+    lineage: { ...lineage, runs: [...lineage.runs, remoteRun], verifiedOrigins: [mapping],
+      lineageSources: [...lineage.lineageSources, { ...destinationSource, runs_truncated: false }] },
+  });
+  assert.deepEqual(result.unresolved[1], { ...baseline.unresolved[1], reason: "remote_thread_coverage_incomplete" });
+  assert.deepEqual(result.output, baseline.output);
+  assert.deepEqual(result.costs, baseline.costs);
 });
 
 test("a missing exact remote run is unmatched only with explicitly complete destination run coverage", (t) => {
   const input = agreement(t);
+  const threads = [...lineage.threads, remoteThread];
   const runs = [...lineage.runs, { ...remoteRun, thread_id: "different-thread" }];
   const unmapped = projectGoalWork(input).unresolved[1];
   for (const [sources, reason] of [
@@ -343,7 +388,7 @@ test("a missing exact remote run is unmatched only with explicitly complete dest
   ] as const) {
     const lineageSources = [...lineage.lineageSources, ...sources];
     const result = projectGoalWork({
-      ...input, lineage: { ...lineage, runs, lineageSources, verifiedOrigins: [mapping] },
+      ...input, lineage: { ...lineage, threads, runs, lineageSources, verifiedOrigins: [mapping] },
     });
     assert.deepEqual(result.unresolved[1], { ...unmapped, reason });
     assert.deepEqual(result.lineageSources, lineageSources);
@@ -355,7 +400,8 @@ test("complete destination run coverage leaves an absent source run ID unresolve
   const oldRemote = { ...remoteDispatch, delegate_id: "delegate-remote-old", remote_run_id: null,
     ambiguity_reason: "remote_run_missing" };
   const result = projectGoalWork({ ...input, lineage: {
-    ...lineage, dispatches: [localDispatch, oldRemote], runs: [...lineage.runs, remoteRun],
+    ...lineage, dispatches: [localDispatch, oldRemote], threads: [...lineage.threads, remoteThread],
+    runs: [...lineage.runs, remoteRun],
     verifiedOrigins: [mapping], lineageSources: [...lineage.lineageSources, { ...destinationSource, runs_truncated: false }],
   } });
   assert.deepEqual(result.unresolved[1], {
@@ -387,7 +433,7 @@ test("a cancellation link preserves the exact incurred attempt without counting 
     },
   });
   assert.deepEqual(result.output?.incurredAttempts[0],
-    { ...initial, status: "cancelled", evidence: "cancelled_run_id", edgeGeneration: 18, runGeneration: 17 });
+    { ...initial, status: "cancelled", evidence: "cancelled_run_id", edgeGeneration: 18, threadGeneration: 15, runGeneration: 17 });
   assert.equal(result.output?.accepted, null);
   assert.deepEqual(result.costs, projectGoalWork(input).costs);
 });
@@ -410,7 +456,7 @@ test("the full UTC window includes its first instant and excludes its end", (t) 
   });
   assert.deepEqual(result.costs.map(({ usage }) => usage), [{ ...initialUsage, stepUid: "step-start" }]);
   assert.deepEqual(result.output?.incurredAttempts, [
-    { ...initial, status: "failed", evidence: "spawn_transfer", edgeGeneration: 18, runGeneration: 17 },
+    { ...initial, status: "failed", evidence: "spawn_transfer", edgeGeneration: 18, threadGeneration: 15, runGeneration: 17 },
   ]);
   assert.equal(result.output?.accepted, null);
   assert.throws(() => projectGoalWork({

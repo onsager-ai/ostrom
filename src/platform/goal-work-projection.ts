@@ -12,7 +12,8 @@ type Dispatch = DispatchKey & {
 type RunEdge = AttemptKey & {
   delegate_id: string | null; evidence: string | null; ambiguity_reason: string | null; _gen: number;
 };
-type Run = { machine_key: string; thread_id: string; run_id: string; status: string; requested_at: string; _gen: number };
+type Thread = { machine_key: string; thread_id: string; _gen: number };
+type Run = Thread & { run_id: string; status: string; requested_at: string };
 type LineageSource = {
   machine_key: string;
   lineage_coverage: "unavailable" | "unsupported" | "partial" | "supported" | "omitted_for_size" | "invalid_identifiers";
@@ -54,6 +55,7 @@ export type GoalWorkProjectionInput = {
     manifestGeneration: number;
     dispatches: readonly Dispatch[];
     runEdges: readonly RunEdge[];
+    threads: readonly Thread[];
     runs: readonly Run[];
     lineageSources: readonly LineageSource[];
     verifiedOrigins: readonly { machine_key: string; environment_id: string; child_machine_key: string }[];
@@ -70,8 +72,10 @@ export type GoalWorkProjectionInput = {
 };
 
 const dispatchKey = ({ machine_key, delegate_id }: DispatchKey) => JSON.stringify([machine_key, delegate_id]);
+const threadKey = (machine: string, thread: string) => JSON.stringify([machine, thread]);
+const runKey = (machine: string, thread: string, run: string) => JSON.stringify([machine, thread, run]);
 const attemptKey = ({ machine_key, child_thread_id, child_run_id }: AttemptKey) =>
-  JSON.stringify([machine_key, child_thread_id, child_run_id]);
+  runKey(machine_key, child_thread_id, child_run_id);
 const targetKey = ({ goalId, planId, revisionId, digest, krId }: Target) =>
   JSON.stringify([goalId, planId, revisionId, digest, krId]);
 const usageKey = (usage: UsageKey) => JSON.stringify([
@@ -83,9 +87,16 @@ function includes({ since, until }: Window, time: string): boolean {
   return Date.parse(since) <= instant && instant < Date.parse(until);
 }
 
-function projectLineage({ dispatches, runEdges, runs, lineageSources, verifiedOrigins }: GoalWorkProjectionInput["lineage"]) {
-  const runByKey = new Map(runs.map((row) => [JSON.stringify([row.machine_key, row.thread_id, row.run_id]), row]));
-  const dispatchByKey = new Map(dispatches.map((row) => [dispatchKey(row), row]));
+function projectLineage({ dispatches, runEdges, threads, runs, lineageSources, verifiedOrigins }: GoalWorkProjectionInput["lineage"]) {
+  const threadByKey = new Map(threads.map((row) => [threadKey(row.machine_key, row.thread_id), row]));
+  const runByKey = new Map(runs.map((row) => [runKey(row.machine_key, row.thread_id, row.run_id), row]));
+  const dispatchByKey = new Map(dispatches.map((row) => {
+    const { machine_key, parent_thread_id, parent_run_id } = row;
+    const parentThread = threadByKey.get(threadKey(machine_key, parent_thread_id));
+    const parentRun = parent_run_id === null ? undefined : runByKey.get(runKey(machine_key, parent_thread_id, parent_run_id));
+    return [dispatchKey(row), { ...row, parentThreadGeneration: parentThread?._gen ?? null,
+      parentRunGeneration: parentRun?._gen ?? null }];
+  }));
   const sourceByMachine = new Map(lineageSources.map((row) => [row.machine_key, row]));
   const attempts = [];
   const unresolved = [];
@@ -93,16 +104,18 @@ function projectLineage({ dispatches, runEdges, runs, lineageSources, verifiedOr
     const attempt = { machine_key: row.machine_key, child_thread_id: row.child_thread_id, child_run_id: row.child_run_id };
     const dispatch = row.delegate_id === null ? undefined
       : dispatchByKey.get(dispatchKey({ machine_key: row.machine_key, delegate_id: row.delegate_id }));
+    const thread = threadByKey.get(threadKey(row.machine_key, row.child_thread_id));
     const run = runByKey.get(attemptKey(attempt));
     if (row.ambiguity_reason !== null || row.evidence === null || dispatch === undefined || dispatch.ambiguity_reason !== null
-      || dispatch.child_thread_id !== row.child_thread_id || run === undefined) {
+      || dispatch.parentThreadGeneration === null || dispatch.parentRunGeneration === null
+      || dispatch.child_thread_id !== row.child_thread_id || thread === undefined || run === undefined) {
       unresolved.push({ attempt, reason: row.ambiguity_reason ?? "unmatched_local_run", rowGeneration: row._gen });
     } else {
-      attempts.push({ dispatch, attempt, run, evidence: row.evidence,
+      attempts.push({ dispatch, attempt, thread, run, evidence: row.evidence,
         edgeGeneration: row._gen });
     }
   }
-  for (const dispatch of dispatches) {
+  for (const dispatch of dispatchByKey.values()) {
     if (dispatch.ambiguity_reason === null) continue;
     const { machine_key, delegate_id, remote_environment_id, remote_thread_id, remote_run_id } = dispatch;
     const origins = new Set(verifiedOrigins.filter((mapping) =>
@@ -113,13 +126,18 @@ function projectLineage({ dispatches, runEdges, runs, lineageSources, verifiedOr
     if (reason === "remote_origin_unmapped" && origins.size === 1 && childOrigin !== undefined
       && remote_thread_id !== null && remote_run_id !== null) {
       const attempt = { machine_key: childOrigin, child_thread_id: remote_thread_id, child_run_id: remote_run_id };
-      const run = runByKey.get(attemptKey(attempt));
-      if (run !== undefined) {
-        attempts.push({ dispatch, attempt, run, evidence: "verified_remote_origin", edgeGeneration: dispatch._gen });
-        continue;
+      const thread = threadByKey.get(threadKey(childOrigin, remote_thread_id));
+      const source = sourceByMachine.get(childOrigin);
+      if (thread === undefined) {
+        reason = source === undefined ? "remote_run_coverage_incomplete" : "remote_thread_coverage_incomplete";
+      } else {
+        const run = runByKey.get(attemptKey(attempt));
+        if (run !== undefined) {
+          attempts.push({ dispatch, attempt, thread, run, evidence: "verified_remote_origin", edgeGeneration: dispatch._gen });
+          continue;
+        }
+        reason = source?.runs_truncated === false ? "remote_run_unmatched" : "remote_run_coverage_incomplete";
       }
-      reason = sourceByMachine.get(childOrigin)?.runs_truncated === false
-        ? "remote_run_unmatched" : "remote_run_coverage_incomplete";
     }
     unresolved.push({ dispatch: { machine_key, delegate_id }, remote_environment_id, remote_thread_id, remote_run_id,
       reason, rowGeneration: dispatch._gen });
@@ -174,7 +192,7 @@ export function projectGoalWork(input: GoalWorkProjectionInput) {
     && includes(window, run.requested_at) && assigned(dispatch, run.requested_at));
   const { values, gaps: usageGaps } = normalizeUsage(input);
   const linksByUsage = Map.groupBy(input.costLinks, ({ usage }) => usageKey(usage));
-  let costDispatch: Dispatch | undefined;
+  let costDispatch: (typeof attempts)[number]["dispatch"] | undefined;
   const costs = values.filter(({ incurredAt }) => includes(window, incurredAt)).map((cost) => {
     const keys = new Set(linksByUsage.get(usageKey(cost.usage))?.map(attemptKey));
     const [key] = keys;
@@ -212,9 +230,10 @@ export function projectGoalWork(input: GoalWorkProjectionInput) {
       target, approvalDecisionId: goal.approvedDecisionId, assignmentRevision: assignment.assignmentRevision,
       dispatch: { machine_key: dispatch.machine_key, delegate_id: dispatch.delegate_id,
         parent_thread_id: dispatch.parent_thread_id, parent_run_id: dispatch.parent_run_id,
-        parent_node_id: dispatch.parent_node_id, rowGeneration: dispatch._gen },
-      incurredAttempts: incurredAttempts.map(({ attempt, run, evidence, edgeGeneration }) =>
-        ({ ...attempt, status: run.status, evidence, edgeGeneration, runGeneration: run._gen })),
+        parent_node_id: dispatch.parent_node_id, rowGeneration: dispatch._gen,
+        parentThreadGeneration: dispatch.parentThreadGeneration, parentRunGeneration: dispatch.parentRunGeneration },
+      incurredAttempts: incurredAttempts.map(({ attempt, thread, run, evidence, edgeGeneration }) =>
+        ({ ...attempt, status: run.status, evidence, edgeGeneration, threadGeneration: thread._gen, runGeneration: run._gen })),
       accepted,
     },
   };
