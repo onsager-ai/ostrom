@@ -134,11 +134,12 @@ button, a, summary, [role="button"], [role="tab"] { -webkit-tap-highlight-color:
 .app.collapsed .sidebar :is(.brand, .nav-btn, .copy-btn) { justify-content: center; padding-inline: 0; width: 100% }
 .app > div {
   --topbar-content-height: 44px;
-  --topbar-height: calc(max(env(safe-area-inset-top, 0px), 10px) + var(--topbar-content-height) + 8px);
+  --topbar-min-height: calc(max(env(safe-area-inset-top, 0px), 10px) + var(--topbar-content-height) + 8px);
+  --topbar-height: var(--topbar-min-height);
 }
 .topbar {
   position: sticky; top: 0; z-index: 10; display: flex; align-items: center; justify-content: space-between; gap: 8px;
-  min-height: var(--topbar-height);
+  min-height: var(--topbar-min-height);
   padding: max(env(safe-area-inset-top, 0px), 10px) calc(20px + env(safe-area-inset-right)) 8px calc(20px + env(safe-area-inset-left));
   background: var(--canvas); border-bottom: none;
 }
@@ -1292,7 +1293,7 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
   :root[data-qa-tabbar-cap="14"] { --tabbar-inset: min(env(safe-area-inset-bottom, 0px), 14px) }
   .app, .app.collapsed { grid-template-columns: minmax(0, 1fr); min-height: 100% }
   .app > div {
-    --topbar-height: calc(env(safe-area-inset-top, 0px) + var(--topbar-content-height) + 12px);
+    --topbar-min-height: calc(env(safe-area-inset-top, 0px) + var(--topbar-content-height) + 12px);
     padding-top: var(--topbar-height);
   }
   .sidebar, .rail-toggle, .snapshot-actions { display: none }
@@ -2680,7 +2681,6 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
   const appShell = document.querySelector(".app > div");
   function syncTopbarHeight() {
     if (!topbar || !appShell || typeof topbar.getBoundingClientRect !== "function") return;
-    appShell.style.removeProperty("--topbar-height");
     const height = topbar.getBoundingClientRect().height;
     if (height > 0) appShell.style.setProperty("--topbar-height", `${Math.ceil(height)}px`);
   }

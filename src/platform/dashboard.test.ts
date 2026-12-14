@@ -1905,7 +1905,9 @@ test("Duhem #9 preview pins opaque mobile chrome and reserves the iOS safe areas
   assert.doesNotMatch(css, /\.(?:topbar|mobile-bar) \{[^}]*backdrop-filter/);
   assert.match(html, /"stroke-width": name === "back" \? "1\.5"/);
   assert.doesNotMatch(css, /(?:^|\n)\s*(?:html|body|#app)\s*\{[^}]*backdrop-filter/);
-  assert.match(css, /\.app > div \{[^}]*--topbar-height: calc\(env\(safe-area-inset-top, 0px\) \+ var\(--topbar-content-height\) \+ 12px\);\s*padding-top: var\(--topbar-height\)/);
+  assert.match(css, /\.app > div \{[^}]*--topbar-min-height: calc\(env\(safe-area-inset-top, 0px\) \+ var\(--topbar-content-height\) \+ 12px\);\s*padding-top: var\(--topbar-height\)/);
+  assert.match(css, /--topbar-height: var\(--topbar-min-height\)/);
+  assert.match(css, /\.topbar \{[^}]*min-height: var\(--topbar-min-height\)/);
   assert.match(css, /#page-title \{ font-size: 18px; line-height: 1\.15; font-weight: 700 \}/);
   assert.match(css, /\.topbar:has\(#back-btn:not\(\[hidden\]\)\) #page-title \{[^}]*overflow: visible; white-space: normal/);
   assert.match(css, /\.page-title \{[^}]*text-overflow: ellipsis; white-space: nowrap/);

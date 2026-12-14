@@ -1016,10 +1016,10 @@ async function navigationRule(page, { phone }) {
     ["#lane/release-engineering/workers", "lane-detail", "#lanes", "Lanes"],
     ["#lane/release-engineering/session/fixture-session", "lane-detail", "#lanes", "Lanes"],
     ["#lanes/topology/release-engineering", "lanes", "#lanes", "Lanes"],
-    ["#analytics/cost", "analytics", "#analytics", "Analytics"],
-    ["#analytics/quality", "analytics", "#analytics", "Analytics"],
-    ["#analytics/adoption", "analytics", "#analytics", "Analytics"],
-    ["#analytics/health", "analytics", "#analytics", "Analytics"],
+    ["#analytics/cost", "analytics", "#analytics", "Analytics", "Cost"],
+    ["#analytics/quality", "analytics", "#analytics", "Analytics", "Quality"],
+    ["#analytics/adoption", "analytics", "#analytics", "Analytics", "Adoption"],
+    ["#analytics/health", "analytics", "#analytics", "Analytics", "Health"],
     ["#factory", "factory", "#analytics", "Analytics"],
     ["#adoption", "adoption", "#analytics", "Analytics"],
     ["#adoption/product", "adoption", "#analytics", "Analytics"],
@@ -1034,6 +1034,16 @@ async function navigationRule(page, { phone }) {
   const back = page.locator("#back-btn");
   const breadcrumbs = page.locator("#breadcrumbs");
   const current = breadcrumbs.locator('[aria-current="page"]');
+  const pageTitle = page.locator("#page-title");
+  const topbar = page.locator(".topbar");
+  async function assertAnalyticsTab(name) {
+    if (page.viewportSize().width >= 1500) {
+      await topbar.getByRole("tablist", { name: "Analytics", exact: true })
+        .getByRole("tab", { name, exact: true, selected: true }).waitFor();
+    } else {
+      await button(topbar.locator(".analytics-page-picker"), name).waitFor();
+    }
+  }
   async function enter(hash, key) {
     await page.evaluate((href) => {
       const anchor = document.createElement("a");
@@ -1075,9 +1085,13 @@ async function navigationRule(page, { phone }) {
   for (const [hash, title, phoneTitle = title] of [...roots.slice(1), roots[0]]) {
     await enter(hash, hash.slice(1).split("/")[0]);
     await back.waitFor({ state: "hidden" });
-    await breadcrumbs.waitFor({ state: phone ? "hidden" : "visible" });
-    if (!phone) assert.equal(await current.innerText(), title);
-    else if (page.viewportSize().width === 390) {
+    const hasPickerTitle = hash === "#analytics" || hash === "#system";
+    await breadcrumbs.waitFor({ state: phone || hasPickerTitle ? "hidden" : "visible" });
+    if (!phone) {
+      if (hash === "#analytics") await assertAnalyticsTab("Delivery");
+      if (hash === "#system") await button(topbar.locator(".system-picker"), "System & Health · Hosts").waitFor();
+      assert.equal(await (hasPickerTitle ? pageTitle : current).innerText(), title, `${hash} title`);
+    } else if (page.viewportSize().width === 390) {
       const leading = await page.evaluate(() => {
         const label = document.querySelector(".topbar :is(.analytics-page-picker, .system-picker) .analytics-picker-btn span")
           ?? document.querySelector("#page-title");
@@ -1114,7 +1128,7 @@ async function navigationRule(page, { phone }) {
   const spacingIssues = spacingFindings(gaps.map(([page, top]) => ({ page, top })));
   assert.equal(spacingIssues.length, 0, spacingIssues.join("\n"));
   const url = new URL(page.url());
-  for (const [hash, key, parent, title] of drills) {
+  for (const [hash, key, parent, title, analyticsTab] of drills) {
     for (const direct of phone ? [true, false] : [true]) {
       if (direct) {
         const directUrl = new URL(hash, url);
@@ -1131,8 +1145,14 @@ async function navigationRule(page, { phone }) {
         const ancestor = breadcrumbs.locator(`a[href="${parent}"]`);
         await ancestor.waitFor();
         assert.equal(await ancestor.innerText(), title);
-        assert.equal(await current.innerText(), await page.locator("#page-title").innerText());
-        assert.notEqual(await current.innerText(), title);
+        const currentTitle = await current.innerText();
+        assert.equal(currentTitle, await pageTitle.innerText());
+        assert.notEqual(currentTitle, title);
+        if (analyticsTab) {
+          await current.waitFor({ state: "hidden" });
+          await assertAnalyticsTab(analyticsTab);
+          assert.equal(currentTitle, analyticsTab, `${hash} title`);
+        } else await current.waitFor({ state: "visible" });
       }
       await layout();
       await pressBack(page, "app", title);
@@ -2417,7 +2437,7 @@ export async function captureJourneys(browser, candidateUrl, output, { viewport,
       finishPayloads = monitorPollingPayloads(page, app.origin);
       const errors = [];
       if ([wave3Feeds, v32Surfaces, ownerDecisionExpiry, filterPersistence, homeDrillins, desktopTopbar].includes(check)) {
-        page.on("pageerror", (error) => errors.push(error.message));
+        page.on("pageerror", (error) => errors.push(`${new URL(page.url()).hash || page.url()}: ${error.message}`));
       }
       if (check === wave3Feeds || check === v32Surfaces) {
         page.on("console", (message) => { if (message.type() === "error") errors.push(message.text()); });
