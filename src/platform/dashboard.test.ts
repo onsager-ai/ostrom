@@ -1744,8 +1744,9 @@ test("Phone headings fold the remaining route controls and selecting an option c
   assert(view.querySelector(".factory-activity-head"));
 
   await go("#adoption/product");
-  pickPhoneMenu(title, "Adoption data", "Blog Views");
+  pickPhoneMenu(title, "Open-Source, Adoption data", "Blog Views");
   assert.equal(browser.hash, "#adoption/page");
+  assert.equal(title.querySelector(".analytics-picker-btn")?.getAttribute("aria-label"), "Blog Views, Adoption data");
 });
 
 test("Duhem #6 keeps the lane filter, detail tab and scroll on Back and reopen", async () => {

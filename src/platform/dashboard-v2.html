@@ -8812,6 +8812,7 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
   function adoptionView(target, { kind = "product", entry }) {
     const picker = phoneMenu("adoption-view-menu", "Adoption data", adoptionTabs, kind,
       (value) => openRoute(`#adoption/${value}`), { view: true });
+    picker.trigger.setAttribute("aria-label", `${picker.trigger.querySelector("span").textContent}, Adoption data`);
     picker.control.classList.add("analytics-page-picker");
     topbarMenu(picker, true);
     const tabs = group("nav", "subtabs adoption-tabs", ...adoptionTabs.map(([value, name]) => {
