@@ -408,8 +408,10 @@ async function requireTodayRange(page, phone) {
   if (phone) {
     await mobileAnalyticsRange(page, "Today").waitFor();
   } else {
-    const range = page.getByRole("group", { name: "Analytics time range" });
-    await range.getByRole("button", { name: "Today", exact: true, pressed: true }).waitFor();
+    const range = page.locator(".topbar .analytics-range-btn");
+    await range.getByText("Today", { exact: true }).waitFor();
+    const selected = page.locator('#analytics-mobile-ranges [aria-current="true"]');
+    assert.equal(await selected.textContent(), "Today");
   }
 }
 
@@ -883,11 +885,12 @@ async function v32Surfaces(page, { phone }) {
     }
   }
   async function analyticsTab(name) {
-    if (phone) {
-      await page.locator("#analytics-topbar-view .analytics-picker-btn").click();
+    const picker = page.locator(".analytics-page-picker .analytics-picker-btn");
+    if (await picker.isVisible()) {
+      await picker.click();
       await page.locator("#analytics-mobile-tabs").getByRole("menuitem", { name, exact: true }).click();
     } else {
-      await page.getByRole("tab", { name, exact: true }).click();
+      await page.getByRole("tablist", { name: "Analytics", exact: true }).getByRole("tab", { name, exact: true }).click();
     }
   }
   await link(page, "Lanes").click();
@@ -2165,6 +2168,7 @@ async function analyticsRangeClear(page, { phone }) {
   await openRange();
   const bounds = await clear.boundingBox();
   assert(bounds?.width >= 44 && bounds?.height >= 44, "Clear range should be a 44 px target");
+  assert.equal(await desktop.locator("summary").count(), 0);
   if (phone) {
     await assertFeedLayout(page, "#analytics-mobile-ranges", "button");
     await page.keyboard.press("End");
@@ -2251,6 +2255,7 @@ async function desktopTopbar(page, _options, state) {
   await rangeMenu.getByRole("menuitem", { name: "Custom", exact: true }).press("Enter");
   const from = page.getByLabel("From", { exact: true });
   await from.waitFor();
+  await assertFits(topbar.locator(".custom-bar"));
   await from.press("Escape");
   assert.equal(await range.evaluate((node) => node === document.activeElement), true);
 
@@ -2292,6 +2297,7 @@ async function desktopTopbar(page, _options, state) {
   ]) {
     await page.goto(`/${hash}`);
     await page.locator(selector).waitFor();
+    if (hash === "#adoption/product") await topbar.locator(".crumb-current").waitFor();
     await assertFits();
   }
 }
@@ -2365,7 +2371,8 @@ export async function captureJourneys(browser, candidateUrl, output, { viewport,
   }).format(now);
 
   const topbarWidths = viewport.width === 1744 || viewport.width === 1280 && viewport.height === 800;
-  const scheduled = topbarWidths ? [["desktop-topbar", "#analytics?range=7d&compare=on", desktopTopbar]] : [...journeys];
+  const scheduled = topbarWidths
+    ? [["desktop-topbar", "#analytics?range=7d&compare=on", desktopTopbar, { serviceWorkers: "block" }]] : [...journeys];
   if (!topbarWidths && [390, 1280].includes(viewport.width)) {
     scheduled.push(["analytics-range-clear", "#analytics", analyticsRangeClear], ...ostromOwnerJourneys);
   }

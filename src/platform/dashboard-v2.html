@@ -122,6 +122,7 @@ button, a, summary, [role="button"], [role="tab"] { -webkit-tap-highlight-color:
   .fleet-worker:hover, .fleet-idle-row:hover, .fleet-item:hover { background-color: var(--hover) }
   .orchestration-session:hover { background: var(--hover) }
   .lane-detail-tabs .analytics-range-btn:hover { background: var(--raised) }
+  .topbar .analytics-menu button:hover { background: var(--raised) }
   .fleet-lane-title:hover { text-decoration: underline }
   summary:hover { color: var(--ink) }
 }
@@ -1103,13 +1104,14 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
     padding: 4px; border: 1px solid var(--border); border-radius: var(--card-radius);
     background: var(--surface); box-shadow: 0 4px 12px var(--shadow-color);
   }
-  .topbar :is(.topbar-range .analytics-menu, .topbar-range .custom-bar) { inset-inline: auto 0 }
+  .topbar .analytics-picker.topbar-range { position: static }
+  .topbar .topbar-range :is(.analytics-menu, .custom-bar) { inset-inline: auto 20px }
   .topbar .analytics-menu { display: grid; min-width: 160px }
   .topbar .analytics-menu button {
     display: flex; align-items: center; justify-content: space-between; gap: 12px;
     min-height: 44px; padding-inline: 10px; font-size: 15px; text-align: start;
   }
-  .topbar .analytics-menu button:is(:hover, [aria-current]) { background: var(--raised) }
+  .topbar .analytics-menu button[aria-current] { background: var(--raised) }
   .topbar .analytics-menu button[aria-current]::after { content: "✓" }
   .topbar .analytics-info-popover { display: grid; gap: 6px; padding: 10px 12px }
   .topbar #delivery-source-freshness { position: relative }
@@ -1134,9 +1136,7 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
   .analytics-compare-reason { max-width: 22ch }
   .analytics-range-name { display: block }
   .analytics-range-caption { display: block; color: var(--muted); overflow-wrap: anywhere }
-  .topbar:has(.analytics-page-picker) .crumb-current,
-  .topbar:has(.analytics-page-picker) .breadcrumbs > [aria-hidden]:has(+ .crumb-current),
-  .topbar:has(.system-picker) .crumb-current { display: none }
+  .topbar:has(.analytics-switch, .system-picker) :is(.crumb-current, .breadcrumbs > [aria-hidden]:has(+ .crumb-current)) { display: none }
   .topbar .analytics-switch, .topbar .lane-detail-tabs .subtabs { display: none }
   .analytics-panel .analytics-intro,
   :is(#analytics-delivery, #analytics-cost) > .panel-body > .analytics-meta-note { display: none }
@@ -8556,7 +8556,7 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
       }
       laneSelect.addEventListener("change", () => selectLane(laneSelect.value));
       attachFilterClear(selected.entry, { keys: ["lane"], desktop: heading, label: "Lane",
-        isChanged: () => Boolean(slug), reset: () => selectLane("") });
+        isChanged: () => Boolean(render && slug), reset: () => selectLane("") });
       load(body, () => readLaneDirectory(), (result) => {
         health = result.health;
         const { parents, laneByAgent } = fleetScope(result.directory.map(({ lane }) => lane), health.agents);
@@ -8583,6 +8583,7 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
           panels.replaceChildren(entry ? topologyPanels(entry, parents, dependencies, inspect) : el("p", "No lanes recorded.", "fleet-meta"));
         };
         if (body.children[0] !== topology) body.replaceChildren(topology);
+        updateClearFilters(selected.entry);
         if (!inspector.open) render();
       });
       return;

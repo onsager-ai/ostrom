@@ -1797,7 +1797,7 @@ test("Surface filters restore from storage, honor the URL, and reset without add
   assert.equal(storage.has("ostrom-filter-v1:lanes"), false);
   assert.equal(browser.historyLength, historyLength);
   assert.equal(reset.hidden, true);
-  assert.equal(controls.querySelector(".clear-filters")?.hidden, true);
+  assert.equal(browser.element("view").querySelector(".fleet-filter")?.querySelector(".clear-filters")?.hidden, true);
   browser.navigate("#decisions?status=recent&lane=platform");
   await browserTurn();
   assert.equal(storage.get("ostrom-filter-v1:decisions"), "status=recent&lane=platform");
@@ -2542,7 +2542,7 @@ test("preview Adoption renders missing counts as a dash and preserves zero", asy
     const target = mockPreviewElement("div");
     functions.adoptionView(target, { kind });
     await new Promise<void>((resolve) => setImmediate(resolve));
-    const row = target.children[0]?.children[1]?.children[0]?.children[1];
+    const row = target.querySelector(".adoption-list")?.children[0]?.children[1];
     assert.deepEqual(row?.children.slice(1).map(({ textContent }) => textContent), ["—", "0"]);
   }
   assert.deepEqual(calls.map(({ path }) => path), Array(3).fill("/v1/adoption"));
@@ -2558,7 +2558,7 @@ test("preview Adoption hides Views 7d until any product has traffic data", async
     const target = mockPreviewElement("div");
     functions.adoptionView(target, { kind: "product" });
     await browserTurn();
-    const panel = target.children[0]!.children[1]!;
+    const panel = target.querySelector(".adoption-list")!;
     const [head, first] = panel.children[0]!.children;
     assert.deepEqual(head?.children.map(({ textContent }) => textContent), expected);
     assert.equal(first?.children.length, expected.length);
@@ -2571,7 +2571,7 @@ test("preview Adoption renders publication data as text and only links absolute 
   const safe = publicationEvent({ targetUrl: "http://example.test/release" });
   const unsafe = publicationEvent({ title: unsafeTitle, postedUrl: "java\tscript:alert(1)", targetUrl: "//example.test/release",
     postedAt: null });
-  const { functions, calls } = await previewFunctions(true, () => ({ publications: [safe, unsafe] }));
+  const { functions, calls, element } = await previewFunctions(true, () => ({ publications: [safe, unsafe] }));
   const target = mockPreviewElement("div");
   const selected = functions.route("#adoption/publication/ignored");
   assert.equal(selected.page, "adoption");
@@ -2579,7 +2579,7 @@ test("preview Adoption renders publication data as text and only links absolute 
   assert.equal(selected.key, undefined);
   functions.adoptionView(target, selected);
   await browserTurn();
-  const tabs = target.querySelector("nav");
+  const tabs = element("analytics-topbar-view").querySelector("nav");
   assert.deepEqual(tabs?.children.map(({ textContent }) => textContent), ["Open-Source", "Published Posts", "Publications", "Blog Views"]);
   assert.equal(tabs?.children[2]?.attrs.get("aria-current"), "page");
   const articles = target.querySelectorAll("article");
@@ -2614,14 +2614,14 @@ test("Decisions Pending leaves deferred records in All and every open item shows
     createdAt: new Date(Date.now() - 14 * 3_600_000).toISOString() };
   const deferred = { ...decisionInput, id: "fixture-deferred", title: "Deferred fixture", status: "deferred",
     createdAt: new Date(Date.now() - 3 * day).toISOString(), decidedAt: new Date(Date.now() - day).toISOString() };
-  const { functions } = await previewFunctions(true, (path) => path.startsWith("/v1/decisions?") ? [pending, deferred] : []);
+  const { functions, element } = await previewFunctions(true, (path) => path.startsWith("/v1/decisions?") ? [pending, deferred] : []);
   const target = mockPreviewElement("div");
   functions.decisionsView(target);
   await browserTurn();
   const list = () => previewNodes(target).filter(({ className }) => className === "inbox-item");
   assert.deepEqual(list().map((item) => item.children[0]?.textContent), ["Pending fixture"]);
   assert.match(previewText(list()[0]!), /opened 14h ago/);
-  await clickDecisionButton(target, "All");
+  await clickDecisionButton(element("analytics-topbar-view"), "All");
   assert.deepEqual(list().map((item) => item.children[0]?.textContent), ["Pending fixture", "Deferred fixture"]);
   assert.match(previewText(list()[1]!), /Deferred opened 3d ago deferred 1d ago/);
 });
@@ -6176,7 +6176,7 @@ test("Activity and Lane Detail stay usable when friction fails, and System retri
   await browserTurn();
   assert.equal(view.dataset.viewReady, "lane-detail");
   assert.match(previewText(view), /Approve cutover.*Friction unavailable right now\..*Route swap/);
-  controlTestButton(view, "Workers & Runs").events.get("click")?.();
+  controlTestButton(browser.element("analytics-topbar-view"), "Workers & Runs").events.get("click")?.();
   assert.match(previewText(view), /Active Runs Z Manager/);
 });
 
@@ -6572,8 +6572,7 @@ test("Lane directory and detail keep earlier goals and show scoped operations, a
   for (const label of [...goalLabels, "Open Decisions", "Policy Alerts", "Missing CI signal", alerts[3]!.summary,
     "Closed and draft PRs (2)", "2/5 checks failed"]) assert(detail.includes(label), label);
   assert.doesNotMatch(detail, /Other lane friction|Draft CI alert/);
-  const workers = previewNodes(view).find(({ textContent }) => textContent === "Workers & Runs");
-  assert(workers);
+  const workers = controlTestButton(browser.element("analytics-topbar-view"), "Workers & Runs");
   workers.events.get("click")?.();
   const assigned = previewText(view);
   assert.match(assigned, /Assigned Agents Z Manager Lane owner lane manager waiting Stalled run East A Worker worker active East/);
@@ -6612,7 +6611,7 @@ test("Fleet pins stalled lanes and opens the blocker from Session History", asyn
   browser.click(card);
   await browserTurn();
   assert(!view.querySelectorAll("button").some(({ textContent }) => textContent === "Inspect session"));
-  controlTestButton(view, "Workers & Runs").events.get("click")?.();
+  controlTestButton(browser.element("analytics-topbar-view"), "Workers & Runs").events.get("click")?.();
   mountedPanels(view).get("session-history")?.querySelector("button")?.events.get("click")?.();
   assert.equal(browser.element("fleet-lane-sheet").open, true);
   browser.element("fleet-sheet-tabs").children[0]?.events.get("click")?.();
@@ -6928,8 +6927,7 @@ test("Lanes prefers the newest unfinished goal over older unfinished and complet
   }, { hash: "#lanes" });
   await browserTurn();
   const view = browser.element("view");
-  const allLanes = browser.element("analytics-topbar-controls").querySelector(".fleet-filter")?.querySelectorAll("button").find(({ textContent }) => textContent === "All lanes");
-  assert(allLanes);
+  const allLanes = controlTestButton(view.querySelector(".fleet-filter")!, "All lanes");
   allLanes.events.get("click")?.();
   view.querySelectorAll("button").find((node) => node.getAttribute("aria-controls") === "lane-group-idle")?.events.get("click")?.();
   const labels = previewText(view);
@@ -7017,7 +7015,7 @@ test("Home links lane issues to Fleet, which keeps blockers, stale goals, and po
   assert(reviewCard);
   assert(reviewCard.classList.contains("fleet-attention"));
   assert.doesNotMatch(previewText(view), /Paused lane|Archived lane/);
-  controlTestButton(browser.element("analytics-topbar-controls").querySelector(".fleet-filter")!, "All lanes").events.get("click")?.();
+  controlTestButton(view.querySelector(".fleet-filter")!, "All lanes").events.get("click")?.();
   assert.match(previewText(view), /Paused and archived.*Paused lane.*Archived lane/);
   assert.match(previewText(view), /Needs attention \(\d\)/);
   view.querySelectorAll("button").find((node) => node.getAttribute("aria-controls") === "lane-group-idle")?.events.get("click")?.();
@@ -7264,17 +7262,17 @@ test("Lanes shows lane cards and the standalone Orchestration view filters track
   assert.match(previewText(controls), /Pair a T3 Code host in Control to start work/);
   assert.equal(browser.calls.filter(({ options }) => options.method === "POST").length, 0);
 
-  for (const [hash, expected] of [
-    ["#control", /Threads Machine Pairing Audit Trail/],
-    ["#settings", /Appearance Availability & Version/],
-    ["#decisions", /Approve cutover/],
-    ["#overview", /1 thing needs you.*Approve cutover.*Goals done/],
-    ["#lanes/topology/platform", /Lane topology/],
-    ["#lane/platform", /PRs & Merges.*Workers & Runs/],
+  for (const [hash, root, expected] of [
+    ["#control", browser.element("analytics-topbar-view"), /Threads Machine Pairing Audit Trail/],
+    ["#settings", view, /Appearance Availability & Version/],
+    ["#decisions", view, /Approve cutover/],
+    ["#overview", view, /1 thing needs you.*Approve cutover.*Goals done/],
+    ["#lanes/topology/platform", browser.element("crumb-current"), /Lane Topology/],
+    ["#lane/platform", browser.element("analytics-topbar-view"), /PRs & Merges.*Workers & Runs/],
   ] as const) {
     browser.navigate(hash);
     await browserTurn();
-    assert.match(previewText(view), expected, hash);
+    assert.match(previewText(root), expected, hash);
   }
   assert.equal(browser.element("back-btn").attrs.get("aria-label"), "Back to Lanes");
 });
@@ -7371,7 +7369,7 @@ test("Fleet shows lanes without sessions under All lanes", async () => {
   const view = browser.element("view");
   assert.match(previewText(view), /Running \(0\).*No lanes running.*Idle \(1\)/);
   assert.doesNotMatch(previewText(view), /Platform/);
-  controlTestButton(browser.element("analytics-topbar-controls").querySelector(".fleet-filter")!, "All lanes").events.get("click")?.();
+  controlTestButton(view.querySelector(".fleet-filter")!, "All lanes").events.get("click")?.();
   view.querySelectorAll("button").find((node) => node.getAttribute("aria-controls") === "lane-group-idle")?.events.get("click")?.();
   assert.match(previewText(view), /Platform Idle Ship the platform 2 of 4/);
 });
@@ -9661,10 +9659,11 @@ test("Control and Settings preserve deep links and older Settings aliases", asyn
   assert.deepEqual(mobile.map((node) => node.attrs.get("aria-current")), [undefined, undefined, undefined, "page"]);
   assert.equal(element("page-title").textContent, "Control");
   assert.equal(element("back-btn").hidden, true);
+  const tabs = element("analytics-topbar-view").querySelector(".control-tabs");
+  assert.deepEqual(tabs?.querySelectorAll("a").map(({ textContent }) => textContent), ["Threads", "Machine Pairing", "Audit Trail"]);
+  assert.equal(tabs?.children[1]?.attrs.get("aria-current"), "page");
   const labels = previewNodes(element("view")).map(({ textContent }) => textContent);
-  for (const label of ["Threads", "Machine Pairing", "Audit Trail", "Fixture machine", "Expiring in 18d", "Pair new machine"]) {
-    assert(labels.includes(label), label);
-  }
+  for (const label of ["Fixture machine", "Expiring in 18d", "Pair new machine"]) assert(labels.includes(label), label);
   const target = { action: "unlink", hostId: "fixture-host", secondStep: true };
   assert.equal((await functions.requestControlConfirmation(target)).confirmationToken, "fixture-confirmation");
   const request = calls.find(({ path }) => path === "/v1/m4/confirmations");
@@ -9744,6 +9743,8 @@ test("Duhem #8 System & Health keeps its title and pluralizes live runs across i
   const view = browser.element("view");
   const sections = view.querySelectorAll(".system-panel");
   const labels = ["Hosts", "Alerts", "Activity", "Digest", "Data Health"];
+  assert.deepEqual(sections.map((section) => [section.attrs.get("role"), section.attrs.get("aria-label")]),
+    labels.map((label) => ["region", label]));
   assert.deepEqual(sections.map(({ hidden }) => hidden), [false, true, true, true, true]);
   assert.match(previewText(sections[0]!), /Hosts.*East.*Metrics not connected yet\..*Ostrom Availability.*Source Freshness/);
   assert.match(previewText(sections[0]!), /1 live run\b/);

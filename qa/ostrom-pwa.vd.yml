@@ -372,6 +372,18 @@ flows:
       - uses: ui/click
         with: { locator: { css: 'a.fleet-card[href="#lane/release-engineering"]' } }
       - call: lane_detail_view_desktop
+      - call: session_inspector_desktop_sheet
+  session_inspector_tablet:
+    steps:
+      - uses: ui/click
+        with: { locator: { css: 'a.fleet-card[href="#lane/release-engineering"]' } }
+      - uses: ui/click
+        with: { locator: { css: '.topbar .lane-detail-tabs button[aria-label="Lane detail"]' } }
+      - uses: ui/click
+        with: { locator: { css: '#lane-detail-menu [role="menuitem"]:text-is("Workers & Runs")' } }
+      - call: session_inspector_desktop_sheet
+  session_inspector_desktop_sheet:
+    steps:
       - uses: ui/click
         with: { locator: { css: '#view .band-group:has(h2:text-is("Session History")) button.fleet-action' } }
       - uses: ui/click
@@ -1005,7 +1017,7 @@ criteria:
         steps:
           - *tablet_light
           - *load_lanes
-          - call: session_inspector_desktop
+          - call: session_inspector_tablet
           - call: session_inspector
           - *settled
           - *width
@@ -1017,7 +1029,7 @@ criteria:
         steps:
           - *tablet_dark
           - *load_lanes
-          - call: session_inspector_desktop
+          - call: session_inspector_tablet
           - call: session_inspector
           - *settled
           - *width
