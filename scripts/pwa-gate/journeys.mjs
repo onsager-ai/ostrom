@@ -2177,12 +2177,28 @@ async function analyticsRangeClear(page, { phone }) {
     await page.keyboard.press("End");
     assert.equal(await clear.evaluate((node) => node === document.activeElement), true);
     assert.equal(await desktopClear.isVisible(), false);
+  } else {
+    const sevenDays = button(range, "7d");
+    await sevenDays.evaluate((node) => window.scrollBy(0, node.getBoundingClientRect().bottom + 8));
+    assert(await sevenDays.evaluate((node) => node.getBoundingClientRect().bottom <= 0),
+      "The desktop range controls must be scrolled above the viewport before clearing");
+    const headerAction = await desktopClear.boundingBox();
+    assert(headerAction && headerAction.y >= 0 && headerAction.y + headerAction.height <= page.viewportSize().height,
+      "The sticky desktop Clear range must remain in the viewport");
   }
   await clear.press("Enter");
   await page.waitForURL((url) => url.hash === (phone ? "#analytics" : "#analytics?compare=on"));
   const defaultRange = phone ? mobileAnalyticsRange(page, "7d") : range.getByRole("button", { name: "7d", exact: true, pressed: true });
   await defaultRange.waitFor();
   assert.equal(await defaultRange.evaluate((node) => node === document.activeElement), true);
+  if (!phone) {
+    assert(await defaultRange.evaluate((node) => {
+      const { top, bottom } = node.getBoundingClientRect();
+      const header = document.querySelector("header.topbar").getBoundingClientRect();
+      const tabs = document.querySelector(".analytics-switch-sticky").getBoundingClientRect();
+      return top >= Math.max(header.bottom, tabs.bottom) && bottom <= window.innerHeight;
+    }), "The focused desktop range must be fully visible below both sticky bars");
+  }
   await merged.getByText("20", { exact: true }).waitFor();
   await openRange("7d");
   assert.equal(await compare.getAttribute(compareState), phone ? "false" : "true");
@@ -2202,6 +2218,15 @@ async function analyticsRangeClear(page, { phone }) {
     }
     await tabs.getByRole("tab", { name: "Delivery", exact: true }).click();
     await clear.waitFor();
+    await page.locator('#rail-nav a[href="#home"]').click();
+    await at(page, "#home");
+    assert.equal(await page.locator(".analytics-clear-range").count(), 0, "Home must have no stale Analytics range action");
+    assert.equal(await button(page, "Clear range").count(), 0);
+    await pressBack(page, "browser");
+    await at(page, "#analytics?compare=off&range=30d", "analytics");
+    assert.equal(await button(range, "30d").getAttribute("aria-pressed"), "true");
+    await desktopClear.waitFor();
+    assert.equal(await button(page, "Clear range").count(), 1, "Back must restore a single desktop range action");
     const viewport = page.viewportSize();
     await page.setViewportSize({ width: 390, height: 844 });
     await mobileAnalyticsRange(page, "30d").click();
@@ -2210,10 +2235,14 @@ async function analyticsRangeClear(page, { phone }) {
     await page.setViewportSize(viewport);
     await desktopClear.waitFor();
     assert.equal(await menuClear.isVisible(), false);
+    await page.evaluate(() => window.scrollTo(0, 0));
+    const scrollBeforeClear = await page.evaluate(() => window.scrollY);
     await clear.press("Enter");
     await at(page, "#analytics?compare=off", "analytics");
     assert.equal(await compare.getAttribute(compareState), "false");
     assert.equal(await defaultRange.evaluate((node) => node === document.activeElement), true);
+    assert.equal(await page.evaluate(() => window.scrollY), scrollBeforeClear,
+      "Clearing a desktop range that is already visible must preserve the scroll position");
     await page.evaluate((key) => localStorage.setItem(key, "off"), pref);
   }
 

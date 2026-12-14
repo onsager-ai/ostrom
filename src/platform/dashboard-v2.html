@@ -6595,7 +6595,15 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
     target.append(switcher, body);
     const clearRange = button("Clear range", () => {
       resetRange(state.compare ? "on" : "off");
-      range.querySelector('[aria-pressed="true"]').focus({ preventScroll: true });
+      const selected = range.querySelector('[aria-pressed="true"]');
+      const rect = selected.getBoundingClientRect();
+      const headerBottom = topbar.getBoundingClientRect().bottom;
+      const tabs = switcher.getBoundingClientRect();
+      if (rect.top < Math.max(headerBottom, tabs.bottom) || rect.bottom > window.innerHeight) {
+        // Leave room for the focus outline below the sticky tabs.
+        window.scrollTo(0, window.scrollY + rect.top - headerBottom - tabs.height - 4);
+      }
+      selected.focus({ preventScroll: true });
     }, "btn-ghost analytics-clear-range desktop-only");
     analyticsTopbarControls.append(clearRange);
     const menuClearRange = addPickerClear(rangeMenu, resetRange, "Clear range");
