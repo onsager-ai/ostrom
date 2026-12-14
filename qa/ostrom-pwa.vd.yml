@@ -133,7 +133,7 @@ flows:
   lanes_filter_desktop:
     steps:
       - uses: ui/click
-        with: { locator: { css: '#view .fleet-filter button:text-is("All lanes")' } }
+        with: { locator: { css: '.topbar .fleet-filter button:text-is("All lanes")' } }
   lanes:
     steps:
       - uses: ui/assert-element

@@ -8602,9 +8602,10 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
     const filters = responsiveSegments("lane-filter-menu", "Lane filter", laneFilters, filter, applyLaneFilter, "seg fleet-filter");
     attachSegmentClear(entry, "filter", filters);
     topbarMenu(filters.picker);
+    analyticsTopbarControls.append(filters.desktop);
     const tasks = group("section", "band stack task-board");
     const renderTasks = tasksBoard(tasks, entry);
-    body.append(filters.desktop, catalog, tasks);
+    body.append(catalog, tasks);
     let taskSnapshot;
 
     function render() {

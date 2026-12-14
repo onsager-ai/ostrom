@@ -1088,6 +1088,7 @@ async function navigationRule(page, { phone }) {
     const hasPickerTitle = hash === "#analytics" || hash === "#system";
     await breadcrumbs.waitFor({ state: phone || hasPickerTitle ? "hidden" : "visible" });
     if (!phone) {
+      if (hash === "#lanes") await topbar.getByRole("group", { name: "Lane filter", exact: true }).waitFor();
       if (hash === "#analytics") await assertAnalyticsTab("Delivery");
       if (hash === "#system") await button(topbar.locator(".system-picker"), "System & Health · Hosts").waitFor();
       assert.equal(await (hasPickerTitle ? pageTitle : current).innerText(), title, `${hash} title`);

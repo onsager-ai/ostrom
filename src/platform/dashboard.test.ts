@@ -1797,7 +1797,7 @@ test("Surface filters restore from storage, honor the URL, and reset without add
   assert.equal(storage.has("ostrom-filter-v1:lanes"), false);
   assert.equal(browser.historyLength, historyLength);
   assert.equal(reset.hidden, true);
-  assert.equal(browser.element("view").querySelector(".fleet-filter")?.querySelector(".clear-filters")?.hidden, true);
+  assert.equal(controls.querySelector(".fleet-filter")?.querySelector(".clear-filters")?.hidden, true);
   browser.navigate("#decisions?status=recent&lane=platform");
   await browserTurn();
   assert.equal(storage.get("ostrom-filter-v1:decisions"), "status=recent&lane=platform");
@@ -6929,7 +6929,7 @@ test("Lanes prefers the newest unfinished goal over older unfinished and complet
   }, { hash: "#lanes" });
   await browserTurn();
   const view = browser.element("view");
-  const allLanes = controlTestButton(view.querySelector(".fleet-filter")!, "All lanes");
+  const allLanes = controlTestButton(browser.element("analytics-topbar-controls").querySelector(".fleet-filter")!, "All lanes");
   allLanes.events.get("click")?.();
   view.querySelectorAll("button").find((node) => node.getAttribute("aria-controls") === "lane-group-idle")?.events.get("click")?.();
   const labels = previewText(view);
@@ -7017,7 +7017,7 @@ test("Home links lane issues to Fleet, which keeps blockers, stale goals, and po
   assert(reviewCard);
   assert(reviewCard.classList.contains("fleet-attention"));
   assert.doesNotMatch(previewText(view), /Paused lane|Archived lane/);
-  controlTestButton(view.querySelector(".fleet-filter")!, "All lanes").events.get("click")?.();
+  controlTestButton(browser.element("analytics-topbar-controls").querySelector(".fleet-filter")!, "All lanes").events.get("click")?.();
   assert.match(previewText(view), /Paused and archived.*Paused lane.*Archived lane/);
   assert.match(previewText(view), /Needs attention \(\d\)/);
   view.querySelectorAll("button").find((node) => node.getAttribute("aria-controls") === "lane-group-idle")?.events.get("click")?.();
@@ -7215,7 +7215,7 @@ test("Lanes shows lane cards and the standalone Orchestration view filters track
   await browserTurn();
   assert.equal(view.querySelector(".subtabs"), undefined);
   assert.equal(view.querySelector('a[href="#orchestration"]'), undefined);
-  assert.match(previewText(view.querySelector(".fleet-filter")!), /Active All lanes/);
+  assert.match(previewText(browser.element("analytics-topbar-controls").querySelector(".fleet-filter")!), /Active All lanes/);
   assert.equal(view.querySelector(".pulse-hero"), undefined);
   const rail = browser.element("rail-secondary").children.find(({ href }) => href === "#orchestration")!;
   const more = browser.element("mobile-nav").children[3]!;
@@ -7371,7 +7371,7 @@ test("Fleet shows lanes without sessions under All lanes", async () => {
   const view = browser.element("view");
   assert.match(previewText(view), /Running \(0\).*No lanes running.*Idle \(1\)/);
   assert.doesNotMatch(previewText(view), /Platform/);
-  controlTestButton(view.querySelector(".fleet-filter")!, "All lanes").events.get("click")?.();
+  controlTestButton(browser.element("analytics-topbar-controls").querySelector(".fleet-filter")!, "All lanes").events.get("click")?.();
   view.querySelectorAll("button").find((node) => node.getAttribute("aria-controls") === "lane-group-idle")?.events.get("click")?.();
   assert.match(previewText(view), /Platform Idle Ship the platform 2 of 4/);
 });
