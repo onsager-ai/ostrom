@@ -1113,7 +1113,7 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
     min-height: 44px; padding-inline: 10px; font-size: 15px; text-align: start;
   }
   .topbar .analytics-menu button[aria-current] { background: var(--raised) }
-  .topbar .analytics-menu button[aria-current]::after { content: "✓" }
+  .topbar .analytics-menu button[aria-current]::after { content: "✓" / "" }
   .topbar .analytics-info-popover { display: grid; gap: 6px; padding: 10px 12px }
   .topbar #delivery-source-freshness { position: relative }
   .topbar #delivery-source-freshness .stale-dot-btn {
@@ -1129,6 +1129,8 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
   .analytics-info-popover :is(p, .muted) { font-size: 15px }
   .topbar .topbar-range .custom-bar { display: grid; gap: 8px; padding: 12px }
   .topbar-range .custom-bar .lineup { justify-content: space-between }
+  .topbar-range .custom-bar :is(.btn-primary, .description) { font-size: 16px }
+  .topbar-range .custom-bar input:not(:focus) { border-color: var(--muted) }
   .topbar-range .custom-bar .btn-primary { justify-self: end }
   .topbar-range .custom-bar [role="status"]:empty { display: none }
   .analytics-range { gap: 6px; font-size: 15px; white-space: normal }
