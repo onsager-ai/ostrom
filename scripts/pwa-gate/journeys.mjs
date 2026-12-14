@@ -2288,7 +2288,7 @@ async function desktopTopbar(page, _options, state) {
   await pressBack(page, "app", "Lanes");
   await at(page, "#lanes");
   for (const [hash, selector] of [
-    ["#system?tab=alerts", ".topbar .system-alert-count"],
+    ["#system?tab=alerts", ".topbar .system-picker .system-alert-count"],
     ["#lanes/topology/release-engineering", ".topbar .fleet-picker"],
     ["#decisions", ".topbar .inbox-head"],
     ["#control", ".topbar .control-tabs"],
