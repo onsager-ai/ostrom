@@ -937,6 +937,10 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
 }
 .analytics-tab svg { width: 18px; height: 18px; flex: none }
 .analytics-topbar-view, .analytics-topbar-controls { display: none }
+.analytics-topbar-controls > .analytics-clear-range { font-size: 15px }
+@media (width > 720px) {
+  .analytics-topbar-controls:has(> .analytics-clear-range:not([hidden])) { display: flex; flex: none }
+}
 .analytics-panel, .analytics-body, .analytics-controls { display: grid; gap: 12px; min-width: 0; font-size: 15px }
 .analytics-panel :is(.muted, .description, .pill, h3, .kpi-lbl, .kpi-foot, .unit, .formula-pop, button, .link-more, summary) { font-size: 15px }
 .analytics-panel h2 { font-size: 17px }
@@ -6461,6 +6465,7 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
       if (index < 3 && !slots[index].contains(controls)) slots[index].append(controls);
       tabMenu.select(index);
       rangeMenu.control.hidden = index >= 3;
+      updateRangeClear();
       updateCompare();
       updateInfo();
       if (changed) toggleInfo(false);
@@ -6519,13 +6524,14 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
       selectRange(key);
       if (key === "custom") window.scrollTo(0, 0);
     }, rangeCompare);
+    rangeMenu.control.classList.add("phone-only");
     rangeMenu.select(state.range);
-    function resetRange() {
-      const { range: defaultRange, compare: defaultCompare } = surfaceFilters(entry.hash)[1];
-      state.compare = defaultCompare === "on";
+    function resetRange(compare = surfaceFilters(entry.hash)[1].compare) {
+      const { range: defaultRange } = surfaceFilters(entry.hash)[1];
+      state.compare = compare === "on";
       for (const input of custom.querySelectorAll("input")) acceptField(input, input.value = input.defaultValue);
       selectRange(defaultRange);
-      updateFilters(entry, { range: null, compare: null, from: null, to: null });
+      updateFilters(entry, { range: null, compare, from: null, to: null });
       redrawCompare();
     }
     const qualityOptions = [["all", "All"], ["failing", "Failing open PRs"]];
@@ -6588,17 +6594,18 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
     body.append(...containers);
     target.append(switcher, body);
     const clearRange = button("Clear range", () => {
-      resetRange();
+      resetRange(state.compare ? "on" : "off");
       range.querySelector('[aria-pressed="true"]').focus({ preventScroll: true });
-    }, "btn-ghost");
+    }, "btn-ghost analytics-clear-range desktop-only");
+    analyticsTopbarControls.append(clearRange);
     const menuClearRange = addPickerClear(rangeMenu, resetRange, "Clear range");
     function updateRangeClear() {
       const defaults = surfaceFilters(entry.hash)[1];
-      clearRange.hidden = menuClearRange.hidden = ["range", "from", "to"].every((key) => selection(entry, key) === defaults[key]);
+      menuClearRange.hidden = ["range", "from", "to"].every((key) => selection(entry, key) === defaults[key]);
+      clearRange.hidden = state.active >= 3 || menuClearRange.hidden;
     }
     entry.filterClears.set("range,from,to", updateRangeClear);
-    updateRangeClear();
-    const desktopRange = group("div", "analytics-range", range, compare, clearRange);
+    const desktopRange = group("div", "analytics-range", range, compare);
     attachFilterClear(entry, { keys: ["tab"], picker: tabMenu, desktop: switcher, label: "Analytics tab",
       reset: () => selectTab(0, true) });
     controls.append(desktopRange, custom, desktopInfo);

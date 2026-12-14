@@ -2144,7 +2144,10 @@ const ostromOwnerJourneys = [
 async function analyticsRangeClear(page, { phone }) {
   const menu = page.locator("#analytics-mobile-ranges");
   const desktop = page.locator(".analytics-range");
-  const clear = phone ? menu.getByRole("menuitem", { name: "Clear range", exact: true }) : button(desktop, "Clear range");
+  const headerControls = page.locator("header.topbar #analytics-topbar-controls");
+  const desktopClear = button(headerControls, "Clear range");
+  const menuClear = menu.getByRole("menuitem", { name: "Clear range", exact: true });
+  const clear = phone ? menuClear : desktopClear;
   const compare = phone ? menu.getByRole("menuitemcheckbox", { name: "Compare prior period", exact: true }) : button(desktop, "Compare prior");
   const compareState = phone ? "aria-checked" : "aria-pressed";
   const range = page.getByRole("group", { name: "Analytics time range", exact: true });
@@ -2173,23 +2176,52 @@ async function analyticsRangeClear(page, { phone }) {
     await assertFeedLayout(page, "#analytics-mobile-ranges", "button");
     await page.keyboard.press("End");
     assert.equal(await clear.evaluate((node) => node === document.activeElement), true);
+    assert.equal(await desktopClear.isVisible(), false);
   }
   await clear.press("Enter");
-  await page.waitForURL((url) => url.hash === "#analytics");
+  await page.waitForURL((url) => url.hash === (phone ? "#analytics" : "#analytics?compare=on"));
   const defaultRange = phone ? mobileAnalyticsRange(page, "7d") : range.getByRole("button", { name: "7d", exact: true, pressed: true });
   await defaultRange.waitFor();
   assert.equal(await defaultRange.evaluate((node) => node === document.activeElement), true);
   await merged.getByText("20", { exact: true }).waitFor();
   await openRange("7d");
-  assert.equal(await compare.getAttribute(compareState), "false");
+  assert.equal(await compare.getAttribute(compareState), phone ? "false" : "true");
   assert.equal(await page.evaluate((key) => localStorage.getItem(key), pref), "off");
   assert.equal(await clear.isVisible(), false);
+
+  if (!phone) {
+    assert.equal(await headerControls.boundingBox(), null, "An inactive desktop Clear range must take up no space");
+    await page.evaluate((key) => localStorage.setItem(key, "on"), pref);
+    await compare.click();
+    assert.equal(await compare.getAttribute(compareState), "false");
+    await button(range, "30d").click();
+    const tabs = page.getByRole("tablist", { name: "Analytics", exact: true });
+    for (const name of ["Adoption", "Health"]) {
+      await tabs.getByRole("tab", { name, exact: true }).click();
+      assert.equal(await headerControls.boundingBox(), null, `${name} must have no desktop range controls`);
+    }
+    await tabs.getByRole("tab", { name: "Delivery", exact: true }).click();
+    await clear.waitFor();
+    const viewport = page.viewportSize();
+    await page.setViewportSize({ width: 390, height: 844 });
+    await mobileAnalyticsRange(page, "30d").click();
+    await menuClear.waitFor();
+    assert.equal(await desktopClear.isVisible(), false);
+    await page.setViewportSize(viewport);
+    await desktopClear.waitFor();
+    assert.equal(await menuClear.isVisible(), false);
+    await clear.press("Enter");
+    await at(page, "#analytics?compare=off", "analytics");
+    assert.equal(await compare.getAttribute(compareState), "false");
+    assert.equal(await defaultRange.evaluate((node) => node === document.activeElement), true);
+    await page.evaluate((key) => localStorage.setItem(key, "off"), pref);
+  }
 
   await enter("#analytics/quality?range=custom&from=2026-12-02&to=2026-12-05&compare=on&filter=failing&target=failing-prs");
   await page.getByLabel("From", { exact: true }).waitFor();
   await openRange("Custom");
   await clear.click();
-  await page.waitForURL((url) => url.hash === "#analytics/quality?filter=failing");
+  await page.waitForURL((url) => url.hash === (phone ? "#analytics/quality?filter=failing" : "#analytics/quality?compare=on&filter=failing"));
   await heading(page.locator("#analytics-quality"), "Failing Open PRs").waitFor();
   await page.getByLabel("From", { exact: true }).waitFor({ state: "hidden" });
   await openRange("7d");
