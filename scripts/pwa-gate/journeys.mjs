@@ -1141,7 +1141,7 @@ async function navigationRule(page, { phone }) {
         await enter(hash, key);
       }
       await back.waitFor({ state: phone ? "visible" : "hidden" });
-      if (phone) await assertDrillHeader(page, title);
+      if (phone) await assertDrillHeader(page, title, analyticsTab);
       else {
         const ancestor = breadcrumbs.locator(`a[href="${parent}"]`);
         await ancestor.waitFor();
@@ -1155,6 +1155,7 @@ async function navigationRule(page, { phone }) {
           assert.equal(currentTitle, analyticsTab, `${hash} title`);
         } else await current.waitFor({ state: "visible" });
       }
+      if (analyticsTab) assert.equal(await page.title(), `${analyticsTab} · Ostrom`, `${hash} browser title`);
       await layout();
       await pressBack(page, "app", title);
       await at(page, parent, parent.startsWith("#adoption/") ? "adoption" : undefined);

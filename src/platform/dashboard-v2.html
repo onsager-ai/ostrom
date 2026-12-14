@@ -10119,7 +10119,7 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
     if (ownerLogItem) return ownerLogItem === "gaps" ? "Capture gaps" : "Owner Log entry";
     if (slug) return "Lane";
     if (topologySlug !== undefined) return "Lane Topology";
-    if (page === "analytics" && tab) return words(tab);
+    if (page === "analytics" && tab) return analyticsTabs.find(([label]) => label.toLowerCase() === tab)[0];
     if (page === "adoption" && !key) return adoptionTabs.find(([value]) => value === (kind ?? hashParams(hash).get("tab")))?.[1] ?? adoptionTabs[0][1];
     return routes[page];
   }
