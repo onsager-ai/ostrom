@@ -117,12 +117,11 @@ export async function ownerSpendContext(page, { phone, timeZone }, state) {
   const costContext = [];
   for (const [range, period] of [["today", "Today"], ["7d", "7d"]]) {
     await openCost(page, range);
-    const rangeControl = phone
-      ? page.locator(".topbar .analytics-range-btn > span:first-child")
-      : page.locator(`${cost} .analytics-range .seg button[aria-pressed="true"]`);
-    const selected = (await rangeControl.innerText()).trim();
-    const zone = phone ? selected.split(" · ")[1] : (await page.locator(`${cost} .cost-zone`).innerText()).trim();
-    assert.equal(selected, phone ? `${period} · ${timeZone}` : period);
+    const rangeControl = page.locator(".topbar .analytics-range-btn");
+    const label = await rangeControl.locator(phone ? "> span:first-child" : ".analytics-range-name").innerText();
+    const zone = phone ? label.split(" · ")[1]
+      : (await rangeControl.locator(".analytics-range-caption").innerText()).split(" · ").at(-1);
+    assert.equal(label, phone ? `${period} · ${timeZone}` : period);
     assert.equal(zone, timeZone);
 
     const header = await visibleCopy(page, `.topbar, ${cost} > .analytics-panel-head`);

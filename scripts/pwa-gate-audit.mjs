@@ -112,7 +112,8 @@ const flows = [
   ["analytics", "#analytics", async (page, label) => {
     await page.locator('#view[data-view-ready="analytics"]').waitFor();
     if (fixture && label === "candidate") {
-      await page.locator('#analytics-delivery[data-freshness-state="stale"] .stale-dot-btn').waitFor();
+      await page.locator('#analytics-delivery[data-freshness-state="stale"]').waitFor();
+      await page.locator("#delivery-source-freshness .stale-dot-btn").waitFor();
     }
   }],
   ["lane-detail", releaseRoute, async (page, label) => {
@@ -147,8 +148,8 @@ const flows = [
   }],
   ["system", "#system", async (page) => {
     await page.locator('#view[data-view-ready="system"]').waitFor();
-    if (page.viewportSize().width <= 720) {
-      await page.locator("#analytics-topbar-view button").first().click();
+    if (await page.locator(".system-picker .analytics-picker-btn").isVisible()) {
+      await page.locator(".system-picker .analytics-picker-btn").click();
       await page.locator("#system-mobile-sections").getByRole("menuitem", { name: /^Digest/ }).click();
     } else await page.getByRole("tab", { name: "Digest", exact: true }).click();
     await page.getByRole("heading", { name: "Owner Digest", exact: true }).waitFor();
@@ -320,7 +321,7 @@ if (!candidateUrl || !output || !candidateSha || !baseSha || !process.env.DUHEM_
 
 const viewports = [[360, 800], [390, 844], [430, 932], [728, 900], [1280, 900]];
 const journeyViewports = viewports.filter(([width]) => [360, 390, 430, 1280].includes(width));
-const journeySizes = [...journeyViewports, [1440, 900]];
+const journeySizes = [...journeyViewports, [1440, 900], [1280, 800], [1744, 900]];
 const colorSchemes = ["light", "dark"];
 function statesFor(selectedFlows, widths) {
   return selectedFlows.flatMap(([flow, hash, settle]) => widths.flatMap(([width, height]) => {
@@ -342,10 +343,11 @@ const webkitStates = statesFor(flows.filter(([flow]) => ["home", "lanes", "analy
 
 // Earlier dashboard versions have one scrolling page. Their Analytics sample is already complete.
 async function inspectAnalyticsTabs(page, state, label, visual) {
-  const tabList = page.locator('#view .analytics-switch[role="tablist"]');
+  const tabList = page.getByRole("tablist", { name: "Analytics", exact: true });
   const picker = page.locator(".analytics-picker-btn");
-  const mobile = await picker.isVisible();
-  if (!mobile && !(await tabList.isVisible())) return;
+  const sectionMenu = await picker.isVisible();
+  const phone = page.viewportSize().width <= 720;
+  if (!sectionMenu && !(await tabList.isVisible())) return;
   const inspectTab = async (name) => {
     if (!visual) return;
     const audit = await page.evaluate(inspectPage);
@@ -353,7 +355,7 @@ async function inspectAnalyticsTabs(page, state, label, visual) {
   };
   const range = page.getByRole("group", { name: "Analytics time range" });
   const selectRange = async (name) => {
-    if (mobile) {
+    if (await page.locator(".analytics-range-btn").isVisible()) {
       await page.locator(".analytics-range-btn").click();
       await inspectTab("Delivery · range menu");
       await page.getByRole("menuitem", { name, exact: true }).click();
@@ -361,7 +363,7 @@ async function inspectAnalyticsTabs(page, state, label, visual) {
     }
     await range.getByRole("button", { name, exact: true }).click();
   };
-  if (mobile) {
+  if (phone) {
     if (label === "candidate") {
       const rangeButton = page.locator(".analytics-range-btn");
       await rangeButton.click();
@@ -392,7 +394,7 @@ async function inspectAnalyticsTabs(page, state, label, visual) {
     await daily.waitFor();
   }
   for (const name of ["Cost", "Quality", "Adoption", ...(label === "candidate" ? ["Health"] : [])]) {
-    if (mobile) {
+    if (sectionMenu) {
       await picker.click();
       await inspectTab(`${name} · tab menu`);
       await page.getByRole("menuitem", { name, exact: true }).click();
@@ -426,12 +428,10 @@ async function inspectAnalyticsTabs(page, state, label, visual) {
       if (await cost.locator(".data-health, .live-semon-spend").count()) {
         throw new Error("Spend diagnostics belong in System Data Health");
       }
-      if (mobile) {
-        const info = page.getByRole("button", { name: "About this tab", exact: true });
-        await info.click();
-        if (copy.test(await page.locator("#analytics-mobile-info").innerText())) throw new Error("Cost info contains technical pricing copy");
-        await info.click();
-      }
+      const info = page.getByRole("button", { name: "About this tab", exact: true });
+      await info.click();
+      if (copy.test(await page.locator("#analytics-mobile-info").innerText())) throw new Error("Cost info contains technical pricing copy");
+      await info.click();
     }
     if (name === "Cost") {
       await selectRange("Today");
@@ -537,12 +537,12 @@ async function inspectAnalyticsParity(page, tab) {
   }
   if (tab === "delivery") {
     if (await chart.locator("button[data-repository]").count()) throw new Error("Today offered inconsistent repository totals");
-    const freshness = panel.locator("#delivery-source-freshness button");
+    const freshness = page.locator("#delivery-source-freshness button");
     await freshness.focus();
-    await panel.locator("#delivery-source-freshness .stale-dot-detail").waitFor();
+    await page.locator("#delivery-source-freshness .stale-dot-detail").waitFor();
     if (!(await freshness.innerText()).trim()) throw new Error("Delivery freshness label is hidden");
     await freshness.press("Escape");
-    await panel.locator("#delivery-source-freshness .stale-dot-detail").waitFor({ state: "hidden" });
+    await page.locator("#delivery-source-freshness .stale-dot-detail").waitFor({ state: "hidden" });
     await page.getByRole("button", { name: "About this tab" }).click();
     const info = page.locator("#analytics-mobile-info");
     await info.getByText(/3 PRs merged so far through 2026-12-04 22:20/).waitFor();
@@ -776,7 +776,7 @@ async function lanesRoundTrip(page) {
 
 async function systemFreshness(page) {
   await page.locator('.pulse-stats a[href="#system?target=uptime"]').click();
-  const visibleHosts = page.getByRole("tabpanel", { name: "Hosts", exact: true });
+  const visibleHosts = page.locator("#system-hosts");
   for (const name of ["host-alpha", "host-beta", "host-control"]) {
     await visibleHosts.getByRole("heading", { name, exact: true }).waitFor();
   }
@@ -900,8 +900,8 @@ async function capture(browser, label, url, states, visual = true) {
       if (analyticsTab) {
         state.ordinary = await page.locator(`#analytics-${analyticsTab} > .panel-body`).evaluate((body) => ({
           route: location.hash.split("?")[0],
-          range: document.querySelector('.analytics-range [aria-pressed="true"]')?.textContent
-            ?? document.querySelector('#analytics-mobile-ranges [aria-current="true"]')?.textContent,
+          range: document.querySelector('#analytics-mobile-ranges [aria-current="true"]')?.textContent
+            ?? document.querySelector('.analytics-range .seg [aria-pressed="true"]')?.textContent,
           compare: document.querySelector(".analytics-toggle")?.getAttribute("aria-pressed"),
           infoClosed: document.querySelector("#analytics-mobile-info")?.hidden === true && !document.querySelector(".analytics-info[open]"),
           headings: [...body.querySelectorAll("h2")].map((node) => node.textContent),

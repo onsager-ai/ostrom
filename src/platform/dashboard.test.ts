@@ -1797,7 +1797,7 @@ test("Surface filters restore from storage, honor the URL, and reset without add
   assert.equal(storage.has("ostrom-filter-v1:lanes"), false);
   assert.equal(browser.historyLength, historyLength);
   assert.equal(reset.hidden, true);
-  assert.equal(controls.querySelector(".clear-filters")?.hidden, true);
+  assert.equal(controls.querySelector(".fleet-filter")?.querySelector(".clear-filters")?.hidden, true);
   browser.navigate("#decisions?status=recent&lane=platform");
   await browserTurn();
   assert.equal(storage.get("ostrom-filter-v1:decisions"), "status=recent&lane=platform");
@@ -1811,7 +1811,7 @@ test("Filter edits keep path tabs out of the query and restore their titles", as
   const { responseFor } = operationsFixture();
   const browser = await previewFunctions(true, responseFor, { hash: "#analytics/cost?range=today&tab=cost" });
   await browserTurn();
-  controlTestButton(browser.element("view"), "30d").events.get("click")?.();
+  controlTestButton(browser.element("analytics-topbar-controls"), "30d").events.get("click")?.();
   assert.equal(browser.hash, "#analytics/cost?range=30d");
   assert.equal(browser.functions.titleFor("#adoption?tab=post"), "Published Posts");
 });
@@ -1905,7 +1905,9 @@ test("Duhem #9 preview pins opaque mobile chrome and reserves the iOS safe areas
   assert.doesNotMatch(css, /\.(?:topbar|mobile-bar) \{[^}]*backdrop-filter/);
   assert.match(html, /"stroke-width": name === "back" \? "1\.5"/);
   assert.doesNotMatch(css, /(?:^|\n)\s*(?:html|body|#app)\s*\{[^}]*backdrop-filter/);
-  assert.match(css, /\.app > div \{[^}]*--topbar-height: calc\(env\(safe-area-inset-top, 0px\) \+ var\(--topbar-content-height\) \+ 12px\);\s*padding-top: var\(--topbar-height\)/);
+  assert.match(css, /\.app > div \{[^}]*--topbar-min-height: calc\(env\(safe-area-inset-top, 0px\) \+ var\(--topbar-content-height\) \+ 12px\);\s*padding-top: var\(--topbar-height\)/);
+  assert.match(css, /--topbar-height: var\(--topbar-min-height\)/);
+  assert.match(css, /\.topbar \{[^}]*min-height: var\(--topbar-min-height\)/);
   assert.match(css, /#page-title \{ font-size: 18px; line-height: 1\.15; font-weight: 700 \}/);
   assert.match(css, /\.topbar:has\(#back-btn:not\(\[hidden\]\)\) #page-title \{[^}]*overflow: visible; white-space: normal/);
   assert.match(css, /\.page-title \{[^}]*text-overflow: ellipsis; white-space: nowrap/);
@@ -2542,7 +2544,7 @@ test("preview Adoption renders missing counts as a dash and preserves zero", asy
     const target = mockPreviewElement("div");
     functions.adoptionView(target, { kind });
     await new Promise<void>((resolve) => setImmediate(resolve));
-    const row = target.children[0]?.children[1]?.children[0]?.children[1];
+    const row = target.querySelector(".adoption-list")?.children[0]?.children[1];
     assert.deepEqual(row?.children.slice(1).map(({ textContent }) => textContent), ["—", "0"]);
   }
   assert.deepEqual(calls.map(({ path }) => path), Array(3).fill("/v1/adoption"));
@@ -2558,7 +2560,7 @@ test("preview Adoption hides Views 7d until any product has traffic data", async
     const target = mockPreviewElement("div");
     functions.adoptionView(target, { kind: "product" });
     await browserTurn();
-    const panel = target.children[0]!.children[1]!;
+    const panel = target.querySelector(".adoption-list")!;
     const [head, first] = panel.children[0]!.children;
     assert.deepEqual(head?.children.map(({ textContent }) => textContent), expected);
     assert.equal(first?.children.length, expected.length);
@@ -2571,7 +2573,7 @@ test("preview Adoption renders publication data as text and only links absolute 
   const safe = publicationEvent({ targetUrl: "http://example.test/release" });
   const unsafe = publicationEvent({ title: unsafeTitle, postedUrl: "java\tscript:alert(1)", targetUrl: "//example.test/release",
     postedAt: null });
-  const { functions, calls } = await previewFunctions(true, () => ({ publications: [safe, unsafe] }));
+  const { functions, calls, element } = await previewFunctions(true, () => ({ publications: [safe, unsafe] }));
   const target = mockPreviewElement("div");
   const selected = functions.route("#adoption/publication/ignored");
   assert.equal(selected.page, "adoption");
@@ -2579,7 +2581,7 @@ test("preview Adoption renders publication data as text and only links absolute 
   assert.equal(selected.key, undefined);
   functions.adoptionView(target, selected);
   await browserTurn();
-  const tabs = target.querySelector("nav");
+  const tabs = element("analytics-topbar-view").querySelector("nav");
   assert.deepEqual(tabs?.children.map(({ textContent }) => textContent), ["Open-Source", "Published Posts", "Publications", "Blog Views"]);
   assert.equal(tabs?.children[2]?.attrs.get("aria-current"), "page");
   const articles = target.querySelectorAll("article");
@@ -2614,14 +2616,14 @@ test("Decisions Pending leaves deferred records in All and every open item shows
     createdAt: new Date(Date.now() - 14 * 3_600_000).toISOString() };
   const deferred = { ...decisionInput, id: "fixture-deferred", title: "Deferred fixture", status: "deferred",
     createdAt: new Date(Date.now() - 3 * day).toISOString(), decidedAt: new Date(Date.now() - day).toISOString() };
-  const { functions } = await previewFunctions(true, (path) => path.startsWith("/v1/decisions?") ? [pending, deferred] : []);
+  const { functions, element } = await previewFunctions(true, (path) => path.startsWith("/v1/decisions?") ? [pending, deferred] : []);
   const target = mockPreviewElement("div");
   functions.decisionsView(target);
   await browserTurn();
   const list = () => previewNodes(target).filter(({ className }) => className === "inbox-item");
   assert.deepEqual(list().map((item) => item.children[0]?.textContent), ["Pending fixture"]);
   assert.match(previewText(list()[0]!), /opened 14h ago/);
-  await clickDecisionButton(target, "All");
+  await clickDecisionButton(element("analytics-topbar-view"), "All");
   assert.deepEqual(list().map((item) => item.children[0]?.textContent), ["Pending fixture", "Deferred fixture"]);
   assert.match(previewText(list()[1]!), /Deferred opened 3d ago deferred 1d ago/);
 });
@@ -2657,11 +2659,9 @@ test("Analytics switches between five accessible panels with shared range contro
   const browser = await previewFunctions(true, operationsFixture().responseFor, { hash: "#analytics" });
   await browserTurn();
   const view = browser.element("view");
-  const wrapper = view.children[0];
-  const switcher = wrapper?.children[0];
-  assert.equal(wrapper?.className, "analytics-switch-sticky");
+  const switcher = browser.element("analytics-topbar-view").querySelector(".analytics-switch");
   assert.equal(switcher?.attrs.get("role"), "tablist");
-  const tabs = analyticsTabsOf(view);
+  const tabs = analyticsTabsOf(browser.element("analytics-topbar-view"));
   const panels = analyticsPanelsOf(view);
   assert.deepEqual(tabs.map((tab) => tab.attrs.get("aria-label")), ["Delivery", "Cost", "Quality", "Adoption", "Health"]);
   const activate = (index: number) => {
@@ -2680,9 +2680,11 @@ test("Analytics switches between five accessible panels with shared range contro
   activate(0);
   const [delivery, cost, quality, adoption] = panels;
   assert(delivery && cost && quality && adoption);
-  const rangeControls = delivery.querySelector(".analytics-controls");
+  const rangeControls = browser.element("analytics-topbar-controls").querySelector(".analytics-range");
   assert(rangeControls);
-  const rangeOptions = rangeControls.querySelector(".seg")?.querySelectorAll("button").map(({ textContent }) => textContent);
+  const rangeOptions = rangeControls.querySelector(".analytics-menu")?.querySelectorAll("button")
+    .filter((item) => item.getAttribute("role") === "menuitem" && item.textContent !== "Clear range")
+    .map(({ textContent }) => textContent);
   assert.deepEqual(rangeOptions, ["Today", "24h", "7d", "30d", "Custom"]);
   const compare = rangeControls.querySelector(".analytics-toggle");
   assert.equal(compare?.attrs.get("aria-pressed"), "true");
@@ -2694,7 +2696,7 @@ test("Analytics switches between five accessible panels with shared range contro
   activate(1);
   assert.equal(browser.scrollY, 0);
   assert.equal(browser.focused, tabs[1]);
-  assert.equal(cost.querySelector(".analytics-controls"), rangeControls);
+  assert.equal(browser.element("analytics-topbar-controls").querySelector(".analytics-range"), rangeControls);
   assert.deepEqual(cost.querySelectorAll(".analytics-multiple").map(({ dataset }) => dataset.metric), []);
   assert.match(previewText(cost), /Spend Unavailable.*Spend ratios unavailable — spend data hasn’t arrived/);
   assert.doesNotMatch(previewText(cost), /Drivers|Overview|Normalized/);
@@ -2705,7 +2707,6 @@ test("Analytics switches between five accessible panels with shared range contro
   }
 
   const html = await readFile(new URL("./dashboard-v2.html", import.meta.url), "utf8");
-  assert.match(html, /\.analytics-switch-sticky \{[^}]*position: sticky; top: var\(--analytics-top\); z-index: 4; background: var\(--canvas\)/);
   assert.match(html, /\.analytics-switch \{[^}]*grid-template-columns: repeat\(5, minmax\(44px, 1fr\)\)/);
   assert.match(html, /\.analytics-switch button \{[^}]*min-width: 44px; min-height: 44px; font-size: 15px/);
   assert.doesNotMatch(html, /analytics-mobile-bar/);
@@ -2768,7 +2769,7 @@ test("Delivery marks the 08 hour unavailable when one of three hosts last synced
   assert.equal(data.ownerInteractionsPerUnit.observedThroughAt, "2026-12-04T08:00:00.000Z");
   const browser = await previewFunctions(true, fixture.responseFor, { hash: "#analytics", globals: fixture.globals, timeZone: "UTC" });
   await browserTurn();
-  const range = browser.element("view").querySelector(".seg")?.querySelectorAll("button");
+  const range = browser.element("analytics-topbar-controls").querySelector(".analytics-menu")?.querySelectorAll("button");
   range?.find(({ textContent }) => textContent === "24h")?.events.get("click")?.();
   await browserTurn();
   const cards = analyticsPanelsOf(browser.element("view"))[0]?.querySelectorAll(".kpi-cell") ?? [];
@@ -2857,10 +2858,9 @@ test("phone Analytics shows a single title and shares range and comparison setti
   assert.equal(previewText(picker), "Cost ▾");
   assert.equal(previewText(range), "7d · UTC ▾");
   assert.equal(range.getAttribute("aria-label"), "7d · UTC, Compare prior period on");
-  assert.equal(analyticsTabsOf(view)[1]?.attrs.get("aria-selected"), "true");
+  assert.equal(analyticsTabsOf(browser.element("analytics-topbar-view"))[1]?.attrs.get("aria-selected"), "true");
   assert.equal(tabItems[1]?.attrs.get("aria-current"), "true");
   assert.equal(compare.attrs.get("aria-checked"), "true");
-  assert.equal(cost.querySelector(".analytics-toggle")?.attrs.get("aria-pressed"), "true");
   range.events.get("click")?.();
   Reflect.apply(ranges.events.get("keydown")!, null,
     [{ key: "End", target: browser.focused, preventDefault() {} }]);
@@ -2868,7 +2868,6 @@ test("phone Analytics shows a single title and shares range and comparison setti
   compare.events.get("click")?.();
   assert.equal(compare.attrs.get("aria-checked"), "false");
   assert.equal(range.getAttribute("aria-label"), "7d · UTC, Compare prior period off");
-  assert.equal(cost.querySelector(".analytics-toggle")?.attrs.get("aria-pressed"), "false");
 
   rangeItems[0]?.events.get("click")?.();
   await browserTurn();
@@ -3093,7 +3092,11 @@ test("viewer zone flows through Home, Analytics and the IndexedDB snapshot keys"
   assert(delivery && cost && adoption);
   assert.match(previewText(delivery), /Days in Asia\/Shanghai, UTC\+8/);
   assert.match(previewText(delivery), /Inspecting 2026-12-02.* · Asia\/Shanghai, UTC\+8/);
-  assert.equal(cost.querySelector(".analytics-panel-head")?.querySelector(".cost-zone")?.textContent, "UTC");
+  const header = browser.element("analytics-topbar-controls");
+  const tabs = analyticsTabsOf(browser.element("analytics-topbar-view"));
+  tabs[1]?.events.get("click")?.();
+  assert.match(header.querySelector(".analytics-range-caption")?.textContent ?? "", / · UTC$/);
+  tabs[0]?.events.get("click")?.();
   assert.doesNotMatch(previewText(cost.querySelector(".panel-body")!), /Days in UTC \(daily spend rollups\)/);
   assert.match(previewText(adoption), /Days in UTC \(GitHub Traffic API\)/);
   for (const path of ["/v1/factory?range=7d&tz=Asia%2FShanghai", "/v1/analytics/summary?tz=Asia%2FShanghai",
@@ -3103,9 +3106,9 @@ test("viewer zone flows through Home, Analytics and the IndexedDB snapshot keys"
   }
   assert(!cache.state.records.has("/v1/dashboard"));
 
-  const ranges = delivery.querySelector(".seg")?.querySelectorAll("button");
+  const ranges = header.querySelector(".analytics-menu")?.querySelectorAll("button");
   ranges?.find(({ textContent }) => textContent === "Custom")?.events.get("click")?.();
-  const form = delivery.querySelector(".custom-bar");
+  const form = header.querySelector(".custom-bar");
   const [from, to] = form?.querySelectorAll("input") ?? [];
   assert(form && from && to);
   from.value = "2026-12-02";
@@ -3117,7 +3120,8 @@ test("viewer zone flows through Home, Analytics and the IndexedDB snapshot keys"
   }
   ranges?.find(({ textContent }) => textContent === "24h")?.events.get("click")?.();
   await browserTurn();
-  assert.equal(cost.querySelector(".analytics-panel-head")?.querySelector(".cost-zone")?.textContent, timeZone);
+  tabs[1]?.events.get("click")?.();
+  assert.match(header.querySelector(".analytics-range-caption")?.textContent ?? "", new RegExp(` · ${timeZone}$`));
   assert.doesNotMatch(previewText(cost.querySelector(".panel-body")!), /Hours in Asia\/Shanghai/);
 
   const css = (await readFile(new URL("./dashboard-v2.html", import.meta.url), "utf8")).split("<style>")[1]?.split("</style>")[0] ?? "";
@@ -3157,7 +3161,7 @@ test("phone Analytics shortens scrub dates and moves the active tab’s metadata
   assert.deepEqual(meta(), ["Days in Asia/Shanghai, UTC+8"]);
   assert.equal(delivery.querySelector(".analytics-compare-note"), undefined);
 
-  const tabs = analyticsTabsOf(view);
+  const tabs = analyticsTabsOf(browser.element("analytics-topbar-view"));
   tabs[1]?.events.get("click")?.();
   assert.equal(info.hidden, true);
   about.events.get("click")?.();
@@ -3200,18 +3204,18 @@ test("Delivery renders all six measures once and scrubs every chart from any buc
   next.events.get("click")?.();
   assert.equal(previous.disabled, false);
 
-  const compare = delivery.querySelector(".analytics-toggle");
+  const header = browser.element("analytics-topbar-controls");
+  const compare = header.querySelector(".analytics-toggle");
   compare?.events.get("click")?.();
   assert.equal(compare?.attrs.get("aria-pressed"), "false");
   assert.equal(delivery.querySelector(".analytics-scrub-full")?.textContent, "Inspecting 2026-11-28 · UTC");
-  const ranges = delivery.querySelector(".seg")?.querySelectorAll("button") ?? [];
+  const ranges = header.querySelector(".analytics-menu")?.querySelectorAll("button") ?? [];
   ranges.find(({ textContent }) => textContent === "24h")?.events.get("click")?.();
   await browserTurn();
   assert(browser.calls.some(({ path }) => path === "/v1/analytics/summary?range=24h"));
-  assert.equal(compare?.hidden, true);
-  const cost = analyticsPanelsOf(view)[1];
-  analyticsTabsOf(view)[1]?.events.get("click")?.();
-  assert.equal(cost?.querySelector(".seg")?.querySelectorAll("button")[1]?.attrs.get("aria-pressed"), "true");
+  assert.equal(compare?.disabled, true);
+  analyticsTabsOf(browser.element("analytics-topbar-view"))[1]?.events.get("click")?.();
+  assert.equal(ranges.find(({ textContent }) => textContent === "24h")?.attrs.get("aria-current"), "true");
 });
 
 test("Analytics draws partial bars and lines and only compares complete days in the headlines", async (t) => {
@@ -3421,17 +3425,17 @@ test("preview Factory ignores superseded and detached range responses", async ()
   const store = PlatformStore.open(":memory:");
   const latest = store.readFactoryMetricsForRange({ range: "7d" }, "2026-11-28T13:00:00Z");
   store.close();
-  const { functions, calls } = await previewFunctions(true, (path) => {
+  const { functions, calls, element } = await previewFunctions(true, (path) => {
     if (path.endsWith("range=7d")) return initial.promise;
     if (path.endsWith("range=14d")) return detached.promise;
     return latest;
   });
   const target = mockPreviewElement("div");
   functions.rangeArea(target);
-  const controls = target.children[0];
-  const output = target.children[2];
+  const controls = element("analytics-topbar-controls");
+  const output = target.children[1];
   assert(controls && output);
-  controls.children[0]?.events.get("click")?.();
+  controlTestButton(controls, "24h").events.get("click")?.();
   await new Promise<void>((resolve) => setImmediate(resolve));
   assert.match(output.children[0]?.className ?? "", /kpi-grid/);
   const rendered = output.children[0];
@@ -3439,7 +3443,7 @@ test("preview Factory ignores superseded and detached range responses", async ()
   await new Promise<void>((resolve) => setImmediate(resolve));
   assert.equal(output.children[0], rendered);
 
-  controls.children[2]?.events.get("click")?.();
+  controlTestButton(controls, "14d").events.get("click")?.();
   const loading = output.children[0];
   assert.equal(loading?.textContent, "Loading Factory activity…");
   output.isConnected = false;
@@ -3848,7 +3852,9 @@ test("Analytics panels load independently and Cost retains only the current quer
   assert.deepEqual([...panels.keys()], ["delivery", "cost", "quality", "adoption", "health"]);
   const cost = panels.get("cost")!;
   const body = cost.querySelector(".panel-body")!;
-  const date = cost.querySelector(".custom-bar")!.querySelector("input")!;
+  const header = browser.element("analytics-topbar-controls");
+  controlTestButton(header, "Custom").events.get("click")?.();
+  const date = header.querySelector(".custom-bar")!.querySelector("input")!;
   const values = () => body.querySelectorAll(".kpi-val").slice(0, 4).map(({ textContent }) => textContent);
   const refresh = () => browser.element("refresh-view").events.get("click")?.();
   date.focus();
@@ -3908,11 +3914,11 @@ test("Analytics panels load independently and Cost retains only the current quer
   refresh();
   const older = browser.calls.filter(({ path }) => path === "/v1/factory?range=7d").at(-1)!;
   factoryAmount = 36;
-  controlTestButton(cost, "30d").events.get("click")?.();
+  controlTestButton(header, "30d").events.get("click")?.();
   assert.equal(older.options.signal?.aborted, true);
   assert.equal(mountedPanels(view).get("cost"), cost);
   assert.equal(cost.querySelector(".panel-body"), body);
-  assert.equal(cost.querySelector(".custom-bar")?.querySelector("input"), date);
+  assert.equal(header.querySelector(".custom-bar")?.querySelector("input"), date);
   assert.equal(hasSkeleton(body), true);
   assert.deepEqual(values(), []);
 
@@ -4694,7 +4700,7 @@ test("Duhem #3 Home opens Delivery and Cost on Today in the viewer time zone", a
   browser.click(goals);
   await browserTurn();
   const delivery = analyticsPanelsOf(view)[0]!;
-  assert.equal(controlTestButton(view, "Today").attrs.get("aria-pressed"), "true");
+  assert.equal(controlTestButton(browser.element("analytics-topbar-controls"), "Today").attrs.get("aria-current"), "true");
   const deliveryValue = (target: string) => delivery.querySelectorAll("[data-drill-target]")
     .find(({ dataset }) => dataset.drillTarget === target)?.querySelector(".kpi-val")?.textContent;
   assert.equal(deliveryValue("goals-done"), "0");
@@ -4709,7 +4715,7 @@ test("Duhem #3 Home opens Delivery and Cost on Today in the viewer time zone", a
   browser.click(spendTile);
   await browserTurn();
   const spend = () => analyticsPanelsOf(view)[1]?.querySelector(".kpi-cell");
-  assert.equal(controlTestButton(view, "Today").attrs.get("aria-pressed"), "true");
+  assert.equal(controlTestButton(browser.element("analytics-topbar-controls"), "Today").attrs.get("aria-current"), "true");
   assert.equal(analyticsPanelsOf(view)[1]?.hidden, false);
   assert.match(previewText(spend()!), /^Today's spend \$123\.45/);
   todayPricedUsd = 0;
@@ -4719,7 +4725,7 @@ test("Duhem #3 Home opens Delivery and Cost on Today in the viewer time zone", a
   browser.click(browser.element("mobile-nav").children[2]!);
   await browserTurn();
   assert.equal(browser.hash, "#analytics?range=today&tab=cost");
-  assert.equal(controlTestButton(view, "Today").attrs.get("aria-pressed"), "true");
+  assert.equal(controlTestButton(browser.element("analytics-topbar-controls"), "Today").attrs.get("aria-current"), "true");
 });
 
 test("Home Recent switches ranges, marks exactly what was loaded, and reopens incident detail", async (t) => {
@@ -5427,7 +5433,7 @@ test("Home summarizes lane issues quietly and opens owner alert details in place
   browser.click(spend);
   await browserTurn();
   assert.equal(browser.hash, "#analytics/cost?range=today&target=spend");
-  assert.equal(analyticsTabsOf(view)[1]?.attrs.get("aria-selected"), "true");
+  assert.equal(analyticsTabsOf(browser.element("analytics-topbar-view"))[1]?.attrs.get("aria-selected"), "true");
 });
 
 test("Home puts critical host and budget alerts ahead of watch rows", async () => {
@@ -6151,7 +6157,8 @@ test("Activity and Lane Detail stay usable when friction fails, and System retri
   const activityText = previewText(activity);
   for (const label of ["external-run", "Open Waits", "Ship it?", "Route swap"]) assert(activityText.includes(label), label);
   assert.equal(activity.querySelector(".load-error"), undefined);
-  controlTestButton(view, "Alerts").events.get("click")?.();
+  browser.element("analytics-topbar-view").querySelectorAll("button")
+    .find((item) => item.children[0]?.textContent === "Alerts")?.events.get("click")?.();
   assert.equal(alerts.hidden, false);
   assert.match(previewText(alerts), /Real failure stop/);
   assert.match(previewText(alerts), /Friction unavailable right now\./);
@@ -6171,7 +6178,7 @@ test("Activity and Lane Detail stay usable when friction fails, and System retri
   await browserTurn();
   assert.equal(view.dataset.viewReady, "lane-detail");
   assert.match(previewText(view), /Approve cutover.*Friction unavailable right now\..*Route swap/);
-  controlTestButton(view, "Workers & Runs").events.get("click")?.();
+  controlTestButton(browser.element("analytics-topbar-view"), "Workers & Runs").events.get("click")?.();
   assert.match(previewText(view), /Active Runs Z Manager/);
 });
 
@@ -6209,7 +6216,8 @@ test("fresh System Activity renders before friction settles and retries the fail
   assert.equal(activity.hidden, false);
   assert.match(previewText(activity), /Active Runs external-run/);
   assert.equal(activity.querySelector(".load-error"), undefined);
-  controlTestButton(view, "Alerts").events.get("click")?.();
+  browser.element("analytics-topbar-view").querySelectorAll("button")
+    .find((item) => item.children[0]?.textContent === "Alerts")?.events.get("click")?.();
   assert.equal(alerts.hidden, false);
   assert.match(previewText(alerts), /Real failure stop.*Friction unavailable right now\./);
   assert.match(browser.element("snapshot-banner").textContent, /Some panels are unavailable/);
@@ -6566,8 +6574,7 @@ test("Lane directory and detail keep earlier goals and show scoped operations, a
   for (const label of [...goalLabels, "Open Decisions", "Policy Alerts", "Missing CI signal", alerts[3]!.summary,
     "Closed and draft PRs (2)", "2/5 checks failed"]) assert(detail.includes(label), label);
   assert.doesNotMatch(detail, /Other lane friction|Draft CI alert/);
-  const workers = previewNodes(view).find(({ textContent }) => textContent === "Workers & Runs");
-  assert(workers);
+  const workers = controlTestButton(browser.element("analytics-topbar-view"), "Workers & Runs");
   workers.events.get("click")?.();
   const assigned = previewText(view);
   assert.match(assigned, /Assigned Agents Z Manager Lane owner lane manager waiting Stalled run East A Worker worker active East/);
@@ -6606,7 +6613,7 @@ test("Fleet pins stalled lanes and opens the blocker from Session History", asyn
   browser.click(card);
   await browserTurn();
   assert(!view.querySelectorAll("button").some(({ textContent }) => textContent === "Inspect session"));
-  controlTestButton(view, "Workers & Runs").events.get("click")?.();
+  controlTestButton(browser.element("analytics-topbar-view"), "Workers & Runs").events.get("click")?.();
   mountedPanels(view).get("session-history")?.querySelector("button")?.events.get("click")?.();
   assert.equal(browser.element("fleet-lane-sheet").open, true);
   browser.element("fleet-sheet-tabs").children[0]?.events.get("click")?.();
@@ -6631,7 +6638,7 @@ test("Fleet pins stalled lanes and opens the blocker from Session History", asyn
   const focused = previewNodes(view).find(({ className }) => className.includes("fleet-focused"));
   assert(focused);
   assert.match(previewText(focused), /^Platform Manager/);
-  const desktopTabs = view.querySelector(".lane-detail-tabs")?.querySelector(".desktop-only");
+  const desktopTabs = browser.element("analytics-topbar-view").querySelector(".lane-detail-tabs")?.querySelector(".desktop-only");
   assert.equal(desktopTabs?.children.find(({ textContent }) => textContent === "Workers & Runs")?.attrs.get("aria-pressed"), "true");
 });
 
@@ -6922,8 +6929,7 @@ test("Lanes prefers the newest unfinished goal over older unfinished and complet
   }, { hash: "#lanes" });
   await browserTurn();
   const view = browser.element("view");
-  const allLanes = browser.element("analytics-topbar-controls").querySelector(".fleet-filter")?.querySelectorAll("button").find(({ textContent }) => textContent === "All lanes");
-  assert(allLanes);
+  const allLanes = controlTestButton(browser.element("analytics-topbar-controls").querySelector(".fleet-filter")!, "All lanes");
   allLanes.events.get("click")?.();
   view.querySelectorAll("button").find((node) => node.getAttribute("aria-controls") === "lane-group-idle")?.events.get("click")?.();
   const labels = previewText(view);
@@ -7187,7 +7193,7 @@ test("Fleet Topology keeps unmatched sessions flat and only shows recorded cross
   assert.equal(browser.element("inspector-topology").href, "#lanes/topology/platform");
   browser.element("inspector-close").events.get("click")?.();
   assert.equal(previewText(browser.element("inspector-data")), "");
-  const picker = topology.querySelector("select");
+  const picker = browser.element("analytics-topbar-view").querySelector("select");
   assert(picker);
   picker.value = "release";
   picker.events.get("change")?.();
@@ -7258,17 +7264,17 @@ test("Lanes shows lane cards and the standalone Orchestration view filters track
   assert.match(previewText(controls), /Pair a T3 Code host in Control to start work/);
   assert.equal(browser.calls.filter(({ options }) => options.method === "POST").length, 0);
 
-  for (const [hash, expected] of [
-    ["#control", /Threads Machine Pairing Audit Trail/],
-    ["#settings", /Appearance Availability & Version/],
-    ["#decisions", /Approve cutover/],
-    ["#overview", /1 thing needs you.*Approve cutover.*Goals done/],
-    ["#lanes/topology/platform", /Lane topology/],
-    ["#lane/platform", /PRs & Merges.*Workers & Runs/],
+  for (const [hash, root, expected] of [
+    ["#control", browser.element("analytics-topbar-view"), /Threads Machine Pairing Audit Trail/],
+    ["#settings", view, /Appearance Availability & Version/],
+    ["#decisions", view, /Approve cutover/],
+    ["#overview", view, /1 thing needs you.*Approve cutover.*Goals done/],
+    ["#lanes/topology/platform", browser.element("crumb-current"), /Lane Topology/],
+    ["#lane/platform", browser.element("analytics-topbar-view"), /PRs & Merges.*Workers & Runs/],
   ] as const) {
     browser.navigate(hash);
     await browserTurn();
-    assert.match(previewText(view), expected, hash);
+    assert.match(previewText(root), expected, hash);
   }
   assert.equal(browser.element("back-btn").attrs.get("aria-label"), "Back to Lanes");
 });
@@ -7606,8 +7612,10 @@ test("clean foreground reload accepts both default and previously applied custom
   const { responseFor, globals } = analyticsFixture(t);
   for (const range of ["custom", "custom&from=2026-11-20&to=2026-11-28"]) {
     const setup = await shellUpdateBrowser(`#analytics?range=${range}`, responseFor, { globals });
-    const { browser, view, reload, announce, foreground } = setup;
-    const form = view.querySelector(".custom-bar")!;
+    const { browser, reload, announce, foreground } = setup;
+    const header = browser.element("analytics-topbar-controls");
+    controlTestButton(header, "Custom").events.get("click")?.();
+    const form = header.querySelector(".custom-bar")!;
     assert.equal(form.hidden, false);
     for (const field of form.querySelectorAll("input")) {
       assert.match(String(field.value), /^\d{4}-\d{2}-\d{2}$/);
@@ -7627,8 +7635,10 @@ test("clean foreground reload accepts both default and previously applied custom
 test("unapplied custom dates defer foreground reload until applied, reverted, or hidden under a preset", async (t) => {
   const { responseFor, globals } = analyticsFixture(t);
   for (const action of ["apply", "revert", "preset"]) {
-    const { browser, view, reload, announce, foreground } = await shellUpdateBrowser("#analytics?range=custom", responseFor, { globals });
-    const form = view.querySelector(".custom-bar")!;
+    const { browser, reload, announce, foreground } = await shellUpdateBrowser("#analytics?range=custom", responseFor, { globals });
+    const header = browser.element("analytics-topbar-controls");
+    controlTestButton(header, "Custom").events.get("click")?.();
+    const form = header.querySelector(".custom-bar")!;
     const start = form.querySelector("input")!;
     editField(start, "2026-11-20");
     announce();
@@ -7642,7 +7652,7 @@ test("unapplied custom dates defer foreground reload until applied, reverted, or
       assert.equal(start.defaultValue, start.value);
     } else if (action === "revert") editField(start, String(start.defaultValue));
     else {
-      controlTestButton(view.querySelector(".analytics-range")!, "7d").events.get("click")?.();
+      controlTestButton(header, "7d").events.get("click")?.();
       assert.equal(form.hidden, true);
     }
     assert.equal(browser.reloads, 0, "editing and applying do not immediately reload the page");
@@ -7763,8 +7773,10 @@ test("Control host changes stay clean and a thread message defers updates until 
 
 test("Factory custom dates start clean and protect an unapplied date edit", async (t) => {
   const { responseFor, globals } = analyticsFixture(t);
-  const { browser, view } = await shellUpdateBrowser("#factory?range=custom", responseFor, { globals });
-  const field = view.querySelector(".custom-bar")!.querySelector("input")!;
+  const { browser } = await shellUpdateBrowser("#factory?range=custom", responseFor, { globals });
+  const header = browser.element("analytics-topbar-controls");
+  controlTestButton(header, "Custom").events.get("click")?.();
+  const field = header.querySelector(".custom-bar")!.querySelector("input")!;
   assert.equal(browser.functions.isUpdateBusy(), false);
   editField(field, "2026-11-20");
   assert.equal(browser.functions.isUpdateBusy(), true);
@@ -7775,13 +7787,16 @@ test("Factory custom dates start clean and protect an unapplied date edit", asyn
 test("clearing and reopening a custom range leaves Analytics and Factory ready for updates", async (t) => {
   const { responseFor, globals } = analyticsFixture(t);
   for (const [surface, menuId] of [["analytics", "analytics-mobile-ranges"], ["factory", "factory-range-menu"]] as const) {
-    const { browser, view, messages, changeController, foreground } =
+    const { browser, messages, changeController, foreground } =
       await shellUpdateBrowser(`#${surface}?range=custom`, responseFor, { alreadyWaiting: true, globals });
-    const form = view.querySelector(".custom-bar")!;
+    const header = browser.element("analytics-topbar-controls");
+    controlTestButton(header, "Custom").events.get("click")?.();
+    const form = header.querySelector(".custom-bar")!;
     const from = form.querySelector("input")!;
     editField(from, "2026-11-20");
     Reflect.apply(form.events.get("submit")!, null, [{ preventDefault() {} }]);
     assert.match(browser.hash, /from=2026-11-20/);
+    controlTestButton(header, "Custom").events.get("click")?.();
     editField(from, "2026-11-21");
     assert.equal(browser.functions.isUpdateBusy(), true);
     foreground();
@@ -7791,7 +7806,9 @@ test("clearing and reopening a custom range leaves Analytics and Factory ready f
     const trigger = controls.find(({ attrs }) => attrs.get("aria-controls") === menuId);
     assert(menu && trigger);
     trigger.events.get("click")?.();
-    const clear = controlTestButton(menu, surface === "analytics" ? "Clear range" : "Clear");
+    const clear = surface === "analytics"
+      ? header.children[0]!.children.find(({ textContent }) => textContent === "Clear range")!
+      : controlTestButton(menu, "Clear");
     assert.equal(clear.hidden, false);
     clear.events.get("click")?.();
     assert.equal(form.hidden, true);
@@ -8089,7 +8106,7 @@ test("Home, Decisions, Fleet, Orchestration and Analytics reopen their IndexedDB
     }
     if (hash === "#analytics") {
       assert.equal(view.dataset.viewReady, "analytics");
-      const tabs = analyticsTabsOf(view);
+      const tabs = analyticsTabsOf(browser.element("analytics-topbar-view"));
       const panels = analyticsPanelsOf(view);
       assert.equal(tabs[0]?.attrs.get("aria-selected"), "true");
       assert.match(previewText(panels[0]!), /Interactions \/ merged PR.*Decision Prompts/);
@@ -8459,7 +8476,7 @@ test("System Data Health keeps rollups and freshness, and Adoption keeps its dri
   await browserTurn();
   const view = browser.element("view");
   assert.equal(browser.element("back-btn").hidden, true);
-  const tabs = analyticsTabsOf(view);
+  const tabs = analyticsTabsOf(browser.element("analytics-topbar-view"));
   const [, spend, quality] = analyticsPanelsOf(view);
   assert(spend && quality);
   tabs[1]?.events.get("click")?.();
@@ -8518,7 +8535,7 @@ test("Analytics Quality shows dated audits only when populated", async () => {
     }, { hash: "#analytics", mobile: true });
     await browserTurn();
     const view = browser.element("view");
-    analyticsTabsOf(view).find(({ attrs }) => attrs.get("aria-label") === "Quality")?.events.get("click")?.();
+    analyticsTabsOf(browser.element("analytics-topbar-view")).find(({ attrs }) => attrs.get("aria-label") === "Quality")?.events.get("click")?.();
     const quality = analyticsPanelsOf(view)[2];
     assert(quality && !quality.hidden);
     return quality;
@@ -8732,19 +8749,20 @@ test("Analytics Cost uses local Today buckets and preserves historical custom ra
   const browser = await previewFunctions(true, responseFor, { hash: "#analytics", globals: { Date: FixedDate } });
   await browserTurn();
   const view = browser.element("view");
-  analyticsTabsOf(view)[1]?.events.get("click")?.();
+  analyticsTabsOf(browser.element("analytics-topbar-view"))[1]?.events.get("click")?.();
   const spend = analyticsPanelsOf(view)[1]!;
+  const header = browser.element("analytics-topbar-controls");
   const totals = () => spend.querySelectorAll(".kpi-cell").slice(0, 2).map((cell) => cell.querySelector(".kpi-val")?.textContent);
   assert.deepEqual(totals(), ["$28.00", "$7.00"]);
   assertNoCostJargon(spend);
-  assert.equal(spend.querySelector(".cost-zone")?.textContent, "UTC");
+  assert.match(header.querySelector(".analytics-range-caption")?.textContent ?? "", / · UTC$/);
   assert.doesNotMatch(previewText(spend), /\$1,234\.56/);
-  const rangeButtons = view.querySelector(".seg")?.querySelectorAll("button") ?? [];
+  const rangeButtons = header.querySelector(".analytics-menu")?.querySelectorAll("button") ?? [];
   rangeButtons.find(({ textContent }) => textContent === "24h")?.events.get("click")?.();
   await browserTurn();
   assert.equal(totals()[0], "$5.00");
   assert.match(previewText(spend), /Hourly spend/);
-  assert.equal(spend.querySelector(".cost-zone")?.textContent, "Asia/Shanghai");
+  assert.match(header.querySelector(".analytics-range-caption")?.textContent ?? "", / · Asia\/Shanghai$/);
   const spendChart = spend.querySelectorAll(".analytics-multiple").find(({ dataset }) => dataset.metric === "pricedUsd")!;
   const partialHit = spendChart.querySelectorAll("rect").filter(({ attrs }) => attrs.get("class") === "analytics-hit").at(-1);
   partialHit?.events.get("click")?.();
@@ -8762,7 +8780,7 @@ test("Analytics Cost uses local Today buckets and preserves historical custom ra
   assertNoCostJargon(spend);
   rangeButtons.find(({ textContent }) => textContent === "Custom")?.events.get("click")?.();
   await browserTurn();
-  const form = view.querySelector(".custom-bar");
+  const form = header.querySelector(".custom-bar");
   const dates = form?.querySelectorAll("input");
   assert(dates?.length === 2);
   dates[0]!.value = "2026-12-01";
@@ -8772,7 +8790,7 @@ test("Analytics Cost uses local Today buckets and preserves historical custom ra
   assert.equal(totals()[0], "$20.00");
   assert.equal(spend.querySelectorAll(".kpi-cell")[0]?.querySelector(".pill"), undefined);
   assert(!previewText(spend.querySelectorAll(".kpi-cell")[0]!).includes("vs same time yesterday"));
-  assert.equal(spend.querySelector(".cost-zone")?.textContent, "UTC");
+  assert.match(header.querySelector(".analytics-range-caption")?.textContent ?? "", / · UTC$/);
   assertNoCostJargon(spend);
 });
 
@@ -9172,7 +9190,7 @@ test("Appearance controls persist theme, sidebar and analytics comparison", asyn
   assert.equal(storage.get(settingsKey), saved);
   const reloaded = await previewFunctions(true, operationsFixture().responseFor, { hash: "#analytics", storage });
   await browserTurn();
-  const compare = previewNodes(reloaded.element("view")).find(({ textContent }) => textContent === "Compare prior");
+  const compare = reloaded.element("analytics-topbar-controls").querySelector(".analytics-toggle");
   assert.equal(compare?.attrs.get("aria-pressed"), "false");
 });
 
@@ -9643,10 +9661,11 @@ test("Control and Settings preserve deep links and older Settings aliases", asyn
   assert.deepEqual(mobile.map((node) => node.attrs.get("aria-current")), [undefined, undefined, undefined, "page"]);
   assert.equal(element("page-title").textContent, "Control");
   assert.equal(element("back-btn").hidden, true);
+  const tabs = element("analytics-topbar-view").querySelector(".control-tabs");
+  assert.deepEqual(tabs?.querySelectorAll("a").map(({ textContent }) => textContent), ["Threads", "Machine Pairing", "Audit Trail"]);
+  assert.equal(tabs?.children[1]?.attrs.get("aria-current"), "page");
   const labels = previewNodes(element("view")).map(({ textContent }) => textContent);
-  for (const label of ["Threads", "Machine Pairing", "Audit Trail", "Fixture machine", "Expiring in 18d", "Pair new machine"]) {
-    assert(labels.includes(label), label);
-  }
+  for (const label of ["Fixture machine", "Expiring in 18d", "Pair new machine"]) assert(labels.includes(label), label);
   const target = { action: "unlink", hostId: "fixture-host", secondStep: true };
   assert.equal((await functions.requestControlConfirmation(target)).confirmationToken, "fixture-confirmation");
   const request = calls.find(({ path }) => path === "/v1/m4/confirmations");
@@ -9725,9 +9744,9 @@ test("Duhem #8 System & Health keeps its title and pluralizes live runs across i
 
   const view = browser.element("view");
   const sections = view.querySelectorAll(".system-panel");
-  const tabs = view.querySelectorAll("button").filter(({ attrs }) => attrs.get("role") === "tab");
   const labels = ["Hosts", "Alerts", "Activity", "Digest", "Data Health"];
-  assert.deepEqual(tabs.map(({ textContent }) => textContent), labels);
+  assert.deepEqual(sections.map((section) => [section.attrs.get("role"), section.attrs.get("aria-label")]),
+    labels.map((label) => ["region", label]));
   assert.deepEqual(sections.map(({ hidden }) => hidden), [false, true, true, true, true]);
   assert.match(previewText(sections[0]!), /Hosts.*East.*Metrics not connected yet\..*Ostrom Availability.*Source Freshness/);
   assert.match(previewText(sections[0]!), /1 live run\b/);
@@ -9738,7 +9757,7 @@ test("Duhem #8 System & Health keeps its title and pluralizes live runs across i
   const options = pickerHost.querySelector(".analytics-menu")!.querySelectorAll("button");
   options[1]?.events.get("click")?.();
   assert.deepEqual(sections.map(({ hidden }) => hidden), [true, false, true, true, true]);
-  assert.equal(tabs[1]?.attrs.get("aria-selected"), "true");
+  assert.equal(options[1]?.attrs.get("aria-current"), "true");
   assert(sections[1]?.querySelectorAll("a").some(({ href }) => href === "#lane/platform"));
   assert(sections[1]?.querySelectorAll("a").some(({ href }) => href === "https://github.com/ORG/Platform/pull/1"));
   browser.element("analytics-topbar-view").querySelector(".analytics-info-btn")?.events.get("click")?.();
@@ -9753,7 +9772,7 @@ test("Duhem #8 System & Health keeps its title and pluralizes live runs across i
   assert.match(previewText(options[0]!), /1\/2 up/);
   options[2]?.events.get("click")?.();
   assert.match(previewText(sections[2]!), /Stalled Runs.*Open Waits.*Active Runs.*Open PRs/);
-  tabs[3]?.events.get("click")?.();
+  options[3]?.events.get("click")?.();
   assert.deepEqual(sections.map(({ hidden }) => hidden), [true, true, true, false, true]);
   assert.match(previewText(sections[3]!), /Owner Digest.*01:00 UTC.*13:00 UTC.*weekly.*Copy Markdown.*View full digest/);
   more.events.get("click")?.();
@@ -10347,7 +10366,7 @@ test("rollup spend views label paused figures with their UTC observation time", 
       return data;
     };
     for (const [hash, selector] of [["#home", ".pulse-spend-row"], ["#analytics/cost", ".kpi-grid"],
-      ["#factory", ".stat-row"], ["#lane/platform?tab=activity", ".subtabs"]] as const) {
+      ["#factory", ".stat-row"], ["#lane/platform?tab=activity", ".lane-detail-tab-area"]] as const) {
       const browser = await previewFunctions(true, responses, { hash });
       await browserTurn();
       const view = browser.element("view");
@@ -10510,7 +10529,7 @@ test("Analytics Health shows loading and retryable failures independently of the
   const view = browser.element("view");
   const panels = analyticsPanelsOf(view);
   const panel = panels[4]!;
-  const tabs = analyticsTabsOf(view);
+  const tabs = analyticsTabsOf(browser.element("analytics-topbar-view"));
   function otherTabsStayUsable() {
     for (const [index, label] of [[0, /Interactions \/ merged PR/], [1, /Spend Unavailable|Spend [\s\S]*\$/], [2, /Feedback Loops/], [3, /Adoption/]] as const) {
       tabs[index]?.events.get("click")?.();
