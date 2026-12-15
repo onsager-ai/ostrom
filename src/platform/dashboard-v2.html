@@ -9072,9 +9072,10 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
       group("div", "lineup", send, ...actions.map(([label, action, capability]) => {
         const lifecycle = ["settle", "unsettle", "archive"].includes(action);
         const secondStep = ["interrupt", "stop", "archive"].includes(action);
-        return controlAction(label, (event) => confirm(label, "/v1/m4/sessions/" + (lifecycle ? "lifecycle" : action),
+        const item = controlAction(label, () => confirm(label, "/v1/m4/sessions/" + (lifecycle ? "lifecycle" : action),
           action, lifecycle ? { ...payload, action } : payload, reload,
-          { secondStep, targetLabel: title, ...(action === "stop" ? { invoker: event.currentTarget } : {}) }), blocked(capability));
+          { secondStep, targetLabel: title, ...(action === "stop" && !inspectorMode ? { invoker: item } : {}) }), blocked(capability));
+        return item;
       })), ...(unsupported.length ? [note([...new Set(unsupported)].join(" "))] : []));
   }
   function controlStartForm(host, projects, providers, confirm, onStarted,
