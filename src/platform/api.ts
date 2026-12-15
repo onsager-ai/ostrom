@@ -991,7 +991,7 @@ async function dispatch(
     }
     const checkpoints = store.listCheckpoints({
       laneSlug: query.get("lane") ?? undefined, kind: query.get("kind") ?? undefined,
-      since: query.get("since") ?? undefined, limit: feedLimit(query),
+      since: query.get("since") ?? undefined, refId: query.get("ref") ?? undefined, limit: feedLimit(query),
     });
     return ok(restrictedRead ? checkpoints.map(projectDashboardCheckpoint) : checkpoints);
   }

@@ -44,7 +44,7 @@ test("restricted dashboard reads expose the UI projection and deny other methods
   store.setGoal({ laneId: lane.id, statement: "Ship the release", metricName: "Releases", metricTarget: 2,
     weeklyPlan: { nextStep: "Check the dashboard", evidence: [confidential], steps: [{ text: "Review output", evidence: confidential }] } });
   const checkpoint = store.addCheckpointAsOwner("fixture-env/thread-release", { kind: "shipped", ownerLine: "Release Kit published the update.",
-    summary: confidential, evidence: { url: "https://github.com/example/release/pull/2?private=1", technical: confidential } });
+    summary: confidential, refId: "run:12", evidence: { url: "https://github.com/example/release/pull/2?private=1", technical: confidential } });
   const decision = store.createDecision({ authority: "owner", category: "release", urgency: "digest", title: "Review the release",
     recommendation: "Review the result", requestedBy: "Release Kit", evidence: { raw: confidential, actionUrl: "https://example.test/release" },
     options: [{ description: confidential }] });
@@ -64,6 +64,7 @@ test("restricted dashboard reads expose the UI projection and deny other methods
     ["/v1/lanes/release/detail", "Ship the release"], ["/v1/prs?state=open", "[]"],
     ["/v1/decisions?status=all&view=home", "https://example.test/release"],
     [`/v1/checkpoints?id=${checkpoint.id}`, "https://github.com/example/release/pull/2"],
+    ["/v1/checkpoints?ref=run%3A12", "https://github.com/example/release/pull/2"],
     ["/v1/factory?range=7d", '"range":"7d"'], ["/v1/analytics/summary", '"quality"'],
     ["/v1/adoption", '"products"'], ["/v1/semon/analytics", '"snapshots"'],
   ]);

@@ -270,7 +270,7 @@ export const capabilities: readonly Capability[] = [
     schema({ id: str, supersededById: str, rationale: nullable(str) }, ["id", "supersededById"]), { destructive: true }),
   capability("CAP-22", "checkpoint_list", "Checkpoints", "read", "authenticated_reader",
     "List checkpoints.",
-    cli("checkpoint list", 0, "lane kind since limit", "checkpoint list [--lane SLUG] [--kind KIND] [--since ISO] [--limit N]", { remote: true }), { method: "GET", path: "/v1/checkpoints" }, { surface: "Lane activity feed" },
+    cli("checkpoint list", 0, "lane kind since ref limit", "checkpoint list [--lane SLUG] [--kind KIND] [--since ISO] [--ref ID] [--limit N]", { remote: true }), { method: "GET", path: "/v1/checkpoints" }, { surface: "Lane activity feed" },
     schema({ lane: str, kind: choice(checkpointKinds), since: str, limit: positiveInt })),
   capability("CAP-23", "checkpoint_add", "Checkpoints", "write", "lane_owner",
     "Add checkpoint.",

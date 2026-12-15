@@ -145,6 +145,7 @@ test("reminder-sync HTTP tokens can sync and clear only their authorized source"
   assert.equal(result.reminders.length, 1);
   await assert.rejects(client.request("POST", route, { source: "source-b", reminders }), expectsStatus(403));
   await assert.rejects(client.request("GET", "/v1/health"), expectsStatus(403));
+  await assert.rejects(client.request("GET", "/v1/checkpoints?ref=run%3A12"), expectsStatus(403));
   await assert.rejects(client.request("POST", "/v1/checkpoints/self", { kind: "ack", summary: "Received" }), expectsStatus(403));
   assert.deepEqual(await client.request("POST", route, { source: "source-a", reminders: [] }),
     { source: "source-a", reminders: [], resolvedCount: 1 });

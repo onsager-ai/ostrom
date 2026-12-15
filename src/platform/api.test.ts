@@ -1500,7 +1500,8 @@ test("the reminder API syncs active items and lists open reminders by source", a
 });
 
 test("the Unix socket exposes append-only checkpoints under the caller's lane", async (t) => {
-  const { store, socketPath, client } = await fixture(t, () => "2026-11-27T04:00:00Z");
+  let now = "2026-11-27T04:00:00Z";
+  const { store, socketPath, client } = await fixture(t, () => now);
   const owner = store.upsertAgent({ id: "fixture-owner", role: "manager", connectorKind: "t3", hostId: "east",
     externalRef: "environment/thread-owner", label: "Manager", status: "active" });
   const lane = store.createLane({ slug: "first", name: "First", ownerAgentId: owner.id });
@@ -1524,12 +1525,20 @@ test("the Unix socket exposes append-only checkpoints under the caller's lane", 
   assert.deepEqual(await client.request("GET", route), [checkpoint]);
   const shipment = { ...input, kind: "shipped", summary: "Merged the export changes" };
   await assert.rejects(client.request("POST", `${route}/self`, shipment), { status: 400, message: /ownerLine.*15 words/ });
-  const shipped = await client.request<LaneCheckpoint>("POST", `${route}/self`, { ...shipment, ownerLine: "Release Kit exports reports faster.",
-    refId: "https://github.com/example/release/pull/42" });
+  const ref = "https://github.com/example/release/pull/42";
+  const ownerLine = "Release Kit exports reports faster.";
+  const shipped = await client.request<LaneCheckpoint>("POST", `${route}/self`, { ...shipment, ownerLine, refId: ref });
   assert.deepEqual(await client.request("GET", `${route}?id=${shipped.id}&lane=first`), {
     ...shipped, pullRequestUrl: "https://github.com/example/release/pull/42",
   });
   await assert.rejects(client.request("GET", `${route}?id=${shipped.id}&lane=another`), { status: 404 });
+  now = "2026-11-27T05:00:00Z";
+  const newer = await client.request<LaneCheckpoint>("POST", `${route}/self`, { ...shipment, ownerLine, refId: `${ref}0` });
+  const filters = `${route}?lane=first&kind=shipped&since=${shipped.createdAt}&limit=1`;
+  assert.deepEqual(await client.request("GET", filters), [newer]);
+  assert.deepEqual(await client.request("GET", `${filters}&ref=${encodeURIComponent(ref)}`), [shipped]);
+  assert.deepEqual(await client.request("GET", `${route}?kind=ack&ref=${encodeURIComponent(ref)}`), []);
+  await assert.rejects(client.request("GET", `${route}?ref=`), { status: 400 });
 });
 
 test("checkpoint owners can select one of their lanes explicitly", async (t) => {

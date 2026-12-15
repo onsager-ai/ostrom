@@ -439,6 +439,13 @@ for (const transport of ["db", "socket", "ssh"]) {
     assert.equal(checkpoint.summary, "It's ready");
     assert.deepEqual(checkpoint.evidence, { ready: true });
     assert.equal(checkpoint.refId, "run:12");
+    assert.deepEqual(await run("thread-reader", "checkpoint", "list", "--ref", "run:12"), [checkpoint]);
+    assert.deepEqual(await run("", "checkpoint", "list", "--ref=run:1"), []);
+    for (const flags of [["--ref"], ["--ref="], ["--ref", " "]]) {
+      const invalid = await invoke("thread-reader", "checkpoint", "list", ...flags);
+      assert.equal(invalid.code, 2);
+      assert.match(invalid.stderr, /--ref requires/);
+    }
     assert.notEqual((await invoke("thread-multi", "checkpoint", "add", "--kind", "status", "--summary", "Ready")).code, 0);
     const selectedCheckpoint = await run<LaneCheckpoint>("thread-multi", "checkpoint", "add", "--lane", "lane-a",
       "--kind", "status", "--summary", "Selected lane");
@@ -474,6 +481,8 @@ for (const transport of ["db", "socket", "ssh"]) {
     if (transport === "ssh") {
       assert.deepEqual(sent, [
         "--json checkpoint-self --stdin-json",
+        "--json checkpoint list --ref run:12",
+        "--json checkpoint list --ref=run:1",
         "--json checkpoint-self --stdin-json",
         "--json checkpoint-self --stdin-json",
         "--json checkpoint-self --stdin-json",

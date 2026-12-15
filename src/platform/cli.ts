@@ -263,6 +263,9 @@ function validateCommand(args: string[], flags: Map<string, string>, allowT3Auth
       throw new UsageError(`unknown option ${flag}`);
     }
   }
+  if (command === "checkpoint list" && flags.get("--ref")?.trim() === "") {
+    throw new UsageError("--ref requires a non-empty value");
+  }
   if (command === "friction update") {
     if (flags.size === 0) throw new UsageError("friction update requires at least one update flag");
     const status = flags.get("--status");
@@ -693,7 +696,7 @@ async function execute(call: Call, command: string, operand: string, flags: Map<
     }
     case "checkpoint list":
       return { data: await call("GET", withQuery("/v1/checkpoints", {
-        lane: optional("lane"), kind: optional("kind"), since: optional("since"), limit,
+        ref: optional("ref"), lane: optional("lane"), kind: optional("kind"), since: optional("since"), limit,
       })) };
     case "announcement list":
       return { data: await call("GET", withQuery("/v1/announcements", {
