@@ -415,7 +415,9 @@ for (const transport of ["socket", "http"] as const) {
     assert.deepEqual(JSON.parse(unfiltered.stdout), body);
     assert.deepEqual(requests.splice(0), ["/v1/checkpoints?limit=2"]);
 
-    for (const invalid of [[unrelated, checkpoint], [missingRef], [null], { checkpoints: [checkpoint] }]) {
+    for (const invalid of [
+      [unrelated, checkpoint], [missingRef], [{ refId: checkpoint.refId }], [null], { checkpoints: [checkpoint] },
+    ]) {
       body = invalid;
       const result = await run("--ref", "run:12");
       assert.equal(result.code, 1);
@@ -425,7 +427,8 @@ for (const transport of ["socket", "http"] as const) {
       assert.deepEqual(requests.splice(0), ["/v1/checkpoints?ref=run%3A12&limit=2"]);
     }
 
-    for (const valid of [[checkpoint], []]) {
+    const extended = { ...checkpoint, id: "extended", evidence: [true, { ready: null }], extra: true };
+    for (const valid of [[checkpoint, extended], []]) {
       body = valid;
       const result = await run("--ref", "run:12", "--json");
       assert.deepEqual(result, { code: 0, stdout: `${JSON.stringify(valid)}\n`, stderr: "" });

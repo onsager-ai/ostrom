@@ -24,6 +24,7 @@ import { createHttpToken, parseHttpApiUrl } from "./http-tokens.ts";
 import { adoptionCaptureTime, adoptionValue, collectAdoptionProduct, pageViewTableRows, publishedPostLines, syncFeedPublications, syncKirznerAdoption } from "./adoption.ts";
 import type { KirznerCollectionOptions } from "./adoption.ts";
 import { buildCliRegistry, capabilities } from "./capabilities.ts";
+import { isCheckpointForRef } from "./checkpoint-validation.ts";
 import { remoteHttpTransport, remoteTransport } from "./cli-transport.ts";
 import type { SshRunner } from "./cli-transport.ts";
 import { defaultConnectorT3TokenPath, defaultHostsConfigPath, loadAdoptionProducts, loadAdoptionTokens,
@@ -318,6 +319,15 @@ function withQuery(path: string, values: Record<string, string | undefined>): st
     if (value !== undefined) query.set(key, value);
   }
   return query.size === 0 ? path : `${path}?${query}`;
+}
+
+async function listCheckpoints(call: Call, ref: string | undefined, path: string): Promise<unknown> {
+  const data = await call("GET", path);
+  if (ref !== undefined && (!Array.isArray(data) || !data.every((row: unknown) => isCheckpointForRef(row, ref)))) {
+    const fix = "Upgrade the Ostrom platform daemon to a version that supports checkpoint list --ref.";
+    throw new PlatformApiError(502, `Invalid checkpoint list for --ref. ${fix}`, "incompatible_checkpoint_list", fix);
+  }
+  return data;
 }
 
 function flagReaders(flags: Map<string, string>) {
@@ -694,18 +704,10 @@ async function execute(call: Call, command: string, operand: string, flags: Map<
       const request = await readCallerRequest(stdin, env);
       return { data: await callLaneFeedSelf(call, "announcement-self", request), read: request.action === "list" };
     }
-    case "checkpoint list": {
-      const ref = optional("ref");
-      const data = await call("GET", withQuery("/v1/checkpoints", {
-        ref, lane: optional("lane"), kind: optional("kind"), since: optional("since"), limit,
-      }));
-      if (ref !== undefined && (!Array.isArray(data) || !data.every((row: unknown) =>
-        typeof row === "object" && row !== null && "refId" in row && row.refId === ref))) {
-        const fix = "Upgrade the Ostrom platform daemon to a version that supports checkpoint list --ref.";
-        throw new PlatformApiError(502, `Invalid checkpoint list for --ref. ${fix}`, "incompatible_checkpoint_list", fix);
-      }
-      return { data };
-    }
+    case "checkpoint list":
+      return { data: await listCheckpoints(call, optional("ref"), withQuery("/v1/checkpoints", {
+        ref: optional("ref"), lane: optional("lane"), kind: optional("kind"), since: optional("since"), limit,
+      })) };
     case "announcement list":
       return { data: await call("GET", withQuery("/v1/announcements", {
         lane: optional("lane"), unread: flags.has("--unread") ? "true" : undefined,
