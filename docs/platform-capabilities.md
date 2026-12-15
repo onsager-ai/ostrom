@@ -24,6 +24,7 @@ Dashboard mutations require the dashboard's own origin. Every owner-log response
 
 Default human-facing platform CLI reads are capped at 20 KiB of stdout in text and JSON. The machine ingestion commands `spend query-semon` and `owner-interactions collect` write their complete JSON payloads without byte-cap truncation, preserving all daily and hourly buckets and all records. Lists that offer `--limit` generally request 20 rows, with 50 for PRs and runs and 10 per lane-detail section.
 The CLI reports any byte-cap shortening on stderr. An explicit `--limit` requests that many rows without the default byte cap. Use `status --full` for the complete health response.
+Using `ostrom checkpoint list --ref ID` over a Unix socket or HTTP requires an Ostrom platform daemon that supports the `ref` filter on `GET /v1/checkpoints`. The CLI fails if the daemon returns an invalid list or any checkpoint with a missing or different `refId`. The restricted dashboard reader rejects requests with the `ref` filter.
 
 The `ostrom.eta/v1` report flags tasks past 1.5 times their initial estimate and lanes with at least three slips among their last five completed tasks. Both use elapsed time, with any recorded wait shown separately. Use `ostrom eta report --json` for the complete payload.
 

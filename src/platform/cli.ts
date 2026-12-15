@@ -694,10 +694,18 @@ async function execute(call: Call, command: string, operand: string, flags: Map<
       const request = await readCallerRequest(stdin, env);
       return { data: await callLaneFeedSelf(call, "announcement-self", request), read: request.action === "list" };
     }
-    case "checkpoint list":
-      return { data: await call("GET", withQuery("/v1/checkpoints", {
-        ref: optional("ref"), lane: optional("lane"), kind: optional("kind"), since: optional("since"), limit,
-      })) };
+    case "checkpoint list": {
+      const ref = optional("ref");
+      const data = await call("GET", withQuery("/v1/checkpoints", {
+        ref, lane: optional("lane"), kind: optional("kind"), since: optional("since"), limit,
+      }));
+      if (ref !== undefined && (!Array.isArray(data) || !data.every((row: unknown) =>
+        typeof row === "object" && row !== null && "refId" in row && row.refId === ref))) {
+        const fix = "Upgrade the Ostrom platform daemon to a version that supports checkpoint list --ref.";
+        throw new PlatformApiError(502, `Invalid checkpoint list for --ref. ${fix}`, "incompatible_checkpoint_list", fix);
+      }
+      return { data };
+    }
     case "announcement list":
       return { data: await call("GET", withQuery("/v1/announcements", {
         lane: optional("lane"), unread: flags.has("--unread") ? "true" : undefined,

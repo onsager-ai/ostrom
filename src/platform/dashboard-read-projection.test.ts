@@ -64,7 +64,7 @@ test("restricted dashboard reads expose the UI projection and deny other methods
     ["/v1/lanes/release/detail", "Ship the release"], ["/v1/prs?state=open", "[]"],
     ["/v1/decisions?status=all&view=home", "https://example.test/release"],
     [`/v1/checkpoints?id=${checkpoint.id}`, "https://github.com/example/release/pull/2"],
-    ["/v1/checkpoints?ref=run%3A12", "https://github.com/example/release/pull/2"],
+    ["/v1/checkpoints", "https://github.com/example/release/pull/2"],
     ["/v1/factory?range=7d", '"range":"7d"'], ["/v1/analytics/summary", '"quality"'],
     ["/v1/adoption", '"products"'], ["/v1/semon/analytics", '"snapshots"'],
   ]);
@@ -76,6 +76,7 @@ test("restricted dashboard reads expose the UI projection and deny other methods
     assert.ok(serialized.includes(snippet), `${path} should include ${snippet}`);
     assert.ok(!serialized.includes(confidential), path);
     assert.doesNotMatch(serialized, /"(?:requestId|questions|waitingDetail|mcpUrl|options|projectPaths|threadContexts)"/, path);
+    if (path.startsWith("/v1/checkpoints")) assert.doesNotMatch(serialized, /"refId"/, path);
   }
   assert.ok(metricsReads > 0, "reads can use monitoring data");
   assert.deepEqual(store.listHostIncidents(new Date(Date.now() - 86_400_000).toISOString(), new Date().toISOString(), 10),
@@ -112,6 +113,15 @@ test("restricted dashboard reads expose the UI projection and deny other methods
     assert.equal(headers?.["cache-control"], "no-store");
   }
   assert.equal(metricsReads, readsBeforeDenial);
+  for (const path of [
+    "/v1/checkpoints?ref=run%3A12", "/v1/checkpoints?ref=run%3A13", "/v1/checkpoints?ref=",
+    `/v1/checkpoints?id=${checkpoint.id}&%72ef=run%3A12`,
+  ]) {
+    const { status, body, headers } = await read("GET", path);
+    assert.equal(status, 403, path);
+    assert.equal(headers?.["cache-control"], "no-store");
+    assert.match(JSON.stringify(body), /"code":"forbidden"/, path);
+  }
   assert.equal(store.getDecision(decision.id)?.status, "pending");
   assert.deepEqual(store.listLanes().map(({ slug }) => slug), ["release"]);
   assert.deepEqual(store.listOperatorAudit(), []);
