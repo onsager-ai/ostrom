@@ -17,10 +17,13 @@ import { defaultPlatformSocketPath, PlatformApiClient, rosterSnapshotMaxBytes, s
 import { runPlatformCli } from "./cli.ts";
 import { capabilities } from "./capabilities.ts";
 import { defaultTrackedReposPath, loadTrackedRepos } from "./config.ts";
+import { createHttpToken } from "./http-tokens.ts";
 import { runOstromCli } from "./ostrom-cli.ts";
 import { ProductCardStore } from "./product-card-store.ts";
 import { createServerWritePolicyConfig, verifyDecisionOwner } from "./m4-write-policy.ts";
-import { semonFixtureToken, semonFixtureUrl, semonSpendFixture } from "./semon-api.fixture.ts";
+import {
+  semonFixtureToken, semonFixtureUrl, semonSpendFixture, semonSpendLaneDailyFixture, semonSubscriptionsFixture,
+} from "./semon-api.fixture.ts";
 import { semonDigestCost } from "./spend-digest-cost.fixture.ts";
 import { semonPricingPilot } from "./spend.fixture.ts";
 import { PlatformStore, t3AgentId, type T3PrInput } from "./store.ts";
@@ -38,6 +41,101 @@ async function cli(argv: string[], input?: string, run = runPlatformCli,
   });
   return { code, stdout, stderr };
 }
+
+test("authenticated cost-outcomes selects a UTC week from Semon's rollover snapshot and withholds outcome ratios", async (t) => {
+  const directory = mkdtempSync(join(tmpdir(), "ostrom-cost-outcomes-cli-"));
+  const socketPath = join(directory, "api.sock");
+  const { token, tokenFile } = semonFixtureToken(directory);
+  const httpTokensFile = join(directory, "tokens.json");
+  const clientTokenFile = join(directory, "client-token");
+  writeFileSync(clientTokenFile, createHttpToken(httpTokensFile, "fixture-reader", "read").token, { mode: 0o600 });
+  const start = "2026-11-30T00:00:00.000Z";
+  const end = "2026-12-07T00:00:00.000Z";
+  let recordedAt = start;
+  const store = PlatformStore.open(":memory:", { now: () => recordedAt });
+  const lane = store.createLane({ slug: "example-primary", name: "Example primary" });
+  store.createLane({ slug: "beta", name: "Beta" });
+  store.setGoal({ id: "goal-inside", laneId: lane.id, statement: "Example goal", metricName: "PRs", metricTarget: 3, metricUnit: "PRs" });
+  store.completeGoal(lane.id);
+  store.setGoal({ id: "goal-at-end", laneId: lane.id, statement: "Another goal", metricName: "PRs", metricTarget: 4 });
+  recordedAt = end;
+  store.completeGoal(lane.id, { weekStart: "2026-11-30" });
+  const report = semonSpendLaneDailyFixture();
+  const requested: string[] = [];
+  let subscriptionsDenied = false;
+  const server = await startPlatformApiServer({
+    store, socketPath, now: () => Date.parse("2026-12-07T01:00:00Z"), env: {},
+    httpListen: "127.0.0.1:0", httpTokensFile,
+    semonSpendOptions: { baseUrl: semonFixtureUrl, tokenFile },
+    semonFetch: async (input, options) => {
+      assert.equal(new Headers(options?.headers).get("authorization"), `Bearer ${token}`);
+      assert.equal(options?.method, "GET");
+      assert.equal(options?.redirect, "error");
+      requested.push(String(input));
+      if (String(input) === `${semonFixtureUrl}/api/analytics/subscriptions`) {
+        return subscriptionsDenied
+          ? Response.json({ error: { code: "not_allowed", detail: "authorization" } }, { status: 403 })
+          : Response.json(semonSubscriptionsFixture());
+      }
+      return Response.json(report);
+    },
+  });
+  t.after(async () => {
+    await server.close();
+    store.close();
+    rmSync(directory, { recursive: true, force: true });
+  });
+  const denied = await fetch(new URL("/v1/lane-cost-outcomes", server.httpUrl!));
+  assert.equal(denied.status, 401);
+  await denied.body?.cancel();
+  const deniedSubscriptions = await fetch(new URL("/v1/subscriptions", server.httpUrl!));
+  assert.equal(deniedSubscriptions.status, 401);
+  await deniedSubscriptions.body?.cancel();
+  assert.deepEqual(requested, []);
+  const run = (...args: string[]) => cli(["--api-url", server.httpUrl!, "--token-file", clientTokenFile, ...args],
+    undefined, runOstromCli, { env: {} });
+  const result = await run("lane", "cost-outcomes", "--lane", "example-primary", "--json");
+  assert.equal(result.code, 0, result.stderr);
+  const data = JSON.parse(result.stdout);
+  assert.deepEqual(requested, [`${semonFixtureUrl}/api/analytics/spend/lane-daily`]);
+  assert.deepEqual(data.window, { start, end, timeZone: "UTC" });
+  assert.deepEqual(data.uncovered, [{ start: "2026-12-03T12:00:00.000Z", end }]);
+  assert.equal(data.completeDays, 3);
+  assert.equal(data.spendStale, true);
+  assert.equal(data.spendAsOf, "2026-12-03T12:00:00.000Z");
+  assert.equal(data.laneMapStatus, "configured");
+  assert.match(data.laneMapRevision, /^[0-9a-f]{64}$/);
+  assert.equal(data.partialDay.unassigned.usageRows, 3);
+  assert.equal(data.lanes.length, 1);
+  assert.equal(data.lanes[0].lane, "example-primary");
+  assert.deepEqual(data.lanes[0].cost, {
+    exactUsd: 1, proxyUsd: null, subscriptionListUsd: null, pointEstimateUsd: 1, cacheUnknownRangeUsd: null,
+    totalTokens: 100, unpricedTokens: 0, pricedSteps: 1, unpricedSteps: 0,
+    cacheUnknownTokens: 0, cacheUnknownSteps: 0, usageRows: 1, planUsd: null,
+  });
+  assert.deepEqual(Object.fromEntries(data.lanes[0].outcome.goals.map((goal: { goalId: string; completedAt: string | null }) =>
+    [goal.goalId, goal.completedAt])), { "goal-inside": start, "goal-at-end": null });
+  assert.equal(data.lanes[0].costPerOutcomeUsd, null);
+  const plain = await run("lane", "cost-outcomes", "--lane", "beta");
+  assert.equal(plain.code, 0, plain.stderr);
+  assert.match(plain.stdout, /Unassigned · verified metered — · metered proxy \$2.00/);
+  assert.match(plain.stdout, /beta · cost missing/);
+  const invalid = await run("lane", "cost-outcomes", "--from", "2026-11-30");
+  assert.notEqual(invalid.code, 0);
+  assert.match(invalid.stderr, /from and to must be YYYY-MM-DD UTC dates/);
+  const subscriptions = await run("subscription", "list", "--json");
+  assert.equal(subscriptions.code, 0, subscriptions.stderr);
+  assert.equal(requested.at(-1), `${semonFixtureUrl}/api/analytics/subscriptions`);
+  assert.equal(JSON.parse(subscriptions.stdout).plans[0].plan_id, "google_ai_ultra");
+  const subscriptionText = await run("subscription", "list");
+  assert.equal(subscriptionText.code, 0, subscriptionText.stderr);
+  assert.match(subscriptionText.stdout, /remaining unknown \(provider_reading_stale\)/);
+  subscriptionsDenied = true;
+  const unavailable = await run("subscription", "list", "--json");
+  assert.equal(unavailable.code, 0, unavailable.stderr);
+  assert.deepEqual(JSON.parse(unavailable.stdout), { status: "unavailable", plans: [],
+    reason: "Semon subscription projection is unavailable." });
+});
 
 test("manager pause and resume use the daemon socket and report errors", async (t) => {
   const directory = mkdtempSync(join(tmpdir(), "ostrom-manager-cli-"));

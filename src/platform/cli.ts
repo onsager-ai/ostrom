@@ -38,6 +38,8 @@ import { SemonCliSpendSource, querySemonTeamRollups, refreshSpendSnapshots } fro
 import type { readLaneDetail } from "./lane-detail.ts";
 import { formatObservationAge, summarizeControlModelHealth } from "./control-model-health.ts";
 import { isDigestWindow } from "./digest.ts";
+import { laneCostOutcomesPath, laneCostOutcomesText } from "./lane-cost-outcomes.ts";
+import { subscriptionsPath, subscriptionsText } from "./subscription.ts";
 import { evaluatePolicyAndHealth } from "./policy-observer.ts";
 import { dryRunSemonAnalytics } from "./semon-api.ts";
 import { createOperatorMcpHandler, runStdioMcp } from "./mcp.ts";
@@ -778,6 +780,12 @@ async function execute(call: Call, command: string, operand: string, flags: Map<
         ...data.checkpoints.map(({ createdAt, kind, summary }) => [createdAt, kind, summary]),
       ]) };
     }
+    case "lane cost-outcomes": {
+      const data = await call("GET", withQuery(laneCostOutcomesPath, {
+        lane: optional("lane"), from: optional("from"), to: optional("to"),
+      })) as Parameters<typeof laneCostOutcomesText>[0];
+      return { data, text: laneCostOutcomesText(data) };
+    }
     case "lane update":
       return { data: await call("PATCH", `/v1/lanes/${id}`, {
         slug: optional("slug"), name: optional("name"), status: optional("status"), ownerAgentId: optional("owner-agent"),
@@ -893,6 +901,10 @@ async function execute(call: Call, command: string, operand: string, flags: Map<
       return { data: await call("PUT", `/v1/runs/${id}/semon-session`, { sessionUid: required("session-uid") }) };
     case "budget list":
       return { data: await call("GET", withQuery("/v1/budgets", { limit })) };
+    case "subscription list": {
+      const data = await call("GET", subscriptionsPath) as Parameters<typeof subscriptionsText>[0];
+      return { data, text: subscriptionsText(data) };
+    }
     case "spend summary":
       return { data: await call("GET", withQuery("/v1/spend/summary", {
         scopeKind: optional("scope"), scopeId: scopeId(), period: optional("period"), source: optional("source"),
@@ -1564,6 +1576,7 @@ async function runCli(argv: readonly string[], program: "ostrom" | "ostrom-platf
       const isRead = result.read || readCommands.has(command);
       const completeOutput = command === "lane checkin" || command === "roster peers"
         || (json && (command === "control-model health" || command === "eta report"
+          || command === "lane cost-outcomes" || command === "subscription list"
           || command === "product list" || command === "product show" || command === "plan list" || command === "plan show"));
       const bounded = isRead && !completeOutput && !flags.has("--full") && !flags.has("--limit");
       const { output, shortened } = cliOutput(result, json, bounded);

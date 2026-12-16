@@ -80,9 +80,9 @@ function optional<T>(validate: Validate<T>): Validate<T | undefined> {
   return (value, at, invalid) => value === undefined ? undefined : validate(value, at, invalid);
 }
 
-function rows<T>(validate: Validate<T>): Validate<T[]> {
+function rows<T>(validate: Validate<T>, { min = 0, max = Infinity } = {}): Validate<T[]> {
   return (value, at, invalid) => {
-    if (!Array.isArray(value)) return invalid(at);
+    if (!Array.isArray(value) || value.length < min || value.length > max) return invalid(at);
     return value.map((row, index) => validate(row, `${at}[${index}]`, invalid));
   };
 }
@@ -130,6 +130,130 @@ const completeness = fields({
 
 const usdRange = checked((value): value is [number, number] => Array.isArray(value) && value.length === 2
   && value.every((v) => typeof v === "number" && Number.isFinite(v) && v >= 0));
+
+// onsager-ai/semon@a9801c622d0a108753cec63b0831595c92770bab,
+// docs/reference/schemas/analytics-subscriptions-v1.schema.json.
+export const semonSubscriptionsPath = "/api/analytics/subscriptions";
+const nullableAmount = nullable(amount);
+const nullValue = checked((value): value is null => value === null);
+const subscriptionProvider = oneOf("google", "codex", "copilot", "kiro");
+const subscriptionQuotaFields = {
+  label: string, used: nullableAmount, remaining: nullableAmount, limit: nullableAmount, reset_at: nullable(timestamp),
+  observed_burn_per_hour: nullableAmount, burn_lookback_seconds: nullable(count),
+  time_to_exhaustion_seconds: nullableAmount, burn_unknown_reason: nullable(string),
+};
+const quotaObservation = <S extends "antigravity_quota_cache" | "magpie_quota_cache">(source: S) => fields({
+  source: oneOf(source), observed_at: nullable(timestamp), stale: nullable(bool),
+  used: nullableAmount, remaining: nullableAmount, limit: nullableAmount,
+}, { exact: true });
+const subscriptionQuota = fields({
+  ...subscriptionQuotaFields,
+  bucket_id: oneOf("gemini-5h", "gemini-weekly", "3p-weekly"), unit: oneOf("percent"), window: oneOf("5h", "weekly"),
+  observation: quotaObservation("antigravity_quota_cache"),
+  current_unknown_reason: nullable(oneOf(
+    "quota_reset_missing", "quota_reset_invalid", "quota_reset_elapsed", "observation_in_future", "provider_reading_stale",
+  )),
+}, { exact: true });
+const subscriptions = fields({
+  schema: oneOf("semon-analytics-subscriptions/v1"),
+  evaluated_at: timestamp,
+  spend_snapshot: fields({ as_of: timestamp, stale: bool }, { exact: true }),
+  subscriptions: rows(fields({
+    subscription_id: nonempty, provider: oneOf("google"), plan_id: oneOf("google_ai_ultra"), plan_label: oneOf("Google AI Ultra"),
+    lane_slugs: rows(string, { max: 0 }), lane_assignment: oneOf("unassigned"), lane_unknown_reason: string,
+    quota_unknown_reason: nullable(string), quotas: rows(subscriptionQuota, { max: 3 }),
+  }, { exact: true }), { min: 1, max: 1 }),
+  gateway_overlay: fields({
+    fetched_at: nullable(timestamp), stale: nullable(bool), unknown_reason: nullable(string),
+    unassigned_quotas: rows(fields({
+      ...subscriptionQuotaFields,
+      provider: oneOf("copilot", "kiro", "codex", "grok"), subscription_id: nullValue, bucket_id: nullValue,
+      lane_slugs: rows(string, { max: 0 }), lane_assignment: oneOf("unassigned"), assignment_unknown_reason: string,
+      window: nullValue, window_unknown_reason: string, unit: oneOf("percent", "credits"),
+      observation: quotaObservation("magpie_quota_cache"),
+      current_unknown_reason: oneOf("provider_observation_time_unavailable"),
+    }, { exact: true }), { max: 4 }),
+  }, { exact: true }),
+  billing: fields({
+    window: fields({ start: nullable(timestamp), end: nullable(timestamp) }, { exact: true }),
+    exact_billed_usd: nullableAmount, exact_billed_unknown_reason: nullable(string), verified_metered_usd: nullableAmount,
+    subscription_list_equivalent: rows(fields({
+      provider: subscriptionProvider, route: oneOf("antigravity", "codex", "copilot", "kiro"),
+      kind: oneOf("point", "range"), today_usd: nullableAmount, today_usd_range: nullable(usdRange), unknown_reason: nullable(string),
+    }, { exact: true }), { max: 4 }),
+    recorded_plan_prices: rows(fields({
+      provider: subscriptionProvider, plan_id: nullable(oneOf("google_ai_ultra")), label: string,
+      monthly_usd: nullableAmount, daily_amortized_usd: nullableAmount, unknown_reason: nullable(string),
+    }, { exact: true }), { max: 4 }),
+  }, { exact: true }),
+}, { exact: true });
+
+export type SemonSubscriptions = ReturnType<typeof subscriptions>;
+
+export function parseSemonSubscriptions(value: unknown): SemonSubscriptions {
+  const invalid = (at: string): never => { throw new Error(`Semon ${semonSubscriptionsPath}: invalid ${at || "response"}`); };
+  const report = subscriptions(value, "", invalid);
+  const { quotas } = report.subscriptions[0]!;
+  if (new Set(quotas.map(({ bucket_id }) => bucket_id)).size !== quotas.length
+    || quotas.some(({ bucket_id, window }) => window !== (bucket_id === "gemini-5h" ? "5h" : "weekly"))) {
+    invalid("subscriptions[0].quotas");
+  }
+  return report;
+}
+
+// onsager-ai/semon@347c16f40d749567d30d84d3a94dbcfc2539caf3,
+// docs/reference/schemas/analytics-spend-lane-daily-v1.schema.json.
+export const semonLaneDailyPath = "/api/analytics/spend/lane-daily";
+const laneDailyTimestamp = checked((value): value is string => typeof value === "string" && /\.\d{3}Z$/.test(value)
+  && new Date(value).toJSON() === value);
+const laneDailyCost = fields({
+  verified_metered_usd: nullable(amount), metered_proxy_usd: nullable(amount), subscription_list_usd: nullable(amount),
+  cache_unknown_usd_range: nullable(usdRange), usd_est: nullable(amount), total_tokens: count, unpriced_tokens: count,
+  priced_steps: count, unpriced_steps: count, cache_unknown_tokens: count, cache_unknown_steps: count, usage_rows: count,
+}, { exact: true });
+const spendLaneDaily = fields({
+  schema: oneOf("semon-analytics-spend-lane-daily/v1"),
+  manifest_generation: count,
+  lane_map_revision: checked((value): value is string => typeof value === "string"
+    && (value === "unconfigured" || /^[0-9a-f]{64}$/.test(value))),
+  as_of: laneDailyTimestamp, evaluated_at: laneDailyTimestamp, generated_at: laneDailyTimestamp,
+  window: fields({ range: oneOf("30d"), tz: oneOf("UTC"),
+    start: laneDailyTimestamp, end: laneDailyTimestamp, calendar_end: laneDailyTimestamp }, { exact: true }),
+  days: rows(fields({
+    date: day, coverage: oneOf("complete", "partial", "unobserved"),
+    lanes: rows(fields({
+      lane: checked((value): value is string => typeof value === "string" && value.length <= 64 && /^[a-z0-9]+(-[a-z0-9]+)*$/.test(value)),
+      cost: laneDailyCost,
+    }, { exact: true })),
+  }, { exact: true })),
+  served_from: oneOf("published_snapshot"), refresh_interval_seconds: oneOf(300), snapshot_age_seconds: count,
+  stale: bool, stale_after_seconds: oneOf(900),
+}, { exact: true });
+
+export type SemonSpendLaneDaily = ReturnType<typeof spendLaneDaily>;
+
+export function parseSemonSpendLaneDaily(value: unknown): SemonSpendLaneDaily {
+  const invalid = (at: string): never => { throw new Error(`Semon ${semonLaneDailyPath}: invalid ${at || "response"}`); };
+  const report = spendLaneDaily(value, "", invalid);
+  const midnight = (date: string) => Date.parse(`${date}T00:00:00.000Z`);
+  const evaluationDate = report.evaluated_at.slice(0, 10);
+  const firstDate = offsetDay(evaluationDate, -29);
+  const start = midnight(firstDate);
+  const calendarEnd = midnight(offsetDay(evaluationDate, 1));
+  const cutoff = Date.parse(report.as_of);
+  if (Date.parse(report.window.start) !== start || Date.parse(report.window.calendar_end) !== calendarEnd
+    || Date.parse(report.window.end) !== Math.min(calendarEnd, Math.max(start, cutoff))
+    || Date.parse(report.generated_at) < Date.parse(report.evaluated_at)) invalid("window");
+  if (report.days.length !== 30) invalid("days");
+  for (const [index, entry] of report.days.entries()) {
+    const date = offsetDay(firstDate, index);
+    const expected = cutoff >= midnight(offsetDay(date, 1)) ? "complete" : cutoff > midnight(date) ? "partial" : "unobserved";
+    if (entry.date !== date || entry.coverage !== expected || (expected === "unobserved" && entry.lanes.length > 0)
+      || entry.lanes.some(({ lane }, position) => position > 0 && entry.lanes[position - 1]!.lane >= lane)) invalid(`days[${index}]`);
+  }
+  return report;
+}
+
 const cacheUnknownFields = {
   cache_unknown_tokens: optional(count), cache_unknown_steps: optional(count),
   cache_unknown_usd_range: optional(nullable(usdRange)),

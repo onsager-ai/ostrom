@@ -1,0 +1,96 @@
+{
+  "schema": "semon-analytics-subscriptions/v1",
+  "evaluated_at": "2026-12-03T02:30:01.000Z",
+  "spend_snapshot": { "as_of": "2026-12-03T01:30:00.000Z", "stale": true },
+  "subscriptions": [
+    {
+      "subscription_id": "8b19e193-bf52-44b6-a39d-96dbec4303dc",
+      "provider": "google",
+      "plan_id": "google_ai_ultra",
+      "plan_label": "Google AI Ultra",
+      "lane_slugs": [],
+      "lane_assignment": "unassigned",
+      "lane_unknown_reason": "no_verified_subscription_lane_mapping",
+      "quota_unknown_reason": null,
+      "quotas": [
+        {
+          "bucket_id": "gemini-5h",
+          "label": "Gemini",
+          "unit": "percent",
+          "window": "5h",
+          "used": null,
+          "remaining": null,
+          "limit": 100.0,
+          "reset_at": "2026-12-03T06:00:00Z",
+          "observation": {
+            "source": "antigravity_quota_cache",
+            "observed_at": "2026-12-03T01:30:00Z",
+            "stale": true,
+            "used": 25.0,
+            "remaining": 75.0,
+            "limit": 100.0
+          },
+          "current_unknown_reason": "provider_reading_stale",
+          "observed_burn_per_hour": null,
+          "burn_lookback_seconds": null,
+          "time_to_exhaustion_seconds": null,
+          "burn_unknown_reason": "no_comparable_reading_pair"
+        }
+      ]
+    }
+  ],
+  "gateway_overlay": {
+    "fetched_at": "2026-12-03T02:28:00.000Z",
+    "stale": true,
+    "unknown_reason": null,
+    "unassigned_quotas": [
+      {
+        "provider": "kiro",
+        "label": "Kiro",
+        "bucket_id": null,
+        "subscription_id": null,
+        "lane_slugs": [],
+        "lane_assignment": "unassigned",
+        "assignment_unknown_reason": "no_verified_subscription_identity_or_lane",
+        "unit": "credits",
+        "window": null,
+        "window_unknown_reason": "window_not_in_sanitized_overlay",
+        "used": null,
+        "remaining": null,
+        "limit": null,
+        "reset_at": "2026-12-04T00:00:00Z",
+        "observation": {
+          "source": "magpie_quota_cache",
+          "observed_at": null,
+          "stale": null,
+          "used": 5.0,
+          "remaining": null,
+          "limit": 25.0
+        },
+        "current_unknown_reason": "provider_observation_time_unavailable",
+        "observed_burn_per_hour": null,
+        "burn_lookback_seconds": null,
+        "time_to_exhaustion_seconds": null,
+        "burn_unknown_reason": "no_comparable_reading_pair"
+      }
+    ]
+  },
+  "billing": {
+    "window": { "start": "2026-12-03T00:00:00Z", "end": "2026-12-03T01:30:00Z" },
+    "exact_billed_usd": null,
+    "exact_billed_unknown_reason": "no_verified_billing_total",
+    "verified_metered_usd": 7.0,
+    "subscription_list_equivalent": [
+      { "provider": "google", "route": "antigravity", "kind": "point", "today_usd": 7.0, "today_usd_range": null, "unknown_reason": null },
+      { "provider": "codex", "route": "codex", "kind": "point", "today_usd": 21.0, "today_usd_range": null, "unknown_reason": null },
+      { "provider": "copilot", "route": "copilot", "kind": "point", "today_usd": 0.0, "today_usd_range": null, "unknown_reason": null },
+      { "provider": "kiro", "route": "kiro", "kind": "range", "today_usd": null, "today_usd_range": [0.2, 4.0], "unknown_reason": null }
+    ],
+    "recorded_plan_prices": [
+      { "provider": "google", "plan_id": "google_ai_ultra", "label": "Google AI Ultra", "monthly_usd": 250.0, "daily_amortized_usd": 8.064516129032258, "unknown_reason": null },
+      { "provider": "copilot", "plan_id": null, "label": "Copilot", "monthly_usd": null, "daily_amortized_usd": null, "unknown_reason": "price_not_recorded" },
+      { "provider": "kiro", "plan_id": null, "label": "Kiro", "monthly_usd": null, "daily_amortized_usd": null, "unknown_reason": "price_not_recorded" },
+      { "provider": "codex", "plan_id": null, "label": "Codex", "monthly_usd": null, "daily_amortized_usd": null, "unknown_reason": "price_not_recorded" }
+    ]
+  }
+}

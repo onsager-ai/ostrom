@@ -2,7 +2,10 @@ import { isAbsolute } from "node:path";
 
 import { isAdoptionDay, offsetDay } from "./adoption.ts";
 import { SEMON_STALE_THRESHOLD_MS } from "./freshness.ts";
-import { parseSemonSpendV2, readSemonReadToken, semonOrigin, type SemonSpendV2 } from "./semon-api.ts";
+import {
+  parseSemonSpendLaneDaily, parseSemonSpendV2, parseSemonSubscriptions, readSemonReadToken,
+  semonLaneDailyPath, semonOrigin, semonSubscriptionsPath, type SemonSpendV2,
+} from "./semon-api.ts";
 import { calendarZone, PlatformValidationError } from "./store.ts";
 
 export type SemonSpendQuery = {
@@ -101,27 +104,32 @@ export function createSemonSpendClient({
   const inFlight = new Map<string, Promise<SemonSpendV2 | null>>();
   let refreshQueue = Promise.resolve();
 
-  async function refresh(query: string, key: string): Promise<SemonSpendV2 | null> {
+  async function fetchSpend<T>(path: string, timeoutMs: number, parse: (raw: unknown) => T): Promise<T | null> {
     try {
       const origin = semonOrigin(baseUrl, fetcher !== fetch);
       if (!isAbsolute(tokenFile!)) return null;
       const token = await readSemonReadToken(tokenFile!);
-      const response = await fetcher(new URL(`/api/analytics/spend?${query}`, origin), {
+      const response = await fetcher(new URL(path, origin), {
         method: "GET", headers: { Accept: "application/json", Authorization: `Bearer ${token}` }, redirect: "error",
-        signal: AbortSignal.timeout(upstreamTimeoutMs),
+        signal: AbortSignal.timeout(timeoutMs),
       });
       if (!response.ok) {
         await response.body?.cancel();
         return null;
       }
-      const report = parseSemonSpendV2(await response.json());
-      cache.delete(key);
-      if (cache.size >= maxEntries) cache.delete(cache.keys().next().value!);
-      cache.set(key, { report, fetchedAtMs: now() });
-      return report;
+      return parse(await response.json());
     } catch {
       return null;
     }
+  }
+
+  async function refresh(query: string, key: string): Promise<SemonSpendV2 | null> {
+    const report = await fetchSpend(`/api/analytics/spend?${query}`, upstreamTimeoutMs, parseSemonSpendV2);
+    if (report === null) return null;
+    cache.delete(key);
+    if (cache.size >= maxEntries) cache.delete(cache.keys().next().value!);
+    cache.set(key, { report, fetchedAtMs: now() });
+    return report;
   }
 
   function enqueueRefresh(params: URLSearchParams, key: string): Promise<SemonSpendV2 | null> {
@@ -164,6 +172,16 @@ export function createSemonSpendClient({
 
   return {
     configured,
+    async readSubscriptions() {
+      if (!configured) return { status: "unconfigured" as const };
+      const report = await fetchSpend(semonSubscriptionsPath, Math.min(waitMs, upstreamTimeoutMs), parseSemonSubscriptions);
+      return report === null ? { status: "unavailable" as const } : { status: "ok" as const, report };
+    },
+    async readLaneDaily() {
+      if (!configured) return { status: "unconfigured" as const };
+      const report = await fetchSpend(semonLaneDailyPath, Math.min(waitMs, upstreamTimeoutMs), parseSemonSpendLaneDaily);
+      return report === null ? { status: "unavailable" as const } : { status: "ok" as const, report };
+    },
     read(query: SemonSpendQuery): Promise<ReadResult> {
       const started = performance.now();
       const deadlineMs = started + waitMs;

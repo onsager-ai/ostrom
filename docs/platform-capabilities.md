@@ -6,10 +6,10 @@ Generated from `src/platform/capabilities.ts` by `npm run docs:capabilities`.
 
 | Interface | Coverage | Scoped rows |
 | --- | ---: | ---: |
-| CLI | 80/80 | 40 |
-| Operator MCP | 66/66 | 54 |
-| HTTP API | 117/117 | 3 |
-| UI | 54/103 | 17 |
+| CLI | 82/82 | 40 |
+| Operator MCP | 66/66 | 56 |
+| HTTP API | 119/119 | 3 |
+| UI | 54/105 | 17 |
 
 The external OAuth MCP listener serves five sanitized, read-only tools. The operator MCP uses the private socket, an explicit database, the configured SSH transport, or authenticated loopback HTTP.
 Operator MCP serves read-only tools by default and gates write tools behind `OSTROM_MCP_WRITES=1` until verified Manager identity is in place.
@@ -192,6 +192,8 @@ To roll back to a v51 daemon, stop the daemon and back up the database. Run `DEL
 | CAP-118 | Weekly Plans | `weekly_plan_list` | read | `authenticated_reader` | List weekly lane plan drafts for a UTC week. | `plan list --week DATE [--lane SLUG] [--limit N] [--cursor CURSOR]` | `weekly_plan_list` | `GET /v1/plans` | planned_p2 |
 | CAP-119 | Weekly Plans | `weekly_plan_show` | read | `authenticated_reader` | Read a weekly lane plan or an exact revision. | `plan show <id> [--revision ID]` | `weekly_plan_show` | `GET /v1/plans/:id` | planned_p2 |
 | CAP-120 | Weekly Plans | `weekly_plan_draft` | write | `operator_socket` | Append a pending weekly lane plan revision. | `plan draft --stdin-json` | E26 | `POST /v1/plans` | planned_p2 |
+| CAP-121 | Budgets & Spend | `subscription_list` | read | `authenticated_reader` | Read subscription quota and burn availability. | `subscription list` | E27 | `GET /v1/subscriptions` | planned_p2 |
+| CAP-122 | Budgets & Spend | `lane_cost_outcomes` | read | `authenticated_reader` | Read lane cost for complete UTC days and report uncovered time and outcome evidence. Defaults to the previous complete UTC week. The to date is exclusive. | `lane cost-outcomes [--lane SLUG] [--from YYYY-MM-DD --to YYYY-MM-DD]` | E27 | `GET /v1/lane-cost-outcomes` | planned_p2 |
 
 ## External OAuth MCP tools
 
@@ -263,3 +265,4 @@ To roll back to a v51 daemon, stop the daemon and back up the database. Run `DEL
 | E24 | Manager inbox routing controls | Pausing and resuming inbox routing require direct operator access to the private socket. |
 | E25 | Dashboard Recent and seen receipts | Recent is a dashboard view. Seen receipts require a verified same-origin dashboard viewer. |
 | E26 | Weekly plan drafts | Draft writes use the private operator socket. Each accepted new draft appends a revision with asserted author attribution as its audit record. Retries and rejected attempts append neither a revision nor a capability audit entry. |
+| E27 | Subscription and lane cost reports | Reports are available through authenticated HTTP and the CLI. |

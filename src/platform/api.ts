@@ -33,6 +33,8 @@ import { decisionAuditMismatch, decisionReadRoute, decisionWriteRoute } from "./
 import { startLaneInboxRouter } from "./lane-inbox-router.ts";
 import type { LaneInboxStatus } from "./lane-inbox.ts";
 import { generateOwnerDigest, isDigestWindow } from "./digest.ts";
+import { laneCostOutcomesPath, laneReportingWindow, readLaneCostOutcomes } from "./lane-cost-outcomes.ts";
+import { readSubscriptions, subscriptionsPath } from "./subscription.ts";
 import { GoalDriftConfigError, GoalDriftJudgeError, runGoalDriftAudit } from "./goal-drift.ts";
 import {
   hayekAssertionHeader, hayekDecisionActionAllowed, hayekDeepRequestIdPattern, hayekDeepRequestPath, hayekDeepRequestsPath,
@@ -537,6 +539,17 @@ async function dispatch(
   const post = method === "POST";
   const put = method === "PUT";
   const ok = (body: unknown) => ({ status: 200, body });
+  if (get && route === subscriptionsPath) return ok(await readSubscriptions(semonSpend));
+  if (get && route === laneCostOutcomesPath) {
+    const seen = new Set<string>();
+    for (const key of query.keys()) {
+      if (key !== "lane" && key !== "from" && key !== "to") throw new PlatformValidationError("unexpected cost-outcomes query parameter");
+      if (seen.has(key)) throw new PlatformValidationError(`duplicate ${key}`);
+      seen.add(key);
+    }
+    const window = laneReportingWindow(options.now?.() ?? Date.now(), query.get("from"), query.get("to"));
+    return ok(await readLaneCostOutcomes(store, semonSpend, window, query.get("lane")));
+  }
   const created = (body: unknown) => ({ status: 201, body });
   const body = async <T extends object>() => objectBody<T>(await readBody());
   if (get && route === weeklyPlansPath) {
