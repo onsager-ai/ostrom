@@ -695,6 +695,8 @@ async function execute(call: Call, command: string, operand: string, flags: Map<
       return { data: await call("GET", withQuery("/v1/checkpoints", {
         lane: optional("lane"), kind: optional("kind"), since: optional("since"), limit,
       })) };
+    case "checkpoint show":
+      return { data: await call("GET", withQuery("/v1/checkpoints", { id: operand })), read: true };
     case "announcement list":
       return { data: await call("GET", withQuery("/v1/announcements", {
         lane: optional("lane"), unread: flags.has("--unread") ? "true" : undefined,
