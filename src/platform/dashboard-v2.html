@@ -8954,7 +8954,7 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
       confirmation.replaceChildren();
     };
     async function confirm(label, path, action, payload, onSuccess,
-      { hostId = payload.hostId, secondStep = false, targetLabel, keyFingerprint } = {}) {
+      { hostId = payload.hostId, secondStep = false, targetLabel, keyFingerprint, invoker } = {}) {
       const scope = { action, ...(hostId ? { hostId } : {}), ...(payload.sessionId ? { sessionId: payload.sessionId } : {}),
         ...(payload.userCode ? { userCode: payload.userCode } : {}),
         ...(secondStep ? { secondStep } : {}) };
@@ -8988,7 +8988,10 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
           submit.disabled = cancel.disabled = false;
         }
       }, secondStep ? "" : "Requesting confirmation", "btn-primary");
-      const cancel = button("Cancel", clearConfirmation, "btn-ghost");
+      const cancel = button("Cancel", () => {
+        clearConfirmation();
+        if (invoker?.isConnected) invoker.focus();
+      }, "btn-ghost");
       const selectedLabel = targetLabel ?? hostLabel(hostId);
       const card = controlCard("Confirm " + label.toLowerCase(),
         ...(selectedLabel ? [note(selectedLabel)] : []),
@@ -9069,8 +9072,10 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
       group("div", "lineup", send, ...actions.map(([label, action, capability]) => {
         const lifecycle = ["settle", "unsettle", "archive"].includes(action);
         const secondStep = ["interrupt", "stop", "archive"].includes(action);
-        return controlAction(label, () => confirm(label, "/v1/m4/sessions/" + (lifecycle ? "lifecycle" : action),
-          action, lifecycle ? { ...payload, action } : payload, reload, { secondStep, targetLabel: title }), blocked(capability));
+        const item = controlAction(label, () => confirm(label, "/v1/m4/sessions/" + (lifecycle ? "lifecycle" : action),
+          action, lifecycle ? { ...payload, action } : payload, reload,
+          { secondStep, targetLabel: title, ...(action === "stop" && !inspectorMode ? { invoker: item } : {}) }), blocked(capability));
+        return item;
       })), ...(unsupported.length ? [note([...new Set(unsupported)].join(" "))] : []));
   }
   function controlStartForm(host, projects, providers, confirm, onStarted,

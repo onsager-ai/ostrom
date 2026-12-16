@@ -1305,6 +1305,43 @@ async function mobileControls(page, { phone }) {
   }
 }
 
+async function controlStopCancel(page, _settings, state) {
+  const stop = await button(page.locator(".control-session"), "Stop").elementHandle();
+  assert(stop, "The fixture-backed Stop button should exist");
+  assert((await stop.boundingBox())?.width > 0, "The fixture-backed Stop action should be visible");
+  await stop.click();
+
+  const confirmation = page.locator(".control-confirm");
+  await confirmation.waitFor();
+  const reason = confirmation.getByRole("textbox", { name: "Reason required", exact: true });
+  await reason.waitFor();
+  const action = button(confirmation, "Stop");
+  const cancel = button(confirmation, "Cancel");
+  assert(await action.isVisible() && await cancel.isVisible(), "The confirmation prompt and both actions should be visible");
+  assert.doesNotMatch(await confirmation.innerText(), /Confirm within 2 minutes/,
+    "Second-step Stop should not show first-step timer copy");
+  assert.equal(await reason.evaluate((element) => document.activeElement === element), true,
+    "Opening Stop should focus the required reason field");
+  state.stopConfirmation = await confirmation.evaluate((element) => {
+    const bounds = element.getBoundingClientRect();
+    return { left: bounds.left, right: bounds.right, viewport: innerWidth, documentWidth: document.documentElement.scrollWidth };
+  });
+  assert(state.stopConfirmation.left >= -1 && state.stopConfirmation.right <= state.stopConfirmation.viewport + 1,
+    "Stop confirmation should fit the viewport");
+  assert(state.stopConfirmation.documentWidth <= state.stopConfirmation.viewport + 1,
+    "Stop confirmation should not cause horizontal page overflow");
+
+  await reason.press("Tab");
+  assert.equal(await action.evaluate((element) => document.activeElement === element), true, "Tab should reach the confirmation action");
+  await page.keyboard.press("Tab");
+  assert.equal(await cancel.evaluate((element) => document.activeElement === element), true, "Tab should reach keyboard Cancel");
+  await page.keyboard.press("Enter");
+  await confirmation.waitFor({ state: "detached" });
+  assert.equal(await stop.evaluate((element) => element.isConnected && document.activeElement === element), true,
+    "Cancel should restore focus to the original connected Stop button");
+  assert.equal(state.m4WriteCount, 0, "Cancel should submit no M4 action or confirmation request");
+}
+
 async function filterPersistence(page, { phone }) {
   const nav = page.locator(phone ? "#mobile-nav" : "#rail-nav");
   const home = nav.locator('a[href="#home"]');
@@ -2266,7 +2303,8 @@ export async function captureJourneys(browser, candidateUrl, output, { viewport,
 
   const scheduled = [...journeys];
   if ([390, 1280].includes(viewport.width)) {
-    scheduled.push(["analytics-range-clear", "#analytics", analyticsRangeClear], ...ostromOwnerJourneys);
+    scheduled.push(["analytics-range-clear", "#analytics", analyticsRangeClear],
+      ["control-stop-cancel", "#control?tab=threads", controlStopCancel], ...ostromOwnerJourneys);
   }
   if (viewport.width === 390) {
     scheduled.push(...sharedOwnerJourneys);
@@ -2306,6 +2344,31 @@ export async function captureJourneys(browser, candidateUrl, output, { viewport,
       page = await context.newPage();
       if (ownerRefresh) await emulateOwnerSafeArea(context, page);
       page.setDefaultTimeout(4_000);
+      if (name === "control-stop-cancel") {
+        state.m4WriteCount = 0;
+        const host = { id: "fixture-host", hostLabel: "Synthetic fixture host", connectorKind: "t3",
+          accessCeiling: "approval-required", status: "reachable", authKind: "oauth", expiryWarning: null,
+          connectorConnected: true, fullAccessOptIn: false, capabilities: ["sessions"] };
+        const session = { sessionId: "fixture-session", title: "Synthetic fixture thread", driver: "codex",
+          runtimeCeiling: "workspace-write", capabilities: ["stop"], hasPendingQuestion: false };
+        const fixtures = new Map([
+          ["/v1/m4/hosts", { generatedAt: now.toISOString(), hosts: [host] }],
+          ["/v1/m4/hosts/fixture-host/sessions", { sessions: [session] }],
+          ["/v1/m4/hosts/fixture-host/projects", { projects: [] }],
+          ["/v1/m4/hosts/fixture-host/models", { providers: [] }],
+        ]);
+        await page.route((url) => url.pathname.startsWith("/v1/m4/"), async (route) => {
+          const request = route.request();
+          if (request.method() !== "GET") {
+            state.m4WriteCount++;
+            await route.fulfill({ status: 500, json: { error: "M4 writes are blocked in this synthetic journey" } });
+            return;
+          }
+          const fixture = fixtures.get(new URL(request.url()).pathname);
+          if (fixture === undefined) await route.continue();
+          else await route.fulfill({ json: fixture });
+        });
+      }
       finishPayloads = monitorPollingPayloads(page, app.origin);
       const errors = [];
       if ([wave3Feeds, v32Surfaces, ownerDecisionExpiry, filterPersistence, homeDrillins].includes(check)) {
