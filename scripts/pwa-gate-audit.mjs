@@ -380,6 +380,19 @@ async function inspectAnalyticsTabs(page, state, label, visual) {
     }
   }
   await selectRange("Custom");
+  if (label === "candidate" && state.width > 720) {
+    const clear = page.getByRole("button", { name: "Clear range", exact: true });
+    const headerClear = page.locator("header.topbar").getByRole("button", { name: "Clear range", exact: true });
+    await headerClear.waitFor();
+    const fontSize = await headerClear.evaluate((node) => getComputedStyle(node).fontSize);
+    const count = await clear.count();
+    if (count !== 1 || fontSize !== "15px") {
+      throw new Error(`Expected one visible Clear range button at 15px in the Analytics header. Found ${count} visible and the header button is ${fontSize}`);
+    }
+    if (await page.locator("#analytics-topbar-controls .analytics-range-btn").isVisible()) {
+      throw new Error("The phone range picker is visible in the desktop Analytics header");
+    }
+  }
   await inspectTab("Delivery · custom range");
   await selectRange("7d");
   if (label === "candidate" && fixture) {
