@@ -116,6 +116,15 @@ function isPlainObject(value: unknown): value is Record<string, unknown> {
   return prototype === Object.prototype || prototype === null;
 }
 
+export function isCheckpointForRef(row: unknown, ref: string): boolean {
+  if (!isPlainObject(row)) return false;
+  const { id, laneId, laneSlug, laneName, kind, summary, ownerLine, refId, actorThread, createdAt } = row;
+  // The API client and the store already decode evidence from JSON.
+  return refId === ref && checkpointKinds.some((allowed) => allowed === kind)
+    && (ownerLine === null || typeof ownerLine === "string") && Object.hasOwn(row, "evidence")
+    && [id, laneId, laneSlug, laneName, summary, actorThread, createdAt].every((value) => typeof value === "string");
+}
+
 export function validateCheckpointEvidence(evidence: unknown): { encoded: string | null; eta: string | null } {
   if (evidence === undefined) return { encoded: null, eta: null };
   if (!isPlainObject(evidence)) throw new PlatformValidationError("evidence must be a JSON object");

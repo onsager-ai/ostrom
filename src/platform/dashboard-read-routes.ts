@@ -11,5 +11,6 @@ export function isReadOnlyDashboardRoute(method: string | undefined, path: strin
   const separator = path.indexOf("?");
   const route = separator === -1 ? path : path.slice(0, separator);
   if (route === recentPath && separator !== -1 && new URLSearchParams(path.slice(separator + 1)).has("hostIncident")) return false;
+  if (route === "/v1/checkpoints" && separator !== -1 && new URLSearchParams(path.slice(separator + 1)).has("ref")) return false;
   return dashboardReads.has(route) || /^\/v1\/lanes\/[a-z0-9-]+\/detail$/.test(route);
 }

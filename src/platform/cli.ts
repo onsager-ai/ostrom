@@ -24,6 +24,7 @@ import { createHttpToken, parseHttpApiUrl } from "./http-tokens.ts";
 import { adoptionCaptureTime, adoptionValue, collectAdoptionProduct, pageViewTableRows, publishedPostLines, syncFeedPublications, syncKirznerAdoption } from "./adoption.ts";
 import type { KirznerCollectionOptions } from "./adoption.ts";
 import { buildCliRegistry, capabilities } from "./capabilities.ts";
+import { isCheckpointForRef } from "./checkpoint-validation.ts";
 import { remoteHttpTransport, remoteTransport } from "./cli-transport.ts";
 import type { SshRunner } from "./cli-transport.ts";
 import { defaultConnectorT3TokenPath, defaultHostsConfigPath, loadAdoptionProducts, loadAdoptionTokens,
@@ -263,6 +264,9 @@ function validateCommand(args: string[], flags: Map<string, string>, allowT3Auth
       throw new UsageError(`unknown option ${flag}`);
     }
   }
+  if (command === "checkpoint list" && flags.get("--ref")?.trim() === "") {
+    throw new UsageError("--ref requires a non-empty value");
+  }
   if (command === "friction update") {
     if (flags.size === 0) throw new UsageError("friction update requires at least one update flag");
     const status = flags.get("--status");
@@ -315,6 +319,15 @@ function withQuery(path: string, values: Record<string, string | undefined>): st
     if (value !== undefined) query.set(key, value);
   }
   return query.size === 0 ? path : `${path}?${query}`;
+}
+
+async function listCheckpoints(call: Call, ref: string | undefined, path: string): Promise<unknown> {
+  const data = await call("GET", path);
+  if (ref !== undefined && (!Array.isArray(data) || !data.every((row: unknown) => isCheckpointForRef(row, ref)))) {
+    const fix = "Upgrade the Ostrom platform daemon to a version that supports checkpoint list --ref.";
+    throw new PlatformApiError(502, `Invalid checkpoint list for --ref. ${fix}`, "incompatible_checkpoint_list", fix);
+  }
+  return data;
 }
 
 function flagReaders(flags: Map<string, string>) {
@@ -692,8 +705,8 @@ async function execute(call: Call, command: string, operand: string, flags: Map<
       return { data: await callLaneFeedSelf(call, "announcement-self", request), read: request.action === "list" };
     }
     case "checkpoint list":
-      return { data: await call("GET", withQuery("/v1/checkpoints", {
-        lane: optional("lane"), kind: optional("kind"), since: optional("since"), limit,
+      return { data: await listCheckpoints(call, optional("ref"), withQuery("/v1/checkpoints", {
+        ref: optional("ref"), lane: optional("lane"), kind: optional("kind"), since: optional("since"), limit,
       })) };
     case "checkpoint show":
       return { data: await call("GET", withQuery("/v1/checkpoints", { id: operand })), read: true };

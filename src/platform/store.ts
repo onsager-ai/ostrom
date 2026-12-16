@@ -3838,8 +3838,9 @@ export class PlatformStore {
     });
   }
 
-  listCheckpoints({ laneSlug, kind, since, limit = 50 }: {
-    laneSlug?: string | undefined; kind?: string | undefined; since?: string | undefined; limit?: number | undefined;
+  listCheckpoints({ laneSlug, kind, since, refId, limit = 50 }: {
+    laneSlug?: string | undefined; kind?: string | undefined; since?: string | undefined;
+    refId?: string | undefined; limit?: number | undefined;
   } = {}): LaneCheckpoint[] {
     number(limit, "limit", { integer: true, min: 1, max: 200 });
     const filters: string[] = [];
@@ -3857,6 +3858,11 @@ export class PlatformStore {
     if (since !== undefined) {
       filters.push("c.created_at >= ?");
       params.push(isoTimestamp(since, "since"));
+    }
+    if (refId !== undefined) {
+      nonEmpty(refId, "ref");
+      filters.push("c.ref_id = ?");
+      params.push(refId);
     }
     return this.all<CheckpointRow>(`SELECT ${checkpointColumns}
       FROM lane_checkpoints c JOIN lane l ON l.id = c.lane_id

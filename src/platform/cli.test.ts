@@ -377,6 +377,66 @@ test("decision-self stdin JSON preserves SSH caller attribution and rejects a mi
   assert.match(mismatch.stderr, /must match T3CODE_THREAD_ID/);
 });
 
+for (const transport of ["socket", "http"] as const) {
+  test(`checkpoint list --ref rejects responses from an older daemon over ${transport}`, async (t) => {
+    const directory = mkdtempSync(join(tmpdir(), "ostrom-checkpoint-cli-"));
+    const socket = join(directory, "api.sock");
+    const tokenFile = join(directory, "api.token");
+    const checkpoint: LaneCheckpoint = {
+      id: "fixture-checkpoint", laneId: "fixture-lane", laneSlug: "fixture", laneName: "Fixture",
+      kind: "status", summary: "Requested checkpoint", ownerLine: null, evidence: null,
+      refId: "run:12", actorThread: "fixture-thread", createdAt: "2026-11-27T04:00:00Z",
+    };
+    const unrelated = { ...checkpoint, id: "unrelated", refId: "run:120", summary: "Unrelated checkpoint" };
+    const { refId: _refId, ...missingRef } = unrelated;
+    let body: unknown = [unrelated, checkpoint];
+    const requests: Array<string | undefined> = [];
+    const server = createHttpServer((incoming, response) => {
+      requests.push(incoming.url);
+      response.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify(body));
+    });
+    t.after(async () => {
+      await new Promise<void>((resolve, reject) => server.close((error) => error ? reject(error) : resolve()));
+      rmSync(directory, { recursive: true, force: true });
+    });
+    if (transport === "socket") server.listen(socket);
+    else server.listen(0, "127.0.0.1");
+    await once(server, "listening");
+    const address = server.address();
+    assert(address);
+    writeFileSync(tokenFile, "fixture-token\n", { mode: 0o600 });
+    const prefix = typeof address === "string" ? ["--socket", address]
+      : ["--api-url", `http://127.0.0.1:${address.port}`, "--token-file", tokenFile];
+    const run = (...args: string[]) => cli([...prefix, "checkpoint", "list", "--limit", "2", ...args],
+      undefined, runOstromCli, { env: {} });
+
+    const unfiltered = await run("--json");
+    assert.equal(unfiltered.code, 0, unfiltered.stderr);
+    assert.deepEqual(JSON.parse(unfiltered.stdout), body);
+    assert.deepEqual(requests.splice(0), ["/v1/checkpoints?limit=2"]);
+
+    for (const invalid of [
+      [unrelated, checkpoint], [missingRef], [{ refId: checkpoint.refId }], [null], { checkpoints: [checkpoint] },
+    ]) {
+      body = invalid;
+      const result = await run("--ref", "run:12");
+      assert.equal(result.code, 1);
+      assert.equal(result.stdout, "");
+      assert.match(result.stderr, /Upgrade the Ostrom platform daemon.*checkpoint list --ref/);
+      assert.doesNotMatch(result.stderr, /Unrelated checkpoint|run:120/);
+      assert.deepEqual(requests.splice(0), ["/v1/checkpoints?ref=run%3A12&limit=2"]);
+    }
+
+    const extended = { ...checkpoint, id: "extended", evidence: [true, { ready: null }], extra: true };
+    for (const valid of [[checkpoint, extended], []]) {
+      body = valid;
+      const result = await run("--ref", "run:12", "--json");
+      assert.deepEqual(result, { code: 0, stdout: `${JSON.stringify(valid)}\n`, stderr: "" });
+      assert.deepEqual(requests.splice(0), ["/v1/checkpoints?ref=run%3A12&limit=2"]);
+    }
+  });
+}
+
 for (const transport of ["db", "socket", "ssh"]) {
   test(`checkpoint and announcement commands roundtrip over ${transport}`, async (t) => {
     const directory = mkdtempSync(join(tmpdir(), "ostrom-lane-feeds-"));
@@ -439,6 +499,13 @@ for (const transport of ["db", "socket", "ssh"]) {
     assert.equal(checkpoint.summary, "It's ready");
     assert.deepEqual(checkpoint.evidence, { ready: true });
     assert.equal(checkpoint.refId, "run:12");
+    assert.deepEqual(await run("thread-reader", "checkpoint", "list", "--ref", "run:12"), [checkpoint]);
+    assert.deepEqual(await run("", "checkpoint", "list", "--ref=run:1"), []);
+    for (const flags of [["--ref"], ["--ref="], ["--ref", " "]]) {
+      const invalid = await invoke("thread-reader", "checkpoint", "list", ...flags);
+      assert.equal(invalid.code, 2);
+      assert.match(invalid.stderr, /--ref requires/);
+    }
     assert.notEqual((await invoke("thread-multi", "checkpoint", "add", "--kind", "status", "--summary", "Ready")).code, 0);
     const selectedCheckpoint = await run<LaneCheckpoint>("thread-multi", "checkpoint", "add", "--lane", "lane-a",
       "--kind", "status", "--summary", "Selected lane");
@@ -487,6 +554,8 @@ for (const transport of ["db", "socket", "ssh"]) {
     if (transport === "ssh") {
       assert.deepEqual(sent, [
         "--json checkpoint-self --stdin-json",
+        "--json checkpoint list --ref run:12",
+        "--json checkpoint list --ref=run:1",
         "--json checkpoint-self --stdin-json",
         "--json checkpoint-self --stdin-json",
         "--json checkpoint-self --stdin-json",
