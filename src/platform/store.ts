@@ -1347,11 +1347,12 @@ function semonFeedbackRows(snapshot: SemonAnalyticsSnapshot | null, key: "attemp
 }
 
 function analyticsCostCompleteDelta(current: FactorySpendBucket[], prior: FactorySpendBucket[], daysBack: number, hourly = false): AnalyticsSummary["cost"]["completeDelta"] {
+  const complete = (day: FactorySpendBucket): day is FactorySpendBucket & Pick<FactoryDay, "completedGoals" | "mergedPrs"> =>
+    !day.partial && day.pricedSteps !== null && day.completedGoals !== null && day.mergedPrs !== null;
   const priorByDay = new Map(prior.map((day) => [day.bucket, day]));
   const pairs = current.flatMap((day, index) => {
     const before = hourly ? prior[index] : priorByDay.get(offsetDay(day.bucket, -daysBack));
-    return day.partial || day.pricedSteps === null || !before || before.partial || before.pricedSteps === null
-      ? [] : [[day, before] as const];
+    return before && complete(day) && complete(before) ? [[day, before] as const] : [];
   });
   if (!pairs.length) return null;
   const total = (index: 0 | 1) => {
@@ -4585,12 +4586,12 @@ export class PlatformStore {
     const merges = new Map(this.factoryMergeBuckets(from, to, 10).map(({ bucket, count }) => [bucket, count]));
     const goals = new Map(this.factoryGoalBuckets(from, to, 10).map(({ bucket, count }) => [bucket, count]));
     const spendRows = new Map(this.factorySpendRows("day", first, last).map((row) => [row.bucket, row]));
-    const series: FactorySpendBucket[] = dayBuckets(Date.parse(from), Date.parse(to), calendarZone()).map(({ bucket, until }) => {
+    const series = dayBuckets(Date.parse(from), Date.parse(to), calendarZone()).map(({ bucket, until }) => {
       const mergedPrs = merges.get(bucket) ?? 0;
       const completedGoals = goals.get(bucket) ?? 0;
       return { bucket, label: bucket.slice(5), partial: until > now, mergedPrs, completedGoals,
         ...factorySpendValues(spendRows.get(bucket), completedGoals, mergedPrs) };
-    });
+    }) satisfies FactorySpendBucket[];
     const observedAt = latestPricedObservation([...spendRows.values()].filter((row) => row.pricedSteps > 0));
     return { series, observedAt };
   }

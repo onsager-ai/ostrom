@@ -158,6 +158,20 @@ const cacheEstimateFields = {
   cache_range_only_steps: optional(count), cache_range_only_tokens: optional(count),
   cache_estimate_sources: parseCacheEstimateSources,
 };
+// Cohorts in the spend v2 contract at Semon 9dc65f14f64cefb91ab2336f8fc24ff0b4d3c5fd.
+const cacheEstimation = optional(rows(fields({
+  harness: nonempty, model: nonempty, donor_model: nonempty,
+  basis: oneOf("direct_model", "same_family"), method: oneOf("token_weighted_known_split"),
+  training_start_utc: day, training_end_utc_exclusive: day,
+  ...cacheUnknownFields,
+  cache_estimated_usd: amount, cache_estimated_steps: optional(count), cache_estimated_tokens: optional(count),
+  cache_range_only_steps: optional(count), cache_range_only_tokens: optional(count), usd_estimated: optional(bool),
+  historical_error: optional(fields({
+    kind: oneOf("guarded_backtest_aggregate_error"), absolute_pct: amount, observed_signed_pct: signedAmount,
+    test_start_utc: day, test_end_utc_exclusive: day,
+  })),
+})));
+export type SemonCacheEstimate = NonNullable<ReturnType<typeof cacheEstimation>>[number];
 const priorCostFields = { prior_exact_usd: amount, prior_cache_estimated_usd: optional(amount) };
 const costFields = {
   exact_usd: amount, metered_exact_usd: amount, metered_exact_plus_proxy_usd: amount,
@@ -168,6 +182,7 @@ const costFieldsV2 = { ...costFields, ...cacheUnknownFields, ...cacheEstimateFie
 const costV2 = fields(costFieldsV2);
 const spendTotals = <T>(cost: Validate<T>) => fields({
   today: cost, "24h": cost, "7d": cost, "30d": cost, same_time_yesterday: optional(cost),
+  prev_7d: optional(cost),
   eod_projection: optional(fields({
     elapsed_day_fraction: nullable(fraction), exact_projected_eod_usd: nullable(amount),
     exact_prev_7d_daily_usd: amount, exact_projected_vs_7d_ratio: nullable(amount),
@@ -212,6 +227,7 @@ const coverageV2 = fields({
   total_tokens: count, priced_tokens: count, unpriced_tokens: count, unpriced_pct: percent, priced_pct: percent,
   exact_tokens: count, exact_pct: percent, proxy_tokens: count, proxy_pct: percent, range_tokens: count, range_pct: percent,
   priced_steps: optional(count), unpriced_steps: optional(count), by_method: methods, unpriced_by_cause: entries(count),
+  cache_estimated_pct: optional(percent), cache_estimated_tokens: optional(count), cache_estimation: cacheEstimation,
 });
 const scopeKeys = { host: nullable(string), workspace: nullable(string), repo: nullable(string), thread_id: nullable(string) };
 const scopeV2 = { ...scopeKeys, lane: optional(nullable(string)), ...costFieldsV2, ...estimates, prev_7d_daily_avg_usd: nullable(amount) };
@@ -247,7 +263,7 @@ const spendV2 = fields({
     range: nullable(oneOf("today", "7d", "30d", "90d")), from_date: day, to_date: day,
     granularity: oneOf("hour", "day"), tz: nonempty, current: costV2, prior_comparable: costV2,
     start: optional(timestamp), end: optional(timestamp), as_of: optional(timestamp),
-    ...cacheUnknownFields, ...cacheEstimateFields,
+    ...cacheUnknownFields, ...cacheEstimateFields, cache_estimation: cacheEstimation,
     buckets: rows(fields({ ...cacheUnknownFields, ...cacheEstimateFields, bucket: windowBucket, exact_usd: amount, metered_exact_plus_proxy_usd: amount,
       antigravity_list_usd: amount, exact_plus_proxy_usd: amount, total_tokens: count, partial: bool })),
     by_scope: rows(fields({ ...scopeV2, ...priorCostFields })),
@@ -261,8 +277,8 @@ const spendV2 = fields({
   billing_headline: billingField(parseBillingHeadline),
   quota_headroom: billingField(parseQuotaHeadroom),
   digest: fields({
-    kiro_range: fields({ today_tokens: count, today_usd_midpoint: nullable(amount), today_usd_range: nullable(usdRange),
-      prev_7d_daily_tokens: amount, prev_7d_daily_usd_midpoint: nullable(amount), prev_7d_daily_usd_range: nullable(usdRange),
+    kiro_range: fields({ today_tokens: count, today_usd_midpoint: optional(nullable(amount)), today_usd_range: nullable(usdRange),
+      prev_7d_daily_tokens: amount, prev_7d_daily_usd_midpoint: optional(nullable(amount)), prev_7d_daily_usd_range: nullable(usdRange),
       by_day: entries(fields(estimates)), excluded_from_ratio: bool }),
     eod_note: string, markdown_lines: rows(string),
   }),
