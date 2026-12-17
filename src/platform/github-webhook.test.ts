@@ -1,14 +1,15 @@
 import assert from "node:assert/strict";
-import { createHmac } from "node:crypto";
+import { createHmac, generateKeyPairSync } from "node:crypto";
 import { chmodSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test, type TestContext } from "node:test";
 import { setTimeout as delay } from "node:timers/promises";
 import { dispatchPlatformRequest } from "./api.ts";
-import { createGitHubReader, GitHubHttpError, reconcileGitHubPrs } from "./github-observer.ts";
+import { createGitHubAppReader, createGitHubReader, GitHubHttpError, reconcileGitHubPrs } from "./github-observer.ts";
 import { loadGitHubWebhookConfig, startGitHubPrWebhook } from "./github-webhook.ts";
 import { loopbackAccess } from "./http-routes.ts";
+import { evaluatePolicyAndHealth } from "./policy-observer.ts";
 import { PlatformStore } from "./store.ts";
 
 const repository = "example-org/example-repo";
@@ -16,27 +17,32 @@ const otherRepository = "other-org/example-repo";
 const original = "a".repeat(40);
 const current = "b".repeat(40);
 const secret = Buffer.from("synthetic-webhook-secret-for-tests-only");
-const pr = { number: 42, head: { sha: original } };
+const repo = { full_name: repository, id: 123 };
+const installation = { id: 456 };
+const origin = { repository: repo, installation };
+const readIdentity = async () => ({ repositoryId: repo.id, installationId: installation.id });
+const pr = { number: 42, base: { repo }, head: { sha: original } };
 const clockStart = Date.parse("2026-10-01T12:00:00Z");
 
-function link(store: PlatformStore) {
+function link(store: PlatformStore, { state = "open", watching = true, at = clockStart }:
+  { state?: "open" | "closed"; watching?: boolean; at?: number } = {}) {
   const hostId = "host";
   store.reconcileT3Host({ hostId, mcpUrl: "https://example.com/mcp", originNamespace: null,
     label: "Host", connectionState: "connected" }, ["first", "second"].map((threadId) => ({
     threadId, runs: [],
     agent: { id: threadId, label: threadId, role: "worker" as const, connectorKind: "t3" as const, hostId, externalRef: threadId, status: "idle" as const },
     prs: [repository, otherRepository].map((repo) => ({ hostId, threadId, prHost: "github.com", repository: repo,
-      number: 42, url: "", source: "watch" as const, state: "open" as const, watching: true, title: null,
+      number: 42, url: "", source: "watch" as const, state, watching, title: null,
       headBranch: null, baseBranch: null, isDraft: false })),
-  })), { observedAt: new Date(clockStart).toISOString() });
+  })), { observedAt: new Date(at).toISOString() });
 }
 
-function fixture(t: TestContext) {
+function fixture(t: TestContext, linked?: Parameters<typeof link>[1]) {
   let clock = clockStart;
   const now = () => clock;
   const store = PlatformStore.open(":memory:", { now: () => new Date(clock) });
   t.after(() => store.close());
-  link(store);
+  link(store, linked);
   const signal = new AbortController().signal;
   const tick = (read: Parameters<typeof reconcileGitHubPrs>[2], requestBudgetMs = 5_000) =>
     reconcileGitHubPrs(store, [repository], read, signal, { now, requestBudgetMs });
@@ -91,15 +97,15 @@ test("signed exact bytes enqueue a tracked PR once and persist across restart", 
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   const path = join(dir, "platform.sqlite");
   const store = PlatformStore.open(path);
-  const payload = { repository: { full_name: repository }, action: "synchronize", pull_request: pr };
+  const payload = { ...origin, action: "synchronize", pull_request: pr };
   try {
     link(store);
-    const webhook = await startGitHubPrWebhook(store, { port: 0, secret, repositories: [repository], now: () => clockStart });
+    const webhook = await startGitHubPrWebhook(store, { port: 0, secret, repositories: [repository], readIdentity, now: () => clockStart });
     try {
       assert.equal((await request(webhook.url, "pull_request", 1, payload, ` ${JSON.stringify(payload)}`)).status, 401);
       assert.equal((await request(webhook.url, "pull_request", 1, payload)).status, 202);
       assert.equal((await request(webhook.url, "pull_request", 1, payload)).status, 204);
-      assert.equal((await request(webhook.url, "pull_request", 2, { ...payload, pull_request: { number: 99 } })).status, 204);
+      assert.equal((await request(webhook.url, "pull_request", 2, { ...payload, pull_request: { ...pr, number: 99 } })).status, 204);
       assert.equal((await request(webhook.url, "pull_request", 3, { ...payload, repository: { full_name: otherRepository } })).status, 204);
       assert.equal((await request(webhook.url, "pull_request", 4, { ...payload, padding: "x".repeat(1024 * 1024) })).status, 413);
       assert.equal((await fetch(new URL("/v1/github/prs", webhook.url))).status, 404);
@@ -124,21 +130,20 @@ test("signed exact bytes enqueue a tracked PR once and persist across restart", 
 test("check, review and PR comment signals coalesce without storing their text", async (t) => {
   const { store, tick, now, advance } = fixture(t);
   await tick(gitHubReading([]));
-  const webhook = await startGitHubPrWebhook(store, { port: 0, secret, repositories: [repository], now });
+  const webhook = await startGitHubPrWebhook(store, { port: 0, secret, repositories: [repository], readIdentity, now });
   t.after(async () => { await webhook.close(); });
-  const repo = { full_name: repository, id: 123 };
   const activityText = "synthetic-comment-that-must-never-reach-the-read-side";
   assert.equal((await request(webhook.url, "check_run", 1, {
-    repository: repo, action: "completed", check_run: { head_sha: original, pull_requests: [] },
+    ...origin, action: "completed", check_run: { head_sha: original, pull_requests: [] },
   })).status, 202);
   assert.equal((await request(webhook.url, "pull_request_review", 2, {
-    repository: repo, action: "submitted", pull_request: pr, review: { id: 1, body: activityText },
+    ...origin, action: "submitted", pull_request: pr, review: { id: 1, body: activityText },
   })).status, 202);
   assert.equal((await request(webhook.url, "issue_comment", 3, {
-    repository: repo, action: "created", issue: { number: 42 }, comment: { id: 2, body: activityText },
+    ...origin, action: "created", issue: { number: 42 }, comment: { id: 2, body: activityText },
   })).status, 204);
   assert.equal((await request(webhook.url, "issue_comment", 3, {
-    repository: repo, action: "created", issue: { number: 42, pull_request: { url: "https://example.com/pr" } },
+    ...origin, action: "created", issue: { number: 42, pull_request: { url: "https://example.com/pr" } },
     comment: { id: 2, body: activityText },
   })).status, 202);
   await tick(async () => assert.fail("Debounce should suppress this tick"));
@@ -153,7 +158,7 @@ test("check, review and PR comment signals coalesce without storing their text",
   assert.deepEqual(body, [{
     sequence: 2, repository, number: 42, observedAt: new Date(now()).toISOString(), state: "open",
     source: "github-api", lastConfirmedAt: new Date(now()).toISOString(),
-    headSha: original, rollupState: "success", isDraft: false, reviewActivity: true, commentActivity: true,
+    headSha: original, rollupState: "success", isDraft: false, failedChecks: 0, reviewActivity: true, commentActivity: true,
   }]);
   assert.deepEqual(store.listLaneInboxMessages({}), []);
   await tick(async () => assert.fail("The burst has already been reconciled"));
@@ -274,4 +279,192 @@ test("direct reader extracts GitHub's rate limit retry time", async () => {
   });
   await assert.rejects(read(`repos/${repository}/pulls/42`), (error: unknown) =>
     error instanceof GitHubHttpError && error.retryAt === clockStart + 90_000);
+});
+
+function syntheticApp(t: TestContext) {
+  const dir = mkdtempSync(join(tmpdir(), "ostrom-synthetic-app-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const keyFile = join(dir, "app.pem");
+  const { privateKey } = generateKeyPairSync("rsa", { modulusLength: 2048 });
+  writeFileSync(keyFile, privateKey.export({ type: "pkcs8", format: "pem" }), { mode: 0o600 });
+  return { appId: "1", keyFile, dbPath: join(dir, "platform.sqlite") };
+}
+
+test("signed events must match the App installation, pinned base repository and linked PR", async (t) => {
+  const config = syntheticApp(t);
+  let repositoryId = repo.id;
+  let pull = pr;
+  const fetcher: typeof fetch = async (url) => {
+    const path = new URL(String(url)).pathname;
+    if (path === `/repos/${repository}/installation`) return Response.json(installation);
+    if (path === `/app/installations/${installation.id}/access_tokens`) {
+      return Response.json({ token: "synthetic-token", expires_at: new Date(Date.now() + 3_600_000).toISOString() });
+    }
+    if (path === `/repos/${repository}`) return Response.json({ ...repo, id: repositoryId });
+    assert.equal(path, `/repos/${repository}/pulls/42`);
+    return Response.json(pull);
+  };
+  const payload = { ...origin, action: "reopened", pull_request: pr };
+  let store = PlatformStore.open(config.dbPath);
+  try {
+    link(store);
+    const app = createGitHubAppReader(config, [repository], store, fetcher);
+    const webhook = await startGitHubPrWebhook(store, { port: 0, secret, repositories: [repository], readIdentity: app.identity });
+    try {
+      const cases = [
+        { ...payload, installation: undefined },
+        { ...payload, installation: { id: 999 } },
+        { ...payload, repository: { ...repo, id: 999 }, pull_request: { ...pr, base: { repo: { ...repo, id: 999 } } } },
+        { ...payload, pull_request: { ...pr, base: { repo: { ...repo, id: 999 } } } },
+        { ...payload, pull_request: { ...pr, base: { repo: { ...repo, full_name: otherRepository } } } },
+        { ...payload, pull_request: { ...pr, number: 999 } },
+      ];
+      for (const [index, candidate] of cases.entries()) {
+        assert.equal((await request(webhook.url, "pull_request", index + 1, candidate)).status, 204);
+      }
+      assert.deepEqual(store.listGitHubPrWebhookTargets([repository], Date.now() + 5_000, 4), []);
+      assert.equal((await request(webhook.url, "pull_request", 9, payload)).status, 202);
+      pull = { ...pr, number: 999 };
+      await assert.rejects(app.read(`repos/${repository}/pulls/42`, AbortSignal.timeout(5_000)), /PR identity changed/);
+    } finally {
+      await webhook.close();
+    }
+  } finally {
+    store.close();
+  }
+
+  store = PlatformStore.open(config.dbPath);
+  try {
+    repositoryId = 999;
+    const reused = { ...repo, id: repositoryId };
+    const app = createGitHubAppReader(config, [repository], store, fetcher);
+    const webhook = await startGitHubPrWebhook(store, { port: 0, secret, repositories: [repository], readIdentity: app.identity });
+    try {
+      assert.equal((await request(webhook.url, "pull_request", 10, {
+        ...payload, repository: reused, pull_request: { ...pr, base: { repo: reused } },
+      })).status, 204);
+      assert.equal((await request(webhook.url, "pull_request", 11, payload)).status, 204);
+      await assert.rejects(app.read(`repos/${repository}/pulls/42`, AbortSignal.timeout(5_000)), /authentication token unavailable/);
+    } finally {
+      await webhook.close();
+    }
+  } finally {
+    store.close();
+  }
+});
+
+for (const coldRead of ["installation", "access_tokens"]) {
+  test(`the reconciliation deadline aborts a cold App ${coldRead} read`, async (t) => {
+    const { store, tick, queue, advance } = fixture(t);
+    const config = syntheticApp(t);
+    assert.equal(queue("lifecycle", null), "accepted");
+    advance(5_000);
+    let abortObserved: Promise<boolean> | undefined;
+    const app = createGitHubAppReader(config, [repository], store, async (url, options) => {
+      if (String(url).endsWith(coldRead)) {
+        assert(options?.signal instanceof AbortSignal);
+        abortObserved = delay(10_000, false, { signal: options.signal }).catch(() => true);
+        await abortObserved;
+        throw new Error("fixture authentication request aborted");
+      }
+      assert.equal(String(url), `https://api.github.com/repos/${repository}/installation`);
+      return Response.json(installation);
+    });
+    await tick(app.read, 750);
+    assert(abortObserved);
+    assert.equal(await abortObserved, true);
+    assert.equal(store.listGitHubPrChecks()[0]?.rollupState, "error");
+  });
+}
+
+test("a racing fallback head change creates a two-minute queue entry without webhook activity", async (t) => {
+  const { store, tick, advance, now } = fixture(t);
+  let prReads = 0;
+  const checks = gitHubReading([], original, "failure");
+  await tick(async (path) => path.endsWith("/pulls/42")
+    ? { state: "open", head: { sha: ++prReads === 1 ? original : current } }
+    : checks(path));
+  assert.deepEqual(store.listGitHubPrWebhookTargets([repository], now() + 119_999, 4), []);
+  assert.equal(store.listGitHubPrWebhookTargets([repository], now() + 120_000, 4)[0]?.number, 42);
+  assert.equal(store.listGitHubPrChecks()[0]?.failedChecks, 0);
+  advance(120_000);
+  await tick(gitHubReading([], current, "success"));
+  assert.deepEqual(store.listGitHubPrActivity(0, 10).map(({ rollupState, reviewActivity, commentActivity }) =>
+    [rollupState, reviewActivity, commentActivity]), [["pending", false, false], ["success", false, false]]);
+});
+
+for (const watching of [false, true]) {
+  test(`bounded fallback recovers a dropped reopen with watching ${watching ? "on" : "off"}`, async (t) => {
+    const { store, tick, advance, now, queue } = fixture(t, { state: "closed", watching });
+    const readView = async (route: string) => {
+      const result = await dispatchPlatformRequest(store, "GET", route, async () => assert.fail("Expected a read"));
+      assert.equal(result.status, 200);
+      return (result.body as { repository: string; state: string; watching?: boolean }[])
+        .filter((row) => row.repository === repository);
+    };
+    const assertState = async (state: string) => {
+      const links = await readView(`/v1/prs?state=${state}`);
+      assert.deepEqual(links.map((row) => [row.state, row.watching]), [[state, watching], [state, watching]]);
+      assert.deepEqual((await readView(`/v1/github/prs?state=${state}`)).map((row) => row.state), [state]);
+    };
+
+    await tick(async (path) => {
+      assert(path.endsWith("/pulls/42"));
+      return { state: "closed", head: { sha: original } };
+    });
+    await assertState("closed");
+    // T3 can still say open when the next GitHub read fails.
+    link(store, { state: "open", watching, at: now() + 1 });
+    assert.equal(queue("lifecycle", null), "accepted");
+    advance(5_000);
+    await tick(async () => { throw new GitHubHttpError(503); });
+    await assertState("closed");
+    assert.equal(evaluatePolicyAndHealth(store, { now: new Date(now()) }).events.some(({ ruleCode }) => ruleCode === "pr_green_ci"), false);
+
+    advance(120_000);
+    link(store, { state: "closed", watching, at: now() });
+    await tick(async () => ({ state: "closed", head: { sha: original } }));
+    advance(14 * 60_000);
+    await tick(async () => assert.fail("Closed target reconciliation is bounded by the fallback interval"));
+    advance(60_000);
+    await tick(gitHubReading([], current));
+    await assertState("open");
+
+    advance(15 * 60_000);
+    link(store, { state: "open", watching, at: now() });
+    await tick(async (path) => {
+      if (path.endsWith("/pulls/42")) {
+        return { state: "closed", merged: true, merged_at: new Date(now() - 1).toISOString(), head: { sha: current } };
+      }
+      throw new GitHubHttpError(503);
+    });
+    await assertState("merged");
+    assert.equal(store.listGitHubPrChecks()[0]?.rollupState, "error");
+    assert.equal(evaluatePolicyAndHealth(store, { now: new Date(now()) }).events.some(({ ruleCode }) => ruleCode === "pr_green_ci"), false);
+    const lane = store.createLane({ slug: "fixture", name: "Fixture" });
+    assert.deepEqual(store.listLaneGitHubThreadPrs(lane, ["example-repo"])
+      .filter((row) => row.repository === repository).map((row) => [row.state, row.watching]),
+    [["open", watching], ["open", watching]]);
+  });
+}
+
+test("the observer publishes a draft's failed check while its rollup stays pending", async (t) => {
+  const { store, tick, advance, now } = fixture(t);
+  const read = (failed: boolean) => async (path: string) => {
+    if (path.endsWith("/pulls/42")) return { state: "open", draft: true, head: { sha: original } };
+    if (path.includes("/check-runs")) {
+      return { check_runs: [failed ? { status: "completed", conclusion: "failure" } : { status: "queued" }] };
+    }
+    return { statuses: [{ state: "pending" }] };
+  };
+  await tick(read(false));
+  advance(15 * 60_000);
+  await tick(read(true));
+  assert.deepEqual(store.listGitHubPrActivity(0, 10).map(({ rollupState, failedChecks }) =>
+    [rollupState, failedChecks]), [["pending", 0], ["pending", 1]]);
+  const snapshot = store.listGitHubPrChecks()[0];
+  assert.equal(snapshot?.isDraft, true);
+  assert.equal(snapshot?.failedChecks, 1);
+  assert.equal(snapshot?.consecutiveFailures, 0);
+  assert.equal(evaluatePolicyAndHealth(store, { now: new Date(now()) }).events.some(({ ruleCode }) => ruleCode === "pr_green_ci"), false);
 });

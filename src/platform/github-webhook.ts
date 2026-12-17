@@ -7,11 +7,12 @@ import { loadAppConfig } from "../github/app.ts";
 import type { AppConfig } from "../github/app.ts";
 import { isTrackedRepository } from "./config.ts";
 import type { PlatformStore } from "./store.ts";
-import type { GitHubPrWebhookSignal } from "./types.ts";
+import type { GitHubPrWebhookSignal, GitHubRepositoryIdentity } from "./types.ts";
 
 export const githubWebhookPath = "/webhooks/github/pr";
 const maxBodyBytes = 1024 * 1024;
 const maxReadMs = 5_000;
+type ReadIdentity = (repository: string, signal: AbortSignal) => Promise<GitHubRepositoryIdentity | undefined>;
 
 export async function loadGitHubWebhookConfig(env: NodeJS.ProcessEnv, repositories: readonly string[],
 ): Promise<{ port: number; secret: Buffer; app: AppConfig } | undefined> {
@@ -55,13 +56,17 @@ const reviews = new Set(["submitted", "edited", "dismissed"]);
 const comments = new Set(["created", "edited", "deleted"]);
 const checks = new Set(["created", "requested", "rerequested", "completed"]);
 
-function eventSignal(event: string, payload: unknown, repositories: ReadonlySet<string>): GitHubPrWebhookSignal | null {
+function eventSignal(event: string, payload: unknown, repositories: ReadonlySet<string>):
+  (GitHubPrWebhookSignal & GitHubRepositoryIdentity) | null {
   const data = fields(payload);
   const repo = fields(data["repository"]);
   const name = repo["full_name"];
-  if (!isTrackedRepository(name)) return null;
+  const repositoryId = repo["id"];
+  const installationId = fields(data["installation"])["id"];
+  if (!isTrackedRepository(name) || !positiveInteger(repositoryId) || !positiveInteger(installationId)) return null;
   const repository = name.toLowerCase();
   if (!repositories.has(repository)) return null;
+  const origin = { repository, repositoryId, installationId };
   const action = data["action"];
   const pr = fields(data["pull_request"]);
   if (event === "status" || event === "check_run" || event === "check_suite") {
@@ -71,24 +76,28 @@ function eventSignal(event: string, payload: unknown, repositories: ReadonlySet<
     const headSha = typeof sha === "string" && /^[a-f\d]{40}$/i.test(sha) ? sha.toLowerCase() : null;
     if (headSha === null) return null;
     const associated = check["pull_requests"];
-    const numbers = Array.isArray(associated) && positiveInteger(repo["id"])
+    const numbers = Array.isArray(associated)
       ? associated.slice(0, 100).map(fields)
-        .filter((pull) => fields(fields(pull["base"])["repo"])["id"] === repo["id"])
+        .filter((pull) => fields(fields(pull["base"])["repo"])["id"] === repositoryId)
         .map((pull) => pull["number"]).filter(positiveInteger) : [];
-    return { repository, numbers, headSha, kind: "checks" };
+    return { ...origin, numbers, headSha, kind: "checks" };
   }
   if (typeof action !== "string") return null;
   const issue = fields(data["issue"]);
   const hasComment = positiveInteger(fields(data["comment"])["id"]);
   if (event === "issue_comment" && comments.has(action) && positiveInteger(issue["number"])
     && hasComment && typeof fields(issue["pull_request"])["url"] === "string") {
-    return { repository, numbers: [issue["number"]], headSha: null, kind: "comment" };
+    return { ...origin, numbers: [issue["number"]], headSha: null, kind: "comment" };
   }
-  if (!positiveInteger(pr["number"])) return null;
+  const base = fields(fields(pr["base"])["repo"]);
+  const baseName = base["full_name"];
+  if (!positiveInteger(pr["number"]) || (data["number"] !== undefined && data["number"] !== pr["number"])
+    || base["id"] !== repositoryId
+    || typeof baseName !== "string" || baseName.toLowerCase() !== repository) return null;
   const kind = event === "pull_request" && lifecycle.has(action) ? "lifecycle"
     : event === "pull_request_review" && reviews.has(action) && positiveInteger(fields(data["review"])["id"]) ? "review"
     : event === "pull_request_review_comment" && comments.has(action) && hasComment ? "comment" : null;
-  return kind === null ? null : { repository, numbers: [pr["number"]], headSha: null, kind };
+  return kind === null ? null : { ...origin, numbers: [pr["number"]], headSha: null, kind };
 }
 
 function singleHeader(request: IncomingMessage, key: string): string | undefined {
@@ -97,7 +106,7 @@ function singleHeader(request: IncomingMessage, key: string): string | undefined
 }
 
 async function acceptWebhook(request: IncomingMessage, store: PlatformStore, secret: Buffer,
-  repositories: ReadonlySet<string>, now: () => number, deadline: number): Promise<number> {
+  repositories: ReadonlySet<string>, readIdentity: ReadIdentity, now: () => number, deadline: number, connection: AbortSignal): Promise<number> {
   if (request.url !== githubWebhookPath) return 404;
   if (request.method !== "POST") return 405;
   const signature = singleHeader(request, "x-hub-signature-256");
@@ -128,13 +137,18 @@ async function acceptWebhook(request: IncomingMessage, store: PlatformStore, sec
   }
   const signal = eventSignal(event, payload, repositories);
   if (signal === null) return 204;
-  if (performance.now() >= deadline) return 408;
-  const result = store.recordGitHubPrWebhook(delivery.toLowerCase(), signal, now());
+  const deliveryId = delivery.toLowerCase();
+  if (store.hasGitHubPrWebhookDelivery(deliveryId)) return 204;
+  if (connection.aborted || performance.now() >= deadline) return 408;
+  const identity = await readIdentity(signal.repository, connection);
+  if (connection.aborted || performance.now() >= deadline) return 408;
+  if (identity === undefined || identity.installationId !== signal.installationId || identity.repositoryId !== signal.repositoryId) return 204;
+  const result = store.recordGitHubPrWebhook(deliveryId, signal, now());
   return result === "accepted" ? 202 : result === "full" ? 503 : 204;
 }
 
-export async function startGitHubPrWebhook(store: PlatformStore, { port, secret, repositories, now = Date.now }:
-  { port: number; secret: Buffer; repositories: readonly string[]; now?: () => number }) {
+export async function startGitHubPrWebhook(store: PlatformStore, { port, secret, repositories, readIdentity, now = Date.now }:
+  { port: number; secret: Buffer; repositories: readonly string[]; readIdentity: ReadIdentity; now?: () => number }) {
   const allowed = new Set(repositories.map((repo) => repo.toLowerCase()));
   const server = createServer({ headersTimeout: maxReadMs, requestTimeout: maxReadMs, connectionsCheckingInterval: 1000,
     maxHeaderSize: 8192 }, async (request, response) => {
@@ -144,9 +158,14 @@ export async function startGitHubPrWebhook(store: PlatformStore, { port, secret,
     };
     // Closing the connection aborts a body that stalls before the byte limit.
     const deadline = performance.now() + maxReadMs;
-    const timer = setTimeout(() => finish(408), maxReadMs);
+    const connection = new AbortController();
+    response.once("close", () => connection.abort());
+    const timer = setTimeout(() => {
+      connection.abort();
+      finish(408);
+    }, maxReadMs);
     try {
-      finish(await acceptWebhook(request, store, secret, allowed, now, deadline));
+      finish(await acceptWebhook(request, store, secret, allowed, readIdentity, now, deadline, connection.signal));
     } catch {
       finish(503);
     } finally {

@@ -1073,8 +1073,14 @@ export interface GitHubPrActivity {
   headSha: string | null;
   rollupState: GitHubPrObservation["rollupState"];
   isDraft: boolean;
+  failedChecks: number | null;
   reviewActivity: boolean;
   commentActivity: boolean;
+}
+
+export interface GitHubRepositoryIdentity {
+  installationId: number;
+  repositoryId: number;
 }
 
 export interface GitHubPrWebhookSignal {

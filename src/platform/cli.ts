@@ -1084,15 +1084,15 @@ async function serve(dbPath: string, socketPath: string, hosts: readonly Platfor
   listeners: Pick<Parameters<typeof startPlatformApiServer>[0], "connectorListen" | "connectorHost" | "httpListen" | "httpTokensFile">,
 ): Promise<void> {
   const webhookConfig = await loadGitHubWebhookConfig(env, factory.trackedRepos);
-  const githubApp = webhookConfig === undefined ? undefined : createGitHubAppReader(webhookConfig.app, factory.trackedRepos);
   const store = PlatformStore.open(dbPath, loadPlatformDisplayConfig(env));
   try {
+    const githubApp = webhookConfig === undefined ? undefined : createGitHubAppReader(webhookConfig.app, factory.trackedRepos, store);
     const server = await startPlatformApiServer({ store, socketPath, env, ...listeners });
     let supervisor: T3HostSupervisor | undefined;
     let webhook: Awaited<ReturnType<typeof startGitHubPrWebhook>> | undefined;
     try {
-      if (webhookConfig !== undefined) {
-        webhook = await startGitHubPrWebhook(store, { ...webhookConfig, repositories: factory.trackedRepos });
+      if (webhookConfig !== undefined && githubApp !== undefined) {
+        webhook = await startGitHubPrWebhook(store, { ...webhookConfig, repositories: factory.trackedRepos, readIdentity: githubApp.identity });
       }
       if (hosts !== undefined) supervisor = new T3HostSupervisor(store, hosts, { tokensDir });
       const spend = semonBin === undefined ? undefined : new SemonCliSpendSource(semonBin);

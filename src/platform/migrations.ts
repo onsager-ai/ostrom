@@ -1619,6 +1619,18 @@ ${operatorAuditIndexesAndTriggers}
     CREATE INDEX IF NOT EXISTS github_pr_activity_by_pr ON github_pr_activity(repository, number, sequence DESC);
   `);
   },
+  (db: DatabaseSync) => {
+    if (!db.prepare("PRAGMA table_info(github_pr_activity)").all().some((row) => row["name"] === "failed_checks")) {
+      db.exec("ALTER TABLE github_pr_activity ADD COLUMN failed_checks INTEGER");
+    }
+    db.exec(`
+      CREATE TABLE IF NOT EXISTS github_pr_repository_identity (
+        repository TEXT PRIMARY KEY,
+        installation_id INTEGER NOT NULL CHECK (installation_id > 0),
+        repository_id INTEGER NOT NULL CHECK (repository_id > 0)
+      ) STRICT, WITHOUT ROWID;
+    `);
+  },
 ];
 
 export const latestPlatformSchemaVersion = migrations.length;

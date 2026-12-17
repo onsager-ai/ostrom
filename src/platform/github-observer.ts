@@ -1,11 +1,12 @@
 import { execFile } from "node:child_process";
+import { addAbortListener } from "node:events";
 import { setImmediate } from "node:timers/promises";
 import { promisify } from "node:util";
 
 import { GitHubApp, type AppConfig } from "../github/app.ts";
 import { isTrackedRepository } from "./config.ts";
 import type { PlatformStore } from "./store.ts";
-import type { GitHubMergedPrInput, GitHubPrObservation, GitHubPrState } from "./types.ts";
+import type { GitHubMergedPrInput, GitHubPrObservation, GitHubPrState, GitHubRepositoryIdentity } from "./types.ts";
 
 const exec = promisify(execFile);
 type ReadGitHub = (path: string) => Promise<unknown>;
@@ -21,14 +22,25 @@ export class GitHubHttpError extends Error {
   }
 }
 
-async function loadGitHubToken(): Promise<string> {
+async function loadGitHubToken(signal: AbortSignal): Promise<string> {
   const envToken = process.env["GH_TOKEN"]?.trim() || process.env["GITHUB_TOKEN"]?.trim();
   if (envToken) return envToken;
   const { stdout } = await exec("gh", ["auth", "token", "--hostname", "github.com"], {
-    timeout: 5_000, maxBuffer: 16 * 1024,
+    signal, timeout: 5_000, maxBuffer: 16 * 1024,
     env: { ...process.env, GH_TOKEN: undefined, GITHUB_TOKEN: undefined, GH_PROMPT_DISABLED: "1", GH_DEBUG: "" },
   });
   return stdout;
+}
+
+async function withinDeadline<T>(work: Promise<T>, signal: AbortSignal): Promise<T> {
+  let listener: ReturnType<typeof addAbortListener> | undefined;
+  try {
+    return await Promise.race([work, new Promise<never>((_, reject) => {
+      listener = addAbortListener(signal, () => reject(signal.reason));
+    })]);
+  } finally {
+    listener?.[Symbol.dispose]();
+  }
 }
 
 export function createGitHubReader({
@@ -36,7 +48,7 @@ export function createGitHubReader({
   now = Date.now, failureCooldownMs = 5 * 60_000, invalidateToken,
 }: {
   fetcher?: typeof fetch;
-  getToken?: () => string | Promise<string>;
+  getToken?: (signal: AbortSignal) => string | Promise<string>;
   maxCacheEntries?: number;
   now?: () => number;
   failureCooldownMs?: number;
@@ -47,9 +59,9 @@ export function createGitHubReader({
   let tokenPromise: Promise<string> | undefined;
   let failedUntilMs: number | undefined;
 
-  async function loadToken(): Promise<string> {
+  async function loadToken(signal: AbortSignal): Promise<string> {
     try {
-      const token = (await getToken()).trim();
+      const token = (await getToken(signal)).trim();
       if (token) return token;
     } catch {
       // Credential lookup errors can include subprocess output.
@@ -57,25 +69,23 @@ export function createGitHubReader({
     throw new Error("GitHub authentication token unavailable");
   }
 
-  function getAuth(): Promise<string> {
+  function getAuth(signal: AbortSignal): Promise<string> {
     if (tokenPromise) return tokenPromise;
     if (failedUntilMs !== undefined && now() < failedUntilMs) {
       throw new Error("GitHub authentication token unavailable");
     }
     failedUntilMs = undefined;
-    tokenPromise = loadToken().catch((error: unknown) => {
-      failedUntilMs = now() + failureCooldownMs;
+    tokenPromise = loadToken(signal).catch((error: unknown) => {
+      if (!signal.aborted) failedUntilMs = now() + failureCooldownMs;
       tokenPromise = undefined;
       throw error;
     });
     return tokenPromise;
   }
 
-  async function request(path: string, auth: Promise<string>, signal: AbortSignal | undefined, cacheResponse: boolean) {
-    const token = await auth;
+  async function request(path: string, auth: Promise<string>, requestSignal: AbortSignal, cacheResponse: boolean) {
+    const token = await withinDeadline(auth, requestSignal);
     const cached = cacheResponse && tokenPromise === auth ? cache.get(path) : undefined;
-    const timeout = AbortSignal.timeout(5_000);
-    const requestSignal = signal ? AbortSignal.any([signal, timeout]) : timeout;
     try {
       requestSignal.throwIfAborted();
       const response = await fetcher(`https://api.github.com/${path}`, {
@@ -100,21 +110,23 @@ export function createGitHubReader({
     if (!endpoint || path.startsWith("//") || /^[a-z][a-z\d+.-]*:/i.test(endpoint) || /[\s\\#]/.test(endpoint)) {
       throw new Error("invalid GitHub API path");
     }
-    if (signal?.aborted) throw new Error("GitHub API request failed");
+    const timeout = AbortSignal.timeout(5_000);
+    const requestSignal = signal ? AbortSignal.any([signal, timeout]) : timeout;
+    if (requestSignal.aborted) throw new Error("GitHub API request failed");
 
-    let auth = getAuth();
-    let { response, cached } = await request(endpoint, auth, signal, cacheResponse);
+    let auth = getAuth(requestSignal);
+    let { response, cached } = await request(endpoint, auth, requestSignal, cacheResponse);
     if (response.status === 401) {
       await response.body?.cancel().catch(() => {});
-      if (signal?.aborted) throw new Error("GitHub API request failed");
+      if (requestSignal.aborted) throw new Error("GitHub API request failed");
       if (tokenPromise === auth) {
         // Cached representations belong to the credential that fetched them.
         cache.clear();
         tokenPromise = undefined;
         invalidateToken?.();
       }
-      auth = getAuth();
-      ({ response, cached } = await request(endpoint, auth, signal, cacheResponse));
+      auth = getAuth(requestSignal);
+      ({ response, cached } = await request(endpoint, auth, requestSignal, cacheResponse));
     }
     if (!response.ok) {
       await response.body?.cancel().catch(() => {});
@@ -158,25 +170,62 @@ export function createGitHubReader({
 
 export const readGitHub = createGitHubReader();
 
-export function createGitHubAppReader(config: AppConfig, repositories: readonly string[]) {
+export function createGitHubAppReader(config: AppConfig, repositories: readonly string[],
+  store: Pick<PlatformStore, "pinGitHubRepositoryIdentity">, fetcher = fetch,
+) {
   const readers = new Map(repositories.map((repo) => {
-    const app = new GitHubApp(config, repo, (url, options) =>
-      fetch(url, { ...options, signal: AbortSignal.timeout(3_000), redirect: "error" }));
-    return [repo.toLowerCase(), createGitHubReader({
-      getToken: () => app.token(), invalidateToken: () => app.invalidateToken(), maxCacheEntries: 128,
-    })] as const;
+    const repository = repo.toLowerCase();
+    const app = new GitHubApp(config, repository, (url, options) =>
+      fetcher(url, { ...options, redirect: "error" }));
+    async function credentials(signal: AbortSignal) {
+      const { token, installationId, repositoryId } = await app.repositoryCredentials(signal);
+      signal.throwIfAborted();
+      const identity = { installationId, repositoryId };
+      return store.pinGitHubRepositoryIdentity(repository, identity) ? { token, identity } : undefined;
+    }
+    let identity: GitHubRepositoryIdentity | undefined;
+    const read = createGitHubReader({
+      fetcher, failureCooldownMs: 2 * 60_000, getToken: async (signal) => {
+        const auth = await credentials(signal);
+        if (auth === undefined) throw new Error("GitHub repository identity changed");
+        identity = auth.identity;
+        return auth.token;
+      }, invalidateToken: () => app.invalidateToken(), maxCacheEntries: 128,
+    });
+    return [repository, {
+      identity: async (signal: AbortSignal) => (await credentials(signal))?.identity,
+      read: async (path: string, signal: AbortSignal, cacheResponse: boolean) => {
+        const body = await read(path, signal, { cacheResponse });
+        const pulls = /^repos\/[^/]+\/[^/]+\/pulls(?:\/(\d+)|\?)/.exec(path);
+        if (pulls !== null) {
+          const validate = (value: unknown) => {
+            const pr = object(value);
+            const baseRepo = object(object(pr["base"])["repo"]);
+            const name = baseRepo["full_name"];
+            if (identity === undefined || baseRepo["id"] !== identity.repositoryId || typeof name !== "string"
+              || name.toLowerCase() !== repository || (pulls[1] !== undefined && pr["number"] !== Number(pulls[1]))) {
+              throw new Error("GitHub PR identity changed");
+            }
+          };
+          if (Array.isArray(body)) body.forEach(validate);
+          else validate(body);
+        }
+        return body;
+      },
+    }] as const;
   }));
   let rateLimitedUntil = 0;
   return {
     rateLimitedUntil: () => rateLimitedUntil,
+    identity: async (repository: string, signal: AbortSignal) => readers.get(repository)?.identity(signal),
     read: async (path: string, signal: AbortSignal, cacheResponse = true): Promise<unknown> => {
       signal.throwIfAborted();
       if (Date.now() < rateLimitedUntil) throw new GitHubHttpError(429, rateLimitedUntil);
       const repository = /^repos\/([^/]+\/[^/]+)\//.exec(path)?.[1];
-      const read = repository === undefined ? undefined : readers.get(repository.toLowerCase());
-      if (read === undefined) throw new Error("GitHub repository is not configured");
+      const reader = repository === undefined ? undefined : readers.get(repository.toLowerCase());
+      if (reader === undefined) throw new Error("GitHub repository is not configured");
       try {
-        return await read(path, signal, { cacheResponse });
+        return await reader.read(path, signal, cacheResponse);
       } catch (error) {
         if (error instanceof GitHubHttpError && error.retryAt !== null) {
           rateLimitedUntil = Math.max(rateLimitedUntil, error.retryAt);
@@ -311,7 +360,7 @@ export async function reconcileGitHubPrs(store: PlatformStore, repositories: rea
     const deadline = AbortSignal.any([signal, AbortSignal.timeout(requestBudgetMs)]);
     const readWithinBudget = async (path: string) => {
       deadline.throwIfAborted();
-      const result = await read(path, deadline);
+      const result = await withinDeadline(read(path, deadline), deadline);
       deadline.throwIfAborted();
       return result;
     };

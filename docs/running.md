@@ -90,18 +90,24 @@ bytes and GitHub signature, event, and delivery headers. Use GitHub's `applicati
 content type. Keep request bodies and these headers out of ingress logs.
 
 The listener verifies HMAC-SHA256 before parsing, with a 1 MiB body limit and a five-second
-body deadline. It returns `202` after storing work for a linked PR in a configured repository.
-Existing delivery IDs and deliveries outside that scope return `204`. The database keeps the
-last 16,384 accepted IDs and at most 2,048 pending PRs. A full queue returns `503`. The durable
-queue keeps PR numbers and review or comment activity flags. Comment text, review text, raw
-payloads, and secrets are discarded.
+body deadline. An authenticated App read resolves the installation and repository IDs. The
+observer pins both IDs to the configured base repository name in SQLite and rejects a name
+that resolves to a different repository or installation, including after restart. Signed events
+must match those IDs and refer to a linked PR. A PR payload must also identify the same base
+repository. The listener returns `202` after storing work, `204` for a duplicate or out-of-scope
+delivery, and `503` when GitHub identity is unavailable or the queue is full. The database keeps
+the last 16,384 accepted IDs and at most 2,048 pending PRs. The queue stores PR numbers and
+review or comment activity flags. Comment text, review text, raw payloads, and secrets are discarded.
 
 The daemon coalesces signals for at least five seconds and reconciles up to four PRs per
 30-second tick, with room for at least one fallback target. Checks and statuses are read for
 GitHub's current head and the head is checked again before publishing an open PR's rollup.
-Queued errors back off for two minutes or until GitHub's rate limit permits reads. The fallback
-starts checking eligible PRs once their observation is at least 15 minutes old and works
-through the oldest observations first. The one-repository-at-a-time merge backfill shares the
+The five-second per-PR budget includes App installation lookup and token minting. Queued
+errors back off for two minutes or until GitHub's rate limit permits reads. A head change
+during fallback also queues a two-minute retry when space is available. Fallback checks
+the oldest observations first once they reach 15 minutes, including unwatched closed links
+so a missed reopen can be recovered. Verified terminal state remains visible in both PR views
+when check reads fail and clears PR policy attention while preserving native watch flags. The one-repository-at-a-time merge backfill shares the
 App reader. The `--github-poll-ms` option controls the polling mode used when this feature is
 disabled. A check or status delivery with no usable PR association can match a previously
 observed head. If there is no match, periodic recovery learns the head. Missed review and comment
@@ -109,11 +115,13 @@ deliveries have no retrospective activity flags.
 
 The private platform socket exposes `GET /v1/github/pr-activity?after=0&limit=50` for a trusted
 inbox consumer. It returns ascending sequences, keeping the latest 4,096 transitions. Advance
-the cursor to the last processed sequence and refresh from `/v1/github/prs` if the next sequence
-is beyond the retained range. Each row describes a transition at `observedAt`. The `source`
+the cursor to the last processed sequence and refresh from `/v1/github/prs?state=all` if the
+next sequence is beyond the retained range. Each row describes a transition at `observedAt`. The `source`
 of the PR state and check rollup is `github-api` for both webhook and periodic reconciliation.
 Only the latest matching observation has a `lastConfirmedAt` timestamp. An unchanged refresh
-advances this time without adding an event. Treat a missing confirmation, an API error or
+advances this time without adding an event. A changed `failedChecks` count is a transition
+even when other checks keep the rollup pending, including for drafts. The count is null on
+read errors and older activity recorded before the field existed. Treat a missing confirmation, an API error or
 a confirmation older than the 15-minute refresh interval as unknown when deciding whether
 a historical result still applies. Refresh current state separately even when the cursor has
 not moved. Review and comment flags mean a

@@ -79,6 +79,7 @@ import type {
   AdoptionDailyTraffic, AdoptionDetail, AdoptionSnapshot, AdoptionSummary, Agent, AnalyticsSummary, Budget, Decision, DecisionEvent, DecisionStatus, DecisionVerification, FrictionEntry,
   FactoryBucket, FactoryDay, FactoryMetrics, FactoryRangeMetrics, FactoryRangeOptions, FactorySeriesBucket, FactorySpendBucket, FrictionKind, FrictionStatus, Goal, GoalAuditEvent, JsonValue, Lane, LaneStatus, PolicyEvent, PolicyRule, Run, SpendBucketRollup, SpendRollup, SpendSnapshot,
   GitHubPrActivity, GitHubPrCheck, GitHubPrObservation, GitHubPrReconcileTarget, GitHubPrState, GitHubPrWebhookSignal,
+  GitHubRepositoryIdentity,
   SemonPricingPilotReport, SemonSessionIdentity, SpendSummaryFilter, T3HostState, T3PendingWait, T3ThreadPr,
   AdoptionPageViewSnapshot, AdoptionPageViewSummary, AdoptionPostSnapshot, AdoptionPublicationEvent, AdoptionSocialProfileSnapshot,
   GitHubMergedPrInput, OwnerInteractionCounts, OwnerInteractionDay, OwnerInteractionRollupInput, OwnerInteractionSource,
@@ -604,11 +605,11 @@ const t3HostColumns = `host_id AS hostId, label, mcp_url AS mcpUrl, web_url AS w
 type T3HostRow = Omit<T3HostState, "partialCoverage"> & { partialCoverage: number };
 const t3WaitColumns = `host_id AS hostId, thread_id AS threadId, request_id AS requestId, kind,
   questions_json AS questions, occurred_at AS occurredAt, resolved_at AS resolvedAt, resolution`;
-const t3PrColumns = (state = "pr.state") => `pr.host_id AS hostId, pr.thread_id AS threadId, pr.pr_host AS prHost,
+const t3PrColumns = (state = "pr.state", mergedAt = "pr.merged_at") => `pr.host_id AS hostId, pr.thread_id AS threadId, pr.pr_host AS prHost,
   pr.repository, pr.number, pr.url, pr.source, ${state} AS state, pr.watching, pr.title,
   pr.head_branch AS headBranch, pr.base_branch AS baseBranch, pr.is_draft AS isDraft,
   pr.last_wake_outcome AS lastWakeOutcome, pr.last_wake_summary AS lastWakeSummary, pr.last_wake_at AS lastWakeAt,
-  pr.merged_at AS mergedAt`;
+  ${mergedAt} AS mergedAt`;
 const t3PrOrder = "pr.last_wake_at DESC, pr.host_id, pr.thread_id, pr.pr_host, pr.repository, pr.number";
 type T3PrRow = Omit<T3ThreadPr, "watching" | "isDraft"> & { watching: number; isDraft: number | null };
 function t3PrFromRow(row: T3PrRow): T3ThreadPr {
@@ -638,23 +639,24 @@ const ownerInteractionSourceColumns = `host_id AS hostId, coverage_start_at AS c
   latest_interaction_at AS latestInteractionAt, last_synced_at AS lastSyncedAt`;
 const semonSnapshotColumns = `endpoint, schema_version AS schemaVersion, nullif(asi_snapshot, '') AS asiSnapshot,
   generated_at AS generatedAt, fetched_at AS fetchedAt, payload_json AS payloadJson`;
-const openGitHubPrsSql = (reconcileClosedWatches = false) => `SELECT lower(pr.repository) AS repository, pr.number,
+const openGitHubPrsSql = (includeClosed = false, includeVerifiedOpen = false) => `SELECT lower(pr.repository) AS repository, pr.number,
   max(pr.watching) AS watching, max(pr.is_draft) AS is_draft, max(pr.last_wake_at) AS last_wake_at
   FROM t3_thread_pr AS pr LEFT JOIN merged ON merged.pr_host = 'github.com'
     AND merged.repository = lower(pr.repository) AND merged.number = pr.number
   WHERE lower(pr.pr_host) = 'github.com' AND merged.number IS NULL
     AND (pr.state = 'open' OR (pr.state IS NULL AND pr.watching = 1)
-      ${reconcileClosedWatches ? `OR (pr.state = 'closed' AND (pr.watching = 1 OR EXISTS (
+      ${includeClosed ? "OR pr.state = 'closed'" : ""}
+      ${includeVerifiedOpen ? `OR (pr.state = 'closed' AND EXISTS (
         SELECT 1 FROM github_pr_check AS ci WHERE ci.repository = lower(pr.repository) AND ci.number = pr.number
           AND ci.verified_state = 'open'
-      )))` : ""})
+      ))` : ""})
   GROUP BY lower(pr.repository), pr.number`;
 const linkedGitHubPrTarget = `SELECT 1 FROM t3_thread_pr AS pr
   WHERE lower(pr.pr_host) = 'github.com' AND lower(pr.repository) = ? AND pr.number = ?
     AND (pr.state IS NOT NULL OR pr.watching = 1)`;
 const githubPrActivityColumns = `sequence, repository, number, observed_at AS observedAt, state,
   head_sha AS headSha, rollup_state AS rollupState, is_draft AS isDraft,
-  review_activity AS reviewActivity, comment_activity AS commentActivity`;
+  failed_checks AS failedChecks, review_activity AS reviewActivity, comment_activity AS commentActivity`;
 type GitHubPrActivityRow = Omit<GitHubPrActivity, "source" | "isDraft" | "reviewActivity" | "commentActivity"> &
   { isDraft: number; reviewActivity: number; commentActivity: number };
 type FactoryMergeBucket = { bucket: string; count: number; observed: number; verified: number };
@@ -5696,7 +5698,7 @@ export class PlatformStore {
         SELECT pr_host, repository, number, min(merged_at) AS merged_at, max(watching) AS watching, max(is_draft) AS is_draft
         FROM (SELECT * FROM linked UNION ALL SELECT pr_host, repository, number, merged_at, 0, NULL FROM (${trackedMergesSql}))
         GROUP BY pr_host, repository, number
-      ), open_github AS (${openGitHubPrsSql(fallback !== undefined)}), backfill AS (
+      ), open_github AS (${openGitHubPrsSql(fallback !== undefined, fallback === undefined)}), backfill AS (
         SELECT merged.repository, merged.number, merged.watching, merged.is_draft, merged.merged_at
         FROM merged LEFT JOIN github_pr_check AS ci USING (repository, number)
         WHERE merged.pr_host = 'github.com'
@@ -5724,10 +5726,21 @@ export class PlatformStore {
       .map((row) => ({ ...row, watching: row.watching === 1, isDraft: row.isDraft === 1 }));
   }
 
+  pinGitHubRepositoryIdentity(repository: string, { installationId, repositoryId }: GitHubRepositoryIdentity): boolean {
+    this.db.prepare(`INSERT INTO github_pr_repository_identity (repository, installation_id, repository_id)
+      VALUES (?, ?, ?) ON CONFLICT (repository) DO NOTHING`).run(repository, installationId, repositoryId);
+    return this.get(`SELECT 1 FROM github_pr_repository_identity
+      WHERE repository = ? AND installation_id = ? AND repository_id = ?`, repository, installationId, repositoryId) !== null;
+  }
+
+  hasGitHubPrWebhookDelivery(deliveryId: string): boolean {
+    return this.get("SELECT 1 FROM github_pr_webhook_delivery WHERE delivery_id = ?", deliveryId) !== null;
+  }
+
   recordGitHubPrWebhook(deliveryId: string, signal: GitHubPrWebhookSignal, now: number): "accepted" | "ignored" | "full" {
     const { repository, headSha, kind } = signal;
     return this.transaction(() => {
-      if (this.get("SELECT 1 FROM github_pr_webhook_delivery WHERE delivery_id = ?", deliveryId) !== null) return "ignored";
+      if (this.hasGitHubPrWebhookDelivery(deliveryId)) return "ignored";
       const targets = this.all<{ number: number }>(`WITH candidates(number) AS (
         SELECT value FROM json_each(?) UNION SELECT number FROM github_pr_check WHERE repository = ? AND head_sha = ?
       )
@@ -5782,32 +5795,40 @@ export class PlatformStore {
       if (revision !== null && this.get(linkedGitHubPrTarget, repository, number) === null) return;
       // The activity feed is bounded. Use the durable observation even after its transition ages out.
       const previous = this.get<{ state: GitHubPrState | null; headSha: string | null; rollupState: string;
-        isDraft: number; mergedCheckedAt: string | null }>(`SELECT verified_state AS state, head_sha AS headSha,
-        rollup_state AS rollupState, is_draft AS isDraft, merged_checked_at AS mergedCheckedAt
+        isDraft: number; failedChecks: number; mergedCheckedAt: string | null }>(`SELECT verified_state AS state, head_sha AS headSha,
+        rollup_state AS rollupState, is_draft AS isDraft, failed_checks AS failedChecks, merged_checked_at AS mergedCheckedAt
         FROM github_pr_check WHERE repository = ? AND number = ?`, repository, number);
       if (previous?.mergedCheckedAt != null) return;
       if (mergedAt !== null) this.upsertGitHubMergedPrs([{ repository, number, mergedAt, headSha: observation.headSha }]);
       this.recordGitHubPrCheck(repository, number, observation, state);
 
-      const { headSha, rollupState, isDraft } = observation;
+      const { headSha, rollupState, isDraft, failedChecks } = observation;
       const activity = retryAt !== null || (revision === null && !observation.mergedChecked) ? null
         : this.get<{ review: number; comment: number }>(`DELETE FROM github_pr_webhook_pending
           WHERE repository = ? AND number = ? AND (revision = ? OR ? = 1)
           RETURNING review_activity AS review, comment_activity AS comment`,
         repository, number, revision, Number(observation.mergedChecked === true));
-      if (retryAt !== null) {
-        this.db.prepare("UPDATE github_pr_webhook_pending SET due_at = ? WHERE repository = ? AND number = ?")
-          .run(retryAt, repository, number);
-      }
       const linked = this.get(linkedGitHubPrTarget, repository, number) !== null;
+      if (retryAt !== null) {
+        const updated = this.db.prepare("UPDATE github_pr_webhook_pending SET due_at = ? WHERE repository = ? AND number = ?")
+          .run(retryAt, repository, number);
+        if (updated.changes === 0 && linked && rollupState !== "error") {
+          // Revision zero marks a retry created by fallback, with no webhook activity to consume.
+          this.db.prepare(`INSERT INTO github_pr_webhook_pending
+            (repository, number, revision, due_at, review_activity, comment_activity)
+            SELECT ?, ?, 0, ?, 0, 0 WHERE (SELECT count(*) FROM github_pr_webhook_pending) < 2048`)
+            .run(repository, number, retryAt);
+        }
+      }
       // On a read error the snapshot retains the last known head. Do not emit it as a new result.
-      const changed = previous === null || previous.rollupState !== rollupState ||
+      const changed = previous === null || previous.rollupState !== rollupState || previous.failedChecks !== failedChecks ||
         (state !== null && (previous.state !== state || previous.headSha !== headSha || previous.isDraft !== Number(isDraft)));
       if (linked && (changed || activity?.review || activity?.comment)) {
         const { sequence } = this.write<{ sequence: number }>(`INSERT INTO github_pr_activity
-          (repository, number, observed_at, state, head_sha, rollup_state, is_draft, review_activity, comment_activity)
-          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING sequence`,
-        repository, number, this.now(), state, headSha, rollupState, Number(isDraft), activity?.review ?? 0, activity?.comment ?? 0);
+          (repository, number, observed_at, state, head_sha, rollup_state, is_draft, failed_checks, review_activity, comment_activity)
+          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING sequence`,
+        repository, number, this.now(), state, headSha, rollupState, Number(isDraft),
+        rollupState === "error" ? null : failedChecks, activity?.review ?? 0, activity?.comment ?? 0);
         this.db.prepare("DELETE FROM github_pr_activity WHERE sequence <= ?").run(sequence - 4096);
       }
     });
@@ -5818,7 +5839,8 @@ export class PlatformStore {
         (SELECT ci.last_checked_at FROM github_pr_check ci
           WHERE ci.repository = a.repository AND ci.number = a.number AND ci.last_error IS NULL
             AND ci.head_sha = a.head_sha AND ci.verified_state = a.state AND ci.rollup_state = a.rollup_state
-            AND ci.is_draft = a.is_draft AND a.sequence = (SELECT max(newest.sequence) FROM github_pr_activity newest
+            AND ci.is_draft = a.is_draft AND (a.failed_checks IS NULL OR ci.failed_checks = a.failed_checks)
+            AND a.sequence = (SELECT max(newest.sequence) FROM github_pr_activity newest
               WHERE newest.repository = a.repository AND newest.number = a.number)) AS lastConfirmedAt
       FROM github_pr_activity a WHERE sequence > ? ORDER BY sequence LIMIT ?`, after, limit)
       .map((row) => ({ ...row, source: "github-api" as const, isDraft: row.isDraft === 1,
@@ -5859,7 +5881,8 @@ export class PlatformStore {
       ${includeState ? `, ${prState} AS state` : ""}
       FROM github_pr_check AS ci
       WHERE (? IS NULL OR ${prState} = ?)
-        ${attentionOnly ? "AND is_draft <> 1 AND rollup_state IN ('failure', 'error', 'pending')" : ""}
+        ${attentionOnly ? `AND is_draft <> 1 AND verified_state IS NOT 'closed' AND verified_state IS NOT 'merged'
+          AND rollup_state IN ('failure', 'error', 'pending')` : ""}
         AND (? IS NULL OR EXISTS (
           SELECT 1 FROM json_each(?) AS repo
           WHERE repo.value = ci.repository OR repo.value = substr(ci.repository, instr(ci.repository, '/') + 1)
@@ -5929,7 +5952,7 @@ export class PlatformStore {
         .run(repository, number, check.headSha, Number(check.isDraft), check.rollupState, check.totalChecks, check.failedChecks,
           heads.size, streak, JSON.stringify([...heads]), now, check.rollupState === "error" ? "GitHub PR checks unavailable" : null,
           now, mergedCheckedAt, state ?? null, Number(state !== undefined));
-      if (check.rollupState === "closed") {
+      if (state === undefined && check.rollupState === "closed") {
         this.db.prepare(`UPDATE t3_thread_pr SET state = 'closed'
           WHERE lower(pr_host) = 'github.com' AND lower(repository) = ? AND number = ?
             AND state = 'merged' AND merged_at IS NULL`).run(repository, number);
@@ -5964,21 +5987,25 @@ export class PlatformStore {
   ): T3ThreadPr[] {
     const since = openOrSince === undefined ? null : isoTimestamp(openOrSince, "openOrSince");
     const effectiveState = `CASE
+      WHEN ci.merged_checked_at IS NOT NULL OR merged.merged_at IS NOT NULL THEN 'merged'
+      WHEN ci.verified_state IS NOT NULL THEN ci.verified_state
       WHEN pr.state IN ('closed', 'merged') THEN pr.state
-      WHEN ci.merged_checked_at IS NOT NULL THEN 'merged'
       WHEN ci.rollup_state = 'closed' THEN 'closed'
       ELSE pr.state END`;
-    return this.all<T3PrRow>(`SELECT ${t3PrColumns(effectiveState)} FROM t3_thread_pr AS pr
+    return this.all<T3PrRow>(`SELECT ${t3PrColumns(effectiveState, "coalesce(merged.merged_at, pr.merged_at)")} FROM t3_thread_pr AS pr
       LEFT JOIN github_pr_check AS ci ON lower(pr.pr_host) = 'github.com'
         AND ci.repository = lower(pr.repository) AND ci.number = pr.number
+      LEFT JOIN github_merged_pr AS merged ON lower(pr.pr_host) = 'github.com'
+        AND merged.pr_host = 'github.com' AND merged.repository = lower(pr.repository) AND merged.number = pr.number
       WHERE pr.host_id = coalesce(?, pr.host_id) AND pr.thread_id = coalesce(?, pr.thread_id)
         AND (? IS NULL OR ${effectiveState} = ?)
-        AND (? IS NULL OR ${effectiveState} = 'open' OR pr.last_wake_at >= ? OR pr.merged_at >= ? OR ci.merged_checked_at >= ?)
+        AND (? IS NULL OR ${effectiveState} = 'open' OR pr.last_wake_at >= ? OR pr.merged_at >= ?
+          OR merged.merged_at >= ? OR ci.merged_checked_at >= ? OR (ci.verified_state = 'closed' AND ci.last_checked_at >= ?))
         AND (? IS NULL OR ${lanePrThreadSql})
       ORDER BY ${since === null ? "" : `(${effectiveState} = 'open') IS TRUE DESC,
         coalesce(max(pr.last_wake_at, pr.merged_at), pr.last_wake_at, pr.merged_at) DESC, `}
         ${t3PrOrder} LIMIT ? OFFSET ?`,
-    hostId ?? null, threadId ?? null, state ?? null, state ?? null, since, since, since, since,
+    hostId ?? null, threadId ?? null, state ?? null, state ?? null, since, since, since, since, since, since,
     lane?.id ?? null, ...lanePrThreadParams(lane), limit ?? -1, offset)
       .map(t3PrFromRow);
   }
