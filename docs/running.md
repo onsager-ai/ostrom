@@ -66,6 +66,65 @@ fails after checkout changes, rollback uses the printed prior commit and databas
 
 See [Architecture](architecture.md) for the deployment flow and service boundaries.
 
+### Optional GitHub PR webhook
+
+The platform normally polls GitHub for PR checks. Webhook mode opens a separate listener on
+`127.0.0.1` and uses a GitHub App for GitHub reads, including periodic recovery. Leave
+`OSTROM_GITHUB_WEBHOOK_PORT` unset to run in polling mode.
+
+For an approved rollout, configure these values in the platform daemon's environment.
+
+| Setting | Value |
+| --- | --- |
+| `OSTROM_GITHUB_WEBHOOK_PORT` | An unused local port, separate from the platform HTTP listener |
+| `OSTROM_GITHUB_WEBHOOK_SECRET_FILE` | Absolute path to a mode `0600` or `0400` file containing the GitHub webhook secret, at least 32 bytes after trimming surrounding whitespace |
+| `OSTROM_GITHUB_APP_ID` and `OSTROM_GITHUB_APP_KEY_FILE` | App ID and path to its protected private key file |
+| `OSTROM_TRACKED_REPOS_FILE` or `--tracked-repos-file` | The existing tracked repository list containing the repositories to observe |
+
+Use an App installation that can read pull requests, checks, and commit statuses in those
+repositories. The App subscription for issue comments also needs access to the repository's
+issues or pull requests. Subscribe to pull requests, check runs, check suites, commit statuses,
+pull request reviews, pull request review comments, and issue comments. The approved HTTPS
+ingress should forward only `POST /webhooks/github/pr` to this listener. Preserve the raw JSON
+bytes and GitHub signature, event, and delivery headers. Use GitHub's `application/json`
+content type. Keep request bodies and these headers out of ingress logs.
+
+The listener verifies HMAC-SHA256 before parsing, with a 1 MiB body limit and a five-second
+body deadline. It returns `202` after storing work for a linked PR in a configured repository.
+Existing delivery IDs and deliveries outside that scope return `204`. The database keeps the
+last 16,384 accepted IDs and at most 2,048 pending PRs. A full queue returns `503`. The durable
+queue keeps PR numbers and review or comment activity flags. Comment text, review text, raw
+payloads, and secrets are discarded.
+
+The daemon coalesces signals for at least five seconds and reconciles up to four PRs per
+30-second tick, with room for at least one fallback target. Checks and statuses are read for
+GitHub's current head and the head is checked again before publishing an open PR's rollup.
+Queued errors back off for two minutes or until GitHub's rate limit permits reads. The fallback
+starts checking eligible PRs once their observation is at least 15 minutes old and works
+through the oldest observations first. The one-repository-at-a-time merge backfill shares the
+App reader. The `--github-poll-ms` option controls the polling mode used when this feature is
+disabled. A check or status delivery with no usable PR association can match a previously
+observed head. If there is no match, periodic recovery learns the head. Missed review and comment
+deliveries have no retrospective activity flags.
+
+The private platform socket exposes `GET /v1/github/pr-activity?after=0&limit=50` for a trusted
+inbox consumer. It returns ascending sequences, keeping the latest 4,096 transitions. Advance
+the cursor to the last processed sequence and refresh from `/v1/github/prs` if the next sequence
+is beyond the retained range. Rows report the verified PR state, including merges, and the
+current check rollup. An API failure produces an explicit error. Review and comment flags mean a
+delivery happened and carry no content or conclusions. Reading the handoff leaves the lane inbox
+and T3 untouched.
+
+The no-activation check is the synthetic `src/platform/github-webhook.test.ts` suite in GitHub
+Actions. It uses a scratch database, a temporary loopback listener, a fixture secret, and stubbed
+GitHub responses. Run it in CI with `node --test src/platform/github-webhook.test.ts` to test the
+receiver and reconciliation without changing a GitHub App subscription or starting the platform.
+
+To disable webhook mode, remove `OSTROM_GITHUB_WEBHOOK_PORT` and restart the platform daemon.
+The listener stops and the existing poller resumes. Pending deliveries and handoff history
+remain in SQLite for inspection. Remove ingress and sender configuration through the normal
+deployment process after disabling the listener.
+
 `ostromd` is a user service. Install the CLI and daemon from a checkout with `npm link`
 (they run their TypeScript directly on Node 24). Put the runtime configuration in
 `~/.config/ostrom/env` (including `OSTROM_REPO`, `OSTROM_ALLOWLIST`, `OSTROM_DB`,

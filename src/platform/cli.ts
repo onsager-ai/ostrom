@@ -33,7 +33,8 @@ import type { PlatformT3Host } from "./config.ts";
 import { defaultLocalT3Url } from "./connector-state.ts";
 import { authorizeConnectorT3, defaultT3OAuthTimeoutMs, revokeConnectorT3Token } from "./connector-t3-oauth.ts";
 import { startPlatformDashboard } from "./dashboard.ts";
-import { pollGitHubPrs, RepoSyncBackoff, syncTrackedRepoMerges } from "./github-observer.ts";
+import { createGitHubAppReader, pollGitHubPrs, reconcileGitHubPrs, RepoSyncBackoff, syncTrackedRepoMerges } from "./github-observer.ts";
+import { loadGitHubWebhookConfig, startGitHubPrWebhook } from "./github-webhook.ts";
 import { defaultNativeT3DbPath, readNativeT3OwnerInteractions, readNativeT3OwnerInteractionsAsync } from "./owner-interactions.ts";
 import { SemonCliSpendSource, querySemonTeamRollups, refreshSpendSnapshots } from "./spend.ts";
 import type { readLaneDetail } from "./lane-detail.ts";
@@ -1078,23 +1079,30 @@ async function collectLocalOwnerInteractions(store: PlatformStore, { t3StateDb, 
 }
 
 async function serve(dbPath: string, socketPath: string, hosts: readonly PlatformT3Host[] | undefined,
-  tokensDir: string, started: (httpUrl?: string) => void, githubPollMs: number | undefined, semonBin: string | undefined,
+  tokensDir: string, started: (httpUrl?: string, githubWebhookUrl?: string) => void, githubPollMs: number | undefined, semonBin: string | undefined,
   factory: FactoryPolling, env: NodeJS.ProcessEnv,
   listeners: Pick<Parameters<typeof startPlatformApiServer>[0], "connectorListen" | "connectorHost" | "httpListen" | "httpTokensFile">,
 ): Promise<void> {
+  const webhookConfig = await loadGitHubWebhookConfig(env, factory.trackedRepos);
+  const githubApp = webhookConfig === undefined ? undefined : createGitHubAppReader(webhookConfig.app, factory.trackedRepos);
   const store = PlatformStore.open(dbPath, loadPlatformDisplayConfig(env));
   try {
     const server = await startPlatformApiServer({ store, socketPath, env, ...listeners });
     let supervisor: T3HostSupervisor | undefined;
+    let webhook: Awaited<ReturnType<typeof startGitHubPrWebhook>> | undefined;
     try {
+      if (webhookConfig !== undefined) {
+        webhook = await startGitHubPrWebhook(store, { ...webhookConfig, repositories: factory.trackedRepos });
+      }
       if (hosts !== undefined) supervisor = new T3HostSupervisor(store, hosts, { tokensDir });
       const spend = semonBin === undefined ? undefined : new SemonCliSpendSource(semonBin);
       let nextGitHubPoll = 0;
       let nextRepoMergePoll = 0;
+      let nextMergeRepoIndex = 0;
       const mergeBackoff = new RepoSyncBackoff(factory.repoMergePollIntervalMs);
       let nextOwnerInteractionPoll = 0;
       let ownerInteractionBounds: OwnerInteractionBounds | undefined;
-      await waitForShutdown(() => started(server.httpUrl), async (signal) => {
+      await waitForShutdown(() => started(server.httpUrl, webhook?.url), async (signal) => {
         const observe = () => evaluatePolicyAndHealth(store, { now: new Date() });
         observe();
         const now = Date.now();
@@ -1107,21 +1115,36 @@ async function serve(dbPath: string, socketPath: string, hosts: readonly Platfor
         const mergeDue = factory.trackedRepos.length > 0 && now >= nextRepoMergePoll;
         const checksDue = githubPollMs !== undefined && now >= nextGitHubPoll;
         const updateGitHub = async () => {
-          if (mergeDue) {
-            nextRepoMergePoll = now + factory.repoMergePollIntervalMs;
+          if (githubApp !== undefined) {
+            await reconcileGitHubPrs(store, factory.trackedRepos, githubApp.read, signal, githubApp);
+          }
+          if (mergeDue && !signal.aborted && (githubApp === undefined || githubApp.rateLimitedUntil() <= Date.now())) {
+            let repos = mergeBackoff.eligibleRepos(factory.trackedRepos, now);
+            let mergeSignal = signal;
+            if (githubApp === undefined) {
+              nextRepoMergePoll = now + factory.repoMergePollIntervalMs;
+            } else {
+              // Keep the broad merge backfill from delaying or exhausting the budget for tracked PRs.
+              const repo = factory.trackedRepos[nextMergeRepoIndex]!;
+              nextMergeRepoIndex = (nextMergeRepoIndex + 1) % factory.trackedRepos.length;
+              repos = repos.includes(repo) ? [repo] : [];
+              nextRepoMergePoll = now + Math.max(30_000, factory.repoMergePollIntervalMs / factory.trackedRepos.length);
+              mergeSignal = AbortSignal.any([signal, AbortSignal.timeout(8_000)]);
+            }
             const { failedRepos, succeededRepos } = await syncTrackedRepoMerges(
-              (prs) => { store.upsertGitHubMergedPrs(prs); }, mergeBackoff.eligibleRepos(factory.trackedRepos, now),
+              (prs) => { store.upsertGitHubMergedPrs(prs); }, repos,
               (repo) => lookbackIso(mergeBackoff.lookbackDays(repo), now),
-              { signal, log: factory.log });
+              { signal: mergeSignal, log: factory.log,
+                ...(githubApp === undefined ? {} : { read: (path: string) => githubApp.read(path, mergeSignal, false) }) });
             for (const repo of failedRepos) mergeBackoff.recordFailure(repo, now);
             for (const repo of succeededRepos) mergeBackoff.recordSuccess(repo);
           }
-          if (checksDue && !signal.aborted) {
+          if (githubApp === undefined && checksDue && !signal.aborted) {
             nextGitHubPoll = now + githubPollMs;
             await pollGitHubPrs(store, undefined, signal);
           }
         };
-        if (mergeDue || checksDue) updates.push(updateGitHub());
+        if (githubApp !== undefined || mergeDue || checksDue) updates.push(updateGitHub());
         if (spend !== undefined) updates.push(refreshSpendSnapshots(store, spend, signal));
         const results = await Promise.allSettled(updates);
         for (const result of results) if (result.status === "rejected") throw result.reason;
@@ -1129,9 +1152,13 @@ async function serve(dbPath: string, socketPath: string, hosts: readonly Platfor
       });
     } finally {
       try {
-        await supervisor?.close();
+        await webhook?.close();
       } finally {
-        await server.close();
+        try {
+          await supervisor?.close();
+        } finally {
+          await server.close();
+        }
       }
     }
   } finally {
@@ -1268,9 +1295,9 @@ async function runCli(argv: readonly string[], program: "ostrom" | "ostrom-platf
       };
       const semonBin = flags.get("--semon-bin");
       if (semonBin?.trim() === "") throw new UsageError("--semon-bin requires a non-empty path");
-      await serve(db ?? defaultPlatformDbPath(env), path, hosts, explicitTokensDir ?? defaultT3TokenDirectory(), (httpUrl) => {
-        stdout.write(json ? `${JSON.stringify({ socketPath: path, httpUrl })}\n`
-          : `Listening on ${path}${httpUrl === undefined ? "" : ` and ${httpUrl}`}\n`);
+      await serve(db ?? defaultPlatformDbPath(env), path, hosts, explicitTokensDir ?? defaultT3TokenDirectory(), (httpUrl, githubWebhookUrl) => {
+        stdout.write(json ? `${JSON.stringify({ socketPath: path, httpUrl, githubWebhookUrl })}\n`
+          : `Listening on ${path}${httpUrl === undefined ? "" : ` and ${httpUrl}`}${githubWebhookUrl === undefined ? "" : ` and ${githubWebhookUrl}`}\n`);
       }, githubPollMs, semonBin, factory, env, {
         connectorListen: optional("connector-listen"), connectorHost: optional("connector-host"),
         httpListen: optional("http-listen"), httpTokensFile: optional("http-tokens-file"),

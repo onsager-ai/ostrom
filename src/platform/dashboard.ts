@@ -24,7 +24,7 @@ import { weeklyPlansPath } from "./weekly-plans.ts";
 import { productsPath } from "./product-read-routes.ts";
 import { PlatformStore } from "./store.ts";
 import { telegramDeliveryStatusPath } from "./telegram-protocol.ts";
-import { rosterDisplayQuery, rosterPeersPath } from "./types.ts";
+import { githubPrActivityPath, rosterDisplayQuery, rosterPeersPath } from "./types.ts";
 
 const pwaFiles = [
   ["/manifest.webmanifest", "manifest.webmanifest", "application/manifest+json; charset=utf-8"],
@@ -457,7 +457,7 @@ export async function startPlatformDashboard({
       outgoing.writeHead(200, { "Content-Type": asset.contentType }).end(asset.body);
       return;
     }
-    if (!path.startsWith("/v1/") || pathname === "/v1/goals/audit" || pathname === telegramDeliveryStatusPath ||
+    if (!path.startsWith("/v1/") || pathname === "/v1/goals/audit" || pathname === telegramDeliveryStatusPath || pathname === githubPrActivityPath ||
         pathname.startsWith("/v1/decisions/audit/") || pathname === weeklyPlansPath || pathname.startsWith(`${weeklyPlansPath}/`)) {
       return send(outgoing, 404, "Not found");
     }

@@ -19,7 +19,7 @@ export function appJwt(appId: string, key: string, now: number): string {
 }
 
 export class GitHubApp {
-  private cached?: { token: string; expires: number };
+  private cached: { token: string; expires: number } | undefined;
   private pending: Promise<string> | undefined;
   private config: AppConfig;
   private repo: string;
@@ -56,6 +56,10 @@ export class GitHubApp {
     if (this.pending) return this.pending;
     this.pending = this.mint();
     try { return await this.pending; } finally { this.pending = undefined; }
+  }
+
+  invalidateToken(): void {
+    this.cached = undefined;
   }
 
   private async mint(): Promise<string> {

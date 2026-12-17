@@ -1584,6 +1584,37 @@ ${operatorAuditIndexesAndTriggers}
       FOREIGN KEY (source, condition_key) REFERENCES alert_condition (source, condition_key) ON DELETE CASCADE
     ) STRICT, WITHOUT ROWID;
   `,
+  `
+    ALTER TABLE github_pr_check ADD COLUMN verified_state TEXT CHECK (verified_state IN ('open', 'closed', 'merged'));
+    CREATE TABLE github_pr_webhook_delivery (
+      sequence INTEGER PRIMARY KEY,
+      delivery_id TEXT NOT NULL UNIQUE
+    ) STRICT;
+    CREATE TABLE github_pr_webhook_pending (
+      repository TEXT NOT NULL,
+      number INTEGER NOT NULL,
+      revision INTEGER NOT NULL,
+      due_at INTEGER NOT NULL,
+      review_activity INTEGER NOT NULL,
+      comment_activity INTEGER NOT NULL,
+      PRIMARY KEY (repository, number)
+    ) STRICT, WITHOUT ROWID;
+    CREATE INDEX github_pr_webhook_pending_due ON github_pr_webhook_pending(due_at);
+    CREATE INDEX github_pr_check_by_head ON github_pr_check(repository, head_sha);
+    CREATE TABLE github_pr_activity (
+      sequence INTEGER PRIMARY KEY AUTOINCREMENT,
+      repository TEXT NOT NULL,
+      number INTEGER NOT NULL,
+      observed_at TEXT NOT NULL,
+      state TEXT,
+      head_sha TEXT,
+      rollup_state TEXT NOT NULL,
+      is_draft INTEGER NOT NULL,
+      review_activity INTEGER NOT NULL,
+      comment_activity INTEGER NOT NULL
+    ) STRICT;
+    CREATE INDEX github_pr_activity_by_pr ON github_pr_activity(repository, number, sequence DESC);
+  `,
 ];
 
 export const latestPlatformSchemaVersion = migrations.length;

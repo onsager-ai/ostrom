@@ -77,7 +77,7 @@ import type {
 import { startTelegramLoopback, type TelegramLoopbackOptions } from "./telegram-loopback.ts";
 import { telegramDeliveryStatusPath } from "./telegram-protocol.ts";
 import { T3AdapterError, T3OrchestratorAdapter, T3PairingError } from "./t3-orchestrator-adapter.ts";
-import { controlModelRuleIds, dashboardSpendWindows, rosterDisplayQuery, rosterPeersMaxRows, rosterPeersPath, spendWindow } from "./types.ts";
+import { controlModelRuleIds, dashboardSpendWindows, githubPrActivityPath, rosterDisplayQuery, rosterPeersMaxRows, rosterPeersPath, spendWindow } from "./types.ts";
 import type {
   AdoptionCapture, AdoptionPublishedPostCapture, AnalyticsSummaryResponse, FactoryRangeOptions, FactoryResponse, FrictionKind, FrictionStatus, SpendRollup, SpendSummaryFilter,
   GitHubMergedPrInput, OwnerInteractionRollupInput, SyncDigestRemindersInput, UpdateFrictionInput,
@@ -700,6 +700,14 @@ async function dispatch(
     const filter = readPrFilter(store, query);
     return ok(query.has("state") || filter.lane !== undefined || filter.limit !== undefined
       ? store.listGitHubPrChecks({ ...filter, includeState: true }) : store.listGitHubPrChecks());
+  }
+  if (get && route === githubPrActivityPath) {
+    const rawAfter = query.get("after") ?? "0";
+    const after = Number(rawAfter);
+    if (!/^\d+$/.test(rawAfter) || !Number.isSafeInteger(after) || query.getAll("after").length > 1) {
+      throw new PlatformValidationError("after must be a non-negative integer");
+    }
+    return { ...ok(store.listGitHubPrActivity(after, readLimit(query) ?? 50)), headers: { "cache-control": "no-store" } };
   }
   if (post && route === "/v1/github/merged-prs") {
     const { prs } = await body<{ prs: GitHubMergedPrInput[] }>();

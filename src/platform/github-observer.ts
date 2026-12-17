@@ -2,19 +2,22 @@ import { execFile } from "node:child_process";
 import { setImmediate } from "node:timers/promises";
 import { promisify } from "node:util";
 
+import { GitHubApp, type AppConfig } from "../github/app.ts";
 import { isTrackedRepository } from "./config.ts";
 import type { PlatformStore } from "./store.ts";
-import type { GitHubMergedPrInput, GitHubPrObservation } from "./types.ts";
+import type { GitHubMergedPrInput, GitHubPrObservation, GitHubPrState } from "./types.ts";
 
 const exec = promisify(execFile);
 type ReadGitHub = (path: string) => Promise<unknown>;
 
 export class GitHubHttpError extends Error {
   readonly status: number;
+  readonly retryAt: number | null;
 
-  constructor(status: number) {
+  constructor(status: number, retryAt: number | null = null) {
     super(`GitHub API returned HTTP ${status}`);
     this.status = status;
+    this.retryAt = retryAt;
   }
 }
 
@@ -30,13 +33,14 @@ async function loadGitHubToken(): Promise<string> {
 
 export function createGitHubReader({
   fetcher = fetch, getToken = loadGitHubToken, maxCacheEntries = 512,
-  now = Date.now, failureCooldownMs = 5 * 60_000,
+  now = Date.now, failureCooldownMs = 5 * 60_000, invalidateToken,
 }: {
   fetcher?: typeof fetch;
   getToken?: () => string | Promise<string>;
   maxCacheEntries?: number;
   now?: () => number;
   failureCooldownMs?: number;
+  invalidateToken?: () => void;
 } = {}) {
   if (!Number.isSafeInteger(maxCacheEntries) || maxCacheEntries < 0) throw new RangeError("invalid GitHub cache size");
   const cache = new Map<string, { etag: string; body: unknown }>();
@@ -107,6 +111,7 @@ export function createGitHubReader({
         // Cached representations belong to the credential that fetched them.
         cache.clear();
         tokenPromise = undefined;
+        invalidateToken?.();
       }
       auth = getAuth();
       ({ response, cached } = await request(endpoint, auth, signal, cacheResponse));
@@ -120,7 +125,14 @@ export function createGitHubReader({
         }
         return cached.body;
       }
-      throw new GitHubHttpError(response.status);
+      const retryAfter = response.headers.get("retry-after");
+      const resetAt = Number(response.headers.get("x-ratelimit-reset")) * 1000;
+      const throttled = response.status === 429 || (response.status === 403
+        && (retryAfter !== null || response.headers.get("x-ratelimit-remaining") === "0"));
+      const retryAt = !throttled ? null : Math.max(now() + 60_000,
+        retryAfter !== null && /^\d+$/.test(retryAfter) ? now() + Number(retryAfter) * 1000 : 0,
+        Number.isSafeInteger(resetAt) && response.headers.get("x-ratelimit-remaining") === "0" ? resetAt : 0);
+      throw new GitHubHttpError(response.status, Number.isSafeInteger(retryAt) ? retryAt : throttled ? now() + 60_000 : null);
     }
 
     let body: unknown;
@@ -145,6 +157,35 @@ export function createGitHubReader({
 }
 
 export const readGitHub = createGitHubReader();
+
+export function createGitHubAppReader(config: AppConfig, repositories: readonly string[]) {
+  const readers = new Map(repositories.map((repo) => {
+    const app = new GitHubApp(config, repo, (url, options) =>
+      fetch(url, { ...options, signal: AbortSignal.timeout(3_000), redirect: "error" }));
+    return [repo.toLowerCase(), createGitHubReader({
+      getToken: () => app.token(), invalidateToken: () => app.invalidateToken(), maxCacheEntries: 128,
+    })] as const;
+  }));
+  let rateLimitedUntil = 0;
+  return {
+    rateLimitedUntil: () => rateLimitedUntil,
+    read: async (path: string, signal: AbortSignal, cacheResponse = true): Promise<unknown> => {
+      signal.throwIfAborted();
+      if (Date.now() < rateLimitedUntil) throw new GitHubHttpError(429, rateLimitedUntil);
+      const repository = /^repos\/([^/]+\/[^/]+)\//.exec(path)?.[1];
+      const read = repository === undefined ? undefined : readers.get(repository.toLowerCase());
+      if (read === undefined) throw new Error("GitHub repository is not configured");
+      try {
+        return await read(path, signal, { cacheResponse });
+      } catch (error) {
+        if (error instanceof GitHubHttpError && error.retryAt !== null) {
+          rateLimitedUntil = Math.max(rateLimitedUntil, error.retryAt);
+        }
+        throw error;
+      }
+    },
+  };
+}
 
 function object(value: unknown): Record<string, unknown> {
   if (typeof value !== "object" || value === null || Array.isArray(value)) throw new Error("invalid GitHub response");
@@ -185,7 +226,7 @@ async function readPrHead(repository: string, number: number, read: ReadGitHub) 
   const state = pr["state"];
   if (state !== "open" && state !== "closed") throw new Error("invalid GitHub PR state");
   const mergedAt = nonEmptyString(pr["merged_at"]);
-  return { headSha, isDraft, state, merged: pr["merged"] === true || mergedAt !== null, mergedAt };
+  return { headSha: headSha.toLowerCase(), isDraft, state, merged: pr["merged"] === true || mergedAt !== null, mergedAt };
 }
 
 function nonEmptyString(value: unknown): string | null {
@@ -234,6 +275,82 @@ export async function pollGitHubPrs(store: PlatformStore, read: ReadGitHub = rea
     }
     if (signal?.aborted) return;
     store.recordGitHubPrCheck(repository, number, observation);
+  }
+}
+
+function prState(head: Awaited<ReturnType<typeof readPrHead>>): GitHubPrState {
+  return head.merged ? "merged" : head.state;
+}
+
+function prMergedAt(head: Awaited<ReturnType<typeof readPrHead>>): string | null {
+  if (!head.merged) return null;
+  const time = Date.parse(head.mergedAt ?? "");
+  if (!Number.isFinite(time)) throw new Error("GitHub merge timestamp unavailable");
+  return new Date(time).toISOString();
+}
+
+const fallbackIntervalMs = 15 * 60_000;
+const retryIntervalMs = 2 * 60_000;
+const maxPrsPerTick = 4;
+
+export async function reconcileGitHubPrs(store: PlatformStore, repositories: readonly string[],
+  read: (path: string, signal: AbortSignal) => Promise<unknown>, signal: AbortSignal,
+  { now = Date.now, requestBudgetMs = 5_000, rateLimitedUntil = () => 0 } = {},
+): Promise<void> {
+  const configured = repositories.map((repo) => repo.toLowerCase());
+  const tickAt = now();
+  if (signal.aborted || rateLimitedUntil() > tickAt) return;
+  const queued = store.listGitHubPrWebhookTargets(configured, tickAt, maxPrsPerTick - 1);
+  const fallback = store.listGitHubPrTargets(new Date(tickAt).toISOString(), 25, {
+    repositories: configured, checkedBefore: new Date(tickAt - fallbackIntervalMs).toISOString(),
+    limit: maxPrsPerTick - queued.length,
+  });
+  for (const target of [...queued, ...fallback.map((pr) => ({ ...pr, revision: null }))]) {
+    if (signal.aborted || rateLimitedUntil() > now()) break;
+    const deadline = AbortSignal.any([signal, AbortSignal.timeout(requestBudgetMs)]);
+    const readWithinBudget = async (path: string) => {
+      deadline.throwIfAborted();
+      const result = await read(path, deadline);
+      deadline.throwIfAborted();
+      return result;
+    };
+    const { repository, number } = target;
+    let state: GitHubPrState | null = null;
+    let mergedAt: string | null = null;
+    let observation: GitHubPrObservation = {
+      headSha: null, isDraft: target.isDraft, rollupState: "error", totalChecks: 0, failedChecks: 0,
+    };
+    let retryAt: number | null = null;
+    try {
+      const head = await readPrHead(repository, number, readWithinBudget);
+      mergedAt = prMergedAt(head);
+      state = prState(head);
+      observation = { ...observation, headSha: head.headSha, isDraft: head.isDraft };
+      const checks = await readPrChecks(repository, head, readWithinBudget);
+      if (head.merged || head.state === "closed") {
+        // A merge fixes the head permanently, but its checks can still be running.
+        observation = head.merged && checks.rollupState === "pending" ? { ...checks, mergedChecked: false } : checks;
+      } else {
+        const current = await readPrHead(repository, number, readWithinBudget);
+        mergedAt = prMergedAt(current);
+        state = prState(current);
+        if (current.headSha === head.headSha && state === prState(head)) {
+          observation = { ...checks, isDraft: current.isDraft };
+        } else {
+          observation = { headSha: current.headSha, isDraft: current.isDraft,
+            rollupState: state === "closed" ? "closed" : "pending", totalChecks: 0, failedChecks: 0 };
+          if (state !== "closed") retryAt = now() + retryIntervalMs;
+        }
+      }
+    } catch (error) {
+      if (mergedAt === null) {
+        state = null;
+        observation = { ...observation, headSha: null, isDraft: target.isDraft };
+      }
+      retryAt = Math.max(now() + retryIntervalMs, error instanceof GitHubHttpError ? error.retryAt ?? 0 : 0);
+    }
+    if (signal.aborted) break;
+    store.recordGitHubPrReconciliation(target, observation, state, mergedAt, retryAt);
   }
 }
 

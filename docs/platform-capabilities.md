@@ -265,3 +265,4 @@ To roll back to a v51 daemon, stop the daemon and back up the database. Run `DEL
 | E24 | Manager inbox routing controls | Pausing and resuming inbox routing require direct operator access to the private socket. |
 | E25 | Dashboard Recent and seen receipts | Recent is a dashboard view. Seen receipts require a verified same-origin dashboard viewer. |
 | E26 | Weekly plan drafts | Draft writes use the private operator socket. Each accepted new draft appends a revision with asserted author attribution as its audit record. Retries and rejected attempts append neither a revision nor a capability audit entry. |
+| E27 | GitHub PR activity handoff | A private operator socket read for inbox consumers. The GitHub webhook listener has its own address and signature verification. |
