@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 
 import { isTrackedRepository } from "./config.ts";
+import { isValidUtcIsoTimestamp } from "./group-policy.ts";
 import type { PlatformStore } from "./store.ts";
 import type { GitHubPrActivity, GitHubPrCheck, GitHubPrState, Lane } from "./types.ts";
 
@@ -15,6 +16,29 @@ export type PrCheckProjection = ConfirmedChecks & {
   confirmedAt: string;
   transition: CheckTransition | null;
 };
+
+function validTransition(value: unknown, confirmedAt: string): value is CheckTransition {
+  if (value === null || typeof value !== "object" || !("sequence" in value) || !("observedAt" in value)) return false;
+  return typeof value.sequence === "number" && Number.isSafeInteger(value.sequence) && value.sequence > 0
+    && typeof value.observedAt === "string" && isValidUtcIsoTimestamp(value.observedAt)
+    && Date.parse(value.observedAt) <= Date.parse(confirmedAt);
+}
+
+// SQLite validates JSON syntax, but a partial record must never establish a transition.
+export function parsePrCheckProjection(json: string | null | undefined): PrCheckProjection | null {
+  if (json == null) return null;
+  let value: unknown;
+  try { value = JSON.parse(json); } catch { return null; }
+  if (!value || typeof value !== "object") return null;
+  const { state, headSha, rollupState, confirmedAt, transition } = value as Partial<PrCheckProjection>;
+  if ((state !== "open" && state !== "closed" && state !== "merged")
+    || typeof headSha !== "string" || !/^[a-f\d]{40}$/i.test(headSha)
+    || (rollupState !== "pending" && rollupState !== "success" && rollupState !== "failure" && rollupState !== "closed")
+    || typeof confirmedAt !== "string" || !isValidUtcIsoTimestamp(confirmedAt)) return null;
+  if (transition !== null && (state !== "open" || (rollupState !== "success" && rollupState !== "failure")
+    || !validTransition(transition, confirmedAt))) return null;
+  return { state, headSha, rollupState, confirmedAt, transition };
+}
 
 // Errors suspend readiness without creating a new transition on recovery. A confirmed
 // change of head, PR state, or rollup ends the previous transition.
@@ -165,6 +189,7 @@ function identifyStep(
       ? { status: "deferred", reason: "check_transition_unconfirmed" }
       : { status: "superseded", reason: "transition_changed" };
   }
+  if (!validTransition(transition, current.confirmedAt)) return { status: "deferred", reason: "pr_evidence_missing" };
   if (Date.parse(transition.observedAt) <= waitingSince) return { status: "superseded", reason: "before_wait" };
 
   const eventId = `github-pr-check:${repository}#${number}:${headSha}:${transition.sequence}`;

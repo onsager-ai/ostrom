@@ -31,7 +31,7 @@ import { ackLaneInboxMessage as ackInboxRow, enqueueLaneInboxMessage as enqueueI
 import { SYSTEM_DECISION_OUTBOX_SENDER_SLUG } from "./lane-inbox.ts";
 import type { EnqueueLaneInboxInput, EnqueueLaneInboxResult, EnqueueSystemDecisionNoticeInput, LaneInboxLeaseKey, LaneInboxMessage, LeaseLaneInboxInput, ListLaneInboxFilter } from "./lane-inbox.ts";
 import { isAdoptionPackage, isAdoptionRepository, isAdoptionRequestPath, isAdoptionSlug, isBlueskyActor, isBlueskyHandle, isBlueskyPostUri, isTrackedRepository, loadPlatformDisplayConfig, type PlatformDisplayConfig } from "./config.ts";
-import { projectPrCheck, type PrCheckProjection, type PrReadinessEvidence, type PrWaitTarget } from "./github-pr-readiness.ts";
+import { parsePrCheckProjection, projectPrCheck, type PrReadinessEvidence, type PrWaitTarget } from "./github-pr-readiness.ts";
 import { ProductCardStore } from "./product-card-store.ts";
 import {
   readWeeklyPlanDraft, weeklyPlanCanonical, weeklyPlanHeadQuery, weeklyPlanPageLimit, weeklyPlanRevision,
@@ -5839,7 +5839,7 @@ export class PlatformStore {
       // review activity can advance the feed while the check transition stays the same.
       const priorJson = this.get<{ projection: string | null }>(`SELECT check_readiness_json AS projection
         FROM github_pr_check WHERE repository = ? AND number = ?`, repository, number)?.projection;
-      const prior = priorJson == null ? null : JSON.parse(priorJson) as PrCheckProjection;
+      const prior = parsePrCheckProjection(priorJson);
       if (linked && retryAt === null && state !== null && headSha !== null && rollupState !== "error") {
         const next = projectPrCheck(prior, { state, headSha, rollupState }, observedAt,
           activitySequence === null ? null : { sequence: activitySequence, observedAt });
@@ -5864,7 +5864,7 @@ export class PlatformStore {
         FROM lane WHERE id = ? OR (status = 'active' AND owner_env_id = ? AND owner_thread_id = ?) LIMIT 2`,
       target.laneId, target.environmentId, target.threadId);
       return {
-        check: row === null ? null : { ...row, projection: row.projection === null ? null : JSON.parse(row.projection) as PrCheckProjection },
+        check: row === null ? null : { ...row, projection: parsePrCheckProjection(row.projection) },
         reconciliationPending: this.get(`SELECT 1 FROM github_pr_webhook_pending WHERE repository = ? AND number = ?`, repository, number) !== null,
         merged: row?.state === "merged" || this.get(`SELECT 1 FROM github_merged_pr
           WHERE pr_host = 'github.com' AND repository = ? AND number = ?`, repository, number) !== null,

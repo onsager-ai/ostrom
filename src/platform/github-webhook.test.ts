@@ -8,7 +8,7 @@ import { test, type TestContext } from "node:test";
 import { setTimeout as delay } from "node:timers/promises";
 import { dispatchPlatformRequest } from "./api.ts";
 import { createGitHubAppReader, createGitHubReader, GitHubHttpError, reconcileGitHubPrs } from "./github-observer.ts";
-import { checkGitHubPrReadiness, type ApprovedPrWait, type PrCheckNextStep, type PrNativeEvidence,
+import { checkGitHubPrReadiness, parsePrCheckProjection, type ApprovedPrWait, type PrCheckNextStep, type PrNativeEvidence,
   type PrReadiness, type PrWait } from "./github-pr-readiness.ts";
 import { loadGitHubWebhookConfig, startGitHubPrWebhook } from "./github-webhook.ts";
 import { loopbackAccess } from "./http-routes.ts";
@@ -447,6 +447,48 @@ test("the handoff rechecks the current wait, lane owner and PR head after the na
   advance(1);
   move("second", "first");
   assert.deepEqual(await check(), { status: "superseded", reason: "owner_changed" });
+});
+
+test("malformed persisted transitions cannot authorize a readiness step or survive refresh", async (t) => {
+  assert.equal(parsePrCheckProjection("{"), null);
+  const dir = mkdtempSync(join(tmpdir(), "ostrom-invalid-transition-"));
+  const path = join(dir, "platform.sqlite");
+  let clock = clockStart;
+  const now = () => clock;
+  const store = PlatformStore.open(path, { now: () => new Date(now()) });
+  const db = new DatabaseSync(path);
+  t.after(() => {
+    db.close();
+    store.close();
+    rmSync(dir, { recursive: true, force: true });
+  });
+  link(store);
+  const wait = approvedWait(store, new Date(now()).toISOString());
+  const observe = (result: string) => reconcileGitHubPrs(store, [repository], gitHubReading([], original, result),
+    new AbortController().signal, { now });
+  await observe("pending");
+  clock += 15 * 60_000;
+  await observe("success");
+  const observedAt = new Date(now()).toISOString();
+  const set = db.prepare("UPDATE github_pr_check SET check_readiness_json = ? WHERE repository = ? AND number = 42");
+  let nativeReads = 0;
+  const check = () => checkGitHubPrReadiness(store, () => wait, async () => {
+    nativeReads++;
+    return null;
+  }, { now, maxPrAgeMs: 15 * 60_000 });
+  for (const transition of [
+    { observedAt }, { sequence: 0, observedAt }, { sequence: 1.5, observedAt },
+    { sequence: Number.MAX_SAFE_INTEGER + 1, observedAt }, { sequence: 1 }, { sequence: 1, observedAt: "invalid" },
+    { sequence: 1, observedAt: new Date(now() + 1).toISOString() },
+  ]) {
+    set.run(JSON.stringify({ state: "open", headSha: original, rollupState: "success", confirmedAt: observedAt, transition }), repository);
+    assert.deepEqual(await check(), { status: "deferred", reason: "pr_evidence_missing" });
+  }
+  // A later refresh must not make the previously future-dated transition valid.
+  clock += 15 * 60_000;
+  await observe("success");
+  assert.deepEqual(await check(), { status: "deferred", reason: "check_transition_unconfirmed" });
+  assert.equal(nativeReads, 0);
 });
 
 test("a deferred transition stays readable after feed pruning and store restart", async (t) => {
