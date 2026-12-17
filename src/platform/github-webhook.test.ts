@@ -155,6 +155,7 @@ test("check, review and PR comment signals coalesce without storing their text",
   assert.equal(status, 200);
   assert.deepEqual(body, [{
     sequence: 2, repository, number: 42, observedAt: new Date(now()).toISOString(), state: "open",
+    source: "github-api", lastConfirmedAt: new Date(now()).toISOString(),
     headSha: original, rollupState: "success", isDraft: false, reviewActivity: true, commentActivity: true,
   }]);
   assert.deepEqual(store.listLaneInboxMessages({}), []);
@@ -181,6 +182,46 @@ test("old status delivery and checks raced by a push cannot publish a stale fail
   advance(120_000);
   await tick(gitHubReading([], current));
   assert.equal(store.listGitHubPrActivity(2, 10)[0]?.rollupState, "success");
+});
+
+test("late old-head signals refresh the current result without duplicating it", async (t) => {
+  const { store, tick, queue, advance, now } = fixture(t);
+  await tick(gitHubReading([], current));
+  const observedAt = new Date(now()).toISOString();
+  assert.equal(queue("checks", original), "accepted");
+  advance(5_000);
+  await tick(gitHubReading([], current));
+  const rows = store.listGitHubPrActivity(0, 10);
+  assert.equal(rows.length, 1);
+  assert.equal(rows[0]?.headSha, current);
+  assert.equal(rows[0]?.observedAt, observedAt);
+  assert.equal(rows[0]?.lastConfirmedAt, new Date(now()).toISOString());
+});
+
+test("same-head failure, recovery and regression remain distinct", async (t) => {
+  const { store, tick, advance, now } = fixture(t);
+  for (const result of ["failure", "success", "failure"]) {
+    advance(15 * 60_000);
+    await tick(gitHubReading([], original, result));
+  }
+  const rows = store.listGitHubPrActivity(0, 10);
+  assert.deepEqual(rows.map((row) => row.rollupState), ["failure", "success", "failure"]);
+  assert.deepEqual(rows.map((row) => row.lastConfirmedAt), [null, null, new Date(now()).toISOString()]);
+});
+
+test("authorization and server errors invalidate green without repeated error notices", async (t) => {
+  const { store, tick, advance, queue } = fixture(t);
+  await tick(gitHubReading([]));
+  assert.equal(queue("lifecycle", null), "accepted");
+  advance(5_000);
+  for (const status of [401, 503]) {
+    await tick(async () => { throw new GitHubHttpError(status); });
+    advance(120_000);
+  }
+  const rows = store.listGitHubPrActivity(0, 10);
+  assert.deepEqual(rows.map((row) => row.rollupState), ["success", "error"]);
+  assert.deepEqual(rows.map((row) => row.lastConfirmedAt), [null, null]);
+  assert.deepEqual(store.listLaneInboxMessages({}), []);
 });
 
 test("fallback recovers a missing check delivery and then a missing merge delivery", async (t) => {

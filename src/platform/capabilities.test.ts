@@ -27,7 +27,7 @@ test("all capability IDs, schemas, exceptions, and interfaces trace to the regis
   assert.deepEqual(capabilities.map(({ id }) => id),
     Array.from({ length: 120 }, (_, index) => `CAP-${String(index + 1).padStart(2, "0")}`));
   assert.equal(new Set(capabilities.map(({ name }) => name)).size, 120);
-  assert.deepEqual(Object.keys(scopedExceptions), Array.from({ length: 26 }, (_, index) =>
+  assert.deepEqual(Object.keys(scopedExceptions), Array.from({ length: 27 }, (_, index) =>
     `E${String(index + 1).padStart(2, "0")}`));
   assert.deepEqual(httpExceptions.filter(({ exception }) => exception === "E25").map(({ method, path }) => [method, path]), [
     ["GET", "/v1/dashboard/recent"], ["POST", "/v1/dashboard/recent/seen"],

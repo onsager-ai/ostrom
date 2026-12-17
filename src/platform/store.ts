@@ -656,7 +656,7 @@ const linkedGitHubPrTarget = `SELECT 1 FROM t3_thread_pr AS pr
 const githubPrActivityColumns = `sequence, repository, number, observed_at AS observedAt, state,
   head_sha AS headSha, rollup_state AS rollupState, is_draft AS isDraft,
   review_activity AS reviewActivity, comment_activity AS commentActivity`;
-type GitHubPrActivityRow = Omit<GitHubPrActivity, "isDraft" | "reviewActivity" | "commentActivity"> &
+type GitHubPrActivityRow = Omit<GitHubPrActivity, "source" | "isDraft" | "reviewActivity" | "commentActivity"> &
   { isDraft: number; reviewActivity: number; commentActivity: number };
 type FactoryMergeBucket = { bucket: string; count: number; observed: number; verified: number };
 type OwnerInteractionCoverage = { coverageStartAt: string | null; hostCount: number };
@@ -5781,14 +5781,16 @@ export class PlatformStore {
     const { repository, number, revision } = target;
     this.transaction(() => {
       if (revision !== null && this.get(linkedGitHubPrTarget, repository, number) === null) return;
-      if (this.get(`SELECT 1 FROM github_pr_check WHERE repository = ? AND number = ?
-        AND merged_checked_at IS NOT NULL`, repository, number) !== null) return;
+      // The activity feed is bounded. Use the durable observation even after its transition ages out.
+      const previous = this.get<{ state: GitHubPrState | null; headSha: string | null; rollupState: string;
+        isDraft: number; mergedCheckedAt: string | null }>(`SELECT verified_state AS state, head_sha AS headSha,
+        rollup_state AS rollupState, is_draft AS isDraft, merged_checked_at AS mergedCheckedAt
+        FROM github_pr_check WHERE repository = ? AND number = ?`, repository, number);
+      if (previous?.mergedCheckedAt != null) return;
       if (mergedAt !== null) this.upsertGitHubMergedPrs([{ repository, number, mergedAt, headSha: observation.headSha }]);
       const observedAt = this.recordGitHubPrCheck(repository, number, observation, state);
 
       const { headSha, rollupState, isDraft } = observation;
-      const previous = this.get<GitHubPrActivityRow>(`SELECT ${githubPrActivityColumns} FROM github_pr_activity
-        WHERE repository = ? AND number = ? ORDER BY sequence DESC LIMIT 1`, repository, number);
       const activity = retryAt !== null || (revision === null && !observation.mergedChecked) ? null
         : this.get<{ review: number; comment: number }>(`DELETE FROM github_pr_webhook_pending
           WHERE repository = ? AND number = ? AND (revision = ? OR ? = 1)
@@ -5799,9 +5801,11 @@ export class PlatformStore {
           .run(retryAt, repository, number);
       }
       const linked = this.get(linkedGitHubPrTarget, repository, number) !== null;
+      // On a read error the snapshot retains the last known head. Do not emit it as a new result.
+      const changed = previous === null || previous.rollupState !== rollupState ||
+        (state !== null && (previous.state !== state || previous.headSha !== headSha || previous.isDraft !== Number(isDraft)));
       let activitySequence: number | null = null;
-      if (linked && (previous === null || previous.state !== state || previous.headSha !== headSha
-        || previous.rollupState !== rollupState || previous.isDraft !== Number(isDraft) || activity?.review || activity?.comment)) {
+      if (linked && (changed || activity?.review || activity?.comment)) {
         const { sequence } = this.write<{ sequence: number }>(`INSERT INTO github_pr_activity
           (repository, number, observed_at, state, head_sha, rollup_state, is_draft, review_activity, comment_activity)
           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING sequence`,
@@ -5851,9 +5855,14 @@ export class PlatformStore {
   }
 
   listGitHubPrActivity(after: number, limit: number): GitHubPrActivity[] {
-    return this.all<GitHubPrActivityRow>(`SELECT ${githubPrActivityColumns} FROM github_pr_activity
-      WHERE sequence > ? ORDER BY sequence LIMIT ?`, after, limit)
-      .map((row) => ({ ...row, isDraft: row.isDraft === 1,
+    return this.all<GitHubPrActivityRow>(`SELECT ${githubPrActivityColumns},
+        (SELECT ci.last_checked_at FROM github_pr_check ci
+          WHERE ci.repository = a.repository AND ci.number = a.number AND ci.last_error IS NULL
+            AND ci.head_sha = a.head_sha AND ci.verified_state = a.state AND ci.rollup_state = a.rollup_state
+            AND ci.is_draft = a.is_draft AND a.sequence = (SELECT max(newest.sequence) FROM github_pr_activity newest
+              WHERE newest.repository = a.repository AND newest.number = a.number)) AS lastConfirmedAt
+      FROM github_pr_activity a WHERE sequence > ? ORDER BY sequence LIMIT ?`, after, limit)
+      .map((row) => ({ ...row, source: "github-api" as const, isDraft: row.isDraft === 1,
         reviewActivity: row.reviewActivity === 1, commentActivity: row.commentActivity === 1 }));
   }
 
