@@ -225,8 +225,9 @@ async function readPrHead(repository: string, number: number, read: ReadGitHub) 
   const isDraft = pr["draft"] === true;
   const state = pr["state"];
   if (state !== "open" && state !== "closed") throw new Error("invalid GitHub PR state");
+  const validatedState: GitHubPrState = state;
   const mergedAt = nonEmptyString(pr["merged_at"]);
-  return { headSha: headSha.toLowerCase(), isDraft, state, merged: pr["merged"] === true || mergedAt !== null, mergedAt };
+  return { headSha: headSha.toLowerCase(), isDraft, state: validatedState, merged: pr["merged"] === true || mergedAt !== null, mergedAt };
 }
 
 function nonEmptyString(value: unknown): string | null {
@@ -295,7 +296,7 @@ const maxPrsPerTick = 4;
 
 export async function reconcileGitHubPrs(store: PlatformStore, repositories: readonly string[],
   read: (path: string, signal: AbortSignal) => Promise<unknown>, signal: AbortSignal,
-  { now = Date.now, requestBudgetMs = 5_000, rateLimitedUntil = () => 0 } = {},
+  { now = Date.now, requestBudgetMs = 5_000, rateLimitedUntil = (): number => 0 } = {},
 ): Promise<void> {
   const configured = repositories.map((repo) => repo.toLowerCase());
   const tickAt = now();
