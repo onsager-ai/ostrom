@@ -1064,6 +1064,8 @@ export const githubPrActivityPath = "/v1/github/pr-activity";
 
 export interface GitHubPrActivity {
   sequence: number;
+  source: "github-api";
+  lastConfirmedAt: string | null;
   repository: string;
   number: number;
   observedAt: string;

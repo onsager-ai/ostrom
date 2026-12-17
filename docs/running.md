@@ -110,8 +110,13 @@ deliveries have no retrospective activity flags.
 The private platform socket exposes `GET /v1/github/pr-activity?after=0&limit=50` for a trusted
 inbox consumer. It returns ascending sequences, keeping the latest 4,096 transitions. Advance
 the cursor to the last processed sequence and refresh from `/v1/github/prs` if the next sequence
-is beyond the retained range. Rows report the verified PR state, including merges, and the
-current check rollup. An API failure produces an explicit error. Review and comment flags mean a
+is beyond the retained range. Each row describes a transition at `observedAt`. The `source`
+of the PR state and check rollup is `github-api` for both webhook and periodic reconciliation.
+Only the latest matching observation has a `lastConfirmedAt` timestamp. An unchanged refresh
+advances this time without adding an event. Treat a missing confirmation, an API error or
+a confirmation older than the 15-minute refresh interval as unknown when deciding whether
+a historical result still applies. Refresh current state separately even when the cursor has
+not moved. Review and comment flags mean a
 delivery happened and carry no content or conclusions. Reading the handoff leaves the lane inbox
 and T3 untouched.
 
