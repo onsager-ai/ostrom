@@ -445,23 +445,27 @@ test("migration 56 defaults old outbox rows to legacy and preserves pinned paths
 
 const productSchemaVersion = 57;
 
-test("migration 58 preserves webhook state when replayed after its marker is removed", (t) => {
+test("migration 61 preserves webhook state when replayed after its marker is removed", (t) => {
   const directory = mkdtempSync(join(tmpdir(), "ostrom-webhook-migration-"));
   const path = join(directory, "platform.sqlite");
   const store = PlatformStore.open(path);
   store.close();
   const db = new DatabaseSync(path);
   t.after(() => { db.close(); rmSync(directory, { recursive: true, force: true }); });
+  const version = () => db.prepare("SELECT max(version) AS version FROM platform_schema_version").get()?.["version"];
+  const webhookMigrationVersion = () => db.prepare("SELECT version FROM platform_schema_version WHERE version = 61").get()?.["version"];
 
   db.exec(`DROP TABLE github_pr_activity;
     DROP TABLE github_pr_webhook_pending;
     DROP TABLE github_pr_webhook_delivery;
     DROP INDEX github_pr_check_by_head;
     ALTER TABLE github_pr_check DROP COLUMN verified_state;
-    DELETE FROM platform_schema_version WHERE version >= 58`);
-  assert.equal(db.prepare("SELECT max(version) AS version FROM platform_schema_version").get()?.["version"], 57);
+    DELETE FROM platform_schema_version WHERE version >= 61`);
+  assert.equal(version(), 60);
   const reopened = PlatformStore.open(path);
   t.after(() => reopened.close());
+  assert.equal(version(), latestPlatformSchemaVersion);
+  assert.equal(webhookMigrationVersion(), 61);
   db.prepare(`INSERT INTO github_pr_check
     (repository, number, head_sha, rollup_state, total_checks, failed_checks, consecutive_failures, failure_streak,
      failing_heads_json, last_checked_at, last_error, updated_at, verified_state)
@@ -475,13 +479,18 @@ test("migration 58 preserves webhook state when replayed after its marker is rem
     (repository, number, observed_at, state, head_sha, rollup_state, is_draft, review_activity, comment_activity)
     VALUES ('onsager-ai/fixture', 7, '2026-12-17T00:00:00Z', 'open', ?, 'success', 0, 1, 2)`).run("a".repeat(40));
 
-  const webhookRows = () => db.prepare(`SELECT 'delivery' AS kind, sequence, delivery_id AS detail FROM github_pr_webhook_delivery
-      UNION ALL SELECT 'pending', revision, repository FROM github_pr_webhook_pending
-      UNION ALL SELECT 'activity', sequence, repository FROM github_pr_activity ORDER BY kind`).all();
+  const webhookRows = () => [
+    db.prepare("SELECT * FROM github_pr_webhook_delivery ORDER BY sequence").all(),
+    db.prepare("SELECT * FROM github_pr_webhook_pending ORDER BY repository, number").all(),
+    db.prepare("SELECT * FROM github_pr_activity ORDER BY sequence").all(),
+  ];
   const before = webhookRows();
-  db.exec("DELETE FROM platform_schema_version WHERE version >= 58");
+  db.exec("DELETE FROM platform_schema_version WHERE version >= 61");
+  assert.equal(version(), 60);
   const replayed = PlatformStore.open(path);
   t.after(() => replayed.close());
+  assert.equal(version(), latestPlatformSchemaVersion);
+  assert.equal(webhookMigrationVersion(), 61);
   assert.deepEqual(webhookRows(), before);
   assert.equal(db.prepare("SELECT verified_state FROM github_pr_check WHERE repository = 'onsager-ai/fixture'").get()?.["verified_state"], "merged");
   for (const [table, index] of [
