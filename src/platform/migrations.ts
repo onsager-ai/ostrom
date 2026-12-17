@@ -1584,8 +1584,8 @@ ${operatorAuditIndexesAndTriggers}
       FOREIGN KEY (source, condition_key) REFERENCES alert_condition (source, condition_key) ON DELETE CASCADE
     ) STRICT, WITHOUT ROWID;
   `,
-  (db) => {
-    if (!db.prepare("PRAGMA table_info(github_pr_check)").all().some(({ name }) => name === "verified_state")) {
+  (db: DatabaseSync) => {
+    if (!db.prepare("PRAGMA table_info(github_pr_check)").all().some((row) => row["name"] === "verified_state")) {
       db.exec("ALTER TABLE github_pr_check ADD COLUMN verified_state TEXT CHECK (verified_state IN ('open', 'closed', 'merged'))");
     }
     db.exec(`
@@ -1617,10 +1617,10 @@ ${operatorAuditIndexesAndTriggers}
       comment_activity INTEGER NOT NULL
     ) STRICT;
     CREATE INDEX IF NOT EXISTS github_pr_activity_by_pr ON github_pr_activity(repository, number, sequence DESC);
-    `);
+  `);
   },
-  (db) => {
-    if (!db.prepare("PRAGMA table_info(github_pr_check)").all().some(({ name }) => name === "check_readiness_json")) {
+  (db: DatabaseSync) => {
+    if (!db.prepare("PRAGMA table_info(github_pr_check)").all().some((row) => row["name"] === "check_readiness_json")) {
       db.exec("ALTER TABLE github_pr_check ADD COLUMN check_readiness_json TEXT CHECK (check_readiness_json IS NULL OR json_valid(check_readiness_json))");
     }
   },
