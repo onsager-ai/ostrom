@@ -1620,6 +1620,18 @@ ${operatorAuditIndexesAndTriggers}
   `);
   },
   (db: DatabaseSync) => {
+    if (!db.prepare("PRAGMA table_info(github_pr_activity)").all().some((row) => row["name"] === "failed_checks")) {
+      db.exec("ALTER TABLE github_pr_activity ADD COLUMN failed_checks INTEGER");
+    }
+    db.exec(`
+      CREATE TABLE IF NOT EXISTS github_pr_repository_identity (
+        repository TEXT PRIMARY KEY,
+        installation_id INTEGER NOT NULL CHECK (installation_id > 0),
+        repository_id INTEGER NOT NULL CHECK (repository_id > 0)
+      ) STRICT, WITHOUT ROWID;
+    `);
+  },
+  (db: DatabaseSync) => {
     if (!db.prepare("PRAGMA table_info(github_pr_check)").all().some((row) => row["name"] === "check_readiness_json")) {
       db.exec("ALTER TABLE github_pr_check ADD COLUMN check_readiness_json TEXT CHECK (check_readiness_json IS NULL OR json_valid(check_readiness_json))");
     }
