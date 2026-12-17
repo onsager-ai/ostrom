@@ -142,7 +142,7 @@ const flows = [
     if (label === "base") return;
     const controls = page.getByRole("group", { name: "Decision folders", exact: true });
     const labels = await controls.getByRole("button").allTextContents();
-    if (labels.join(" · ") !== "Pending · Recent · All") throw new Error("Decisions needs three compact filters");
+    if (labels.join(" · ") !== "Pending · Recent · All · Owner history") throw new Error("Decisions needs four compact folders");
     await controls.getByRole("button", { name: "Pending", exact: true, pressed: true }).waitFor();
   }],
   ["system", "#system", async (page) => {

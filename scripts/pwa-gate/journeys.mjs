@@ -1935,7 +1935,7 @@ async function decisionsHistory(page, { now, phone }, state) {
     recentHeading: true, recentItems: await rows.count(),
     ownerItems: await rows.getByText("Owner", { exact: true }).count(),
     coaseItems: await rows.getByText("Chief of Staff", { exact: true }).count(),
-    statusPills: true, compactControl: layout.compact && layout.labels.join(" · ") === "Pending · Recent · All",
+    statusPills: true, compactControl: layout.compact && layout.labels.join(" · ") === "Pending · Recent · All · Owner history",
     oversizedTitle, blankBelowViewportRatio,
   };
   state.decisionEmpty = [sample];
