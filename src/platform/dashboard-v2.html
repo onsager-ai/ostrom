@@ -6941,7 +6941,7 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
       if (decision.authority) fields.push(["Assigned authority", detailValue(decision.authority === "owner" ? "Owner" : "Chief of Staff")]);
       const attribution = decisionAnswerLabel(decision);
       if (attribution) fields.push(["Recorded answer", detailValue(attribution)]);
-      if (decision.decidedBy) fields.push(["Answered by", detailValue(decision.decidedBy)]);
+      if (decision.decidedBy) fields.push(["Recorded actor", detailValue(decision.decidedBy)]);
       if (decision.decidedAt) fields.push(["Answered", timeElement(decision.decidedAt)]);
       if (history.at !== (decision.decidedAt ?? decision.createdAt)) fields.push(["Status changed", timeElement(history.at)]);
       if (history.statusReason != null) fields.push(["Status reason", detailValue(history.statusReason)]);

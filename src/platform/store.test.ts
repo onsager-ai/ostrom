@@ -1425,8 +1425,8 @@ test("decision history separates recorded answers from assignment and filters be
   store.answerDecision(legacy.id, { status: "rejected", decidedBy: "owner", answer: "Rework the plan" });
   const unknown = create("unknown", "An answer with unclear authority");
   store.answerDecision(unknown.id, { status: "rejected", decidedBy: "fixture-actor", answer: "Wait" });
-  const delegated = create("delegated", "A delegated answer", "chief_pm");
-  store.answerDecision(delegated.id, { status: "approved", decidedBy: "fixture-coordinator", answer: "Proceed" });
+  const recorded = create("recorded", "An answer entered by a recorder", "chief_pm");
+  store.answerDecision(recorded.id, { status: "approved", decidedBy: "fixture-recorder", answer: "Proceed" });
   const withdrawn = create("withdrawn", "Withdrawn by the requesting lane", "chief_pm");
   store.resolveDecisionAsOwner(withdrawn.id, "fixture-thread", "retracted", "Proposal withdrawn");
   const pending = create("pending", "A proposal assigned to the owner");
@@ -1455,8 +1455,12 @@ test("decision history separates recorded answers from assignment and filters be
   assert.deepEqual(second?.history, { answerAuthority: "owner", answerVerified: true,
     at: "2026-11-28T04:00:00.000Z", statusReason: "Scope changed" });
   assert.equal(second?.rationale, "Reviewed the proposal");
-  assert.deepEqual(store.listDecisions({ answeredBy: "delegated" }).map(({ id }) => id), [delegated.id]);
-  assert.deepEqual(store.listDecisions({ answeredBy: "unknown" }).map(({ id }) => id), [unknown.id, withdrawn.id]);
+  assert.deepEqual(store.listDecisions({ answeredBy: "delegated" }), []);
+  const unattributed = store.listDecisions({ answeredBy: "unknown" });
+  assert.deepEqual(unattributed.map(({ id }) => id), [recorded.id, unknown.id, withdrawn.id]);
+  assert.equal(unattributed[0]?.decidedBy, "fixture-recorder");
+  assert.equal(unattributed[0]?.history?.answerAuthority, "unknown");
+  assert.equal(unattributed[0]?.history?.answerVerified, false);
   assert.equal(store.listDecisions({ history: true, status: "pending", q: "PENDING" })[0]?.history?.answerAuthority, null);
   assert.deepEqual(store.listDecisions({ ...ownerHistory, laneId: null }), []);
   assert.deepEqual(store.getDecision(pending.id), pending);

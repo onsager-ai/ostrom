@@ -198,11 +198,10 @@ export function listDecisions(reader: Pick<DecisionReader, "all">, filter: Decis
       FROM (${candidates}) ORDER BY created_at DESC, id LIMIT ? OFFSET ?`, ...args, limit ?? -1, offset).map(decisionFromRow);
   }
   // Owner confirmations leave an audit or a verified Telegram answer event. Legacy actor labels
-  // are attestations. A lane closing its own request has no recorded delegated answer.
+  // are attestations. No current event establishes delegation from assignment and actor alone.
   return reader.all<DecisionRow>(`WITH candidates AS (${candidates}), events AS (
       SELECT c.*, a.audit_id IS NOT NULL OR
         coalesce(c.decided_by = 'owner:telegram' AND json_extract(answered.detail_json, '$.source') = 'telegram', 0) AS answerVerified,
-        json_extract(answered.detail_json, '$.source') AS answerSource,
         coalesce(retraction.confirmed_at, transition.created_at, c.decided_at, c.created_at) AS historyAt,
         coalesce(retraction.note, json_extract(transition.detail_json, '$.rationale')) AS statusReason
       FROM candidates c
@@ -217,8 +216,6 @@ export function listDecisions(reader: Pick<DecisionReader, "all">, filter: Decis
       SELECT *, CASE
         WHEN status = 'pending' OR (decided_at IS NULL AND status IN ('superseded', 'expired')) THEN NULL
         WHEN answerVerified OR (authority = 'owner' AND decided_by = 'owner') THEN 'owner'
-        WHEN authority = 'chief_pm' AND decided_at IS NOT NULL AND nullif(trim(decided_by), '') IS NOT NULL
-          AND coalesce(answerSource, '') <> 'lane_self' AND decided_by NOT IN ('owner', 'owner:telegram') THEN 'delegated'
         ELSE 'unknown'
       END AS answerAuthority FROM events
     )

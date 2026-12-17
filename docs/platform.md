@@ -196,7 +196,7 @@ The Decision Inbox eliminates informal relay errors where approvals live only in
 
 ### Find decisions
 
-Open **Decisions → Owner history** to search by title or decision ID and filter by answer authority, status, category, or lane. It opens on recorded owner answers. Choose **Any or unanswered** to include proposals. Verified owner answers have a recorded owner confirmation from a supported channel. A legacy owner answer can also be explicitly attributed to `owner` in the stored record. Delegated answers have an actor recorded against a delegated decision. Other answers appear with unknown authority. The history shows assignment and attribution separately, with supersession or retraction status alongside the original answer. Use the existing verification commands before acting on an approval.
+Open **Decisions → Owner history** to search by title or decision ID and filter by answer authority, status, category, or lane. It opens on recorded owner answers. Choose **Any or unanswered** to include proposals. Verified owner answers have a recorded owner confirmation from a supported channel. A legacy owner answer can also be explicitly attributed to `owner` in the stored record. A recorded actor may have entered someone else’s answer. Assignment to a delegate and an actor name alone leave answer authority unknown. Current records lack evidence of delegation, so the Delegated filter returns no rows. The history shows assignment and attribution separately, with supersession or retraction status alongside the original answer. Use the existing verification commands before acting on an approval.
 
 ```sh
 ostrom decision list --answered-by owner --category direction --search release --limit 20
