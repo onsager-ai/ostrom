@@ -1,17 +1,22 @@
 import type { DatabaseSync, SQLInputValue } from "node:sqlite";
 
-import type { Decision, DecisionAudit, DecisionAuditAction, DecisionEvent, DecisionStatus, JsonValue, OwnerDecisionAction } from "./types.ts";
+import type { Decision, DecisionAnswerAuthority, DecisionAudit, DecisionAuditAction, DecisionEvent, DecisionStatus, JsonValue, OwnerDecisionAction } from "./types.ts";
 import { decisionDeliveryStatusRead } from "./migrations.ts";
 
-export type DecisionFilter = Partial<Pick<Decision, "authority" | "urgency" | "laneId">> & {
+export type DecisionFilter = Partial<Pick<Decision, "authority" | "category" | "urgency" | "laneId">> & {
   status?: DecisionStatus | "all";
   ids?: readonly string[];
+  q?: string;
+  answeredBy?: DecisionAnswerAuthority;
+  history?: boolean;
   limit?: number | undefined;
+  offset?: number;
 };
 
 type JsonColumns<T, K extends keyof T> = Omit<T, K> & Record<K, string>;
-type DecisionRow = JsonColumns<Omit<Decision, "expiresAt" | "ownerDeliveryStatus" | "chosenOption">, "evidence" | "options" | "answer">
-  & { expiresAt: string | null; ownerDeliveryStatus?: Decision["ownerDeliveryStatus"] | null };
+type DecisionRow = JsonColumns<Omit<Decision, "expiresAt" | "ownerDeliveryStatus" | "chosenOption" | "history">, "evidence" | "options" | "answer">
+  & { expiresAt: string | null; ownerDeliveryStatus?: Decision["ownerDeliveryStatus"] | null;
+    answerAuthority?: DecisionAnswerAuthority | null; answerVerified?: number; historyAt?: string; statusReason?: string | null };
 
 const decisionColumns = `id, lane_id AS laneId, authority, category, urgency, title,
   evidence_json AS evidence, recommendation, options_json AS options, status, requested_by AS requestedBy,
@@ -164,6 +169,10 @@ function decisionFromRow(row: DecisionRow): Decision {
     chosenOption: typeof answer === "string" && answer.trim() !== "" ? answer : null,
     ...(row.expiresAt === null ? {} : { expiresAt: row.expiresAt }),
     ...(row.ownerDeliveryStatus == null ? {} : { ownerDeliveryStatus: row.ownerDeliveryStatus }),
+    ...(row.historyAt === undefined ? {} : { history: {
+      answerAuthority: row.answerAuthority ?? null, answerVerified: row.answerVerified === 1,
+      at: row.historyAt, statusReason: row.statusReason ?? null,
+    } }),
   };
 }
 
@@ -173,17 +182,46 @@ export function getDecision(reader: Pick<DecisionReader, "get">, id: string): De
 }
 
 export function listDecisions(reader: Pick<DecisionReader, "all">, filter: DecisionFilter): Decision[] {
-  const { status, authority, urgency, laneId, ids, limit } = filter;
+  const { status, authority, category, urgency, laneId, ids, q, answeredBy, history, limit, offset = 0 } = filter;
   if (ids !== undefined && ids.length === 0) return [];
   const uniqueIds = [...new Set(ids)];
   const idFilter = uniqueIds.length === 0 ? "" : `AND id IN (${uniqueIds.map(() => "?").join(", ")})`;
-  return reader.all<DecisionRow>(`SELECT ${decisionColumns}, delivery_status AS ownerDeliveryStatus FROM decision_read
+  const candidates = `SELECT * FROM decision_read
       WHERE status = coalesce(?, status) AND authority = coalesce(?, authority)
-        AND urgency = coalesce(?, urgency) AND (? = 0 OR lane_id IS ?)
-        ${idFilter}
-      ORDER BY created_at DESC, id LIMIT ?`,
-  status === "all" ? null : status ?? null, authority ?? null, urgency ?? null,
-  laneId === undefined ? 0 : 1, laneId ?? null, ...uniqueIds, limit ?? -1).map(decisionFromRow);
+        AND category = coalesce(?, category) AND urgency = coalesce(?, urgency) AND (? = 0 OR lane_id IS ?)
+        AND (? IS NULL OR instr(lower(title), lower(?)) > 0 OR instr(lower(id), lower(?)) > 0)
+        ${idFilter}`;
+  const args = [status === "all" ? null : status ?? null, authority ?? null, category ?? null, urgency ?? null,
+    laneId === undefined ? 0 : 1, laneId ?? null, q ?? null, q ?? null, q ?? null, ...uniqueIds];
+  if (!history && answeredBy === undefined) {
+    return reader.all<DecisionRow>(`SELECT ${decisionColumns}, delivery_status AS ownerDeliveryStatus
+      FROM (${candidates}) ORDER BY created_at DESC, id LIMIT ? OFFSET ?`, ...args, limit ?? -1, offset).map(decisionFromRow);
+  }
+  // Owner confirmations leave an audit or a verified Telegram answer event. Legacy actor labels
+  // are attestations. No current event establishes delegation from assignment and actor alone.
+  return reader.all<DecisionRow>(`WITH candidates AS (${candidates}), events AS (
+      SELECT c.*, a.audit_id IS NOT NULL OR
+        coalesce(c.decided_by = 'owner:telegram' AND json_extract(answered.detail_json, '$.source') = 'telegram', 0) AS answerVerified,
+        coalesce(retraction.confirmed_at, transition.created_at, c.decided_at, c.created_at) AS historyAt,
+        coalesce(retraction.note, json_extract(transition.detail_json, '$.rationale')) AS statusReason
+      FROM candidates c
+      LEFT JOIN decision_event answered ON answered.id = (SELECT id FROM decision_event
+        WHERE decision_id = c.id AND kind = 'answered' AND coalesce(json_extract(detail_json, '$.action'), '') <> 'retract'
+        ORDER BY id DESC LIMIT 1)
+      LEFT JOIN decision_event transition ON c.status IN ('superseded', 'expired')
+        AND transition.id = (SELECT id FROM decision_event WHERE decision_id = c.id AND kind = c.status ORDER BY id DESC LIMIT 1)
+      LEFT JOIN decision_audit a ON a.decision_id = c.id AND a.action <> 'retracted'
+      LEFT JOIN decision_audit retraction ON retraction.retracts_audit_id = a.audit_id
+    ), history AS (
+      SELECT *, CASE
+        WHEN status = 'pending' OR (decided_at IS NULL AND status IN ('superseded', 'expired')) THEN NULL
+        WHEN answerVerified OR (authority = 'owner' AND decided_by = 'owner') THEN 'owner'
+        ELSE 'unknown'
+      END AS answerAuthority FROM events
+    )
+    SELECT ${decisionColumns}, delivery_status AS ownerDeliveryStatus, answerAuthority, answerVerified, historyAt, statusReason
+    FROM history WHERE answerAuthority = ? OR ? IS NULL ORDER BY historyAt DESC, id LIMIT ? OFFSET ?`,
+  ...args, answeredBy ?? null, answeredBy ?? null, limit ?? 20, offset).map(decisionFromRow);
 }
 
 export function listHomeDecisions(reader: Pick<DecisionReader, "all">, since: string, until: string, limit: number):

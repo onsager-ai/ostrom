@@ -1665,7 +1665,7 @@ test("Phone headings fold the remaining route controls and selecting an option c
   const go = async (hash: string) => { browser.navigate(hash); await browserTurn(); };
   await browserTurn();
   const folders = view.querySelector(".inbox-head")!;
-  assert.deepEqual(folders.querySelectorAll("button").map(({ textContent }) => textContent), ["Pending", "Recent", "All"]);
+  assert.deepEqual(folders.querySelectorAll("button").map(({ textContent }) => textContent), ["Pending", "Recent", "All", "Owner history"]);
   controlTestButton(folders, "Recent").events.get("click")?.();
   assert.equal(browser.hash, "#decisions?status=recent");
   assert.equal(controlTestButton(folders, "Recent").attrs.get("aria-pressed"), "true");
@@ -5942,6 +5942,65 @@ test("Decisions Recent paginates 20 decisions at a time in newest resolution ord
   assert.equal(page(), "Showing 21–40 of 43 Newer Older");
   await clickDecisionButton(view, "Pending");
   assert.equal(view.querySelector(".inbox-pages"), undefined);
+});
+
+test("Owner history opens in Decisions, applies labeled filters, and reads the selected answer", async () => {
+  const fixture = operationsFixture();
+  const record = { ...fixture.health.pendingOwnerDecisions[0]!, status: "retracted", requestedBy: "Release coordinator",
+    decidedBy: "owner", decidedAt: fixture.occurredAt, rationale: "Initial review",
+    history: { answerAuthority: "owner", answerVerified: true, at: fixture.expiry,
+      statusReason: "Scope changed", citingGoalIds: ["fixture-plan"] },
+    followUpGoalId: "fixture-goal", followUpGoalStatus: "completed" };
+  const browser = await previewFunctions(true, (path) => {
+    if (path === "/v1/decisions/decision?view=history") return record;
+    if (path.startsWith("/v1/decisions?") && path.includes("view=history")) {
+      const params = new URLSearchParams(path.split("?")[1]);
+      if (params.has("q")) return [record];
+      return params.get("offset") === "20" ? [record] : Array.from({ length: 21 }, (_, index) =>
+        ({ ...record, id: `fixture-${index}` }));
+    }
+    return fixture.responseFor(path);
+  }, { hash: "#decisions?lane=platform", mobile: true });
+  await browserTurn();
+  const view = browser.element("view");
+  await clickDecisionButton(view, "Owner history");
+  await browserTurn();
+  assert.equal(controlTestButton(view, "Owner history").getAttribute("aria-pressed"), "true");
+  const form = view.querySelector("form")!;
+  assert.equal(form.getAttribute("aria-label"), "Owner history filters");
+  assert.deepEqual(form.querySelectorAll("label").map((label) => label.children[0]?.textContent),
+    ["Title or decision ID", "Answered by", "Status", "Category", "Lane"]);
+  assert.equal(view.querySelectorAll(".inbox-item").length, 20);
+  await clickDecisionButton(view, "Older");
+  await browserTurn();
+  assert.match(previewText(view.querySelector(".inbox-pages")!), /Showing 21–21/);
+  assert.equal(controlTestButton(view, "Older").disabled, true);
+  form.querySelector("input")!.value = "release & plan";
+  const [authority, status, category, lane] = form.querySelectorAll("select");
+  authority!.value = "all";
+  status!.value = "retracted";
+  category!.value = "release";
+  assert.equal(lane?.value, "platform");
+  Reflect.apply(form.events.get("submit")!, null, [{ preventDefault() {} }]);
+  await browserTurn();
+  const request = browser.calls.filter(({ path }) => path.startsWith("/v1/decisions?")).at(-1)?.path;
+  const params = new URLSearchParams(request?.split("?")[1]);
+  assert.equal(params.get("q"), "release & plan");
+  assert.equal(params.get("status"), "retracted");
+  assert.equal(params.get("category"), "release");
+  assert.equal(params.get("laneId"), fixture.lane.id);
+  assert.equal(params.get("offset"), "0");
+  assert.equal(params.has("answeredBy"), false);
+  const item = view.querySelector(".inbox-item")!;
+  assert.match(previewText(item), /Retracted.*Verified owner answer/);
+  browser.click(item);
+  await browserTurn();
+  const pane = previewText(view.querySelector(".inbox-pane")!);
+  assert.match(pane, /Release coordinator/);
+  assert.match(pane, /Scope changed/);
+  assert.match(pane, /fixture-goal/);
+  assert.match(pane, /fixture-plan/);
+  assert.deepEqual(controlTestPosts(browser), []);
 });
 
 test("Decision detail surfaces owner authentication and confirmation expiry inline", async () => {

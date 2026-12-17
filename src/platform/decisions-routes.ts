@@ -1,8 +1,7 @@
 import { homeDecisionTitle } from "./recent.ts";
 import { PlatformNotFoundError, PlatformValidationError } from "./store.ts";
 import type { AnswerDecisionInput, CreateDecisionInput, DecisionFilter, PlatformStore, SupersedeDecisionInput } from "./store.ts";
-import type { CapabilityInterface } from "./types.ts";
-import type { DecisionAudit } from "./types.ts";
+import type { CapabilityInterface, Decision, DecisionAudit } from "./types.ts";
 
 type DecisionReadResponse = { status: 200; body: unknown };
 
@@ -17,17 +16,41 @@ export function decisionReadRoute(
   route: string,
   query: URLSearchParams,
   readLimit: (query: URLSearchParams) => number | undefined,
-  project?: (decision: ReturnType<PlatformStore["listDecisions"]>[number]) => unknown,
+  project?: (decision: Decision) => Pick<Decision, "id" | "title">,
 ): DecisionReadResponse | undefined {
   const ok = (body: unknown): DecisionReadResponse => ({ status: 200, body });
   if (route === "/v1/decisions") {
     const ids = query.getAll("ids").flatMap((batch) => batch.split(","));
     if (ids.includes("")) throw new PlatformValidationError("ids must be a comma-separated list of decision IDs");
-    query.delete("ids");
-    const filter = { ...Object.fromEntries(query), limit: readLimit(query) } as DecisionFilter;
-    const decisions = store.listDecisions(ids.length === 0 ? filter : { ...filter, ids });
-    if (project !== undefined) return ok(decisions.map(project));
-    return ok(query.get("view") === "home" ? decisions.map((decision) => ({ ...decision, title: homeDecisionTitle(decision) })) : decisions);
+    const { status, authority, category, urgency, laneId, answeredBy } = Object.fromEntries(query) as DecisionFilter;
+    const q = query.get("q")?.trim() || undefined;
+    if (q !== undefined && (q.length > 200 || q.includes("\0"))) {
+      throw new PlatformValidationError("q must be at most 200 characters and contain no NUL");
+    }
+    const rawOffset = query.get("offset") ?? "0";
+    const offset = Number(rawOffset);
+    if (!/^[0-9]+$/.test(rawOffset) || !Number.isSafeInteger(offset)) {
+      throw new PlatformValidationError("offset must be a non-negative integer");
+    }
+    const view = query.get("view");
+    if (project !== undefined && answeredBy !== undefined) {
+      throw new PlatformValidationError("answeredBy is unavailable in this projection");
+    }
+    const history = project === undefined && view === "history";
+    const limit = readLimit(query) ?? (view === "history" || answeredBy !== undefined || q !== undefined
+      || category !== undefined || query.has("offset") ? 20 : undefined);
+    const filter = { status, authority, category, urgency, laneId, answeredBy, history,
+      ...(ids.length > 0 ? { ids } : {}) } as DecisionFilter;
+    const display = project ?? (view === "home" ? (decision: Decision) => ({ ...decision, title: homeDecisionTitle(decision) }) : undefined);
+    // Project the title before searching when the caller sees a redacted or rewritten title.
+    if (display !== undefined && q !== undefined) {
+      const fold = (value: string) => value.replace(/[A-Z]/g, (char) => char.toLowerCase());
+      const term = fold(q);
+      return ok(store.listDecisions(filter).map(display).filter(({ id, title }) =>
+        fold(id).includes(term) || fold(title).includes(term)).slice(offset, offset + (limit ?? 20)));
+    }
+    const decisions = store.listDecisions({ ...filter, ...(q === undefined ? {} : { q }), limit, offset });
+    return ok(display === undefined ? decisions : decisions.map(display));
   }
   const auditId = /^\/v1\/decisions\/audit\/([^/]+)$/.exec(route)?.[1];
   if (auditId !== undefined) {
@@ -44,8 +67,10 @@ export function decisionReadRoute(
     const id = decodeURIComponent(decision[1]);
     if (decision[2] === "verify") return ok(store.verifyDecision(id));
     if (decision[2] === undefined) {
-      const entry = store.getDecision(id);
-      if (entry === null) throw new PlatformNotFoundError(`decision ${id} not found`);
+      const entry = query.get("view") === "history"
+        ? store.listDecisions({ ids: [id], history: true, limit: 1 })[0] : store.getDecision(id);
+      if (entry == null) throw new PlatformNotFoundError(`decision ${id} not found`);
+      if (entry.history !== undefined) entry.history.citingGoalIds = store.listGoalIdsCitingDecision(id);
       return ok(entry);
     }
   }

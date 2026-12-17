@@ -98,7 +98,7 @@ export function decisionEmptyFindings({ pendingCount, recentCount, waitingBar, r
   if (!recentHeading || recentItems < 1) findings.push("missing Recently decided items");
   if (ownerItems < 1 || coaseItems < 1) findings.push("Recently decided must include owner and Coase items");
   if (!statusPills) findings.push("recent decisions need outcome/status pills");
-  if (!compactControl) findings.push("missing compact Pending · Recent · All control");
+  if (!compactControl) findings.push("missing compact Pending · Recent · All · Owner history control");
   if (oversizedTitle) findings.push("oversized Pending title duplicates the folder control");
   return findings;
 }

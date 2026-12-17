@@ -222,6 +222,8 @@ test("hub loops deliver an owner card, preserve an inert reply, and commit one e
   assert.equal(resolved?.status, "approved");
   assert.equal(resolved?.decidedBy, "owner:telegram");
   assert.equal(resolved?.answer, decision.recommendation);
+  assert.deepEqual(store.listDecisions({ ids: [decision.id], answeredBy: "owner" })[0]?.history,
+    { answerAuthority: "owner", answerVerified: true, at: resolved?.decidedAt, statusReason: null });
   assert.equal(store.listDecisionEvents(decision.id).length, 2);
   assert.deepEqual(store.listDecisionEvents(decision.id).at(-1)?.detail, {
     source: "telegram", choice: "approve", digest: telegramActionDigest(decision.id, eventId, decision.recommendation, "approve"),

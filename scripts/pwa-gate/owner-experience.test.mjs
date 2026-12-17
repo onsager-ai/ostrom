@@ -107,7 +107,7 @@ test("decision empty-state check handles recent history and no-history fixtures"
     oversizedTitle: true, blankBelowViewportRatio: 0.75 }), [
     "Decisions leaves more than half the viewport blank despite available history", "missing one-line Nothing waiting for you bar",
     "missing Recently decided items", "Recently decided must include owner and Coase items",
-    "recent decisions need outcome/status pills", "missing compact Pending · Recent · All control",
+    "recent decisions need outcome/status pills", "missing compact Pending · Recent · All · Owner history control",
     "oversized Pending title duplicates the folder control",
   ]);
   assert.deepEqual(decisionEmptyFindings({ ...recent, recentCount: 0, recentHeading: false, recentItems: 0, blankBelowViewportRatio: 0.75 }), []);

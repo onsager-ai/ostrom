@@ -724,6 +724,16 @@ for (const transport of ["db", "socket"]) {
     const retractToken = store.issueOwnerDecisionChallenge(retractedDecision.id, "retract", decisionOwner).confirmationToken;
     store.recordOwnerDecision(retractedDecision.id, "retract", decisionOwner, retractToken, null, "https://dashboard.example.test");
     await verify(retractedDecision.id, "retracted", 1);
+    const history = await call<Decision[]>("decision", "list", "--answered-by", "owner", "--status", "retracted",
+      "--category", "release", "--search", "RETRACTED", "--limit", "1", "--offset", "0");
+    assert.equal(history[0]?.id, retractedDecision.id);
+    assert.equal(history[0]?.history?.answerVerified, true);
+    assert.deepEqual(await call<Decision[]>("decision", "list", "--answered-by", "owner", "--lane", "platform",
+      "--search", retractedDecision.id), []);
+    const historyDetail = await call<Decision>("decision", "show", pending.id, "--history");
+    assert.deepEqual(historyDetail.history?.citingGoalIds, [goal.id]);
+    assert.equal(historyDetail.status, "superseded");
+    assert.equal(historyDetail.followUpGoalStatus, "active");
 
     assert.equal((await call<PolicyRule[]>("policy", "list")).length, 12);
     const budget = await call("budget", "set", "--scope", "lane", "--scope-id", lane.id,

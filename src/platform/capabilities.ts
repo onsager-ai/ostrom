@@ -4,7 +4,7 @@ import { hayekDeepRequestsPath } from "./hayek-routes.ts";
 import { productItemPath, productsPath } from "./product-read-routes.ts";
 import { weeklyPlanItemPath, weeklyPlanPageLimit, weeklyPlansPath } from "./weekly-plans.ts";
 import {
-  announcementPriorities, budgetPeriods, budgetScopes, checkpointKinds, controlModelRuleIds, decisionAuthorities, decisionCategories,
+  announcementPriorities, budgetPeriods, budgetScopes, checkpointKinds, controlModelRuleIds, decisionAnswerAuthorities, decisionAuthorities, decisionCategories,
   decisionStatuses, decisionUrgencies, etaWaitReasons, frictionKinds, frictionStatuses, laneHarnesses, laneRoles, laneStatuses, spendSources,
 } from "./types.ts";
 
@@ -238,12 +238,18 @@ export const capabilities: readonly Capability[] = [
     schema({ dryRun: bool }), { openWorld: true }),
   capability("CAP-14", "list_open_decisions", "Decisions", "read", "public_status",
     "List decisions and their options.",
-    cli("decision list", 0, "status authority urgency lane limit", "decision list [--status STATUS] [--authority AUTHORITY] [--urgency URGENCY] [--lane SLUG] [--limit N]", { remote: true }), { method: "GET", path: "/v1/decisions", altPaths: ["/v1/hayek/decisions"] }, { surface: "Owner inbox and history" },
-    schema({ status: choice([...decisionStatuses, "all"]), authority: choice(decisionAuthorities), urgency: choice(decisionUrgencies), laneId: str, ids: list(str), limit: listReadLimit }), { publicStatus: true, publicOrder: 3, publicInput: schema({}) }),
+    cli("decision list", 0, "status authority urgency lane history answered-by category search limit offset",
+      "decision list [--status STATUS] [--authority AUTHORITY] [--urgency URGENCY] [--lane SLUG]\n"
+      + "                [--history] [--answered-by owner|delegated|unknown] [--category CATEGORY] [--search TEXT] [--limit N] [--offset N]", { remote: true }),
+    { method: "GET", path: "/v1/decisions", altPaths: ["/v1/hayek/decisions"] }, { surface: "Owner inbox and history" },
+    schema({ status: choice([...decisionStatuses, "all"]), authority: choice(decisionAuthorities), urgency: choice(decisionUrgencies),
+      laneId: str, ids: list(str), limit: listReadLimit, category: choice(decisionCategories), answeredBy: choice(decisionAnswerAuthorities),
+      q: { ...str, maxLength: 200 }, view: choice(["history"]), offset: { ...integer, minimum: 0 } }),
+    { publicStatus: true, publicOrder: 3, publicInput: schema({}) }),
   capability("CAP-15", "decision_show", "Decisions", "read", "authenticated_reader",
     "Read one decision.",
-    cli("decision show", 1, "", "decision show <id>", { remote: true }), { method: "GET", path: "/v1/decisions/:id", altPaths: ["/v1/hayek/decisions/:id"] }, { surface: "Selected decision from inbox records" },
-    schema({ id: str }, ["id"])),
+    cli("decision show", 1, "history", "decision show <id> [--history]", { remote: true }), { method: "GET", path: "/v1/decisions/:id", altPaths: ["/v1/hayek/decisions/:id"] }, { surface: "Selected decision from inbox records" },
+    schema({ id: str, view: choice(["history"]) }, ["id"])),
   capability("CAP-16", "decision_verify", "Decisions", "read", "authenticated_reader",
     "Verify decision by decision ID.",
     decisionVerifyCli, { method: "GET", path: "/v1/decisions/:id/verify" }, plannedUi,

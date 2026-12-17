@@ -25,8 +25,10 @@ sentences, so the status remains understandable without color alone. Its interac
 viewer-local and displays the honest number of recorded interactions. Deduplicated problem rows
 open the relevant `#system`, `#lanes`, or `#freshness-sheet` detail.
 
-The compact pending-decisions row disappears when there are no pending decisions. Decision cards
-and the 20-item paginated History are on `#decisions`. When there are no problems, a collapsed
+The compact pending-decisions row disappears when there are no pending decisions. On `#decisions`,
+**Owner history** shows recorded owner answers in pages of 20. Search by title or decision ID and
+filter by answer authority, status, category, and lane. **Recent** keeps the inbox's paginated
+history across authorities. When there are no problems, a collapsed
 “All clear” row expands to show all six health areas. Home shows today’s goals done, PRs merged,
 and spend. Analytics Cost shows window spend ÷ goals finished and window spend ÷ PRs merged
 (not per-output cost).

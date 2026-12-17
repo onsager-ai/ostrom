@@ -1,10 +1,133 @@
+  const decisionFolders = [["pending", "Pending"], ["recent", "Recent"], ["all", "All"], ["owner-history", "Owner history"]];
+
+  function ownerHistoryView(target, { itemId, entry }) {
+    const reading = itemId !== undefined;
+    let page = entry.historyOwnerPage ?? 0;
+    const folders = segments(decisionFolders, "owner-history", (status) => {
+      const params = new URLSearchParams({ status });
+      const laneFilter = selection(entry, "lane");
+      if (laneFilter) params.set("lane", laneFilter);
+      openRoute(withParams("#decisions", params));
+    }, "Decision folders");
+    const header = group("div", "inbox-head", folders);
+    const list = el("div", "", "inbox-list");
+    list.dataset.skeleton = "inbox";
+    const pane = el("section", "", "inbox-pane");
+    const inbox = group("div", reading ? "inbox reading" : "inbox", list, pane);
+    const label = (text, field) => group("label", "", el("span", text), field);
+    function options(select, values, current) {
+      select.replaceChildren(...values.map(([value, name]) => {
+        const option = el("option", name);
+        option.value = value;
+        return option;
+      }));
+      select.value = current;
+    }
+    const search = el("input");
+    search.type = "search";
+    search.maxLength = 200;
+    search.value = (selection(entry, "q") ?? "").slice(0, 200);
+    const answeredBy = el("select");
+    const outcome = el("select");
+    const category = el("select");
+    const lane = el("select");
+    const answerChoices = [["owner", "Owner"], ["delegated", "Delegated"], ["unknown", "Unknown"], ["all", "Any or unanswered"]];
+    const outcomes = ["pending", "approved", "rejected", "deferred", "resolved", "superseded", "retracted", "expired"];
+    const categories = ["direction", "policy_exception", "weekly_plan", "release", "spending", "credentials", "infra_network", "owner_action", "routine"];
+    options(answeredBy, answerChoices, selection(entry, "answeredBy", answerChoices.map(([value]) => value)) ?? "owner");
+    options(outcome, [["all", "Any status"], ...outcomes.map((value) => [value, pulseAlertName(value)])],
+      selection(entry, "outcome", ["all", ...outcomes]) ?? "all");
+    options(category, [["", "All categories"], ...categories.map((value) => [value, pulseAlertName(value)])],
+      selection(entry, "category", ["", ...categories]) ?? "");
+
+    const submit = el("button", "Search", "btn-ghost");
+    submit.type = "submit";
+    const form = group("form", "inbox-history-filters", label("Title or decision ID", search), label("Answered by", answeredBy),
+      label("Status", outcome), label("Category", category), label("Lane", lane), submit);
+    form.setAttribute("aria-label", "Owner history filters");
+    form.addEventListener("submit", (event) => {
+      event.preventDefault();
+      updateFilters(entry, { q: search.value.trim(), answeredBy: answeredBy.value, outcome: outcome.value,
+        category: category.value, lane: lane.value });
+      setPage(0);
+    });
+    let pageTrigger;
+    const newer = button("Newer", () => setPage(page - 1, newer), "btn-ghost");
+    const older = button("Older", () => setPage(page + 1, older), "btn-ghost");
+    const showing = el("span");
+    showing.setAttribute("role", "status");
+    const pager = group("div", "inbox-pages", showing, group("div", "lineup", newer, older));
+    function setPage(value, trigger) {
+      entry.historyOwnerPage = page = value;
+      pageTrigger = trigger;
+      void reload();
+    }
+    target.append(header, ...(reading ? [] : [form]), inbox);
+    const reload = load(reading ? pane : list, async () => {
+      const lanes = await read("/v1/lanes");
+      const selectedLane = selection(entry, "lane") ?? "";
+      const laneId = lanes.find(({ id, slug }) => selectedLane === id || selectedLane === slug)?.id;
+      if (reading) {
+        const record = await read(`/v1/decisions/${encodeURIComponent(itemId)}?view=history`);
+        return { lanes, record };
+      }
+      const params = new URLSearchParams({ view: "history", limit: String(historyPageSize + 1), offset: String(page * historyPageSize),
+        status: selection(entry, "outcome", ["all", ...outcomes]) ?? "all" });
+      const attribution = selection(entry, "answeredBy", answerChoices.map(([value]) => value)) ?? "owner";
+      if (attribution !== "all") params.set("answeredBy", attribution);
+      if (laneId) params.set("laneId", laneId);
+      const query = selection(entry, "q")?.slice(0, 200).trim();
+      const chosenCategory = selection(entry, "category", categories);
+      if (query) params.set("q", query);
+      if (chosenCategory) params.set("category", chosenCategory);
+      const records = selectedLane && !laneId ? [] : await read(withParams("/v1/decisions", params));
+      return { lanes, records, laneId, selectedLane };
+    }, ({ lanes, record, records, laneId, selectedLane }) => {
+      const textLane = (record) => lanes.find(({ id }) => id === record.laneId)?.name ?? record.laneId ?? "Team-wide";
+      if (reading) {
+        setTitle(record.title);
+        pane.replaceChildren(...decisionContent(record, textLane(record)));
+        return;
+      }
+      options(lane, [["", "All lanes"], ...lanes.map(({ slug, name }) => [slug, name]),
+        ...(selectedLane && !laneId ? [[selectedLane, selectedLane]] : [])],
+      lanes.find(({ id }) => id === laneId)?.slug ?? selectedLane);
+      const pageRecords = records.slice(0, historyPageSize);
+      list.replaceChildren();
+      for (const record of pageRecords) {
+        const params = new URLSearchParams({ status: "owner-history" });
+        if (selectedLane) params.set("lane", selectedLane);
+        const href = withParams(decisionHref("decision", record.id), params);
+        const item = link("", href, "inbox-item inbox-outcome");
+        const attribution = decisionAnswerLabel(record);
+        item.append(el("strong", record.title, "t1"), group("span", "meta", pill(pulseAlertName(record.status)),
+          ...(attribution ? [el("span", attribution)] : []), el("span", textLane(record)), age(record.history?.at ?? record.createdAt)));
+        list.append(item);
+      }
+      pane.replaceChildren(...(pageRecords[0] ? decisionContent(pageRecords[0], textLane(pageRecords[0])) : []));
+      const start = page * historyPageSize;
+      showing.textContent = pageRecords.length ? `Showing ${start + 1}–${start + pageRecords.length}` : "No matching decisions";
+      newer.disabled = page === 0;
+      older.disabled = records.length <= historyPageSize;
+      list.append(pager);
+      if (pageTrigger) {
+        (pageTrigger.disabled ? (pageTrigger === older ? newer : older) : pageTrigger).focus();
+        pageTrigger = undefined;
+      }
+    });
+  }
+
   function decisionsView(target, { itemId, itemKind, entry } = {}) {
+    const savedTab = selection(entry, "status");
+    if (savedTab === "owner-history") {
+      ownerHistoryView(target, { itemId, entry });
+      return;
+    }
     const list = el("div", "", "inbox-list");
     const pane = el("section", "", "inbox-pane");
     const inbox = group("div", "inbox", list, pane);
     const reading = itemId !== undefined;
-    const folders = [["pending", "Pending"], ["recent", "Recent"], ["all", "All"]];
-    const savedTab = selection(entry, "status");
+    const folders = decisionFolders;
     let tab = itemKind === "reminder" || savedTab === "reminders" ? "reminders"
       : savedTab === "resolved" ? "recent" : savedTab === "deferred" ? "all"
         : folders.some(([value]) => value === savedTab) ? savedTab : "pending";
@@ -16,8 +139,10 @@
     let lanes = [];
     let decisionDeliveryTarget;
     const folderControls = segments(folders, tab, (value) => {
-      if (reading || tab === "reminders") {
-        openRoute(`#decisions?status=${value}`);
+      if (reading || tab === "reminders" || value === "owner-history") {
+        const params = new URLSearchParams({ status: value });
+        if (value === "owner-history" && laneFilter) params.set("lane", laneFilter);
+        openRoute(withParams("#decisions", params));
         return;
       }
       updateFilters(entry, { status: value });
