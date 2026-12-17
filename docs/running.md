@@ -128,10 +128,45 @@ not moved. Review and comment flags mean a
 delivery happened and carry no content or conclusions. Reading the handoff leaves the lane inbox
 and T3 untouched.
 
+#### Check readiness for an approved wait
+
+The local `checkGitHubPrReadiness` function is the consumer entry point. Use the private
+PR activity feed as a prompt to check the current assignment. A consumer must resolve one
+explicit, approved wait from its assignment and approval records. Bind the wait to its ID and start
+time, the assignment ID, the full GitHub repository and PR number, the full head SHA, the
+`checks_settled` trigger, and the authorized lane, host, environment and thread. Start a new
+wait when that binding changes. The store checks the current roster and its owner-move history.
+
+A confirmed rollup change on the same open head can yield `continue_approved_work` on success or
+`repair_failed_checks` on failure. It must have been observed after the wait began. The first
+verified reading of a head establishes the baseline. Webhook and missed-delivery fallback use
+the same transition sequence. Duplicate deliveries, check-read errors followed by the same
+result, and comment or review activity leave its identity intact. An observed change through
+pending or another result can produce a new transition on the same head. GitHub's reconciliation
+reads provide an observation time. Changes that happen and disappear between reads, the exact
+completion time of a transition missed by the webhook, and check-level failures within an
+otherwise unsettled rollup are outside this evidence.
+
+Feed progress and delivery progress are separate. The store keeps the current transition on the
+PR check row even after the feed drops its sequence. Revisit a deferred or stale wait when
+confirmation or its blocking condition changes. Once it is current again it can return the same
+event ID and delivery key. Recheck with that delivery key immediately before handing off. Closed
+waits and PRs, superseded waits or transitions, and work confirmed as started or handled have
+their own dispositions. A native queue receipt alone leaves the result deferred.
+
+The downstream consumer supplies the current wait, the acceptable age of GitHub evidence in
+milliseconds, and fresh native evidence for the delivery key. It must check for existing inbox
+and native delivery, a queued wake, active turns and Workers, pending input, holds, and host
+health. Ambiguous ownership and unknown or partial inputs defer. Watches, comments, reviews,
+and the roster alone supply no assignment approval. The readiness function has no transport and
+provides no durable delivery receipt. The consumer needs to reconcile or claim the delivery key
+in its existing delivery path to close the race between reading readiness and handing off.
+Exactly-once execution is unverified end to end.
+
 The no-activation check is the synthetic `src/platform/github-webhook.test.ts` suite in GitHub
 Actions. It uses a scratch database, a temporary loopback listener, a fixture secret, and stubbed
 GitHub responses. Run it in CI with `node --test src/platform/github-webhook.test.ts` to test the
-receiver and reconciliation without changing a GitHub App subscription or starting the platform.
+receiver, reconciliation and readiness without changing a GitHub App subscription or starting the platform.
 
 To disable webhook mode, remove `OSTROM_GITHUB_WEBHOOK_PORT` and restart the platform daemon.
 The listener stops and the existing poller resumes. Pending deliveries and handoff history

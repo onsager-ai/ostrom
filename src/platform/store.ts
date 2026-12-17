@@ -31,6 +31,7 @@ import { ackLaneInboxMessage as ackInboxRow, enqueueLaneInboxMessage as enqueueI
 import { SYSTEM_DECISION_OUTBOX_SENDER_SLUG } from "./lane-inbox.ts";
 import type { EnqueueLaneInboxInput, EnqueueLaneInboxResult, EnqueueSystemDecisionNoticeInput, LaneInboxLeaseKey, LaneInboxMessage, LeaseLaneInboxInput, ListLaneInboxFilter } from "./lane-inbox.ts";
 import { isAdoptionPackage, isAdoptionRepository, isAdoptionRequestPath, isAdoptionSlug, isBlueskyActor, isBlueskyHandle, isBlueskyPostUri, isTrackedRepository, loadPlatformDisplayConfig, type PlatformDisplayConfig } from "./config.ts";
+import { parsePrCheckProjection, projectPrCheck, type PrReadinessEvidence, type PrWaitTarget } from "./github-pr-readiness.ts";
 import { ProductCardStore } from "./product-card-store.ts";
 import {
   readWeeklyPlanDraft, weeklyPlanCanonical, weeklyPlanHeadQuery, weeklyPlanPageLimit, weeklyPlanRevision,
@@ -5800,7 +5801,7 @@ export class PlatformStore {
         FROM github_pr_check WHERE repository = ? AND number = ?`, repository, number);
       if (previous?.mergedCheckedAt != null) return;
       if (mergedAt !== null) this.upsertGitHubMergedPrs([{ repository, number, mergedAt, headSha: observation.headSha }]);
-      this.recordGitHubPrCheck(repository, number, observation, state);
+      const observedAt = this.recordGitHubPrCheck(repository, number, observation, state);
 
       const { headSha, rollupState, isDraft, failedChecks } = observation;
       const activity = retryAt !== null || (revision === null && !observation.mergedChecked) ? null
@@ -5823,15 +5824,55 @@ export class PlatformStore {
       // On a read error the snapshot retains the last known head. Do not emit it as a new result.
       const changed = previous === null || previous.rollupState !== rollupState || previous.failedChecks !== failedChecks ||
         (state !== null && (previous.state !== state || previous.headSha !== headSha || previous.isDraft !== Number(isDraft)));
+      let activitySequence: number | null = null;
       if (linked && (changed || activity?.review || activity?.comment)) {
         const { sequence } = this.write<{ sequence: number }>(`INSERT INTO github_pr_activity
           (repository, number, observed_at, state, head_sha, rollup_state, is_draft, failed_checks, review_activity, comment_activity)
           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING sequence`,
-        repository, number, this.now(), state, headSha, rollupState, Number(isDraft),
+        repository, number, observedAt, state, headSha, rollupState, Number(isDraft),
         rollupState === "error" ? null : failedChecks, activity?.review ?? 0, activity?.comment ?? 0);
+        activitySequence = sequence;
         this.db.prepare("DELETE FROM github_pr_activity WHERE sequence <= ?").run(sequence - 4096);
       }
+
+      // Retain the current transition through errors and feed pruning. Comment and
+      // review activity can advance the feed while the check transition stays the same.
+      const priorJson = this.get<{ projection: string | null }>(`SELECT check_readiness_json AS projection
+        FROM github_pr_check WHERE repository = ? AND number = ?`, repository, number)?.projection;
+      const prior = parsePrCheckProjection(priorJson);
+      if (linked && retryAt === null && state !== null && headSha !== null && rollupState !== "error") {
+        const next = projectPrCheck(prior, { state, headSha, rollupState }, observedAt,
+          activitySequence === null ? null : { sequence: activitySequence, observedAt });
+        this.db.prepare(`UPDATE github_pr_check SET check_readiness_json = ? WHERE repository = ? AND number = ?`)
+          .run(JSON.stringify(next), repository, number);
+      } else if (prior !== null && (!linked || (headSha !== null && headSha !== prior.headSha))) {
+        this.db.prepare(`UPDATE github_pr_check SET check_readiness_json = NULL WHERE repository = ? AND number = ?`)
+          .run(repository, number);
+      }
     });
+  }
+
+  readGitHubPrReadinessEvidence(repository: string, number: number, target: PrWaitTarget): PrReadinessEvidence {
+    return this.transaction(() => {
+      type Check = NonNullable<PrReadinessEvidence["check"]>;
+      const row = this.get<Omit<Check, "projection"> & { projection: string | null }>(`
+        SELECT verified_state AS state, head_sha AS headSha, rollup_state AS rollupState,
+          last_checked_at AS lastCheckedAt, last_error AS lastError, check_readiness_json AS projection
+        FROM github_pr_check WHERE repository = ? AND number = ?`, repository, number);
+      const owners = this.all<PrReadinessEvidence["owners"][number]>(`
+        SELECT id, status, owner_host AS ownerHost, owner_env_id AS ownerEnvId, owner_thread_id AS ownerThreadId
+        FROM lane WHERE id = ? OR (status = 'active' AND owner_env_id = ? AND owner_thread_id = ?) LIMIT 2`,
+      target.laneId, target.environmentId, target.threadId);
+      return {
+        check: row === null ? null : { ...row, projection: parsePrCheckProjection(row.projection) },
+        reconciliationPending: this.get(`SELECT 1 FROM github_pr_webhook_pending WHERE repository = ? AND number = ?`, repository, number) !== null,
+        merged: row?.state === "merged" || this.get(`SELECT 1 FROM github_merged_pr
+          WHERE pr_host = 'github.com' AND repository = ? AND number = ?`, repository, number) !== null,
+        owners,
+        lastOwnerMoveAt: this.get<{ movedAt: string }>(`SELECT moved_at AS movedAt FROM lane_owner_history
+          WHERE lane_id = ? ORDER BY generation DESC LIMIT 1`, target.laneId)?.movedAt ?? null,
+      };
+    }, "read");
   }
 
   listGitHubPrActivity(after: number, limit: number): GitHubPrActivity[] {
@@ -5920,9 +5961,9 @@ export class PlatformStore {
     });
   }
 
-  recordGitHubPrCheck(repository: string, number: number, check: GitHubPrObservation, state?: GitHubPrState | null): void {
+  recordGitHubPrCheck(repository: string, number: number, check: GitHubPrObservation, state?: GitHubPrState | null): string {
     repository = repository.toLowerCase();
-    this.transaction(() => {
+    return this.transaction(() => {
       const prior = this.get<{ failingHeads: string; failureStreak: number }>(`SELECT failing_heads_json AS failingHeads,
         failure_streak AS failureStreak
         FROM github_pr_check WHERE repository = ? AND number = ?`, repository, number);
@@ -5947,16 +5988,18 @@ export class PlatformStore {
         last_checked_at = excluded.last_checked_at, last_error = excluded.last_error, updated_at = excluded.updated_at,
         merged_checked_at = excluded.merged_checked_at,
         verified_state = CASE WHEN ? = 1 THEN coalesce(excluded.verified_state, github_pr_check.verified_state)
-          ELSE excluded.verified_state END
+          ELSE excluded.verified_state END,
+        check_readiness_json = CASE WHEN ? = 1 THEN check_readiness_json ELSE NULL END
         WHERE github_pr_check.merged_checked_at IS NULL`)
         .run(repository, number, check.headSha, Number(check.isDraft), check.rollupState, check.totalChecks, check.failedChecks,
           heads.size, streak, JSON.stringify([...heads]), now, check.rollupState === "error" ? "GitHub PR checks unavailable" : null,
-          now, mergedCheckedAt, state ?? null, Number(state !== undefined));
+          now, mergedCheckedAt, state ?? null, Number(state !== undefined), Number(state !== undefined));
       if (state === undefined && check.rollupState === "closed") {
         this.db.prepare(`UPDATE t3_thread_pr SET state = 'closed'
           WHERE lower(pr_host) = 'github.com' AND lower(repository) = ? AND number = ?
             AND state = 'merged' AND merged_at IS NULL`).run(repository, number);
       }
+      return now;
     });
   }
 

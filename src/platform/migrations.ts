@@ -1631,6 +1631,11 @@ ${operatorAuditIndexesAndTriggers}
       ) STRICT, WITHOUT ROWID;
     `);
   },
+  (db: DatabaseSync) => {
+    if (!db.prepare("PRAGMA table_info(github_pr_check)").all().some((row) => row["name"] === "check_readiness_json")) {
+      db.exec("ALTER TABLE github_pr_check ADD COLUMN check_readiness_json TEXT CHECK (check_readiness_json IS NULL OR json_valid(check_readiness_json))");
+    }
+  },
 ];
 
 export const latestPlatformSchemaVersion = migrations.length;

@@ -3,10 +3,13 @@ import { createHmac, generateKeyPairSync } from "node:crypto";
 import { chmodSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
 import { test, type TestContext } from "node:test";
 import { setTimeout as delay } from "node:timers/promises";
 import { dispatchPlatformRequest } from "./api.ts";
 import { createGitHubAppReader, createGitHubReader, GitHubHttpError, reconcileGitHubPrs } from "./github-observer.ts";
+import { checkGitHubPrReadiness, parsePrCheckProjection, type ApprovedPrWait, type PrCheckNextStep, type PrNativeEvidence,
+  type PrReadiness, type PrWait } from "./github-pr-readiness.ts";
 import { loadGitHubWebhookConfig, startGitHubPrWebhook } from "./github-webhook.ts";
 import { loopbackAccess } from "./http-routes.ts";
 import { evaluatePolicyAndHealth } from "./policy-observer.ts";
@@ -63,13 +66,15 @@ function request(url: string, event: string, id: number, payload: object, body =
   } });
 }
 
-function gitHubReading(paths: string[], sha = original, checkState = "success") {
+function gitHubReading(paths: string[], sha = original, checkState = "success", statusState?: "pending" | "failure") {
   return async (path: string) => {
     paths.push(path);
     if (path.endsWith("/pulls/42")) return { state: "open", head: { sha } };
     assert(path.includes(`/commits/${sha}/`), path);
-    if (path.includes("/check-runs")) return { check_runs: [{ status: "completed", conclusion: checkState }] };
-    return { statuses: [] };
+    if (path.includes("/check-runs")) {
+      return { check_runs: [checkState === "pending" ? { status: "queued" } : { status: "completed", conclusion: checkState }] };
+    }
+    return { statuses: statusState === undefined ? [] : [{ state: statusState }] };
   };
 }
 
@@ -279,6 +284,252 @@ test("direct reader extracts GitHub's rate limit retry time", async () => {
   });
   await assert.rejects(read(`repos/${repository}/pulls/42`), (error: unknown) =>
     error instanceof GitHubHttpError && error.retryAt === clockStart + 90_000);
+});
+
+function approvedWait(store: PlatformStore, waitingSince: string): ApprovedPrWait {
+  const lane = store.createLane({ slug: "example", name: "Example", ownerHost: "host",
+    ownerEnvId: "example-env", ownerThreadId: "first" });
+  return {
+    state: "approved_wait", id: "wait-1", assignmentId: "assignment-1", waitingSince, repository, number: 42, headSha: original,
+    trigger: "checks_settled", target: { laneId: lane.id, host: "host", environmentId: "example-env", threadId: "first" },
+  };
+}
+
+function clearNative(step: Readonly<PrCheckNextStep>, now: number): PrNativeEvidence {
+  return {
+    deliveryKey: step.deliveryKey, observedAt: new Date(now).toISOString(), validUntil: new Date(now + 1_000).toISOString(),
+    delivery: "absent", activeTurn: false, activeWorker: false, queuedWake: false, pendingInput: false, onHold: false,
+    healthyHost: true,
+  };
+}
+
+function readyStep(result: PrReadiness): PrCheckNextStep {
+  assert(result.status === "ready", JSON.stringify(result));
+  return result.step;
+}
+
+test("an approved wait keeps one identity across both observer paths for a missed check signal", async (t) => {
+  const { store, tick, now, advance } = fixture(t);
+  let wait: PrWait = { state: "unknown" };
+  const check = (native: Partial<PrNativeEvidence> = {}, expectedDeliveryKey?: string) =>
+    checkGitHubPrReadiness(store, () => wait, async (step) => ({ ...clearNative(step, now()), ...native }),
+      { now, maxPrAgeMs: 15 * 60_000, expectedDeliveryKey });
+  const approved = approvedWait(store, new Date(now()).toISOString());
+  await tick(gitHubReading([], original, "pending"));
+  assert.deepEqual(await check(), { status: "deferred", reason: "wait_unknown" });
+  wait = approved;
+  assert.deepEqual(await check(), { status: "deferred", reason: "check_transition_unconfirmed" });
+
+  // No webhook was delivered. The reconciliation fallback observes the failure.
+  advance(15 * 60_000);
+  await tick(gitHubReading([], original, "failure"));
+  const failed = readyStep(await check());
+  assert.equal(failed.action, "repair_failed_checks");
+  assert.equal(failed.eventId, `github-pr-check:${repository}#42:${original}:2`);
+  assert.equal(failed.assignmentId, approved.assignmentId);
+  assert.deepEqual(failed.target, approved.target);
+  assert.deepEqual(await check({}, failed.deliveryKey), { status: "ready", step: failed });
+
+  const deferred: [Partial<PrNativeEvidence>, string][] = [
+    [{ delivery: "unresolved" }, "delivery_unresolved"], [{ delivery: "queued" }, "wake_queued"],
+    [{ queuedWake: true }, "wake_queued"], [{ activeTurn: true }, "active_turn"],
+    [{ activeWorker: true }, "active_worker"], [{ pendingInput: true }, "pending_input"],
+    [{ onHold: true }, "on_hold"], [{ healthyHost: false }, "host_unhealthy"],
+    [{ pendingInput: null }, "native_evidence_missing"],
+    [{ validUntil: new Date(now()).toISOString() }, "native_evidence_missing"],
+    [{ deliveryKey: "different-delivery" }, "native_evidence_missing"],
+  ];
+  for (const [native, reason] of deferred) {
+    assert.deepEqual(await check(native, failed.deliveryKey), { status: "deferred", reason });
+  }
+  assert.deepEqual(await check({ delivery: "started" }), { status: "handled", reason: "native_started" });
+  assert.deepEqual(await check({ delivery: "handled" }), { status: "handled", reason: "native_handled" });
+
+  const webhook = await startGitHubPrWebhook(store, { port: 0, secret, repositories: [repository], readIdentity, now });
+  t.after(async () => { await webhook.close(); });
+  const payload = { ...origin, action: "completed", check_run: { head_sha: original } };
+  assert.equal((await request(webhook.url, "check_run", 20, payload)).status, 202);
+  assert.equal((await request(webhook.url, "check_run", 20, payload)).status, 204);
+  assert.deepEqual(await check(), { status: "deferred", reason: "reconciliation_pending" });
+  advance(5_000);
+  await tick(async () => { throw new GitHubHttpError(503); });
+  assert.deepEqual(await check({}, failed.deliveryKey), { status: "deferred", reason: "reconciliation_pending" });
+
+  advance(2 * 60_000);
+  await tick(gitHubReading([], original, "failure"));
+  assert.deepEqual(await check({}, failed.deliveryKey), { status: "ready", step: failed });
+  assert.deepEqual(await check({ delivery: "queued" }), { status: "deferred", reason: "wake_queued" });
+
+  // An independent comment may append to the feed. It supplies no authority and
+  // leaves the check event identity and native delivery lookup unchanged.
+  assert.equal((await request(webhook.url, "pull_request_review", 21, {
+    ...origin, action: "submitted", pull_request: pr, review: { id: 1 },
+  })).status, 202);
+  advance(5_000);
+  await tick(gitHubReading([], original, "failure", "failure"));
+  const reviewed = store.listGitHubPrActivity(0, 10).at(-1);
+  assert.equal(reviewed?.reviewActivity, true);
+  assert.equal(reviewed?.failedChecks, 2);
+  assert.deepEqual(await check({ delivery: "started" }, failed.deliveryKey), { status: "handled", reason: "native_started" });
+
+  wait = { ...approved, id: "late-wait", assignmentId: "assignment-2", waitingSince: new Date(now()).toISOString() };
+  assert.deepEqual(await check(), { status: "superseded", reason: "before_wait" });
+  wait = { ...approved, repository: otherRepository };
+  assert.deepEqual(await check(), { status: "deferred", reason: "pr_evidence_missing" });
+  wait = { state: "ambiguous" };
+  assert.deepEqual(await check(), { status: "deferred", reason: "ambiguous_owner" });
+  wait = approved;
+  advance(15 * 60_000 + 1);
+  assert.deepEqual(await check({}, failed.deliveryKey), { status: "stale", reason: "pr_evidence_stale" });
+  await tick(gitHubReading([], original, "failure", "pending"));
+  const unsettled = store.listGitHubPrActivity(0, 10).at(-1);
+  assert.equal(unsettled?.failedChecks, 1);
+  assert.equal(unsettled?.rollupState, "pending");
+  assert.deepEqual(await check(), { status: "deferred", reason: "check_transition_unconfirmed" });
+  assert.deepEqual(await check({}, failed.deliveryKey), { status: "superseded", reason: "transition_changed" });
+
+  assert.equal((await request(webhook.url, "check_run", 22, payload)).status, 202);
+  advance(5_000);
+  await tick(gitHubReading([], original, "failure"));
+  const regression = readyStep(await check());
+  assert.notEqual(regression.eventId, failed.eventId);
+  assert.notEqual(regression.deliveryKey, failed.deliveryKey);
+  advance(15 * 60_000);
+  await tick(gitHubReading([], original, "success"));
+  const success = readyStep(await check());
+  assert.equal(success.action, "continue_approved_work");
+  assert.notEqual(success.eventId, regression.eventId);
+  assert.deepEqual(await check({}, regression.deliveryKey), { status: "superseded", reason: "transition_changed" });
+
+  advance(15 * 60_000);
+  await tick(async () => ({ state: "closed", head: { sha: original } }));
+  assert.deepEqual(await check(), { status: "closed", reason: "pr_closed" });
+  advance(15 * 60_000);
+  await tick(gitHubReading([]));
+  assert.deepEqual(await check(), { status: "deferred", reason: "check_transition_unconfirmed" });
+  assert.deepEqual(await check({}, success.deliveryKey), { status: "superseded", reason: "transition_changed" });
+  assert.deepEqual(store.listLaneInboxMessages({}), []);
+});
+
+test("the handoff rechecks the current wait, lane owner and PR head after the native read", async (t) => {
+  const { store, tick, now, advance, queue } = fixture(t);
+  const approved = approvedWait(store, new Date(now()).toISOString());
+  let wait: PrWait = approved;
+  const check = (duringNativeRead: () => void | Promise<void> = () => {}) =>
+    checkGitHubPrReadiness(store, () => wait, async (step) => {
+      await duringNativeRead();
+      return clearNative(step, now());
+    }, { now, maxPrAgeMs: 15 * 60_000 });
+  await tick(gitHubReading([], original, "pending"));
+  advance(15 * 60_000);
+  await tick(gitHubReading([]));
+  readyStep(await check());
+
+  assert.deepEqual(await check(() => { wait = { state: "superseded" }; }), { status: "superseded", reason: "wait_changed" });
+  wait = approved;
+  store.updateLane("example", { status: "paused" });
+  assert.deepEqual(await check(), { status: "deferred", reason: "lane_on_hold" });
+  store.updateLane("example", { status: "active" });
+
+  assert.deepEqual(await check(async () => {
+    assert.equal(queue("lifecycle", null), "accepted");
+    advance(5_000);
+    await tick(gitHubReading([], current, "pending"));
+  }), { status: "superseded", reason: "head_changed" });
+
+  wait = { ...approved, id: "wait-2", waitingSince: new Date(now()).toISOString(), headSha: current };
+  advance(15 * 60_000);
+  await tick(gitHubReading([], current, "success"));
+  readyStep(await check());
+  const move = (from: string, to: string) =>
+    store.moveLane("example", { to: `t3:host/example-env/${to}` }, () => ({ environmentId: "example-env", thread: from }));
+  assert.deepEqual(await check(() => { move("first", "second"); }), { status: "superseded", reason: "owner_changed" });
+  advance(1);
+  move("second", "first");
+  assert.deepEqual(await check(), { status: "superseded", reason: "owner_changed" });
+});
+
+test("malformed persisted transitions cannot authorize a readiness step or survive refresh", async (t) => {
+  assert.equal(parsePrCheckProjection("{"), null);
+  const dir = mkdtempSync(join(tmpdir(), "ostrom-invalid-transition-"));
+  const path = join(dir, "platform.sqlite");
+  let clock = clockStart;
+  const now = () => clock;
+  const store = PlatformStore.open(path, { now: () => new Date(now()) });
+  const db = new DatabaseSync(path);
+  t.after(() => {
+    db.close();
+    store.close();
+    rmSync(dir, { recursive: true, force: true });
+  });
+  link(store);
+  const wait = approvedWait(store, new Date(now()).toISOString());
+  const observe = (result: string) => reconcileGitHubPrs(store, [repository], gitHubReading([], original, result),
+    new AbortController().signal, { now });
+  await observe("pending");
+  clock += 15 * 60_000;
+  await observe("success");
+  const observedAt = new Date(now()).toISOString();
+  const set = db.prepare("UPDATE github_pr_check SET check_readiness_json = ? WHERE repository = ? AND number = 42");
+  let nativeReads = 0;
+  const check = () => checkGitHubPrReadiness(store, () => wait, async () => {
+    nativeReads++;
+    return null;
+  }, { now, maxPrAgeMs: 15 * 60_000 });
+  for (const transition of [
+    { observedAt }, { sequence: 0, observedAt }, { sequence: 1.5, observedAt },
+    { sequence: Number.MAX_SAFE_INTEGER + 1, observedAt }, { sequence: 1 }, { sequence: 1, observedAt: "invalid" },
+    { sequence: 1, observedAt: new Date(now() + 1).toISOString() },
+  ]) {
+    set.run(JSON.stringify({ state: "open", headSha: original, rollupState: "success", confirmedAt: observedAt, transition }), repository);
+    assert.deepEqual(await check(), { status: "deferred", reason: "pr_evidence_missing" });
+  }
+  // A later refresh must not make the previously future-dated transition valid.
+  clock += 15 * 60_000;
+  await observe("success");
+  assert.deepEqual(await check(), { status: "deferred", reason: "check_transition_unconfirmed" });
+  assert.equal(nativeReads, 0);
+});
+
+test("a deferred transition stays readable after feed pruning and store restart", async (t) => {
+  const dir = mkdtempSync(join(tmpdir(), "ostrom-pr-readiness-"));
+  const path = join(dir, "platform.sqlite");
+  let clock = clockStart;
+  const now = () => clock;
+  const open = () => PlatformStore.open(path, { now: () => new Date(now()) });
+  let store = open();
+  t.after(() => {
+    store.close();
+    rmSync(dir, { recursive: true, force: true });
+  });
+  link(store);
+  const wait = approvedWait(store, new Date(now()).toISOString());
+  const signal = new AbortController().signal;
+  const observe = (state: string) => reconcileGitHubPrs(store, [repository], gitHubReading([], original, state), signal, { now });
+  const check = (native: Partial<PrNativeEvidence> = {}) =>
+    checkGitHubPrReadiness(store, () => wait, async (step) => ({ ...clearNative(step, now()), ...native }),
+      { now, maxPrAgeMs: 15 * 60_000 });
+  await observe("pending");
+  clock += 15 * 60_000;
+  await observe("success");
+  const before = readyStep(await check());
+  assert.deepEqual(await check({ pendingInput: true }), { status: "deferred", reason: "pending_input" });
+
+  // Simulate the feed retention boundary while keeping the current observation.
+  const db = new DatabaseSync(path);
+  try {
+    db.exec("DELETE FROM github_pr_activity");
+  } finally {
+    db.close();
+  }
+  const reopened = open();
+  store.close();
+  store = reopened;
+  assert.deepEqual(store.listGitHubPrActivity(0, 10), []);
+  clock += 15 * 60_000;
+  await observe("success");
+  assert.deepEqual(await check(), { status: "ready", step: before });
+  assert.deepEqual(await check({ delivery: "started" }), { status: "handled", reason: "native_started" });
 });
 
 function syntheticApp(t: TestContext) {
