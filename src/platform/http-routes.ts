@@ -1,4 +1,5 @@
 import { routePattern } from "./capabilities.ts";
+import { githubPrActivityPath } from "./types.ts";
 
 export type LoopbackAccess = "read" | "lane-write" | "reminder-sync" | "owner-interactions-write" | "socket-only";
 
@@ -24,6 +25,7 @@ export const loopbackRoutes: Readonly<Partial<Record<string, LoopbackAccess>>> =
   "GET /v1/factory": "read",
   "GET /v1/friction": "read",
   "GET /v1/github/prs": "read",
+  [`GET ${githubPrActivityPath}`]: "socket-only",
   "GET /v1/goals": "read",
   "GET /v1/goals/audit": "read",
   "GET /v1/health": "read",

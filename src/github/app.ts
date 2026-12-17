@@ -18,9 +18,11 @@ export function appJwt(appId: string, key: string, now: number): string {
   return `${payload}.${sign("RSA-SHA256", Buffer.from(payload), key).toString("base64url")}`;
 }
 
+interface InstallationCredentials { token: string; installationId: number; expires: number; }
+
 export class GitHubApp {
-  private cached?: { token: string; expires: number };
-  private pending: Promise<string> | undefined;
+  private cached: InstallationCredentials | undefined;
+  private pending: Promise<InstallationCredentials> | undefined;
   private config: AppConfig;
   private repo: string;
   private request: typeof fetch;
@@ -32,11 +34,11 @@ export class GitHubApp {
     this.now = now;
   }
 
-  private async api(path: string, authorization: string, method = "GET"): Promise<Record<string, unknown>> {
+  private async api(path: string, authorization: string, method = "GET", signal?: AbortSignal): Promise<Record<string, unknown>> {
     // Never include response bodies or underlying errors: credentials must not reach logs.
     let response: Response;
     try {
-      response = await this.request(`https://api.github.com/${path}`, { method, headers: {
+      response = await this.request(`https://api.github.com/${path}`, { method, ...(signal === undefined ? {} : { signal }), headers: {
         Authorization: `Bearer ${authorization}`, Accept: "application/vnd.github+json",
         "X-GitHub-Api-Version": "2022-11-28", "User-Agent": "ostrom",
       } });
@@ -46,27 +48,50 @@ export class GitHubApp {
     catch { throw new Error("Invalid GitHub App response"); }
   }
 
-  private async jwt(): Promise<string> {
-    try { return appJwt(this.config.appId, await readFile(this.config.keyFile, "utf8"), this.now()); }
+  private async jwt(signal?: AbortSignal): Promise<string> {
+    try { return appJwt(this.config.appId, await readFile(this.config.keyFile, { encoding: "utf8", ...(signal === undefined ? {} : { signal }) }), this.now()); }
     catch { throw new Error("Cannot sign GitHub App JWT; check the private key file"); }
   }
 
-  async token(): Promise<string> {
-    if (this.cached && this.cached.expires - 180_000 > this.now()) return this.cached.token;
+  async token(signal?: AbortSignal): Promise<string> {
+    return (await this.credentials(signal)).token;
+  }
+
+  private async credentials(signal?: AbortSignal): Promise<InstallationCredentials> {
+    signal?.throwIfAborted();
+    if (this.cached && this.cached.expires - 180_000 > this.now()) return this.cached;
     if (this.pending) return this.pending;
-    this.pending = this.mint();
+    this.pending = this.mint(signal);
     try { return await this.pending; } finally { this.pending = undefined; }
   }
 
-  private async mint(): Promise<string> {
-    const jwt = await this.jwt();
-    const installation = await this.api(`repos/${this.repo}/installation`, jwt);
-    if (!Number.isSafeInteger(installation["id"]) || Number(installation["id"]) < 1) throw new Error("Invalid GitHub App installation");
-    const result = await this.api(`app/installations/${installation["id"]}/access_tokens`, jwt, "POST");
+  invalidateToken(): void {
+    this.cached = undefined;
+  }
+
+  private async mint(signal?: AbortSignal): Promise<InstallationCredentials> {
+    const jwt = await this.jwt(signal);
+    const installation = await this.api(`repos/${this.repo}/installation`, jwt, "GET", signal);
+    const installationId = installation["id"];
+    if (typeof installationId !== "number" || !Number.isSafeInteger(installationId) || installationId < 1) {
+      throw new Error("Invalid GitHub App installation");
+    }
+    const result = await this.api(`app/installations/${installationId}/access_tokens`, jwt, "POST", signal);
     const expires = Date.parse(String(result["expires_at"]));
     if (typeof result["token"] !== "string" || !result["token"] || !Number.isFinite(expires) || expires <= this.now() + 180_000) throw new Error("Invalid GitHub App token response");
-    this.cached = { token: result["token"], expires };
-    return this.cached.token;
+    this.cached = { token: result["token"], installationId, expires };
+    return this.cached;
+  }
+
+  async repositoryCredentials(signal: AbortSignal): Promise<{ token: string; installationId: number; repositoryId: number }> {
+    const { token, installationId } = await this.credentials(signal);
+    const repo = await this.api(`repos/${this.repo}`, token, "GET", signal);
+    const repositoryId = repo["id"];
+    if (typeof repositoryId !== "number" || !Number.isSafeInteger(repositoryId) || repositoryId < 1
+      || typeof repo["full_name"] !== "string" || repo["full_name"].toLowerCase() !== this.repo.toLowerCase()) {
+      throw new Error("Invalid GitHub App repository identity");
+    }
+    return { token, installationId, repositoryId };
   }
 
   async identity(): Promise<{ id: number; name: string; email: string }> {

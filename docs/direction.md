@@ -195,8 +195,10 @@ overridden; with no such model, dispatch waits.
 - A session store, a transcript viewer or a log viewer. Semon reads sessions.
 - Creating T3 Code threads, or "promote to foreground". Deferred by the operator on 2026-11-09:
   Workers are native sessions the operator can already open after `ostrom pause`.
-- More than one repository or machine, chat sources, CI-as-source, webhooks or any publicly
-  reachable listener, or a hosted service.
+- More than one repository or machine, chat sources, CI-as-source, or webhooks for the
+  autonomous ticket runtime. The platform's optional [PR webhook](running.md#optional-github-pr-webhook)
+  observes linked PRs through a separate loopback listener.
+- A publicly reachable listener or a hosted service.
 
 ## Open questions
 

@@ -66,6 +66,78 @@ fails after checkout changes, rollback uses the printed prior commit and databas
 
 See [Architecture](architecture.md) for the deployment flow and service boundaries.
 
+### Optional GitHub PR webhook
+
+The platform normally polls GitHub for PR checks. Webhook mode opens a separate listener on
+`127.0.0.1` and uses a GitHub App for GitHub reads, including periodic recovery. Leave
+`OSTROM_GITHUB_WEBHOOK_PORT` unset to run in polling mode.
+
+For an approved rollout, configure these values in the platform daemon's environment.
+
+| Setting | Value |
+| --- | --- |
+| `OSTROM_GITHUB_WEBHOOK_PORT` | An unused local port, separate from the platform HTTP listener |
+| `OSTROM_GITHUB_WEBHOOK_SECRET_FILE` | Absolute path to a mode `0600` or `0400` file containing the GitHub webhook secret, at least 32 bytes after trimming surrounding whitespace |
+| `OSTROM_GITHUB_APP_ID` and `OSTROM_GITHUB_APP_KEY_FILE` | App ID and path to its protected private key file |
+| `OSTROM_TRACKED_REPOS_FILE` or `--tracked-repos-file` | The existing tracked repository list containing the repositories to observe |
+
+Use an App installation that can read pull requests, checks, and commit statuses in those
+repositories. The App subscription for issue comments also needs access to the repository's
+issues or pull requests. Subscribe to pull requests, check runs, check suites, commit statuses,
+pull request reviews, pull request review comments, and issue comments. The approved HTTPS
+ingress should forward only `POST /webhooks/github/pr` to this listener. Preserve the raw JSON
+bytes and GitHub signature, event, and delivery headers. Use GitHub's `application/json`
+content type. Keep request bodies and these headers out of ingress logs.
+
+The listener verifies HMAC-SHA256 before parsing, with a 1 MiB body limit and a five-second
+body deadline. An authenticated App read resolves the installation and repository IDs. The
+observer pins both IDs to the configured base repository name in SQLite and rejects a name
+that resolves to a different repository or installation, including after restart. Signed events
+must match those IDs and refer to a linked PR. A PR payload must also identify the same base
+repository. The listener returns `202` after storing work, `204` for a duplicate or out-of-scope
+delivery, and `503` when GitHub identity is unavailable or the queue is full. The database keeps
+the last 16,384 accepted IDs and at most 2,048 pending PRs. The queue stores PR numbers and
+review or comment activity flags. Comment text, review text, raw payloads, and secrets are discarded.
+
+The daemon coalesces signals for at least five seconds and reconciles up to four PRs per
+30-second tick, with room for at least one fallback target. Checks and statuses are read for
+GitHub's current head and the head is checked again before publishing an open PR's rollup.
+The five-second per-PR budget includes App installation lookup and token minting. Queued
+errors back off for two minutes or until GitHub's rate limit permits reads. A head change
+during fallback also queues a two-minute retry when space is available. Fallback checks
+the oldest observations first once they reach 15 minutes, including unwatched closed links
+so a missed reopen can be recovered. Verified terminal state remains visible in both PR views
+when check reads fail and clears PR policy attention while preserving native watch flags. The one-repository-at-a-time merge backfill shares the
+App reader. The `--github-poll-ms` option controls the polling mode used when this feature is
+disabled. A check or status delivery with no usable PR association can match a previously
+observed head. If there is no match, periodic recovery learns the head. Missed review and comment
+deliveries have no retrospective activity flags.
+
+The private platform socket exposes `GET /v1/github/pr-activity?after=0&limit=50` for a trusted
+inbox consumer. It returns ascending sequences, keeping the latest 4,096 transitions. Advance
+the cursor to the last processed sequence and refresh from `/v1/github/prs?state=all` if the
+next sequence is beyond the retained range. Each row describes a transition at `observedAt`. The `source`
+of the PR state and check rollup is `github-api` for both webhook and periodic reconciliation.
+Only the latest matching observation has a `lastConfirmedAt` timestamp. An unchanged refresh
+advances this time without adding an event. A changed `failedChecks` count is a transition
+even when other checks keep the rollup pending, including for drafts. The count is null on
+read errors and older activity recorded before the field existed. Treat a missing confirmation, an API error or
+a confirmation older than the 15-minute refresh interval as unknown when deciding whether
+a historical result still applies. Refresh current state separately even when the cursor has
+not moved. Review and comment flags mean a
+delivery happened and carry no content or conclusions. Reading the handoff leaves the lane inbox
+and T3 untouched.
+
+The no-activation check is the synthetic `src/platform/github-webhook.test.ts` suite in GitHub
+Actions. It uses a scratch database, a temporary loopback listener, a fixture secret, and stubbed
+GitHub responses. Run it in CI with `node --test src/platform/github-webhook.test.ts` to test the
+receiver and reconciliation without changing a GitHub App subscription or starting the platform.
+
+To disable webhook mode, remove `OSTROM_GITHUB_WEBHOOK_PORT` and restart the platform daemon.
+The listener stops and the existing poller resumes. Pending deliveries and handoff history
+remain in SQLite for inspection. Remove ingress and sender configuration through the normal
+deployment process after disabling the listener.
+
 `ostromd` is a user service. Install the CLI and daemon from a checkout with `npm link`
 (they run their TypeScript directly on Node 24). Put the runtime configuration in
 `~/.config/ostrom/env` (including `OSTROM_REPO`, `OSTROM_ALLOWLIST`, `OSTROM_DB`,

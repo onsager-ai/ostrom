@@ -5,7 +5,7 @@ import { productItemPath, productsPath } from "./product-read-routes.ts";
 import { weeklyPlanItemPath, weeklyPlanPageLimit, weeklyPlansPath } from "./weekly-plans.ts";
 import {
   announcementPriorities, budgetPeriods, budgetScopes, checkpointKinds, controlModelRuleIds, decisionAuthorities, decisionCategories,
-  decisionStatuses, decisionUrgencies, etaWaitReasons, frictionKinds, frictionStatuses, laneHarnesses, laneRoles, laneStatuses, spendSources,
+  decisionStatuses, decisionUrgencies, etaWaitReasons, frictionKinds, frictionStatuses, githubPrActivityPath, laneHarnesses, laneRoles, laneStatuses, spendSources,
 } from "./types.ts";
 
 export const scopedExceptions = {
@@ -35,6 +35,7 @@ export const scopedExceptions = {
   E24: { surface: "Manager inbox routing controls", reason: "Pausing and resuming inbox routing require direct operator access to the private socket." },
   E25: { surface: "Dashboard Recent and seen receipts", reason: "Recent is a dashboard view. Seen receipts require a verified same-origin dashboard viewer." },
   E26: { surface: "Weekly plan drafts", reason: "Draft writes use the private operator socket. Each accepted new draft appends a revision with asserted author attribution as its audit record. Retries and rejected attempts append neither a revision nor a capability audit entry." },
+  E27: { surface: "GitHub PR activity handoff", reason: "A private operator socket read for inbox consumers. The GitHub webhook listener has its own address and signature verification." },
 } as const;
 
 export const callerIdentityFields = ["callerThread", "caller_thread", "decidedBy", "decided_by", "actor"] as const;
@@ -724,6 +725,7 @@ export const lifecycleCommands: readonly LifecycleCommand[] = [
 
 export const httpExceptions = [
   { method: "GET", path: "/v1/health", exception: "E13" },
+  { method: "GET", path: githubPrActivityPath, exception: "E27" },
   { method: "GET", path: "/v1/dashboard/recent", exception: "E25" },
   { method: "POST", path: "/v1/dashboard/recent/seen", exception: "E25" },
   { method: "GET", path: "/v1/operator/telegram/deliveries", exception: "E10" },

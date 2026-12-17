@@ -1058,6 +1058,45 @@ export interface GitHubPrObservation {
   mergedChecked?: boolean;
 }
 
+export type GitHubPrState = "open" | "closed" | "merged";
+
+export const githubPrActivityPath = "/v1/github/pr-activity";
+
+export interface GitHubPrActivity {
+  sequence: number;
+  source: "github-api";
+  lastConfirmedAt: string | null;
+  repository: string;
+  number: number;
+  observedAt: string;
+  state: GitHubPrState | null;
+  headSha: string | null;
+  rollupState: GitHubPrObservation["rollupState"];
+  isDraft: boolean;
+  failedChecks: number | null;
+  reviewActivity: boolean;
+  commentActivity: boolean;
+}
+
+export interface GitHubRepositoryIdentity {
+  installationId: number;
+  repositoryId: number;
+}
+
+export interface GitHubPrWebhookSignal {
+  repository: string;
+  numbers: readonly number[];
+  headSha: string | null;
+  kind: "lifecycle" | "checks" | "review" | "comment";
+}
+
+export interface GitHubPrReconcileTarget {
+  repository: string;
+  number: number;
+  isDraft: boolean;
+  revision: number | null;
+}
+
 export interface GitHubPrCheck extends Omit<GitHubPrObservation, "mergedChecked"> {
   repository: string;
   number: number;
