@@ -1415,6 +1415,53 @@ test("decision IDs and lane slugs reject dot segments, separators, and other uns
   assert.deepEqual(store.listLanes(), [{ ...lane }]);
 });
 
+test("decision history separates recorded answers from assignment and filters before paging", (t) => {
+  let now = "2026-11-27T04:00:00Z";
+  const store = memory(t, () => now);
+  const lane = laneWithOwner(store, "releases", "fixture-thread");
+  const create = (id: string, title: string, authority: "owner" | "chief_pm" = "owner") =>
+    store.createDecision({ ...decisionInput(id), title, authority, category: "direction", laneId: lane.id });
+  const legacy = create("legacy", "A plan for the release");
+  store.answerDecision(legacy.id, { status: "rejected", decidedBy: "owner", answer: "Rework the plan" });
+  const unknown = create("unknown", "An answer with unclear authority");
+  store.answerDecision(unknown.id, { status: "rejected", decidedBy: "fixture-actor", answer: "Wait" });
+  const delegated = create("delegated", "A delegated answer", "chief_pm");
+  store.answerDecision(delegated.id, { status: "approved", decidedBy: "fixture-coordinator", answer: "Proceed" });
+  const withdrawn = create("withdrawn", "Withdrawn by the requesting lane", "chief_pm");
+  store.resolveDecisionAsOwner(withdrawn.id, "fixture-thread", "retracted", "Proposal withdrawn");
+  const pending = create("pending", "A proposal assigned to the owner");
+  const verified = create("verified", "A plan for the next release");
+  const actor = { sub: "fixture-subject", email: "fixture-owner@example.test" };
+  const owner = verifyDecisionOwner(actor, createServerWritePolicyConfig({ ownerSub: actor.sub, ownerEmails: [actor.email] }));
+  const record = (action: "approve" | "retract", note: string) => store.recordOwnerDecision(verified.id, action, owner,
+    store.issueOwnerDecisionChallenge(verified.id, action, owner).confirmationToken, note, "https://dashboard.example.test");
+  record("approve", "Reviewed the proposal");
+  now = "2026-11-28T04:00:00Z";
+  record("retract", "Scope changed");
+  const replacement = create("replacement", "A revised decision");
+  store.supersedeDecision(legacy.id, { supersededById: replacement.id, actor: "fixture-coordinator", rationale: "Revised plan" });
+  now = "2026-11-29T04:00:00Z";
+  create("newest", "A newer operational item");
+
+  const ownerHistory = { answeredBy: "owner", laneId: lane.id, category: "direction", q: "A PLAN", limit: 1 } as const;
+  const [first] = store.listDecisions(ownerHistory);
+  assert.equal(first?.id, legacy.id, "equal status timestamps sort by decision ID");
+  assert.equal(first?.status, "superseded");
+  assert.deepEqual(first?.history, { answerAuthority: "owner", answerVerified: false,
+    at: "2026-11-28T04:00:00.000Z", statusReason: "Revised plan" });
+  const [second] = store.listDecisions({ ...ownerHistory, offset: 1 });
+  assert.equal(second?.id, verified.id);
+  assert.equal(second?.status, "retracted");
+  assert.deepEqual(second?.history, { answerAuthority: "owner", answerVerified: true,
+    at: "2026-11-28T04:00:00.000Z", statusReason: "Scope changed" });
+  assert.equal(second?.rationale, "Reviewed the proposal");
+  assert.deepEqual(store.listDecisions({ answeredBy: "delegated" }).map(({ id }) => id), [delegated.id]);
+  assert.deepEqual(store.listDecisions({ answeredBy: "unknown" }).map(({ id }) => id), [unknown.id, withdrawn.id]);
+  assert.equal(store.listDecisions({ history: true, status: "pending", q: "PENDING" })[0]?.history?.answerAuthority, null);
+  assert.deepEqual(store.listDecisions({ ...ownerHistory, laneId: null }), []);
+  assert.deepEqual(store.getDecision(pending.id), pending);
+});
+
 test("decisions are answered once and verification allows only an active approval", (t) => {
   const store = memory(t);
   const original = store.createDecision(decisionInput("dec_original"));

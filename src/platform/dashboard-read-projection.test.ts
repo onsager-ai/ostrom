@@ -78,6 +78,22 @@ test("restricted dashboard reads expose the UI projection and deny other methods
     assert.doesNotMatch(serialized, /"(?:requestId|questions|waitingDetail|mcpUrl|options|projectPaths|threadContexts)"/, path);
     if (path.startsWith("/v1/checkpoints")) assert.doesNotMatch(serialized, /"refId"/, path);
   }
+  const hidden = store.createDecision({ id: "fixture-hidden-title", authority: "owner", category: "direction",
+    urgency: "digest", title: `Review https://example.test/${confidential}`, recommendation: "Review scope",
+    requestedBy: "Release Kit" });
+  const historyPath = "/v1/decisions?view=history&limit=1&category=direction";
+  for (const q of [confidential, "https://example.test"]) {
+    const response = await read("GET", `${historyPath}&q=${encodeURIComponent(q)}`);
+    assert.equal(response.status, 200);
+    assert.deepEqual(response.body, []);
+  }
+  for (const q of ["Review this decision", hidden.id]) {
+    const response = await read("GET", `${historyPath}&q=${encodeURIComponent(q)}`);
+    assert.equal(response.status, 200);
+    assert.match(JSON.stringify(response.body), /"id":"fixture-hidden-title"/);
+    assert.doesNotMatch(JSON.stringify(response.body), /history|decidedBy|answerVerified|synthetic-private-field/);
+  }
+  assert.equal((await read("GET", `${historyPath}&answeredBy=owner`)).status, 400);
   assert.ok(metricsReads > 0, "reads can use monitoring data");
   assert.deepEqual(store.listHostIncidents(new Date(Date.now() - 86_400_000).toISOString(), new Date().toISOString(), 10),
     [], "reads never persist monitoring incidents");

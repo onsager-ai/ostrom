@@ -232,7 +232,7 @@ function parse(argv: readonly string[]): { args: string[]; flags: Map<string, st
       const name = equals < 0 ? arg : arg.slice(0, equals);
       const switchFlag = name === "--dry-run" || name === "--browser" || name === "--posts-only" || name === "--pages-only" ||
         name === "--stdin-json" || name === "--pilot-attempts" || name === "--inbox" || name === "--unread" || name === "--include-expired" || name === "--include-parked" ||
-        name === "--active" || name === "--all" || name === "--full" ||
+        name === "--active" || name === "--all" || name === "--full" || name === "--history" ||
         (name === "--summary" && factoryAnalytics) || name === "--local" || name === "--read-only";
       const value = equals < 0 ? (switchFlag ? "" : argv[++index]) : arg.slice(equals + 1);
       if (switchFlag && equals >= 0) throw new UsageError(`${name} takes no value`);
@@ -718,9 +718,11 @@ async function execute(call: Call, command: string, operand: string, flags: Map<
     case "decision list":
       return { data: await call("GET", withQuery("/v1/decisions", {
         status: optional("status"), authority: optional("authority"), urgency: optional("urgency"), laneId: await laneId(), limit,
+        category: optional("category"), q: optional("search"), answeredBy: optional("answered-by"), offset: optional("offset"),
+        view: flags.has("--history") ? "history" : undefined,
       })) };
     case "decision show":
-      return { data: await call("GET", `/v1/decisions/${id}`) };
+      return { data: await call("GET", withQuery(`/v1/decisions/${id}`, { view: flags.has("--history") ? "history" : undefined })) };
     case "decision answer":
       return { data: await call("POST", `/v1/decisions/${id}/answer`, {
         status: required("status"), decidedBy: flags.has("--by") ? required("by") : platformCallerHeaders("cli", env)["x-ostrom-caller-actor"], answer: parseAnswer(required("answer")),

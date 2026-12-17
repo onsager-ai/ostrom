@@ -69,7 +69,8 @@ import { privateHostAgentIdentifiers } from "./status-mcp-redaction.ts";
 import { eligibleTelegramCard, positiveId, telegramActionDigest, type TelegramChoice } from "./telegram-protocol.ts";
 import { TelegramStore, type TelegramDeliveryStatus } from "./telegram-store.ts";
 import {
-  adoptionDeltaFields, adoptionPageViewDeltaFields, adoptionPostDeltaFields, agentRoles, agentStatuses, budgetPeriods, budgetScopes, connectorKinds, decisionAuthorities,
+  adoptionDeltaFields, adoptionPageViewDeltaFields, adoptionPostDeltaFields, agentRoles, agentStatuses, budgetPeriods, budgetScopes, connectorKinds,
+  decisionAnswerAuthorities, decisionAuthorities,
   decisionCategories, decisionQuickActions, decisionStatuses, decisionUrgencies, factoryGranularities, factoryRanges, frictionKinds, frictionStatuses,
   dashboardSpendWindows, isSemonKey, laneHarnesses, laneRoles, laneSlugPattern, laneStatuses, runStatuses, spendSources, spendWindow,
   announcementPriorities, checkpointKinds, controlModelRuleIds, etaBasis, etaWaitReasons,
@@ -2912,9 +2913,11 @@ export class PlatformStore {
   }
 
   listDecisions(filter: DecisionFilter = {}): Decision[] {
-    const { status, authority, urgency, laneId, ids, limit } = filter;
+    const { status, authority, category, urgency, laneId, ids, answeredBy } = filter;
     if (status !== undefined && status !== "all") choice(status, decisionStatuses, "status");
     if (authority !== undefined) choice(authority, decisionAuthorities, "authority");
+    if (category !== undefined) choice(category, decisionCategories, "category");
+    if (answeredBy !== undefined) choice(answeredBy, decisionAnswerAuthorities, "answeredBy");
     if (urgency !== undefined) choice(urgency, decisionUrgencies, "urgency");
     optionalText(laneId, "laneId");
     if (ids !== undefined) {
@@ -2928,6 +2931,11 @@ export class PlatformStore {
   listDecisionEvents(decisionId: string): DecisionEvent[] {
     pathIdentifier(decisionId, "decision ID");
     return readDecisionEvents({ all: this.all.bind(this) }, decisionId);
+  }
+
+  listGoalIdsCitingDecision(decisionId: string): string[] {
+    return this.all<{ id: string }>("SELECT id FROM goal WHERE approved_decision_id = ? ORDER BY id", decisionId)
+      .map(({ id }) => id);
   }
 
   listHomeDecisions(since: string, until: string, limit: number) {

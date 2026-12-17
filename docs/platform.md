@@ -180,12 +180,33 @@ Forward-only `STRICT` SQLite WAL migrations (`src/platform/migrations.ts`):
 
 ## 4. Decision Inbox contract (M1 top priority)
 
+### Platform concepts
+
+- A **proposal** asks a decider to choose. Its requester or coordinator prepares the recommendation, options, evidence, and scope. Assigned authority records who is expected to answer. A **decision** records the answer, its author, time, and rationale where available. A deferral leaves the underlying choice open. Superseded and retracted records belong to history, with the original answer and any recorded status change.
+- A **goal** captures a result to achieve and how to measure it. A weekly goal can cite the decision that approved its plan. A decision can link to a follow-up goal. The goal's completion describes delivery against that goal.
+- An **instruction** directs work under existing authority. A **delivery receipt** records that the message reached a delivery stage. An **acknowledgement** records that a recipient acknowledged it. These records describe the instruction and its handling. Authorization comes from the decision and its applicable verification path.
+- A **checkpoint** records operational evidence such as progress, a blocker, or a shipment. It can cite an artifact or another record for context. Checkpoints and chat excerpts carry no decision authority. Linking decisions to exact chat provenance remains open.
+
 The Decision Inbox eliminates informal relay errors where approvals live only in chat transcripts:
 
 1. **File:** A Manager or Chief PM submits a decision (`ostrom decision create` / `POST /v1/decisions`) specifying `authority`, `category`, `urgency`, `title`, `evidence`, `recommendation`, and `options`. Rules in §1 of the operator's team policy determine whether `authority` must be `owner` or `chief_pm`.
 2. **Route:** `incident` and `blocking_today` owner decisions surface immediately for Chief PM escalation; `digest` decisions batch into the next 01:00Z / 13:00Z digest.
 3. **Answer:** The authorized decider records the answer once (`ostrom decision answer <id>` / `POST /v1/decisions/:id/decide`), stamping `decided_by`, `decided_at`, `answer`, and `rationale`. The SQLite trigger blocks any later edit to those fields. **M1 trust boundary:** the write Unix socket (bound inside a `0700` directory with `0600` socket permissions) and direct SQLite database are restricted to the trusted operator/Chief PM OS account; `decided_by` is an operator attestation rather than an authenticated multi-tenant identity. Multi-principal write access requires derived caller identity before granting Managers write access to `/answer`.
 4. **Verify:** Before executing gated work, any Manager or automation runs `ostrom decision verify <id> --json` (or `GET /v1/decisions/:id`). Exit code `0` means `status === "approved"`; any other state (`pending`, `rejected`, `superseded`, `expired`, or not found) exits non-zero (Repository Rule 4: a refusal is not a success). Weekly-plan approvals (`goal.approved_decision_id`) must reference an `approved` `weekly_plan` decision for that lane (or team-wide) and are cleared whenever a plan is modified without a new approval.
+
+### Find decisions
+
+Open **Decisions → Owner history** to search by title or decision ID and filter by answer authority, status, category, or lane. It opens on recorded owner answers. Choose **Any or unanswered** to include proposals. Verified owner answers have a recorded owner confirmation from a supported channel. A legacy owner answer can also be explicitly attributed to `owner` in the stored record. Delegated answers have an actor recorded against a delegated decision. Other answers appear with unknown authority. The history shows assignment and attribution separately, with supersession or retraction status alongside the original answer. Use the existing verification commands before acting on an approval.
+
+```sh
+ostrom decision list --answered-by owner --category direction --search release --limit 20
+ostrom decision list --history --authority owner --status pending --lane product --limit 20
+ostrom decision show <id> --history
+```
+
+`--authority` filters the proposal's assigned authority and `--answered-by` filters recorded attribution. `--status` filters the current outcome. Search matches a literal substring of title or ID, case-insensitive for ASCII characters. Filters apply across history before the row limit. `--history` or `--answered-by` sorts by recorded status-change or answer time, with creation time for unanswered proposals and decision ID for ties. Use `--offset` for the next page.
+
+The existing list route accepts `view=history`, `answeredBy`, `status`, `category`, `q`, `laneId`, `limit` (1–200), and `offset`. The decision detail route also accepts `view=history` to show history and stored goal references. Restricted dashboard searches use only the displayed title and ID and omit answer attribution. The external status MCP keeps its existing sanitized decision feed.
 
 ### Owner answers from the dashboard
 

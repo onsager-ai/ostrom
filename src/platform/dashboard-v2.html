@@ -423,8 +423,11 @@ summary { display: flex; align-items: center; min-height: 44px; cursor: pointer;
 .btn-danger { color: var(--risk) }
 .toolbar { display: grid; gap: 10px }
 .view[data-page="decisions"] { gap: 8px }
-.inbox-head .seg { width: min(100%, 320px) }
-.inbox-head .seg > button { flex: 1 1 0; font-size: 15px }
+.inbox-head .seg { width: min(100%, 440px); flex-wrap: wrap }
+.inbox-head .seg > button { flex: 1 0 auto; font-size: 15px }
+.inbox-history-filters { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(240px, 100%), 1fr)); gap: 8px; align-items: end }
+.inbox-history-filters label { display: grid; gap: 4px; min-width: 0; font-size: 15px }
+.inbox-history-filters :is(button, input, select) { max-width: 100%; min-height: 44px; font-size: 15px }
 .inbox-lane-filter:not(:has(> button:not([hidden]))) { display: none }
 .inbox { display: grid; grid-template-columns: minmax(240px, 32%) minmax(0, 1fr); align-items: start; gap: 16px; min-width: 0 }
 .inbox:has(.inbox-waiting) { grid-template-columns: minmax(0, 1fr) }
@@ -6915,21 +6918,46 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
   function metadata(fields) {
     return group("dl", "metadata", ...fields.flatMap(([label, content]) => [el("dt", label), group("dd", "", content)]));
   }
+  function decisionAnswerLabel(decision) {
+    switch (decision.history?.answerAuthority) {
+      case "owner": return decision.history.answerVerified ? "Verified owner answer" : "Recorded owner answer";
+      case "delegated": return "Delegated answer";
+      case "unknown": return "Answer authority unknown";
+      default: return null;
+    }
+  }
   function decisionContent(decision, laneName) {
     const header = group("div", "stack", group("div", "lineup", pill(words(decision.status), decision.status === "pending" ? "warn" : ""), pill(words(decision.urgency))),
       el("h2", decision.title));
     const recommendation = group("div", "rec-strip", el("h3", "Recommendation"), el("p", decision.recommendation, "prewrap"));
     const normalizedLane = (value) => value?.trim().toLowerCase().replace(/\s+lane$/, "");
     const fields = [["Lane", detailValue(laneName)]];
-    if (decision.requestedBy && normalizedLane(decision.requestedBy) !== normalizedLane(laneName)) {
+    const history = decision.history;
+    if (decision.requestedBy && (history || normalizedLane(decision.requestedBy) !== normalizedLane(laneName))) {
       fields.push(["Requested by", detailValue(decision.requestedBy)]);
     }
-    if (decision.authority && decision.authority !== "owner") fields.push(["Authority", detailValue(words(decision.authority))]);
+    if (history) {
+      fields.push(["Decision ID", detailValue(decision.id)]);
+      if (decision.authority) fields.push(["Assigned authority", detailValue(decision.authority === "owner" ? "Owner" : "Chief of Staff")]);
+      const attribution = decisionAnswerLabel(decision);
+      if (attribution) fields.push(["Recorded answer", detailValue(attribution)]);
+      if (decision.decidedBy) fields.push(["Answered by", detailValue(decision.decidedBy)]);
+      if (decision.decidedAt) fields.push(["Answered", timeElement(decision.decidedAt)]);
+      if (history.at !== (decision.decidedAt ?? decision.createdAt)) fields.push(["Status changed", timeElement(history.at)]);
+      if (history.statusReason != null) fields.push(["Status reason", detailValue(history.statusReason)]);
+      if (decision.followUpGoalId != null) {
+        fields.push(["Follow-up goal", detailValue(decision.followUpGoalId)]);
+        if (decision.followUpGoalStatus != null) fields.push(["Goal status", detailValue(words(decision.followUpGoalStatus))]);
+      }
+      if (history.citingGoalIds?.length) fields.push(["Goals citing this decision", detailValue(history.citingGoalIds)]);
+    } else if (decision.authority && decision.authority !== "owner") fields.push(["Authority", detailValue(words(decision.authority))]);
     fields.push(["Category", detailValue(words(decision.category))], ["Options", decisionOptions(decision.options)]);
-    if (decision.decidedAt) fields.push(["Actor", detailValue(decision.decidedBy)], ["Updated", timeElement(decision.decidedAt)]);
+    if (!history && decision.decidedAt) fields.push(["Actor", detailValue(decision.decidedBy)], ["Updated", timeElement(decision.decidedAt)]);
     if (decision.answer != null) fields.push(["Answer", detailValue(decision.answer)]);
     if (decision.rationale != null) fields.push(["Rationale", detailValue(decision.rationale)]);
-    if (decision.supersededById != null) fields.push(["Superseded by", detailValue(decision.supersededById)]);
+    if (decision.supersededById != null) fields.push(["Superseded by", history
+      ? link(decision.supersededById, `${decisionHref("decision", decision.supersededById)}?status=owner-history`)
+      : detailValue(decision.supersededById)]);
     const evidence = decisionEvidence(decision.evidence);
     header.append(decisionTimes(decision));
     return [header, recommendation, group("div", "stack", metadata(fields), ...(evidence
@@ -9815,7 +9843,7 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
       workers || session ? "workers" : undefined];
     if (topologySlug !== undefined) return ["lanes/topology", { lane: "" }];
     if (page === "lanes") return [page, { filter: "active", tasks: "all", idle: "off", sheetTab: "", sheetStatus: "" }];
-    if (page === "decisions" && !itemKind) return [page, { status: "pending", lane: "" }];
+    if (page === "decisions" && !itemKind) return [page, { status: "pending", lane: "", q: "", answeredBy: "owner", outcome: "all", category: "" }];
     if (page === "analytics") return [page, { tab: "delivery", range: "7d", compare: preference("ostrom-analytics-compare") === "off" ? "off" : "on", from: "", to: "", filter: "all" }, tab];
     if (page === "system") return [page, { tab: "hosts", window: defaultDigestWindow() }];
     if (page === "control") return [page, { tab: "threads", connector: "", host: "" }, hash.startsWith("#control/") ? tab : undefined];

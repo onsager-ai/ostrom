@@ -5,6 +5,7 @@ import type { DatedQualityAudit } from "./quality-audits.ts";
 import type { SemonBillingHeadline, SemonQuotaHeadroom } from "./spend-digest-cost.ts";
 
 export const decisionAuthorities = ["owner", "chief_pm"] as const;
+export const decisionAnswerAuthorities = ["owner", "delegated", "unknown"] as const;
 export const decisionCategories = ["spending", "credentials", "infra_network", "release", "direction", "policy_exception", "weekly_plan", "owner_action", "routine"] as const;
 export const decisionUrgencies = ["incident", "blocking_today", "digest"] as const;
 export const decisionStatuses = ["pending", "approved", "rejected", "superseded", "expired", "resolved", "deferred", "retracted"] as const;
@@ -27,6 +28,7 @@ export const agentStatuses = ["active", "idle", "waiting", "offline", "unknown"]
 export const runStatuses = ["running", "waiting_input", "waiting_approval", "completed", "failed", "interrupted", "cancelled", "stalled"] as const;
 
 export type DecisionAuthority = typeof decisionAuthorities[number];
+export type DecisionAnswerAuthority = typeof decisionAnswerAuthorities[number];
 export type DecisionCategory = typeof decisionCategories[number];
 export type DecisionUrgency = typeof decisionUrgencies[number];
 export type DecisionStatus = typeof decisionStatuses[number];
@@ -367,6 +369,13 @@ export interface Decision {
   decidedAt: string | null;
   expiresAt?: string;
   ownerDeliveryStatus?: DecisionDeliveryStatus;
+  history?: {
+    answerAuthority: DecisionAnswerAuthority | null;
+    answerVerified: boolean;
+    at: string;
+    statusReason: string | null;
+    citingGoalIds?: string[];
+  };
 }
 
 export interface OwnerActionSloWindow {
