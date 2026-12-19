@@ -13,6 +13,10 @@ export interface PlatformT3Host extends T3TargetConfig {
   webUrl?: string;
 }
 
+export function platformAutomationHeld(env: NodeJS.ProcessEnv): boolean {
+  return env["OSTROM_AUTOMATION_HOLD"] === "1";
+}
+
 function configPath(file: string, env: NodeJS.ProcessEnv): string {
   const config = env["XDG_CONFIG_HOME"] ?? "";
   return join(isAbsolute(config) ? config : join(homedir(), ".config"), "ostrom", file);

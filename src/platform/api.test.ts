@@ -25,7 +25,7 @@ import { createHttpToken } from "./http-tokens.ts";
 import type { readLaneDetail } from "./lane-detail.ts";
 import type { readPlatformHealth } from "./policy-observer.ts";
 import { fixtureAccess, fixtureEnvironment, fixturePairCode, fixtureProject, fixtureProvider, fixtureThread, mockT3 } from "./m4-adapter.fixture.ts";
-import { createServerWritePolicyConfig, verifyOwnerActor } from "./m4-write-policy.ts";
+import { createServerWritePolicyConfig, verifyDecisionOwner, verifyOwnerActor } from "./m4-write-policy.ts";
 import { createOperatorMcpHandler } from "./mcp.ts";
 import type { OrchestratorHost } from "./orchestrator-adapter.ts";
 import { pilotAttemptFixture, pilotHost, pilotReport } from "./pilot-attempts.fixture.ts";
@@ -3237,6 +3237,72 @@ test("only a verified allowlisted Access subject can pin the owner and start the
   assert.equal((await wire(`/v1/m4/decisions/${decision.id}/resolve`, { action: "approve", ...confirmation }, other)).status, 403);
   assert.equal(readFileSync(pin, "utf8"), decisionOwner.sub + "\n");
   assert.equal(log.mock.callCount(), 1);
+});
+
+test("automation hold leaves decision delivery and inbox routing idle across startup and owner authentication", async (t) => {
+  for (const ownerConfigured of [true, false]) {
+    await t.test(ownerConfigured ? "configured owner" : "first verified owner visit", async (t) => {
+      const directory = mkdtempSync(join(tmpdir(), "ostrom-api-hold-"));
+      const socketPath = join(directory, "api.sock");
+      const pinPath = join(directory, "owner-sub.pin");
+      const store = PlatformStore.open(":memory:");
+      t.after(() => {
+        store.close();
+        rmSync(directory, { recursive: true, force: true });
+      });
+      const auth = fixtureAccess();
+      const owner = verifyDecisionOwner(decisionOwner,
+        createServerWritePolicyConfig({ ownerSub: decisionOwner.sub, ownerEmails: [decisionOwner.email] }));
+      const retry = store.createDecision(entry);
+      const { confirmationToken } = store.issueOwnerDecisionChallenge(retry.id, "approve", owner);
+      store.recordOwnerDecision(retry.id, "approve", owner, confirmationToken, null, decisionOrigin);
+      const [event] = store.pendingDecisionDeliveries();
+      assert(event);
+      store.recordDecisionDelivery(event.audit_id, false);
+      const outboxDrain = t.mock.method(store, "pendingDecisionDeliveries");
+      const inboxDrain = t.mock.method(store, "pruneExpiredLaneInboxBodies");
+      const evaluate = t.mock.method(store, "recordControlModelAdvisories");
+      t.mock.timers.enable({ apis: ["setInterval"] });
+      const server = await startPlatformApiServer({ store, socketPath, ownerSubPinPath: pinPath,
+        controlModelIntervalMs: 1_000, fetchAccessJwks: auth.options.fetchJwks, env: {
+          ...auth.env, XDG_CONFIG_HOME: directory, XDG_STATE_HOME: directory,
+          OSTROM_AUTOMATION_HOLD: "1", OSTROM_INBOX_ROUTER_ENABLED: "1",
+          OSTROM_M4_OWNER_EMAILS: decisionOwner.email, OSTROM_M4_OWNER_SUB: ownerConfigured ? decisionOwner.sub : undefined,
+          OSTROM_M4_CHIEF_PM_SESSION_ID: "fixture-chief", OSTROM_M4_CHIEF_PM_ENVIRONMENT_ID: "fixture-environment",
+        } });
+      try {
+        const client = new PlatformApiClient(socketPath);
+        assert.deepEqual(await client.request("GET", "/v1/health"), { ok: true });
+        const decision = store.createDecision(entry);
+        const request = JSON.stringify({ decisionId: decision.id, action: "decision_approve" });
+        const confirmationPath = "/v1/m4/confirmations";
+        const denied = await rawPost(socketPath, confirmationPath, request, undefined, decisionWriteHeaders);
+        assert.equal(denied.status, 401);
+        assert.equal(existsSync(pinPath), false);
+
+        const headers = { ...decisionWriteHeaders,
+          "cf-access-jwt-assertion": auth.assertion(decisionOwner.email, { sub: decisionOwner.sub }) };
+        const confirmed = await rawPost(socketPath, confirmationPath, request, undefined, headers);
+        const token = m4Response<{ confirmationToken: string }>(confirmed);
+        const resolved = await rawPost(socketPath, `/v1/m4/decisions/${decision.id}/resolve`,
+          JSON.stringify({ action: "approve", ...token }), undefined, headers);
+        assert.equal(resolved.status, 200);
+        if (!ownerConfigured) assert.equal(readFileSync(pinPath, "utf8"), decisionOwner.sub + "\n");
+
+        t.mock.timers.tick(60_000);
+        assert.deepEqual(await client.request("GET", "/v1/control-model/advisories"), []);
+        assert.equal(evaluate.mock.callCount(), 0);
+        assert.equal(outboxDrain.mock.callCount(), 0);
+        assert.equal(inboxDrain.mock.callCount(), 0);
+        assert.equal(store.verifyDecisionAudit(event.audit_id)?.delivery_status, "pending_retry");
+        const fresh = store.pendingDecisionDeliveries().find(({ decision_id }) => decision_id === decision.id);
+        assert(fresh);
+        assert.equal(store.verifyDecisionAudit(fresh.audit_id)?.delivery_status, "pending");
+      } finally {
+        await server.close();
+      }
+    });
+  }
 });
 
 test("an existing private owner pin wins an exclusive-create race and survives restart", async (t) => {
