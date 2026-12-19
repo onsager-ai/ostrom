@@ -987,6 +987,56 @@ test("the daemon serves requests during initial owner interaction collection and
   assert.deepEqual(JSON.parse(persisted.stdout), [lane]);
 });
 
+test("the daemon serves health and writes during a startup automation hold", async (t) => {
+  const directory = mkdtempSync(join(tmpdir(), "ostrom-serve-hold-"));
+  const dbPath = join(directory, "platform.sqlite");
+  const socketPath = join(directory, "api.sock");
+  const hostsPath = join(directory, "hosts.json");
+  writeFileSync(hostsPath, JSON.stringify({ hosts: [
+    { id: "fixture-host", label: "Fixture", mcpUrl: "http://127.0.0.1:1/mcp" },
+  ] }));
+  const store = PlatformStore.open(dbPath);
+  try {
+    store.createDecision({ title: "Misrouted approval", authority: "chief_pm", category: "release",
+      urgency: "blocking_today", recommendation: "Review", requestedBy: "fixture" });
+  } finally {
+    store.close();
+  }
+  const script = fileURLToPath(new URL("./ostrom-cli.ts", import.meta.url));
+  const child = spawn(process.execPath, [script, "daemon", "serve", "--db", dbPath, "--socket", socketPath,
+    "--hosts-config", hostsPath, "--tokens-dir", directory, "--json"], {
+    stdio: ["ignore", "pipe", "pipe"],
+    env: { XDG_CONFIG_HOME: directory, XDG_STATE_HOME: directory, OSTROM_AUTOMATION_HOLD: "1" },
+  });
+  const exited = once(child, "exit");
+  t.after(async () => {
+    try {
+      if (child.exitCode === null && child.signalCode === null) child.kill("SIGKILL");
+      await exited;
+    } finally {
+      rmSync(directory, { recursive: true, force: true });
+    }
+  });
+  let stderr = "";
+  child.stderr.setEncoding("utf8");
+  child.stderr.on("data", (chunk: string) => { stderr += chunk; });
+  const ready = await Promise.race([
+    once(child.stdout, "data").then(([chunk]) => String(chunk)),
+    exited.then(() => { throw new Error(`serve exited before listening: ${stderr}`); }),
+  ]);
+  assert.deepEqual(JSON.parse(ready), { socketPath });
+  const client = new PlatformApiClient(socketPath);
+  assert.deepEqual(await client.request("GET", "/v1/health"), { ok: true });
+  const lane = await client.request<Lane>("POST", "/v1/lanes", { slug: "fixture", name: "Fixture" });
+  assert.equal(lane.slug, "fixture");
+  assert.deepEqual(await client.request("GET", "/v1/hosts"), []);
+  assert.deepEqual(await client.request("GET", "/v1/policy/events?rule=authority_routing"), []);
+  child.kill("SIGTERM");
+  assert.deepEqual(await exited, [0, null]);
+  assert.match(stderr, /Platform automation is held/);
+  assert.equal(existsSync(socketPath), false);
+});
+
 test("ostrom spend record-digest-cost accepts UTF-8 JSON from stdin and fails on input or API errors", async (t) => {
   const dir = mkdtempSync(join(tmpdir(), "ostrom-spend-digest-"));
   const socket = join(dir, "platform.sock");

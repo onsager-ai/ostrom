@@ -24,7 +24,7 @@ import {
 import { spendMethodShares } from "./dashboard-spend.ts";
 import { ConnectorError, ConnectorHub, parseConnectorListen, startConnectorEdgeServer } from "./connector-edge.ts";
 import { loadOrCreateServerSigningKey, sha256Hex } from "./connector-protocol.ts";
-import { defaultConnectorT3TokenPath, loadLaneDisplayMetadata } from "./config.ts";
+import { defaultConnectorT3TokenPath, loadLaneDisplayMetadata, platformAutomationHeld } from "./config.ts";
 import { defaultLocalT3Url, readPrivateConnectorFile } from "./connector-state.ts";
 import { readControlModelHealth, recordControlModelEvaluation } from "./control-model-health.ts";
 import { controlModelWindowMs } from "./control-model-rules.ts";
@@ -1375,6 +1375,7 @@ export async function startPlatformApiServer({
   controlModelIntervalMs?: number;
   ownerSubPinPath?: string;
 }): Promise<PlatformApiServer> {
+  const automationHeld = platformAutomationHeld(env);
   let laneDisplayMetadata: Awaited<ReturnType<typeof loadLaneDisplayMetadata>>;
   try {
     laneDisplayMetadata = await loadLaneDisplayMetadata(env);
@@ -1504,7 +1505,7 @@ export async function startPlatformApiServer({
   let decisionOutbox: ReturnType<typeof startDecisionOutbox> | undefined;
   let laneInboxRouter: ReturnType<typeof startLaneInboxRouter> | undefined;
   function startOutbox() {
-    if (decisionOutbox === undefined && externalInboxTrialOwner === undefined && policy.ownerSub) {
+    if (!automationHeld && decisionOutbox === undefined && externalInboxTrialOwner === undefined && policy.ownerSub) {
       decisionOutbox = startDecisionOutbox(store, {
         threadId: env["OSTROM_M4_CHIEF_PM_SESSION_ID"]?.trim() || null,
         environmentId: env["OSTROM_M4_CHIEF_PM_ENVIRONMENT_ID"]?.trim() || null,
@@ -1514,7 +1515,8 @@ export async function startPlatformApiServer({
     }
   }
   function startInboxRouter() {
-    if (laneInboxRouter === undefined && externalInboxTrialOwner === undefined && env["OSTROM_INBOX_ROUTER_ENABLED"] === "1") {
+    if (!automationHeld && laneInboxRouter === undefined && externalInboxTrialOwner === undefined
+      && env["OSTROM_INBOX_ROUTER_ENABLED"] === "1") {
       laneInboxRouter = startLaneInboxRouter(store, {
         t3Url: env["OSTROM_T3_URL"] ?? defaultLocalT3Url,
         tokenPath: env["OSTROM_T3_TOKEN_PATH"] ?? defaultConnectorT3TokenPath(env),
@@ -1814,7 +1816,7 @@ export async function startPlatformApiServer({
     startOutbox();
     startInboxRouter();
     let pendingEvaluation: Promise<void> | undefined;
-    const advisoryTimer = controlModelIntervalMs > 0 ? setInterval(() => {
+    const advisoryTimer = !automationHeld && controlModelIntervalMs > 0 ? setInterval(() => {
       if (pendingEvaluation !== undefined) return;
       pendingEvaluation = controlModelSources(new Date(now()), readouts, semonSpendClient.configured ? semonSpendClient : undefined)
         .then((sources) => { recordControlModelEvaluation(store, sources); })

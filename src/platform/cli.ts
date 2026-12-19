@@ -28,7 +28,7 @@ import { isCheckpointForRef } from "./checkpoint-validation.ts";
 import { remoteHttpTransport, remoteTransport } from "./cli-transport.ts";
 import type { SshRunner } from "./cli-transport.ts";
 import { defaultConnectorT3TokenPath, defaultHostsConfigPath, loadAdoptionProducts, loadAdoptionTokens,
-  loadPlatformDisplayConfig, loadPlatformHosts, loadTrackedRepos } from "./config.ts";
+  loadPlatformDisplayConfig, loadPlatformHosts, loadTrackedRepos, platformAutomationHeld } from "./config.ts";
 import type { PlatformT3Host } from "./config.ts";
 import { defaultLocalT3Url } from "./connector-state.ts";
 import { authorizeConnectorT3, defaultT3OAuthTimeoutMs, revokeConnectorT3Token } from "./connector-t3-oauth.ts";
@@ -1087,6 +1087,12 @@ async function serve(dbPath: string, socketPath: string, hosts: readonly Platfor
     const server = await startPlatformApiServer({ store, socketPath, env, ...listeners });
     let supervisor: T3HostSupervisor | undefined;
     try {
+      const onListening = () => started(server.httpUrl);
+      if (platformAutomationHeld(env)) {
+        factory.log("Platform automation is held (OSTROM_AUTOMATION_HOLD=1)");
+        await waitForShutdown(onListening);
+        return;
+      }
       if (hosts !== undefined) supervisor = new T3HostSupervisor(store, hosts, { tokensDir });
       const spend = semonBin === undefined ? undefined : new SemonCliSpendSource(semonBin);
       let nextGitHubPoll = 0;
@@ -1094,7 +1100,7 @@ async function serve(dbPath: string, socketPath: string, hosts: readonly Platfor
       const mergeBackoff = new RepoSyncBackoff(factory.repoMergePollIntervalMs);
       let nextOwnerInteractionPoll = 0;
       let ownerInteractionBounds: OwnerInteractionBounds | undefined;
-      await waitForShutdown(() => started(server.httpUrl), async (signal) => {
+      await waitForShutdown(onListening, async (signal) => {
         const observe = () => evaluatePolicyAndHealth(store, { now: new Date() });
         observe();
         const now = Date.now();
