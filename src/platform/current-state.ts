@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import type { PlatformStore } from "./store.ts";
 import type { Agent, Decision, Lane, LaneCheckpoint, Run } from "./types.ts";
 
@@ -14,6 +15,7 @@ export type CurrentStateEntityCoverage = { represented: boolean; observedCount: 
 export type CurrentStateAudit = {
   schema: "ostrom.current-state/v1";
   generatedAt: string;
+  revision: string;
   lanes: { lane: Lane; decisions: Decision[]; checkpoints: LaneCheckpoint[]; activeRuns: Run[] }[];
   activeLaneCount: number;
   activeRunCount: number;
@@ -24,6 +26,23 @@ export type CurrentStateAudit = {
   gaps: CurrentStateGap[];
   entityCoverage: { workItem: CurrentStateEntityCoverage; assignment: CurrentStateEntityCoverage; runEvent: CurrentStateEntityCoverage };
 };
+
+type CurrentStateWithoutRevision = Omit<CurrentStateAudit, "revision">;
+
+function stableValue(value: unknown): unknown {
+  if (Array.isArray(value)) return value.map(stableValue);
+  if (value !== null && typeof value === "object") {
+    return Object.fromEntries(Object.entries(value)
+      .filter(([key]) => key !== "generatedAt")
+      .sort(([left], [right]) => left.localeCompare(right))
+      .map(([key, entry]) => [key, stableValue(entry)]));
+  }
+  return value;
+}
+
+function revisionFor(state: CurrentStateWithoutRevision): string {
+  return createHash("sha256").update(JSON.stringify(stableValue(state))).digest("hex");
+}
 
 function validTimestamp(value: string | null): number | null {
   if (value === null) return null;
@@ -123,19 +142,22 @@ export function readCurrentStateAudit(store: PlatformStore, now = new Date()): C
   const multiRunLanes = [...laneRunCounts.values()].filter((count) => count > 1).length;
   const currentLanes = lanes.map((lane) => ({
     lane,
-    decisions: effectiveDecisions.filter((decision) => decision.laneId === lane.id),
-    checkpoints: checkpointsByLane.get(lane.id) ?? [],
-    activeRuns: activeRuns.filter((run) => laneForRun(run, agents) === lane.id),
-  }));
-  return {
+    decisions: effectiveDecisions.filter((decision) => decision.laneId === lane.id).sort((a, b) => a.id.localeCompare(b.id)),
+    checkpoints: (checkpointsByLane.get(lane.id) ?? []).sort((a, b) => a.id.localeCompare(b.id)),
+    activeRuns: activeRuns.filter((run) => laneForRun(run, agents) === lane.id).sort((a, b) => a.id.localeCompare(b.id)),
+  })).sort((a, b) => a.lane.id.localeCompare(b.lane.id));
+  const state: CurrentStateWithoutRevision = {
     schema: "ostrom.current-state/v1", generatedAt: now.toISOString(), lanes: currentLanes,
     activeLaneCount: lanes.length, activeRunCount: activeRuns.length, effectiveDecisionCount: effectiveDecisions.length,
     currentCheckpointCount: checkpoints.reduce((count, lane) => count + lane.checkpoints.length, 0),
-    globalDecisions: effectiveDecisions.filter(({ laneId }) => laneId === null), unassignedRuns, gaps,
+    globalDecisions: effectiveDecisions.filter(({ laneId }) => laneId === null).sort((a, b) => a.id.localeCompare(b.id)),
+    unassignedRuns: [...unassignedRuns].sort((a, b) => a.id.localeCompare(b.id)),
+    gaps: [...gaps].sort((a, b) => `${a.kind}:${a.recordId}`.localeCompare(`${b.kind}:${b.recordId}`)),
     entityCoverage: {
       workItem: { represented: false, observedCount: activeRuns.length, reason: `No work_item relation exists. ${activeRuns.length} active runs and ${multiRunLanes} lanes with multiple active runs were observed.` },
       assignment: { represented: false, observedCount: activeRuns.length, reason: "Accountability is inferred from lane ownership and agent membership." },
       runEvent: { represented: false, observedCount: totalRunCount, reason: "Run stores only its latest state, so source observation history is not represented." },
     },
   };
+  return { ...state, revision: revisionFor(state) };
 }

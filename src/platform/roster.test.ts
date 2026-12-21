@@ -102,6 +102,7 @@ test("current-state audit keeps current projections separate from historical evi
   assert.equal(audit.lanes[0]?.lane.id, lane.id);
   assert.equal(audit.lanes[0]?.decisions.length, 1);
   assert.equal(audit.activeRunCount, 1);
+  assert.match(audit.revision, /^[0-9a-f]{64}$/);
   assert.equal(audit.effectiveDecisionCount, 1);
   assert(audit.gaps.some(({ kind, recordId }) => kind === "lane_owner_missing" && recordId === lane.id));
   assert(audit.gaps.some(({ kind, recordId }) => kind === "stale_active_run" && recordId === "stale-current-run"));

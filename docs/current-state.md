@@ -27,12 +27,15 @@ existing tables and treats them as evidence sources.
   checkpoints without changing the historical tables.
 - `GET /v1/current-state` exposes the audit through the existing authenticated read boundary.
 - `asOf=ISO_TIMESTAMP` lets local and service readers use the same clock during shadow comparison.
+- `revision` is a deterministic SHA-256 fingerprint of the current projection. It lets shadow
+  readers reject a comparison when the two stores do not describe the same snapshot.
 - Global decisions and runs without an active lane are returned in explicit buckets.
 
 The existing history endpoints remain available. A later API revision can make these projections
 the default once callers have migrated to the current-state contract.
 
-The response is versioned as `ostrom.current-state/v1`. Permission labels remain internal
+The response is versioned as `ostrom.current-state/v1`. `asOf` controls the observation clock and
+does not reconstruct historical rows. Permission labels remain internal
 implementation details. The API-facing model is a tier, a binding and an operation.
 
 ## Phase 3 data-gap decision

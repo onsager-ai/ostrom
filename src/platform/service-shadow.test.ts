@@ -5,7 +5,7 @@ import { compareCurrentState } from "./service-shadow.ts";
 import type { CurrentStateAudit } from "./current-state.ts";
 
 const state = (activeRunCount = 1): CurrentStateAudit => ({
-  schema: "ostrom.current-state/v1", generatedAt: "2026-12-20T00:00:00Z", activeLaneCount: 1,
+  schema: "ostrom.current-state/v1", generatedAt: "2026-12-20T00:00:00Z", revision: "revision-1", activeLaneCount: 1,
   activeRunCount, effectiveDecisionCount: 1, currentCheckpointCount: 1,
   lanes: [{
     lane: { id: "lane-1", slug: "lane-1", name: "Lane", status: "active", ownerAgentId: "agent-1", priorityRank: 1,

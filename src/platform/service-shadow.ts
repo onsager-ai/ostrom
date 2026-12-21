@@ -10,6 +10,7 @@ function sortById<T extends { id: string }>(rows: readonly T[]): T[] {
 function comparable(state: CurrentStateAudit): Record<string, unknown> {
   return {
     schema: state.schema,
+    revision: state.revision,
     activeLaneCount: state.activeLaneCount,
     activeRunCount: state.activeRunCount,
     effectiveDecisionCount: state.effectiveDecisionCount,
