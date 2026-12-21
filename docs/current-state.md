@@ -29,6 +29,8 @@ existing tables and treats them as evidence sources.
 - `asOf=ISO_TIMESTAMP` lets local and service readers use the same clock during shadow comparison.
 - `revision` is a deterministic SHA-256 fingerprint of the current projection. It lets shadow
   readers reject a comparison when the two stores do not describe the same snapshot.
+- `ostrom current state --json` emits the complete projection. It is exempt from the CLI's ordinary
+  20 KiB read cap because truncation would make a shadow comparison unsafe.
 - Global decisions and runs without an active lane are returned in explicit buckets.
 
 The existing history endpoints remain available. A later API revision can make these projections
