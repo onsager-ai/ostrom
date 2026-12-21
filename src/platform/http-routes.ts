@@ -13,6 +13,7 @@ export const loopbackRoutes: Readonly<Partial<Record<string, LoopbackAccess>>> =
   "GET /v1/checkpoints": "read",
   "GET /v1/control-model/advisories": "read",
   "GET /v1/control-model/health": "read",
+  "GET /v1/current-state": "read",
   "GET /v1/dashboard": "read",
   "GET /v1/dashboard/recent": "socket-only",
   "GET /v1/decisions": "read",

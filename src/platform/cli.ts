@@ -49,6 +49,7 @@ import { defaultStatusStateDir, mintStatusApproval, statusPublicOrigin } from ".
 import { PlatformNotFoundError, PlatformStore } from "./store.ts";
 import { T3HostSupervisor } from "./t3-supervisor.ts";
 import type { AdoptionSummary, ControlModelAdvisoryRecord, ControlModelEvaluationResult, ControlModelHealthSnapshot, ControlModelRuleEvaluation, DecisionAudit, DecisionVerification, Goal, Lane, LaneCheckinResponse, PeersMarkdownResponse, GitHubPrCheck, Run, T3ThreadPr, LaneCheckpoint, JsonValue, OwnerInteractionRollupInput } from "./types.ts";
+import type { CurrentStateAudit } from "./current-state.ts";
 
 const { commands, aliases, remoteCommands, renderUsage: usage } = buildCliRegistry();
 
@@ -847,6 +848,10 @@ async function execute(call: Call, command: string, operand: string, flags: Map<
       });
       return { data, text: tsv([header, ...rows]) };
     }
+    case "current state": {
+      const data = await call("GET", withQuery("/v1/current-state", { asOf: optional("as-of") })) as CurrentStateAudit;
+      return { data };
+    }
     case "lane nudges":
       return { data: await call("GET", withQuery("/v1/lanes/nudges", { silentHours: optional("silent-hours"), limit })) };
     case "roster peers": {
@@ -1577,7 +1582,7 @@ async function runCli(argv: readonly string[], program: "ostrom" | "ostrom-platf
         result = await execute(call, command, operand, flags, stdin, env);
       }
       const isRead = result.read || readCommands.has(command);
-      const completeOutput = command === "lane checkin" || command === "roster peers"
+      const completeOutput = command === "lane checkin" || command === "current state" || command === "roster peers"
         || (json && (command === "control-model health" || command === "eta report"
           || command === "product list" || command === "product show" || command === "plan list" || command === "plan show"));
       const bounded = isRead && !completeOutput && !flags.has("--full") && !flags.has("--limit");

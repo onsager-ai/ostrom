@@ -13,6 +13,7 @@ import { loadPlatformDisplayConfig } from "./config.ts";
 import { hostMetricsReader, type HostMetricsReadout } from "./host-metrics.ts";
 import type { readLaneDetail } from "./lane-detail.ts";
 import { createOperatorMcpHandler } from "./mcp.ts";
+import { listCurrentCheckpoints, listEffectiveDecisions, readCurrentStateAudit } from "./current-state.ts";
 import { runOstromCli } from "./ostrom-cli.ts";
 import { PlatformStore, t3AgentId } from "./store.ts";
 import type { CapabilityWriteAuditEntry, Lane, LaneCheckinResponse, LaneNudgesResponse, PeersMarkdownResponse, ThreadContextMetric } from "./types.ts";
@@ -77,6 +78,61 @@ test("operator MCP keeps roster reads available while writes are disabled by def
   } finally {
     store.close();
   }
+});
+
+test("current-state audit keeps current projections separate from historical evidence", async (t) => {
+  const { store, client, cliJson, setClock } = await fixture(t);
+  const lane = store.createLane({ slug: "fixture-current", name: "Current fixture", role: "lane" });
+  setClock(48);
+  store.upsertAgent({ id: "missing-agent", hostId: "fixture-host", connectorKind: "t3", role: "worker",
+    externalRef: "fixture-agent", label: "Fixture agent", status: "idle" });
+  store.upsertRun({ id: "stale-current-run", agentId: "missing-agent", laneId: lane.id, connectorKind: "t3",
+    hostId: "fixture-host", externalRunRef: "fixture-run", status: "running" });
+  setClock(0);
+  store.createDecision({ authority: "owner", category: "direction", urgency: "digest", title: "Current decision",
+    recommendation: "Keep", requestedBy: "fixture-manager", laneId: lane.id });
+  store.createDecision({ authority: "owner", category: "direction", urgency: "digest", title: "Rejected history",
+    recommendation: "Stop", requestedBy: "fixture-manager", laneId: lane.id });
+  const rejected = store.listDecisions({ laneId: lane.id }).find(({ title }) => title === "Rejected history");
+  assert(rejected);
+  store.answerDecision(rejected.id, { status: "rejected", decidedBy: "fixture-manager", answer: null });
+
+  const audit = readCurrentStateAudit(store, new Date("2026-12-20T00:00:00Z"));
+  assert.equal(audit.activeLaneCount, 1);
+  assert.equal(audit.lanes[0]?.lane.id, lane.id);
+  assert.equal(audit.lanes[0]?.decisions.length, 1);
+  assert.equal(audit.activeRunCount, 1);
+  assert.equal(audit.effectiveDecisionCount, 1);
+  assert(audit.gaps.some(({ kind, recordId }) => kind === "lane_owner_missing" && recordId === lane.id));
+  assert(audit.gaps.some(({ kind, recordId }) => kind === "stale_active_run" && recordId === "stale-current-run"));
+  const malformed = { ...store.listDecisions({ laneId: lane.id })[0]!, expiresAt: "not-a-timestamp" };
+  const malformedStore = { listLanes: () => [lane], listDecisions: () => [malformed] } as unknown as import("./store.ts").PlatformStore;
+  assert.deepEqual(listEffectiveDecisions(malformedStore, new Date("2026-12-20T00:00:00Z")), []);
+  assert.equal(audit.entityCoverage.workItem.represented, false);
+  assert.deepEqual(listCurrentCheckpoints(store), []);
+  assert.equal(listEffectiveDecisions(store, new Date("2026-12-20T00:00:00Z"), lane.id).length, 1);
+  const api = await client.request<{ effectiveDecisionCount: number }>("GET", "/v1/current-state");
+  assert.equal(typeof api.effectiveDecisionCount, "number");
+  const asOf = await client.request<{ generatedAt: string }>("GET", "/v1/current-state?asOf=2026-12-20T00:00:00Z");
+  assert.equal(asOf.generatedAt, "2026-12-20T00:00:00.000Z");
+  await assert.rejects(client.request("GET", "/v1/current-state?asOf=invalid"), { status: 400 });
+  assert.equal((await cliJson<{ activeLaneCount: number }>("current", "state")).activeLaneCount, 1);
+  assert.equal((await cliJson<{ generatedAt: string }>("current", "state", "--as-of", "2026-12-20T00:00:00Z")).generatedAt, "2026-12-20T00:00:00.000Z");
+});
+
+test("current-state checkpoints use the latest active row per kind", async (t) => {
+  const { store } = await fixture(t);
+  const active = store.setLaneRoster("fixture-current-checkpoint", { name: "Current checkpoint", ...coordinates("checkpoint-thread") });
+  const paused = store.setLaneRoster("fixture-paused-checkpoint", { name: "Paused checkpoint", status: "paused", ...coordinates("paused-thread") });
+  store.upsertAgent({ id: active.ownerAgentId!, hostId: active.ownerHost!, connectorKind: "t3", role: "manager",
+    externalRef: "fixture-env/checkpoint-thread", label: active.name, status: "idle" });
+  store.upsertAgent({ id: paused.ownerAgentId!, hostId: paused.ownerHost!, connectorKind: "t3", role: "manager",
+    externalRef: "fixture-env/paused-thread", label: paused.name, status: "idle" });
+  store.addCheckpointAsOwner("checkpoint-thread", { kind: "status", summary: "Current status" });
+  store.addCheckpointAsOwner("paused-thread", { kind: "status", summary: "Paused status" });
+  const current = listCurrentCheckpoints(store);
+  assert.deepEqual(current.map(({ laneSlug }) => laneSlug), ["fixture-current-checkpoint"]);
+  assert.deepEqual(Object.keys(current[0]!.checkpoints[0]!).includes("row_number"), false);
 });
 
 test("roster upserts share owner resolution, validation and write audit across CLI, HTTP and MCP", async (t) => {
