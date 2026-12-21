@@ -64,6 +64,28 @@ checkout with `git merge --ff-only`, then restarts selected units and checks hea
 `OSTROM_DEPLOY_SSH` to the configured SSH destination for a remote platform host. If promotion
 fails after checkout changes, rollback uses the printed prior commit and database backup.
 
+### Platform maintenance hold
+
+Set `OSTROM_AUTOMATION_HOLD=1` in the environment of `ostrom-platform serve` and start the
+service with that setting. For systemd, use a service drop-in with
+`Environment=OSTROM_AUTOMATION_HOLD=1` in its `[Service]` section. The service reads the setting
+at startup and logs `Platform automation is held (OSTROM_AUTOMATION_HOLD=1)`. Verify that log
+and the usual authenticated API and health checks.
+
+The hold skips decision outbox processing, lane inbox routing, T3 host supervision, PR check
+and merged PR polling, owner interaction collection, spend snapshot refresh, and automatic
+policy, health, and advisory evaluations. This includes the first tick and the outbox start
+normally triggered by a verified owner pin. Pending and retryable deliveries remain stored.
+
+Authentication, owner pinning, and authorized API requests remain available. Manual writes can
+still record decisions or queue notices. Manual evaluations and request-driven reads or actions
+can still contact upstream services. Separate processes and timers, including the legacy ticket
+daemon and connector daemons, need their own controls. Messages already accepted by a destination
+can still take effect.
+
+Review pending deliveries and reconcile any uncertain prior attempts before clearing the setting
+and restarting. Normal startup can process the backlog immediately.
+
 See [Architecture](architecture.md) for the deployment flow and service boundaries.
 
 `ostromd` is a user service. Install the CLI and daemon from a checkout with `npm link`
