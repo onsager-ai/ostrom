@@ -1,4 +1,5 @@
 import { ownerLineRule } from "./checkpoint-validation.ts";
+import { accessDescriptor, type AccessDescriptor } from "./access-model.ts";
 import { digestWindows } from "./digest.ts";
 import { hayekDeepRequestsPath } from "./hayek-routes.ts";
 import { productItemPath, productsPath } from "./product-read-routes.ts";
@@ -44,7 +45,7 @@ interface ScopedException { exception: ExceptionId; reason: string }
 type Digit = 0 | 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9;
 export type CapabilityId = `CAP-0${Exclude<Digit, 0>}` | `CAP-${1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9}${Digit}` | `CAP-1${Digit}${Digit}`;
 export type CapabilityMethod = "GET" | "POST" | "PUT" | "PATCH" | "DELETE";
-type Permission = "public_status" | "authenticated_reader" | "lane_owner" | "lane_writer" | "operator_socket" | "verified_owner" | "hayek_service_token";
+export type Permission = "public_status" | "authenticated_reader" | "lane_owner" | "lane_writer" | "operator_socket" | "verified_owner" | "hayek_service_token";
 
 export type JsonSchema = true | {
   description?: string;
@@ -106,6 +107,7 @@ export interface Capability {
   domain: string;
   mode: "read" | "write";
   permission: Permission;
+  access: AccessDescriptor;
   description: string;
   inputSchema: InputSchema;
   cli: CliCapability | ScopedException;
@@ -165,10 +167,10 @@ function capability(
     destructive?: true; idempotent?: true; openWorld?: true;
   }) = {},
 ): Capability {
-  if ("exception" in mcp) return { id, name, domain, mode, permission, description, inputSchema, cli, http, ui, mcp };
+  if ("exception" in mcp) return { id, name, domain, mode, permission, access: accessDescriptor(permission, mode), description, inputSchema, cli, http, ui, mcp };
   const { destructive = false, idempotent = mode === "read", openWorld = false, ...tool } = mcp;
   return {
-    id, name, domain, mode, permission, description, inputSchema, cli, http, ui,
+    id, name, domain, mode, permission, access: accessDescriptor(permission, mode), description, inputSchema, cli, http, ui,
     mcp: { tool: name, ...tool, annotations: {
       readOnlyHint: mode === "read", destructiveHint: destructive, idempotentHint: idempotent, openWorldHint: openWorld,
     } },
@@ -682,6 +684,10 @@ export const capabilities: readonly Capability[] = [
       objective: str, scopeRefs: list(str), keyResults: list({ type: "object" }) },
     ["lane", "weekStart", "expectedRevisionId", "author", "requestId", "changeReason", "objective", "keyResults"]),
     { exception: "E26", reason: scopedExceptions.E26.reason }),
+  capability("CAP-121", "current_state", "Lanes", "read", "authenticated_reader",
+    "Read the canonical current-state audit and data-gap report.",
+    cli("current state", 0, "as-of", "current state [--as-of ISO_TIMESTAMP]", { remote: true }),
+    { method: "GET", path: "/v1/current-state" }, plannedUi, schema({ as_of: str }, []), { queryNames: { as_of: "asOf" } }),
 ];
 
 interface LifecycleCommand {
@@ -837,8 +843,8 @@ export function renderCapabilityReferenceMarkdown() {
   const scorecard = capabilityScorecard().map(({ surface, covered, eligible, scoped }) =>
     `| ${{ cli: "CLI", mcp: "Operator MCP", http: "HTTP API", ui: "UI" }[surface]} | ${covered}/${eligible} | ${scoped} |`);
   const rows = capabilities.map((entry) => {
-    const { id, domain, name, mode, permission, description, cli, mcp, http, ui } = entry;
-    return `| ${id} | ${domain} | ${label(name)} | ${mode} | ${label(permission)} | ${cell(description)} | ${"exception" in cli ? cli.exception : cli.syntax.split("\n").map(label).join("<br>")} | ${"exception" in mcp ? mcp.exception : label(mcp.tool)} | ${"exception" in http ? http.exception : capabilityRoutes(http).map(({ method, path }) => label(`${method} ${path}`)).join("<br>")} | ${"surface" in ui ? cell(ui.surface) : ui.exception ?? ui.status} |`;
+    const { id, domain, name, mode, permission, access, description, cli, mcp, http, ui } = entry;
+    return `| ${id} | ${domain} | ${label(name)} | ${mode} | ${label(permission)} | ${access.tier} | ${access.binding} | ${access.operation} | ${cell(description)} | ${"exception" in cli ? cli.exception : cli.syntax.split("\n").map(label).join("<br>")} | ${"exception" in mcp ? mcp.exception : label(mcp.tool)} | ${"exception" in http ? http.exception : capabilityRoutes(http).map(({ method, path }) => label(`${method} ${path}`)).join("<br>")} | ${"surface" in ui ? cell(ui.surface) : ui.exception ?? ui.status} |`;
   });
   return [
     "# Platform capability reference", "",
@@ -898,8 +904,8 @@ export function renderCapabilityReferenceMarkdown() {
     "",
     "To roll back to a v51 daemon, stop the daemon and back up the database. Run `DELETE FROM platform_schema_version WHERE version = 52;` before starting v51. Keep the key registry and audit columns in place. Reapplying v52 preserves the keys and attribution history.",
     "", "## Capabilities", "",
-    "| ID | Domain | Name | Mode | Permission | Description | CLI | Operator MCP | HTTP API | UI |",
-    "| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |", ...rows, "",
+    "| ID | Domain | Name | Mode | Permission | Tier | Binding | Operation | Description | CLI | Operator MCP | HTTP API | UI |",
+    "| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |", ...rows, "",
     "## External OAuth MCP tools", "", "| Tool | Description |", "| --- | --- |",
     ...mcpToolDefinitions("public_status").map(({ name, description }) => `| ${label(name)} | ${cell(description)} |`), "",
     "## Lifecycle and compatibility commands", "", "| CLI | Description | Scope |", "| --- | --- | --- |",

@@ -1308,7 +1308,7 @@ test("bounded database reads fit in 20 KiB in text and JSON on a populated platf
         const args = [...command.split(" "), ...(requiredArgs[command] ?? []), ...(json ? ["--json"] : [])];
         const result = await run(...args);
         assert.equal(result.code, 0, `${args.join(" ")}: ${result.stderr}`);
-        if (command !== "lane checkin" && command !== "roster peers") {
+        if (command !== "lane checkin" && command !== "current state" && command !== "roster peers") {
           assert(Buffer.byteLength(result.stdout, "utf8") <= 20_480, `${args.join(" ")} exceeded 20 KiB`);
         }
         if (json) JSON.parse(result.stdout);

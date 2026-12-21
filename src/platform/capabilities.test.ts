@@ -11,6 +11,7 @@ import {
   buildCliRegistry, callerIdentityFields, capabilities, capabilityRoutes, httpExceptions, lifecycleCommands,
   matchCapabilityWrite, mcpToolDefinitions, renderCapabilityReferenceMarkdown, resolveCapabilityRoute, scopedExceptions,
 } from "./capabilities.ts";
+import { accessForCapability } from "./access-model.ts";
 import { runPlatformCli } from "./cli.ts";
 import { hayekRouteMethod } from "./hayek-routes.ts";
 import { loopbackAccess, loopbackRoutes } from "./http-routes.ts";
@@ -23,10 +24,20 @@ import type { Announcement, Decision, Goal, LaneCheckpoint } from "./types.ts";
 const operatorTools = mcpToolDefinitions("operator");
 const publicTools = mcpToolDefinitions("public_status");
 
+test("access descriptors preserve the proof required by each permission", () => {
+  for (const capability of capabilities) {
+    assert.deepEqual(capability.access, accessForCapability(capability), capability.id);
+    assert(capability.access.proof, capability.id);
+    if (capability.permission === "lane_owner") assert.equal(capability.access.proof, "lane-caller");
+    if (capability.permission === "lane_writer") assert.equal(capability.access.proof, "lane-token");
+    if (capability.permission === "operator_socket") assert.equal(capability.access.proof, "local-socket");
+  }
+});
+
 test("all capability IDs, schemas, exceptions, and interfaces trace to the registry", async () => {
   assert.deepEqual(capabilities.map(({ id }) => id),
-    Array.from({ length: 120 }, (_, index) => `CAP-${String(index + 1).padStart(2, "0")}`));
-  assert.equal(new Set(capabilities.map(({ name }) => name)).size, 120);
+    Array.from({ length: 121 }, (_, index) => `CAP-${String(index + 1).padStart(2, "0")}`));
+  assert.equal(new Set(capabilities.map(({ name }) => name)).size, 121);
   assert.deepEqual(Object.keys(scopedExceptions), Array.from({ length: 26 }, (_, index) =>
     `E${String(index + 1).padStart(2, "0")}`));
   assert.deepEqual(httpExceptions.filter(({ exception }) => exception === "E25").map(({ method, path }) => [method, path]), [
@@ -71,8 +82,8 @@ test("all capability IDs, schemas, exceptions, and interfaces trace to the regis
     }
   }
 
-  assert.equal(operatorTools.length, 66);
-  assert.equal(new Set(operatorTools.map(({ name }) => name)).size, 66);
+  assert.equal(operatorTools.length, 67);
+  assert.equal(new Set(operatorTools.map(({ name }) => name)).size, 67);
   assert.deepEqual(publicTools.map(({ name }) => name),
     ["status_summary", "list_lanes", "list_open_decisions", "decision_verify", "read_latest_digest"]);
   assert(operatorTools.every(({ name }) => !name.startsWith("control_model_")));
@@ -261,7 +272,7 @@ test("operator MCP shares API data, lane checks, and audited writes", async (t) 
   const lane = store.createLane({ slug: "platform", name: "Platform", ownerAgentId: actor.id });
   const ownerThread = env.T3CODE_THREAD_ID;
   const handle = createOperatorMcpHandler({ socketPath, env });
-  assert.equal(((await handle(rpc("tools/list")) as { result: { tools: unknown[] } }).result.tools).length, 66);
+  assert.equal(((await handle(rpc("tools/list")) as { result: { tools: unknown[] } }).result.tools).length, 67);
   const { call, error } = toolClient(handle);
   const template = { title: "Check parity", authority: "chief_pm", category: "routine", urgency: "digest", recommendation: "Proceed" } as const;
 

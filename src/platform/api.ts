@@ -9,6 +9,7 @@ import { syncFeedPublications, syncKirznerAdoption } from "./adoption.ts";
 import { availabilityReader } from "./availability.ts";
 import { spendRollupPaused } from "./spend-rollup-status.ts";
 import { readBudgetsAndSpend, readSpendSummary } from "./budget-observer.ts";
+import { readCurrentStateAudit } from "./current-state.ts";
 import { readPlatformBuild, unknownBuild, type PlatformBuild } from "./build.ts";
 import { callerIdentityFields, matchCapabilityWrite, routePattern } from "./capabilities.ts";
 import type { CapabilityMethod as Method } from "./capabilities.ts";
@@ -69,7 +70,7 @@ import { createScopeLaneMapper } from "./semon-spend-attribution.ts";
 import { factorySpendQuery, liveDashboardSpend, livePlanSpend, liveSpendReader, projectFactorySpend, spendRanges } from "./semon-spend-view.ts";
 import { SemonPricingPilotValidationError } from "./spend.ts";
 import { semonDashboardPlanSpend, semonPlanSpend, SemonDigestCostValidationError } from "./spend-digest-cost.ts";
-import { DecisionExpiredError, DecisionReplayError, DecisionStateError, M4AuditWriteError, PlatformConflictError, PlatformForbiddenError, PlatformNotFoundError, PlatformValidationError, calendarZone, decodeRouteParam, factoryWindow, isPrivilegedLane, laneWriteNeedsOwner, requireLaneOwnerIdentity, validateSpendFilter } from "./store.ts";
+import { DecisionExpiredError, DecisionReplayError, DecisionStateError, M4AuditWriteError, PlatformConflictError, PlatformForbiddenError, PlatformNotFoundError, PlatformValidationError, calendarZone, decodeRouteParam, factoryWindow, isPrivilegedLane, isoTimestamp, laneWriteNeedsOwner, requireLaneOwnerIdentity, validateSpendFilter } from "./store.ts";
 import type {
   AnswerDecisionInput, CompleteGoalOptions, CreateDecisionInput, CreateLaneInput, PlatformStore,
   MoveLaneInput, PrReadFilter, RecordFrictionInput, SetGoalInput, SupersedeDecisionInput, UpdateLaneInput, UpsertBudgetInput,
@@ -1059,6 +1060,11 @@ async function dispatch(
     }
     const result = store.readLaneNudgeCandidates(options);
     return ok({ ...result, candidates: result.candidates.slice(0, limit) });
+  }
+  if (get && route === "/v1/current-state") {
+    const asOf = query.get("asOf");
+    const now = asOf === null ? new Date(options.now?.() ?? Date.now()) : new Date(isoTimestamp(asOf, "asOf"));
+    return ok(readCurrentStateAudit(store, now));
   }
   if (get && route === rosterPeersPath) {
     const includeDisplay = querySwitch(query, rosterDisplayQuery);

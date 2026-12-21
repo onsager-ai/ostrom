@@ -874,7 +874,7 @@ function optionalFrictionDate(value: unknown, field: string): void {
   }
 }
 
-function isoTimestamp(value: unknown, field: string): string {
+export function isoTimestamp(value: unknown, field: string): string {
   if (typeof value !== "string"
     || !/^\d{4}-\d{2}-\d{2}T(?:[01]\d|2[0-3]):[0-5]\d:[0-5]\d(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})$/.test(value)
     || new Date(`${value.slice(0, 10)}T00:00:00Z`).toJSON()?.slice(0, 10) !== value.slice(0, 10)) {
@@ -3870,6 +3870,25 @@ export class PlatformStore {
       ORDER BY c.created_at DESC, c.id DESC LIMIT ?`, ...params, limit).map(checkpointFromRow);
   }
 
+  listCurrentCheckpoints({ laneSlug, activeOnly = false }: { laneSlug?: string | undefined; activeOnly?: boolean } = {}): LaneCheckpoint[] {
+    const filters: string[] = [];
+    const params: SQLInputValue[] = [];
+    if (laneSlug !== undefined) {
+      pathIdentifier(laneSlug, "lane slug");
+      filters.push("l.slug = ?");
+      params.push(laneSlug);
+    }
+    if (activeOnly) filters.push("l.status = 'active'");
+    return this.all<CheckpointRow>(`WITH ranked AS (
+        SELECT ${checkpointColumns}, row_number() OVER (
+          PARTITION BY c.lane_id, c.kind ORDER BY c.created_at DESC, c.id DESC
+        ) AS row_number
+        FROM lane_checkpoints c JOIN lane l ON l.id = c.lane_id
+        ${filters.length === 0 ? "" : `WHERE ${filters.join(" AND ")}`}
+      ) SELECT id, laneId, laneSlug, laneName, kind, summary, ownerLine, evidenceJson, refId, actorThread, createdAt
+        FROM ranked WHERE row_number = 1 ORDER BY laneSlug, kind`, ...params).map(checkpointFromRow);
+  }
+
   createAnnouncementAsOwner(callerThread: string, {
     title, body, scopeLanes = [], priority = "info", evidence, expiresAt,
   }: CreateAnnouncementInput): Announcement {
@@ -5472,6 +5491,10 @@ export class PlatformStore {
         AND (? IS NULL OR ${resolvedRunLane} = ?)
       ORDER BY coalesce(r.started_at, r.completed_at, r.updated_at) DESC, r.id LIMIT ?`,
     activeFlag, activeFlag, lane?.id ?? null, lane?.id ?? null, limit ?? -1).map(runFromRow);
+  }
+
+  countRuns(): number {
+    return this.get<{ count: number }>("SELECT count(*) AS count FROM run")!.count;
   }
 
   countHealthItems(): { activeRuns: number; pendingDecisions: number; openAlerts: number } {
