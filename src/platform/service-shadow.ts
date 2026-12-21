@@ -20,21 +20,25 @@ function comparable(state: CurrentStateAudit): Record<string, unknown> {
         priorityRank: lane.priorityRank, role: lane.role, ownerHost: lane.ownerHost, ownerEnvId: lane.ownerEnvId,
         ownerThreadId: lane.ownerThreadId, ownerHarness: lane.ownerHarness, group: lane.group,
         parkedReason: lane.parkedReason, projectPaths: lane.projectPaths, repositories: lane.repositories, silentThresholdHours: lane.silentThresholdHours },
-      decisions: sortById(decisions).map(({ id, laneId, authority, category, urgency, title, status, decidedBy, answer, chosenOption, supersededById, expiresAt }) => ({
-        id, laneId, authority, category, urgency, title, status, decidedBy, answer, chosenOption, supersededById, expiresAt,
+      decisions: sortById(decisions).map(({ id, laneId, authority, category, urgency, title, status, requestedBy, recommendation, options, evidence, rationale, decidedBy, answer, chosenOption, followUpGoalId, followUpGoalStatus, supersededById, expiresAt }) => ({
+        id, laneId, authority, category, urgency, title, status, requestedBy, recommendation, options, evidence, rationale,
+        decidedBy, answer, chosenOption, followUpGoalId, followUpGoalStatus, supersededById, expiresAt,
       })),
-      checkpoints: sortById(checkpoints).map(({ id, laneId, kind, summary, ownerLine, evidence, refId, actorThread }) => ({ id, laneId, kind, summary, ownerLine, evidence, refId, actorThread })),
-      activeRuns: sortById(activeRuns).map(({ id, agentId, laneId, connectorKind, hostId, externalRunRef, status, model, failureCount, waitingDetail }) => ({
-        id, agentId, laneId, connectorKind, hostId, externalRunRef, status, model, failureCount, waitingDetail,
+      checkpoints: sortById(checkpoints).map(({ id, laneId, laneSlug, laneName, kind, summary, ownerLine, evidence, refId, actorThread }) => ({
+        id, laneId, laneSlug, laneName, kind, summary, ownerLine, evidence, refId, actorThread,
+      })),
+      activeRuns: sortById(activeRuns).map(({ id, agentId, laneId, connectorKind, hostId, externalRunRef, status, model, failureCount, waitingDetail, semonSessionUid, semonIdentity }) => ({
+        id, agentId, laneId, connectorKind, hostId, externalRunRef, status, model, failureCount, waitingDetail, semonSessionUid, semonIdentity,
       })),
     })),
-    globalDecisions: sortById(state.globalDecisions).map(({ id, laneId, authority, category, urgency, title, status, decidedBy, answer, chosenOption, supersededById, expiresAt }) => ({
-      id, laneId, authority, category, urgency, title, status, decidedBy, answer, chosenOption, supersededById, expiresAt,
+    globalDecisions: sortById(state.globalDecisions).map(({ id, laneId, authority, category, urgency, title, status, requestedBy, recommendation, options, evidence, rationale, decidedBy, answer, chosenOption, followUpGoalId, followUpGoalStatus, supersededById, expiresAt }) => ({
+      id, laneId, authority, category, urgency, title, status, requestedBy, recommendation, options, evidence, rationale,
+      decidedBy, answer, chosenOption, followUpGoalId, followUpGoalStatus, supersededById, expiresAt,
     })),
-    unassignedRuns: sortById(state.unassignedRuns).map(({ id, agentId, laneId, connectorKind, hostId, externalRunRef, status, model, failureCount, waitingDetail }) => ({
-      id, agentId, laneId, connectorKind, hostId, externalRunRef, status, model, failureCount, waitingDetail,
+    unassignedRuns: sortById(state.unassignedRuns).map(({ id, agentId, laneId, connectorKind, hostId, externalRunRef, status, model, failureCount, waitingDetail, semonSessionUid, semonIdentity }) => ({
+      id, agentId, laneId, connectorKind, hostId, externalRunRef, status, model, failureCount, waitingDetail, semonSessionUid, semonIdentity,
     })),
-    gaps: [...state.gaps].sort((a, b) => `${a.kind}:${a.recordId}`.localeCompare(`${b.kind}:${b.recordId}`)),
+    gaps: [...state.gaps].sort((a, b) => `${a.kind}:${a.recordId}:${a.laneId ?? ""}:${a.laneSlug ?? ""}:${a.detail}`.localeCompare(`${b.kind}:${b.recordId}:${b.laneId ?? ""}:${b.laneSlug ?? ""}:${b.detail}`)),
     entityCoverage: state.entityCoverage,
   };
 }

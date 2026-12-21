@@ -51,3 +51,19 @@ test("service shadow comparison detects array and object shape drift", () => {
   assert.equal(result.matches, false);
   assert.equal(result.differences[0]?.path, "$.lanes[0].decisions[0].answer");
 });
+
+test("service shadow comparison includes business fields and tie-breaks gaps", () => {
+  const local = state();
+  const remote = structuredClone(local);
+  remote.lanes[0]!.decisions[0]!.recommendation = "Stop";
+  assert.equal(compareCurrentState(local, remote).matches, false);
+
+  const first = structuredClone(local);
+  const second = structuredClone(local);
+  first.gaps = [
+    { kind: "lane_owner_missing", laneId: "lane-b", laneSlug: "b", recordId: "same", detail: "b" },
+    { kind: "lane_owner_missing", laneId: "lane-a", laneSlug: "a", recordId: "same", detail: "a" },
+  ];
+  second.gaps = [...first.gaps].reverse();
+  assert.equal(compareCurrentState(first, second).matches, true);
+});
