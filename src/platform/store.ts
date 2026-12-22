@@ -813,7 +813,7 @@ function etaMinutes(value: unknown, minimum: number, field: string): void {
   }
 }
 
-function pathIdentifier(value: unknown, field: string): asserts value is string {
+export function pathIdentifier(value: unknown, field: string): asserts value is string {
   // Starting with a letter or number excludes dot segments. The remaining characters exclude separators.
   if (typeof value !== "string" || !/^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/.test(value)) {
     throw new PlatformValidationError(`invalid ${field}: expected 1–128 letters, numbers, dots, underscores or hyphens, starting with a letter or number`);
@@ -1055,7 +1055,7 @@ function optionalBoolean(value: unknown, field: string): void {
   if (value !== undefined && typeof value !== "boolean") throw new PlatformValidationError(`${field} must be boolean`);
 }
 
-function encode(value: JsonValue, field: string): string {
+export function encode(value: JsonValue, field: string): string {
   try {
     const encoded = JSON.stringify(value, (_key, item: unknown) => {
       if (item === undefined || (typeof item === "number" && !Number.isFinite(item))) {
@@ -1074,8 +1074,44 @@ function decode(value: string): JsonValue {
   return JSON.parse(value) as JsonValue;
 }
 
-function decisionDigest({ title, recommendation, options }: Decision): string {
+export function decisionDigest({ title, recommendation, options }: Decision): string {
   return sha256Hex(canonicalJson({ title, recommendation, options }));
+}
+
+export function createOwnerDecisionChallenge(now: string) {
+  const confirmationToken = randomBytes(32).toString("base64url");
+  return {
+    id: randomUUID(), confirmationToken, tokenDigest: sha256Hex(confirmationToken),
+    expiresAt: new Date(Date.parse(now) + decisionConfirmationTtlMs).toISOString(),
+  };
+}
+
+export function requireOwnerDecision(decision: Decision | null, id: string, action: OwnerDecisionAction, now: string): Decision {
+  if (decision === null) throw new PlatformNotFoundError(`decision ${id} not found`);
+  if (decision.authority !== "owner" || isExternalDecisionEvidence(decision.evidence)) {
+    throw new PlatformForbiddenError("decision requires a different approval path");
+  }
+  if (decision.status === "expired" || (action !== "retract" && decision.expiresAt !== undefined && decision.expiresAt <= now)) {
+    throw new DecisionExpiredError("Decision expired");
+  }
+  const allowed = action === "retract"
+    ? (decision.status === "approved" || decision.status === "deferred") && decision.ownerDeliveryStatus !== undefined
+    : decision.status === "pending";
+  if (!allowed) throw new DecisionStateError(id, decision.status, action);
+  return decision;
+}
+
+export function ownerDecisionOutcome(decision: Decision, action: OwnerDecisionAction, explicitAnswer: string | null):
+  { status: DecisionAuditAction; answer: string | null } {
+  const status = ({ approve: "approved", defer: "deferred", reject: "rejected", retract: "retracted" } as const)[action];
+  const answer = action === "approve" ? explicitAnswer ?? decision.recommendation
+    : action === "reject" ? explicitAnswer ?? "Rejected" : null;
+  return { status, answer };
+}
+
+export function ownerDecisionRequestId(id: string, auditId: string, action: OwnerDecisionAction, deliveryPath: DecisionDeliveryPath): string {
+  const verb = action === "retract" ? "retract" : "resolve";
+  return deliveryPath === "legacy" ? `decision:${id}:${verb}:${auditId}` : `decision:${id}:${auditId}`;
 }
 
 function goalFromRow(row: GoalRow): Goal {
@@ -2761,32 +2797,15 @@ export class PlatformStore {
     assertVerifiedOwnerActor(actor);
     return this.transaction(() => {
       const now = this.now();
-      this.requireOwnerDecision(id, action, now);
-      const confirmationToken = randomBytes(32).toString("base64url");
-      insertOwnerDecisionChallenge(this.db, () => [randomUUID(), sha256Hex(confirmationToken), id, action, actor.sub,
-        this.latestDecisionEvent(id), new Date(Date.parse(now) + decisionConfirmationTtlMs).toISOString()]);
+      requireOwnerDecision(this.getDecision(id), id, action, now);
+      const { id: challengeId, confirmationToken, tokenDigest, expiresAt } = createOwnerDecisionChallenge(now);
+      insertOwnerDecisionChallenge(this.db, () => [challengeId, tokenDigest, id, action, actor.sub, this.latestDecisionEvent(id), expiresAt]);
       return { confirmationToken };
     });
   }
 
   private latestDecisionEvent(id: string): number {
     return latestDecisionEventId({ write: this.write.bind(this) }, id);
-  }
-
-  private requireOwnerDecision(id: string, action: OwnerDecisionAction, now: string): Decision {
-    const decision = this.getDecision(id);
-    if (decision === null) throw new PlatformNotFoundError(`decision ${id} not found`);
-    if (decision.authority !== "owner" || isExternalDecisionEvidence(decision.evidence)) {
-      throw new PlatformForbiddenError("decision requires a different approval path");
-    }
-    if (decision.status === "expired" || (action !== "retract" && decision.expiresAt !== undefined && decision.expiresAt <= now)) {
-      throw new DecisionExpiredError("Decision expired");
-    }
-    const allowed = action === "retract"
-      ? (decision.status === "approved" || decision.status === "deferred") && decision.ownerDeliveryStatus !== undefined
-      : decision.status === "pending";
-    if (!allowed) throw new DecisionStateError(id, decision.status, action);
-    return decision;
   }
 
   recordOwnerDecision(id: string, action: OwnerDecisionAction, actor: VerifiedDecisionOwner,
@@ -2802,17 +2821,12 @@ export class PlatformStore {
       const consumed = getConsumedOwnerDecisionChallenge({ get: this.get.bind(this) }, challenge.id);
       if (consumed !== null) throw new DecisionReplayError(this.verifyDecisionAudit(consumed.audit_id)!);
       if (challenge.expires_at <= now) throw new DecisionExpiredError("Confirmation expired");
-      const decision = this.requireOwnerDecision(id, action, now);
+      const decision = requireOwnerDecision(this.getDecision(id), id, action, now);
       if (challenge.event_id !== this.latestDecisionEvent(id)) throw new DecisionStateError(id, decision.status, "confirm");
-      const status: DecisionAuditAction = ({ approve: "approved", defer: "deferred", reject: "rejected", retract: "retracted" } as const)[action];
+      const { status, answer } = ownerDecisionOutcome(decision, action, explicitAnswer);
       const auditId = `audit_${randomUUID()}`;
-      const verb = action === "retract" ? "retract" : "resolve";
-      const clientRequestId = deliveryPath === "legacy"
-        ? `decision:${id}:${verb}:${auditId}`
-        : `decision:${id}:${auditId}`;
+      const clientRequestId = ownerDecisionRequestId(id, auditId, action, deliveryPath);
       let retracts: string | null = null;
-      const answer = action === "approve" ? explicitAnswer ?? decision.recommendation
-        : action === "reject" ? explicitAnswer ?? "Rejected" : null;
       if (action === "retract") {
         retracts = getOriginalDecisionAuditId({ write: this.write.bind(this) }, id).audit_id;
       } else {

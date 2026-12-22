@@ -24,7 +24,10 @@ function boundedText(value: string, limit: number) {
     : { text: characters.slice(0, limit).join(""), truncated: true, sha256: sha256Hex(value) };
 }
 
-function inboxDecisionBody(row: DecisionDelivery): string {
+export function inboxDecisionBody(row: Pick<DecisionDelivery,
+  "decision_id" | "action" | "wb_msg_id" | "audit_id" | "decision_sha256" | "confirmed_at" |
+  "title" | "retracted_audit_id" | "original_wb_msg_id" | "note"
+>): string {
   return JSON.stringify({
     decision_id: row.decision_id, action: row.action, wb_msg_id: row.wb_msg_id,
     audit_id: row.audit_id, decision_sha256: row.decision_sha256, confirmed_at: row.confirmed_at,

@@ -25,6 +25,9 @@ interface DecisionReader {
 }
 
 type DecisionAuditRow = Omit<DecisionAudit, "actor" | "active"> & { actor_sub: string; actor_email: string };
+export const decisionAuditColumns = `a.audit_id, a.decision_id, a.action, a.actor_sub, a.actor_email,
+  a.decision_sha256, a.confirmed_at, r.confirmed_at AS retracted_at, r.audit_id AS retracted_audit_id,
+  ${decisionDeliveryStatusRead} AS delivery_status, o.wb_msg_id`;
 type DecisionEventRow = Omit<DecisionEvent, "detail"> & { detail: string };
 type DecisionChallenge = { id: string; event_id: number; expires_at: string };
 
@@ -142,12 +145,13 @@ export function listDashboardDecisionActions(reader: Pick<DecisionReader, "all">
 }
 
 export function verifyDecisionAudit(reader: Pick<DecisionReader, "get">, auditId: string): DecisionAudit | null {
-  const row = reader.get<DecisionAuditRow>(`SELECT a.audit_id, a.decision_id, a.action, a.actor_sub, a.actor_email,
-      a.decision_sha256, a.confirmed_at, r.confirmed_at AS retracted_at, r.audit_id AS retracted_audit_id,
-      ${decisionDeliveryStatusRead} AS delivery_status, o.wb_msg_id
+  const row = reader.get<DecisionAuditRow>(`SELECT ${decisionAuditColumns}
       FROM decision_audit a JOIN decision_outbox o USING (audit_id)
       LEFT JOIN decision_audit r ON r.retracts_audit_id = a.audit_id WHERE a.audit_id = ?`, auditId);
-  if (row === null) return null;
+  return row === null ? null : decisionAuditFromRow(row);
+}
+
+export function decisionAuditFromRow(row: DecisionAuditRow): DecisionAudit {
   const { actor_sub: sub, actor_email: email, ...audit } = row;
   return { ...audit, actor: { sub, email }, active: audit.action !== "retracted" && audit.retracted_at === null };
 }

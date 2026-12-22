@@ -136,7 +136,7 @@ async function copyTable(db, tx, table, decoder) {
     if (!pgType) throw new ImportError("SQLite snapshot contains an unsupported column type");
     return { name: identifier(column.name), type: column.type, pgType, required: column.required || column.pk };
   });
-  if (table.name === "lane_inbox") {
+  if (table.name === "lane_inbox" || table.name === "decision_outbox") {
     columns.push({ name: '"__sqlite_rowid"', source: "rowid", type: "INTEGER", pgType: "bigint", required: true });
   }
   // Migrations 49 and 50 created ordinary SQLite tables. Check storage classes

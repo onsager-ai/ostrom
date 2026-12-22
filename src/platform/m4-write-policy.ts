@@ -87,6 +87,7 @@ export type OwnerIdentity = { email: string; sub?: string };
 export type VerifiedOwnerActor = Readonly<OwnerIdentity & { [ownerActorBrand]: true }>;
 export type VerifiedDecisionOwner = VerifiedOwnerActor & { readonly sub: string };
 const verifiedOwnerActors = new WeakSet<VerifiedOwnerActor>();
+const verifiedDecisionOwners = new WeakSet<VerifiedOwnerActor>();
 
 function normalizeEmail(email: string): string {
   return email.trim().toLowerCase();
@@ -115,7 +116,14 @@ export function verifyDecisionOwner(identity: OwnerIdentity | string, config: Se
   if (actor.sub !== config.ownerSub) {
     throw new M4WritePolicyError("owner_identity_required", "the verified Cloudflare Access subject must match the owner");
   }
+  verifiedDecisionOwners.add(actor);
   return actor as VerifiedDecisionOwner;
+}
+
+export function assertVerifiedDecisionOwner(actor: unknown): asserts actor is VerifiedDecisionOwner {
+  if (!verifiedDecisionOwners.has(actor as VerifiedOwnerActor)) {
+    throw new M4WritePolicyError("owner_identity_required", "a verified decision owner is required");
+  }
 }
 
 export function isVerifiedOwnerActor(actor: unknown): actor is VerifiedOwnerActor {
