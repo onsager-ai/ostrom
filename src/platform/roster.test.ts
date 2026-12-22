@@ -81,7 +81,7 @@ test("operator MCP keeps roster reads available while writes are disabled by def
 });
 
 test("current-state audit keeps current projections separate from historical evidence", async (t) => {
-  const { store, client, cliJson, setClock } = await fixture(t);
+  const { store, client, cliJson, setClock, now, at } = await fixture(t);
   const lane = store.createLane({ slug: "fixture-current", name: "Current fixture", role: "lane" });
   setClock(48);
   store.upsertAgent({ id: "missing-agent", hostId: "fixture-host", connectorKind: "t3", role: "worker",
@@ -97,7 +97,9 @@ test("current-state audit keeps current projections separate from historical evi
   assert(rejected);
   store.answerDecision(rejected.id, { status: "rejected", decidedBy: "fixture-manager", answer: null });
 
-  const audit = readCurrentStateAudit(store, new Date("2026-12-20T00:00:00Z"));
+  // The run was updated 48 hours before the fixture clock. Exactly two hours is still fresh.
+  assert(!readCurrentStateAudit(store, at(46)).gaps.some(({ kind }) => kind === "stale_active_run"));
+  const audit = readCurrentStateAudit(store, now);
   assert.equal(audit.activeLaneCount, 1);
   assert.equal(audit.lanes[0]?.lane.id, lane.id);
   assert.equal(audit.lanes[0]?.decisions.length, 1);
@@ -106,12 +108,12 @@ test("current-state audit keeps current projections separate from historical evi
   assert.equal(audit.effectiveDecisionCount, 1);
   assert(audit.gaps.some(({ kind, recordId }) => kind === "lane_owner_missing" && recordId === lane.id));
   assert(audit.gaps.some(({ kind, recordId }) => kind === "stale_active_run" && recordId === "stale-current-run"));
-  const malformed = { ...store.listDecisions({ laneId: lane.id })[0]!, expiresAt: "not-a-timestamp" };
+  const malformed = { ...audit.lanes[0]!.decisions[0]!, expiresAt: "not-a-timestamp" };
   const malformedStore = { listLanes: () => [lane], listDecisions: () => [malformed] } as unknown as import("./store.ts").PlatformStore;
-  assert.deepEqual(listEffectiveDecisions(malformedStore, new Date("2026-12-20T00:00:00Z")), []);
+  assert.deepEqual(listEffectiveDecisions(malformedStore, now), []);
   assert.equal(audit.entityCoverage.workItem.represented, false);
   assert.deepEqual(listCurrentCheckpoints(store), []);
-  assert.equal(listEffectiveDecisions(store, new Date("2026-12-20T00:00:00Z"), lane.id).length, 1);
+  assert.equal(listEffectiveDecisions(store, now, lane.id).length, 1);
   const api = await client.request<{ effectiveDecisionCount: number }>("GET", "/v1/current-state");
   assert.equal(typeof api.effectiveDecisionCount, "number");
   const asOf = await client.request<{ generatedAt: string }>("GET", "/v1/current-state?asOf=2026-12-20T00:00:00Z");
