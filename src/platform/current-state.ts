@@ -50,11 +50,11 @@ function validTimestamp(value: string | null): number | null {
   return Number.isFinite(parsed) ? parsed : null;
 }
 
-function effectiveDecisionReport(store: PlatformStore, now: Date, activeLaneIds: Set<string>): { decisions: Decision[]; malformed: Decision[] } {
+function effectiveDecisionReport(input: Decision[], now: Date, activeLaneIds: Set<string>): { decisions: Decision[]; malformed: Decision[] } {
   const nowMs = now.getTime();
   const decisions: Decision[] = [];
   const malformed: Decision[] = [];
-  for (const decision of store.listDecisions({ status: "all" })) {
+  for (const decision of input) {
     if (decision.status !== "pending" && decision.status !== "approved" && decision.status !== "deferred") continue;
     if (decision.laneId !== null && !activeLaneIds.has(decision.laneId)) continue;
     if (decision.supersededById !== null) continue;
@@ -73,11 +73,15 @@ function effectiveDecisionReport(store: PlatformStore, now: Date, activeLaneIds:
 
 export function listEffectiveDecisions(store: PlatformStore, now = new Date(), laneId?: string | null): Decision[] {
   const activeLaneIds = new Set(store.listLanes().filter(({ status }) => status === "active").map(({ id }) => id));
-  return effectiveDecisionReport(store, now, activeLaneIds).decisions.filter((decision) => laneId === undefined || decision.laneId === laneId);
+  return effectiveDecisionReport(store.listDecisions({ status: "all" }), now, activeLaneIds)
+    .decisions.filter((decision) => laneId === undefined || decision.laneId === laneId);
 }
 
 export function listCurrentCheckpoints(store: PlatformStore, laneSlug?: string): CurrentCheckpointSet[] {
-  const rows = store.listCurrentCheckpoints({ laneSlug, activeOnly: true });
+  return groupCheckpoints(store.listCurrentCheckpoints({ laneSlug, activeOnly: true }));
+}
+
+function groupCheckpoints(rows: LaneCheckpoint[]): CurrentCheckpointSet[] {
   const byLane = new Map<string, CurrentCheckpointSet>();
   for (const row of rows) {
     let current = byLane.get(row.laneId);
@@ -95,15 +99,34 @@ function laneForRun(run: Run, agents: Map<string, Agent>): Lane["id"] | null {
 }
 
 export function readCurrentStateAudit(store: PlatformStore, now = new Date()): CurrentStateAudit {
-  const lanes = store.listLanes().filter(({ status }) => status === "active");
+  return projectCurrentState({
+    lanes: store.listLanes(),
+    agents: store.listAgents(),
+    runs: store.listRuns({ active: true }),
+    totalRunCount: store.countRuns(),
+    decisions: store.listDecisions({ status: "all" }),
+    checkpoints: store.listCurrentCheckpoints({ activeOnly: true }),
+  }, now);
+}
+
+type CurrentStateInputs = {
+  lanes: Lane[];
+  agents: Agent[];
+  runs: Run[];
+  totalRunCount: number;
+  decisions: Decision[];
+  checkpoints: LaneCheckpoint[];
+};
+
+export function projectCurrentState(input: CurrentStateInputs, now: Date): CurrentStateAudit {
+  const lanes = input.lanes.filter(({ status }) => status === "active");
   const laneById = new Map(lanes.map((lane) => [lane.id, lane]));
   const activeLaneIds = new Set(lanes.map(({ id }) => id));
-  const agents = new Map(store.listAgents().map((agent) => [agent.id, agent]));
-  const activeRuns = store.listRuns({ active: true }).filter((run) => activeRunStatuses.has(run.status) && run.completedAt === null);
-  const totalRunCount = store.countRuns();
-  const decisionReport = effectiveDecisionReport(store, now, activeLaneIds);
+  const agents = new Map(input.agents.map((agent) => [agent.id, agent]));
+  const activeRuns = input.runs.filter((run) => activeRunStatuses.has(run.status) && run.completedAt === null);
+  const decisionReport = effectiveDecisionReport(input.decisions, now, activeLaneIds);
   const effectiveDecisions = decisionReport.decisions;
-  const checkpoints = listCurrentCheckpoints(store);
+  const checkpoints = groupCheckpoints(input.checkpoints);
   const checkpointsByLane = new Map(checkpoints.map((entry) => [entry.laneId, entry.checkpoints]));
   const gaps: CurrentStateGap[] = decisionReport.malformed.map((decision) => ({
     kind: "malformed_decision_expiry", laneId: decision.laneId,
@@ -156,7 +179,7 @@ export function readCurrentStateAudit(store: PlatformStore, now = new Date()): C
     entityCoverage: {
       workItem: { represented: false, observedCount: activeRuns.length, reason: `No work_item relation exists. ${activeRuns.length} active runs and ${multiRunLanes} lanes with multiple active runs were observed.` },
       assignment: { represented: false, observedCount: activeRuns.length, reason: "Accountability is inferred from lane ownership and agent membership." },
-      runEvent: { represented: false, observedCount: totalRunCount, reason: "Run stores only its latest state, so source observation history is not represented." },
+      runEvent: { represented: false, observedCount: input.totalRunCount, reason: "Run stores only its latest state, so source observation history is not represented." },
     },
   };
   return { ...state, revision: revisionFor(state) };

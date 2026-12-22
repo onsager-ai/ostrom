@@ -109,6 +109,37 @@ jobs:
       - run: npm ci
       - run: npm test
 
+  postgres-shadow:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    services:
+      postgres:
+        image: postgres:16-bookworm
+        env:
+          POSTGRES_USER: ostrom_test
+          POSTGRES_PASSWORD: ostrom_test
+          POSTGRES_DB: ostrom_test
+        ports:
+          - 127.0.0.1:5432:5432
+        options: >-
+          --health-cmd "pg_isready -h 127.0.0.1 -U ostrom_test -d ostrom_test"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 12
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version-file: .node-version
+          cache: npm
+      - run: npm ci
+      - name: Run PostgreSQL shadow and state manifest tests
+        env:
+          TEST_DATABASE_URL: postgres://ostrom_test:ostrom_test@127.0.0.1:5432/ostrom_test
+        run: node --test --test-concurrency=1 --test-timeout=60000 scripts/postgres-import.test.mjs scripts/postgres-current-state.test.mjs scripts/ostrom-state-manifest.test.mjs
+
   pwa-gate:
     needs: preflight
     runs-on: ubuntu-24.04

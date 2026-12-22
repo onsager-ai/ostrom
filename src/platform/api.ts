@@ -25,7 +25,7 @@ import {
 import { spendMethodShares } from "./dashboard-spend.ts";
 import { ConnectorError, ConnectorHub, parseConnectorListen, startConnectorEdgeServer } from "./connector-edge.ts";
 import { loadOrCreateServerSigningKey, sha256Hex } from "./connector-protocol.ts";
-import { defaultConnectorT3TokenPath, loadLaneDisplayMetadata } from "./config.ts";
+import { defaultConnectorT3TokenPath, loadLaneDisplayMetadata, platformDeployment } from "./config.ts";
 import { defaultLocalT3Url, readPrivateConnectorFile } from "./connector-state.ts";
 import { readControlModelHealth, recordControlModelEvaluation } from "./control-model-health.ts";
 import { controlModelWindowMs } from "./control-model-rules.ts";
@@ -613,6 +613,16 @@ async function dispatch(
   }
 
   if (get && route === "/v1/health") return ok({ ok: true });
+  if (get && (route === "/v1/ready" || route === "/v1/metrics")) {
+    try {
+      if (route === "/v1/metrics") {
+        return { status: 200, body: Buffer.from(store.readMetrics(), "utf8"), headers: { "content-type": "text/plain; version=0.0.4; charset=utf-8" } };
+      }
+      return ok({ ok: true, ...store.readReadiness() });
+    } catch {
+      throw new PlatformApiError(503, "Platform storage is unavailable or its schema is not current", "platform_unavailable");
+    }
+  }
   if (get && route === "/v1/roster/snapshot") {
     const { etag, body } = store.readRosterSnapshot();
     const condition = options.headers?.["if-none-match"];
@@ -1399,6 +1409,7 @@ export async function startPlatformApiServer({
     };
   }
   const httpAddress = httpListen === undefined ? undefined : parseHttpListen(httpListen);
+  const deployment = platformDeployment(env);
   if (httpAddress !== undefined && httpTokensFile === undefined) throw new Error("--http-listen requires --http-tokens-file");
   if (httpAddress === undefined && httpTokensFile !== undefined) throw new Error("--http-tokens-file requires --http-listen");
   let httpTokens = httpTokensFile === undefined ? [] : loadHttpTokens(httpTokensFile);
@@ -1780,6 +1791,9 @@ export async function startPlatformApiServer({
             throw new PlatformApiError(401, "A valid bearer token is required", "authentication_required",
               "Configure a valid Ostrom API token and retry.");
           }
+          if (deployment.mode === "fly" && token.tenant !== deployment.tenantId) {
+            throw new PlatformApiError(403, "This token is not authorized for the hosted tenant", "tenant_forbidden");
+          }
           const path = request.url ?? "/";
           const access = loopbackAccess(request.method, path);
           const denied = access === "socket-only" || !token.scopes.includes(access);
@@ -1934,6 +1948,11 @@ export class PlatformApiClient {
         response.on("data", (chunk: string) => { text += chunk; });
         response.once("error", connectionError);
         response.once("end", () => {
+          if (method === "GET" && path.split("?", 1)[0] === "/v1/metrics" &&
+              response.statusCode === 200 && response.headers["content-type"]?.startsWith("text/plain")) {
+            resolve(text as T);
+            return;
+          }
           try {
             const result: unknown = JSON.parse(text);
             const status = response.statusCode ?? 500;

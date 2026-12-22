@@ -13,6 +13,28 @@ export interface PlatformT3Host extends T3TargetConfig {
   webUrl?: string;
 }
 
+export type PlatformDeploymentMode = "local" | "fly";
+
+/**
+ * Fly is deliberately single-tenant in the first hosted release. A tenant
+ * identifier is required so a bearer token cannot accidentally authorize a
+ * request against an unscoped hosted instance.
+ */
+export function platformDeployment(env: Readonly<Record<string, string | undefined>> = process.env): {
+  mode: PlatformDeploymentMode; tenantId?: string;
+} {
+  const rawMode = env["OSTROM_DEPLOYMENT_MODE"]?.trim() || "local";
+  if (rawMode !== "local" && rawMode !== "fly") throw new Error("OSTROM_DEPLOYMENT_MODE must be local or fly");
+  const tenantId = env["OSTROM_TENANT_ID"]?.trim();
+  if (rawMode === "fly" && (!tenantId || !/^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/.test(tenantId))) {
+    throw new Error("OSTROM_TENANT_ID is required in fly deployment mode");
+  }
+  if (tenantId !== undefined && !/^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/.test(tenantId)) {
+    throw new Error("OSTROM_TENANT_ID must contain 1–128 letters, numbers, dots, underscores or hyphens");
+  }
+  return { mode: rawMode, ...(tenantId === undefined ? {} : { tenantId }) };
+}
+
 function configPath(file: string, env: NodeJS.ProcessEnv): string {
   const config = env["XDG_CONFIG_HOME"] ?? "";
   return join(isAbsolute(config) ? config : join(homedir(), ".config"), "ostrom", file);

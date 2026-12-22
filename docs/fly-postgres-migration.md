@@ -1,0 +1,197 @@
+# Fly + PostgreSQL migration plan
+
+This plan moves the internal Ostrom control plane from the current SQLite host to
+one private Fly Machine backed by Managed PostgreSQL. It does not make the
+service public. The original host stays available for rollback.
+
+## Current release boundary
+
+The application currently opens `PlatformStore` with Node's `node:sqlite`
+`DatabaseSync`. Migrations use SQLite `PRAGMA`, `BEGIN IMMEDIATE`, JSON checks,
+views and triggers. The existing promotion scripts back up a SQLite file and
+restart systemd units. `OSTROM_DEPLOYMENT_MODE=fly` is now an explicit hosted
+mode for HTTP authorization. It requires `OSTROM_TENANT_ID`, and every HTTP
+token used in that mode must carry the same `tenant` binding. The flag does
+not select a database. The running application still uses SQLite.
+
+The hosted readiness endpoints are:
+
+- `GET /v1/health` for process liveness. It does not claim database readiness.
+- `GET /v1/ready` for schema readability and the active-run, pending-decision,
+  and open-alert counters. A storage failure returns `503`.
+- `GET /v1/metrics` for the small Prometheus text projection of those counters
+  and the applied schema version.
+
+These endpoints are bearer-token protected when served over HTTP. The Fly
+Machine must bind only to its private address and the Managed PostgreSQL
+endpoint must not be public.
+
+## Offline rehearsal
+
+The GitHub-hosted `postgres-shadow` job exercises import, current-state parity
+and restore verification on synthetic data with PostgreSQL 16. An offline
+rehearsal tests one snapshot. It cannot establish live replication lag, write
+safety or the ability to resume OAuth sessions.
+
+Use private, standalone SQLite backups made during the same drained window.
+Prepare the platform copy in rollback journal mode before hashing it. Never
+remove a live database's WAL or journal to make it pass these checks. Use a
+private directory and mode `0600` for the inputs, manifest and connection
+files. Regenerate format 1 manifests from the original verified backup.
+
+```sh
+node scripts/ostrom-state-manifest.mjs create \
+  --platform-db backup/platform.sqlite --oauth-db backup/oauth.sqlite \
+  --tokens-file backup/tokens.json --output backup/manifest.json
+```
+
+After restoring to a separate directory, check the restored files against the
+trusted manifest. Format 2 identifies files by role and stores no source paths.
+It checks both SQLite files and compares the platform schema version and all
+three file sizes and checksums. Stop on any nonzero exit.
+
+```sh
+node scripts/ostrom-state-manifest.mjs verify \
+  --platform-db restored/platform.sqlite --oauth-db restored/oauth.sqlite \
+  --tokens-file restored/tokens.json --manifest backup/manifest.json
+```
+
+Use a fresh, isolated PostgreSQL database. Each connection file holds one
+PostgreSQL URL. The import role needs permission to create a schema. Use a
+read-only role with schema usage and table select permissions for comparison.
+Pass a single UTC instant for both sides of the comparison.
+
+```sh
+node scripts/import-postgres-shadow.mjs \
+  --snapshot restored/platform.sqlite --dsn-file private/import.url
+node scripts/postgres-current-state.mjs \
+  --snapshot restored/platform.sqlite --dsn-file private/reader.url \
+  --as-of 2026-12-22T00:00:00.000Z
+```
+
+The importer checks SQLite integrity, foreign keys and migration history. It
+creates `ostrom_shadow` in one transaction, verifies row counts and content
+digests, and refuses to replace an existing schema. This copy contains data
+tables only. It lacks the constraints, indexes and job claim logic needed for
+production writes. OAuth and token files stay outside the shadow database.
+The comparison must report `ok`, `revisionEqual` and `contentEqual` as true.
+An equal `asOf` controls expiry and freshness calculations. It cannot reconstruct
+historical rows from a changed source.
+
+## Application work before provisioning
+
+1. **Storage interface.** Extract the SQL operations used by `PlatformStore`
+   behind a `PlatformRepository` interface. Keep domain validation and row
+   projection above the interface. Do not translate arbitrary SQLite SQL at
+   runtime.
+2. **PostgreSQL schema.** Create a PostgreSQL migration set from the current
+   schema. Replace SQLite-only JSON checks, views, triggers, `AUTOINCREMENT`,
+   `strftime`, `julianday`, `INSERT OR REPLACE`, and `BEGIN IMMEDIATE` with
+   PostgreSQL equivalents. Every migration must be forward-compatible with the
+   previous application version.
+3. **Transactions and claims.** Implement inbox/outbox insertion, receipt
+   uniqueness, lease claim, retry, and acknowledgement in one PostgreSQL
+   transaction where the SQLite implementation currently relies on a writer
+   transaction. Use `SELECT ... FOR UPDATE SKIP LOCKED` only for the claim
+   operation and preserve the existing idempotency keys.
+4. **Production import.** Load the constrained application schema separately
+   from the disposable shadow. Preserve IDs and timestamps, verify
+   row counts and immutable event digests, and fail closed on a mismatch.
+5. **Tenant boundary.** Keep the first hosted deployment single-tenant. Require
+   `OSTROM_TENANT_ID` and a matching token `tenant` binding. Before any
+   multi-tenant deployment, add a `tenant_id` column and composite keys to every
+   tenant-owned table, then add cross-tenant denial tests.
+6. **Job runner.** Run one worker process on the Machine. On shutdown, stop new
+   claims, wait for active leases to settle, and leave expired work queued for a
+   future claim. A restart must not replay a receipt whose idempotency key is
+   already recorded.
+
+## Fly resources and secrets
+
+Fleet provisions these resources outside this repository:
+
+- one private Fly Machine in one region, with an immutable image containing the
+  exact release SHA
+- one Fly Managed PostgreSQL cluster in the same private network
+- one private R2 bucket with server-side encryption, retention, and object-lock
+  settings recorded by Fleet
+- secret-manager entries for the database URL, R2 credentials, HTTP token
+  registry, and the status-MCP OAuth state key
+
+No secret belongs in the image, repository, Fly configuration committed here,
+or CI logs. The Machine exposes only the private service port. Dashboard and
+status OAuth access remain behind the approved private access boundary.
+
+## Migration sequence
+
+### 1. Prepare and validate
+
+- Pin the application SHA, PostgreSQL engine version, Fly image digest, and
+  schema version.
+- Run hosted typecheck and tests, then the exact release and Duhem gates.
+- Export the SQLite database and the separate status-MCP `oauth.sqlite`, token
+  registry, and required state files. Record SHA-256 checksums and a manifest
+  with `node scripts/ostrom-state-manifest.mjs create`. Verify it again after
+  restore with the same script's `verify` command.
+- Restore the export into a disposable PostgreSQL database and run row-count,
+  foreign-key, immutable-event, readiness, and current-state revision checks.
+
+### 2. Shadow reads
+
+- Replicate or import a read-only snapshot into the disposable Fly environment.
+- Keep all writes on the original host. Compare local and hosted `current-state` with the
+  same ISO `asOf` and equal revision values.
+- Hold the window for 24 continuous hours and at least 50 probes. Allow one
+  immediate retry for SQLite write skew. Require zero post-retry differences,
+  raw skew below 5%, zero 5xx/timeouts, and acceptable p95 latency.
+- Verify `401` without a token, `403` with a different tenant binding,
+  `400` for invalid `asOf`, `200` for a valid reader, and denial of every
+  socket-only route over HTTP.
+
+### 3. Drained write cutover
+
+- Announce a short maintenance window through the existing owner route.
+- Stop new claims on the original host and wait for active leases to settle or expire.
+- Take a final SQLite and OAuth/state backup, import it, and verify the
+  manifest, row counts, current-state revision, and readiness endpoint.
+- Fence the original writer before switching all writes together. Switch the
+  private route to the Fly Machine. Start exactly one worker and
+  verify a fresh queued job, an idempotent retry, and a receipt acknowledgement.
+- Do not replay historical requests or run missed scheduled jobs.
+
+### 4. Observe and retain rollback
+
+- Keep the original host intact for seven days with writes disabled after cutover.
+- Monitor readiness, database connections, worker lease age, queue age, failed
+  deliveries, backup age, and restore-test status.
+- Take an encrypted R2 backup after the first successful hosted write and run a
+  disposable restore to a new PostgreSQL cluster.
+
+## Backup and restore contract
+
+The SQLite file manifest above covers the source export only. Each production
+backup record must also include the application SHA, image digest, PostgreSQL
+engine version, schema version, backup start/end, database dump checksum, OAuth
+state checksum, token-registry checksum, and encryption key reference. Restore
+must target a new database or Machine, run PostgreSQL integrity checks, verify
+the manifest, and compare `current-state` at an equal revision. OAuth token and
+session continuity must be tested without exposing token values.
+
+## Rollback
+
+Before the write cutover, route reads back to the original host. After the
+cutover, never restore the pre-cutover SQLite file over newer data. Drain and
+fence the current writer first. Restore PostgreSQL through the last acknowledged
+write, verify the restored revision and receipts, and start the last known-good
+PostgreSQL-compatible image before routing traffic to it. Keep writes paused if
+the restore cannot account for every acknowledged write. The old image must
+remain compatible with the restored schema, so
+migrations are additive first and destructive changes require a later release
+after the retention window.
+
+## Release gate
+
+The milestone is blocked until the PostgreSQL adapter, import/restore command,
+Fly health configuration, encrypted R2 backup evidence, shadow window, and
+rollback drill are recorded against the exact merged SHA. This document does
+not authorize provisioning, deployment, secret changes, or public launch.
