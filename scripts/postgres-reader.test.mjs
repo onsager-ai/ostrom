@@ -1,0 +1,299 @@
+import assert from "node:assert/strict";
+import { spawn, spawnSync } from "node:child_process";
+import { once } from "node:events";
+import { chmodSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
+import test from "node:test";
+import { fileURLToPath } from "node:url";
+import postgres from "postgres";
+
+import { readCurrentStateAudit } from "../src/platform/current-state.ts";
+import { createHttpToken } from "../src/platform/http-tokens.ts";
+import { PlatformStore } from "../src/platform/store.ts";
+import { importPostgresShadow } from "./import-postgres-shadow.mjs";
+import { migratePostgresCurrentState } from "./migrate-postgres-inbox.mjs";
+
+const cli = fileURLToPath(new URL("./serve-postgres-reader.mjs", import.meta.url));
+const testDsn = process.env.TEST_DATABASE_URL;
+const tenant = "fixture-tenant";
+const deployment = { OSTROM_DEPLOYMENT_MODE: "fly", OSTROM_TENANT_ID: tenant };
+const readerPassword = "fixture-reader-dsn-password";
+const fixtureTime = "2026-12-21T08:00:00.000Z";
+const asOf = "2026-12-21T12:00:00.000Z";
+const childTimeout = 10_000;
+
+const readerArgs = (dsn, tokens, listen = "127.0.0.1:0") =>
+  ["--dsn-file", dsn, "--http-listen", listen, "--http-tokens-file", tokens];
+
+function assertRedacted(output, secrets, context) {
+  assert(secrets.every((secret) => !output.includes(secret)), `${context} leaked a fixture credential`);
+}
+
+test("standalone PostgreSQL reader rejects invalid startup configuration", (t) => {
+  const dir = mkdtempSync(join(tmpdir(), "ostrom-pg-reader-args-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const dsnPath = join(dir, "reader.url");
+  const tokensPath = join(dir, "reader-tokens.json");
+  const { token } = createHttpToken(tokensPath, "fixture-read", "read", { tenant });
+  const dsn = `postgres://fixture-reader:${readerPassword}@127.0.0.1:1/ostrom_test`;
+  writeFileSync(dsnPath, dsn + "\n", { mode: 0o600 });
+  const args = readerArgs(dsnPath, tokensPath);
+  const reject = (label, argv, env = deployment) => {
+    const result = spawnSync(process.execPath, ["--no-warnings", cli, ...argv], {
+      env, encoding: "utf8", timeout: childTimeout, killSignal: "SIGKILL", maxBuffer: 64 * 1024,
+    });
+    assert.ifError(result.error);
+    assertRedacted(result.stdout + result.stderr, [dsn, readerPassword, token], label);
+    assert.equal(result.signal, null, label);
+    assert(Number.isInteger(result.status) && result.status > 0, label);
+    assert.equal(result.stdout, "", label);
+    assert.notEqual(result.stderr.trim(), "", label);
+  };
+
+  reject("unknown argument", [...args, "--unsupported", readerPassword]);
+  reject("duplicate option", [...args, "--dsn-file", dsnPath]);
+  reject("missing required option", args.slice(0, -2));
+  reject("missing option value", args.slice(0, -1));
+  reject("missing hosted tenant", args, { OSTROM_DEPLOYMENT_MODE: "fly" });
+  reject("local mode", args, { OSTROM_DEPLOYMENT_MODE: "local", OSTROM_TENANT_ID: tenant });
+  reject("non-loopback listener", readerArgs(dsnPath, tokensPath, "0.0.0.0:0"));
+  const symlink = join(dir, "linked.url");
+  symlinkSync(dsnPath, symlink);
+  reject("symlinked DSN file", readerArgs(symlink, tokensPath));
+  chmodSync(dsnPath, 0o644);
+  reject("insecure DSN file", args);
+  chmodSync(dsnPath, 0o600);
+  writeFileSync(dsnPath, `postgres://fixture-reader:${readerPassword}@\n`);
+  reject("malformed DSN", args);
+});
+
+function createSnapshot(path) {
+  const store = PlatformStore.open(path, { now: () => fixtureTime });
+  try {
+    const lane = store.setLaneRoster("fixture-lane", {
+      name: "Synthetic reader lane", ownerHost: "fixture-host", ownerEnvId: "fixture-env",
+      ownerThreadId: "fixture-thread",
+    });
+    store.upsertAgent({ id: "fixture-agent", laneId: lane.id, role: "worker", connectorKind: "t3",
+      hostId: "fixture-host", externalRef: "fixture-env/fixture-agent-thread", label: "Synthetic worker", status: "idle" });
+    const run = { agentId: "fixture-agent", connectorKind: "t3", hostId: "fixture-host" };
+    store.upsertRun({ ...run, id: "fixture-active", externalRunRef: "fixture-active-run", status: "waiting_input" });
+    store.upsertRun({ ...run, id: "fixture-completed", externalRunRef: "fixture-completed-run",
+      status: "completed", completedAt: fixtureTime });
+    store.createDecision({ laneId: lane.id, title: "Synthetic decision", authority: "owner",
+      category: "direction", urgency: "digest", recommendation: "Proceed", requestedBy: "fixture-manager" });
+    store.addCheckpointAsOwner("fixture-thread", { kind: "status", summary: "Synthetic checkpoint" });
+    store.recordPolicyEvent({ laneId: lane.id, ruleCode: "two_failure_stop", summary: "Synthetic policy alert" });
+  } finally {
+    store.close();
+  }
+
+  const db = new DatabaseSync(path);
+  try {
+    db.exec("PRAGMA journal_mode = DELETE");
+  } finally {
+    db.close();
+  }
+  chmodSync(path, 0o600);
+  const snapshot = PlatformStore.openReadOnlySnapshot(path);
+  try {
+    return {
+      state: readCurrentStateAudit(snapshot, new Date(asOf)),
+      ready: snapshot.readReadiness(),
+      metrics: snapshot.readMetrics(),
+    };
+  } finally {
+    snapshot.close();
+  }
+}
+
+async function beforeDeadline(promise, operation) {
+  let timer;
+  const deadline = new Promise((_, reject) => {
+    timer = setTimeout(() => reject(new Error(`Timed out waiting for reader ${operation}`)), childTimeout);
+  });
+  try {
+    return await Promise.race([promise, deadline]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+function startReader(t, args) {
+  const child = spawn(process.execPath, ["--no-warnings", cli, ...args], {
+    env: deployment, stdio: ["ignore", "pipe", "pipe"],
+  });
+  const closed = once(child, "close");
+  let publish;
+  const firstLine = new Promise((resolve) => { publish = resolve; });
+  let stdout = "";
+  let stderr = "";
+  child.stdout.setEncoding("utf8").on("data", (chunk) => {
+    stdout += chunk;
+    const newline = stdout.indexOf("\n");
+    if (newline >= 0) publish(stdout.slice(0, newline));
+  });
+  child.stderr.setEncoding("utf8").on("data", (chunk) => { stderr += chunk; });
+  const started = Promise.race([firstLine, closed.then(() => {
+    throw new Error("Reader exited before publishing an HTTP URL");
+  })]);
+  t.after(async () => {
+    if (child.exitCode === null && child.signalCode === null) child.kill("SIGKILL");
+    await beforeDeadline(closed, "cleanup");
+  });
+  return { child, closed, started, output: () => ({ stdout, stderr }) };
+}
+
+test("standalone hosted PostgreSQL reader matches SQLite and exposes only authenticated reads", {
+  skip: !testDsn && "TEST_DATABASE_URL is required for the disposable PostgreSQL fixture",
+}, async (t) => {
+  const url = URL.canParse(testDsn) ? new URL(testDsn) : null;
+  assert(url && ["postgres:", "postgresql:"].includes(url.protocol) &&
+    ["localhost", "127.0.0.1", "[::1]"].includes(url.hostname) &&
+    url.pathname === "/ostrom_test" && !url.search && !url.hash,
+    "TEST_DATABASE_URL must point to a disposable localhost database named ostrom_test");
+
+  const dir = mkdtempSync(join(tmpdir(), "ostrom-pg-reader-"));
+  const sql = postgres(testDsn, { max: 1, connect_timeout: 5, onnotice: () => {} });
+  const role = "ostrom_reader_test";
+  let shadowCreated = false;
+  let schemaCreated = false;
+  let roleCreated = false;
+  try {
+    const [database] = await sql`SELECT current_database() AS name,
+      current_setting('server_version_num')::int / 10000 AS version,
+      to_regnamespace('ostrom_shadow') IS NULL AND to_regnamespace('ostrom') IS NULL AS schemas_absent`;
+    assert.equal(database.name, "ostrom_test");
+    assert.equal(database.version, 16);
+    assert.equal(database.schemas_absent, true, "A test schema already exists");
+
+    const snapshotPath = join(dir, "snapshot.sqlite");
+    const expected = createSnapshot(snapshotPath);
+    assert.equal(expected.state.activeLaneCount, 1);
+    assert.equal(expected.state.currentCheckpointCount, 1);
+    assert.equal(expected.ready.activeRuns, 1);
+    assert.equal(expected.ready.pendingDecisions, 1);
+    assert.equal(expected.ready.openAlerts, 1);
+
+    await importPostgresShadow(sql, snapshotPath);
+    shadowCreated = true;
+    await migratePostgresCurrentState(sql);
+    schemaCreated = true;
+    await sql`DROP SCHEMA ostrom_shadow CASCADE`;
+    shadowCreated = false;
+
+    // Use a separate login with no application privileges beyond schema usage and SELECT.
+    await sql`CREATE ROLE ${sql(role)} LOGIN PASSWORD 'fixture-reader-dsn-password'`;
+    roleCreated = true;
+    await sql`GRANT USAGE ON SCHEMA ostrom TO ${sql(role)}`;
+    await sql`GRANT SELECT ON ostrom.platform_schema_version, ostrom.lane, ostrom.agent, ostrom.run,
+      ostrom.lane_checkpoints, ostrom.decision_read, ostrom.policy_event TO ${sql(role)}`;
+    url.username = role;
+    url.password = readerPassword;
+    const readerDsn = url.href;
+    const dsnPath = join(dir, "reader.url");
+    const tokensPath = join(dir, "reader-tokens.json");
+    writeFileSync(dsnPath, readerDsn + "\n", { mode: 0o600 });
+    const { token } = createHttpToken(tokensPath, "fixture-read", "read", { tenant });
+    const unbound = createHttpToken(tokensPath, "fixture-unbound", "read").token;
+    const wrongTenant = createHttpToken(tokensPath, "fixture-wrong-tenant", "read", { tenant: "other-fixture" }).token;
+    const writeOnly = createHttpToken(tokensPath, "fixture-write-only", "lane-write", { tenant }).token;
+    const readWrite = createHttpToken(tokensPath, "fixture-read-write", "read,lane-write", { tenant }).token;
+    const secrets = [readerDsn, readerPassword, token, unbound, wrongTenant, writeOnly, readWrite];
+    const readInboxCounts = async () => (await sql`SELECT
+      (SELECT count(*)::int FROM ostrom.lane_inbox) AS messages,
+      (SELECT count(*)::int FROM ostrom.lane_inbox_seq) AS counters`)[0];
+    const inboxBefore = await readInboxCounts();
+
+    await t.test("read-only HTTP contract and graceful SIGTERM", async (t) => {
+      const reader = startReader(t, readerArgs(dsnPath, tokensPath));
+      const line = await beforeDeadline(reader.started, "startup");
+      assertRedacted(line, secrets, "Startup announcement");
+      const announcement = JSON.parse(line);
+      const { httpUrl } = announcement;
+      assert.deepEqual(announcement, { httpUrl });
+      assert.match(httpUrl, /^http:\/\/127\.0\.0\.1:[1-9]\d{0,4}\/?$/);
+
+      const request = async (path, { bearer = token, method = "GET", body } = {}) => {
+        const headers = { connection: "close" };
+        if (bearer !== null) headers.authorization = `Bearer ${bearer}`;
+        if (body !== undefined) headers["content-type"] = "application/json";
+        const response = await fetch(new URL(path, httpUrl), {
+          method, headers, body: body === undefined ? undefined : JSON.stringify(body),
+          redirect: "error", signal: AbortSignal.timeout(5_000),
+        });
+        const text = await response.text();
+        assertRedacted(text, secrets, `${method} ${path}`);
+        return { status: response.status, contentType: response.headers.get("content-type") ?? "", text };
+      };
+      const expectJson = async (path, status, options) => {
+        const response = await request(path, options);
+        assert.equal(response.status, status, `${options?.method ?? "GET"} ${path}`);
+        assert.match(response.contentType, /^application\/json\b/);
+        return JSON.parse(response.text);
+      };
+      const statePath = "/v1/current-state?asOf=" + encodeURIComponent(asOf);
+      assert.deepEqual(await expectJson(statePath, 200), expected.state);
+      await expectJson("/v1/current-state?asOf=not-a-date", 400);
+      assert.deepEqual(await expectJson("/v1/ready", 200), { ok: true, ...expected.ready });
+      const metrics = await request("/v1/metrics");
+      assert.equal(metrics.status, 200);
+      assert.match(metrics.contentType, /^text\/plain\b/);
+      assert.equal(metrics.text, expected.metrics);
+      assert.deepEqual(await expectJson("/v1/health", 200), { ok: true });
+
+      for (const path of [statePath, "/v1/ready", "/v1/metrics", "/v1/health"]) {
+        await expectJson(path, 401, { bearer: null });
+        for (const bearer of [unbound, wrongTenant]) {
+          assert.equal((await expectJson(path, 403, { bearer })).code, "tenant_forbidden");
+        }
+        await expectJson(path, 403, { bearer: writeOnly });
+      }
+      await expectJson(statePath, 200, { bearer: readWrite });
+      await expectJson("/v1/lanes", 403, { bearer: readWrite });
+      await expectJson("/v1/dashboard/recent", 403, { bearer: readWrite });
+      await expectJson("/v1/no-such-route", 403, { bearer: readWrite });
+      await expectJson(statePath, 403, { bearer: readWrite, method: "POST", body: {} });
+      await expectJson("/v1/messages/send", 403, {
+        bearer: readWrite, method: "POST",
+        body: { to: "fixture-lane", kind: "work_request", body: "Synthetic message that must not be enqueued" },
+      });
+      assert.deepEqual(await readInboxCounts(), inboxBefore);
+      assert.deepEqual(await expectJson(statePath, 200), expected.state);
+
+      // Removing an interior migration leaves max(version) unchanged.
+      const removed = await sql`DELETE FROM ostrom.platform_schema_version WHERE version = 2`;
+      assert.equal(removed.count, 1);
+      for (const path of ["/v1/ready", "/v1/metrics", statePath]) {
+        assert.equal((await expectJson(path, 503)).code, "platform_unavailable");
+      }
+      assert.deepEqual(await expectJson("/v1/health", 200), { ok: true });
+
+      assert.equal(reader.child.kill("SIGTERM"), true);
+      assert.deepEqual(await beforeDeadline(reader.closed, "SIGTERM shutdown"), [0, null]);
+      const { stdout, stderr } = reader.output();
+      assertRedacted(stdout + stderr, secrets, "Reader process output");
+      assert.equal(stdout, line + "\n");
+    });
+  } finally {
+    try {
+      try {
+        if (schemaCreated) await sql`DROP SCHEMA ostrom CASCADE`;
+      } finally {
+        try {
+          if (shadowCreated) await sql`DROP SCHEMA ostrom_shadow CASCADE`;
+        } finally {
+          if (roleCreated) await sql`DROP ROLE ${sql(role)}`;
+        }
+      }
+    } finally {
+      try {
+        await sql.end({ timeout: 5 });
+      } finally {
+        rmSync(dir, { recursive: true, force: true });
+      }
+    }
+  }
+});

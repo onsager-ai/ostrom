@@ -138,6 +138,21 @@ export class PlatformApiError extends Error {
   }
 }
 
+export function requireLoopbackHttpToken(
+  tokens: readonly HttpToken[], request: IncomingMessage, response: ServerResponse, tenantId?: string,
+): HttpToken {
+  const token = authenticateHttpToken(tokens, request.headersDistinct.authorization);
+  if (token === undefined) {
+    response.setHeader("WWW-Authenticate", "Bearer");
+    throw new PlatformApiError(401, "A valid bearer token is required", "authentication_required",
+      "Configure a valid Ostrom API token and retry.");
+  }
+  if (tenantId !== undefined && token.tenant !== tenantId) {
+    throw new PlatformApiError(403, "This token is not authorized for the hosted tenant", "tenant_forbidden");
+  }
+  return token;
+}
+
 export function platformCallerHeaders(surface: "cli" | "mcp", env: NodeJS.ProcessEnv): Record<string, string> {
   const thread = env["T3CODE_THREAD_ID"]?.trim() || env["T3_THREAD_ID"]?.trim();
   const environment = env["T3CODE_ENVIRONMENT_ID"]?.trim();
@@ -1292,7 +1307,7 @@ async function requestBody(
   return JSON.parse(text) as unknown;
 }
 
-function reply(response: ServerResponse, status: number, body: unknown, headers?: Record<string, string>): void {
+export function reply(response: ServerResponse, status: number, body: unknown, headers?: Record<string, string>): void {
   response.setHeader("content-type", "application/json");
   for (const [name, value] of Object.entries(headers ?? {})) response.setHeader(name, value);
   response.statusCode = status;
@@ -1785,15 +1800,9 @@ export async function startPlatformApiServer({
     if (httpAddress !== undefined) {
       const httpServer = createServer(async (request, response) => {
         try {
-          const token = authenticateHttpToken(httpTokens, request.headersDistinct.authorization);
-          if (token === undefined) {
-            response.setHeader("WWW-Authenticate", "Bearer");
-            throw new PlatformApiError(401, "A valid bearer token is required", "authentication_required",
-              "Configure a valid Ostrom API token and retry.");
-          }
-          if (deployment.mode === "fly" && token.tenant !== deployment.tenantId) {
-            throw new PlatformApiError(403, "This token is not authorized for the hosted tenant", "tenant_forbidden");
-          }
+          const token = requireLoopbackHttpToken(
+            httpTokens, request, response, deployment.mode === "fly" ? deployment.tenantId : undefined,
+          );
           const path = request.url ?? "/";
           const access = loopbackAccess(request.method, path);
           const denied = access === "socket-only" || !token.scopes.includes(access);

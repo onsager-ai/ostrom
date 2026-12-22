@@ -34,6 +34,7 @@ const decisionProjections = {
   policy_event: "id, rule_code, lane_id, summary, detail_json, created_at, dedupe_key, resolved_at",
 };
 const currentStateProjections = {
+  platform_schema_version: "version",
   run: `id, agent_id, lane_id, connector_kind, host_id, external_run_ref, status, model, started_at,
     completed_at, failure_count, waiting_detail_json, semon_session_uid, updated_at, semon_identity_json`,
   lane_checkpoints: "id, lane_id, kind, summary, evidence_json, ref_id, actor_thread, created_at, owner_line",
@@ -61,7 +62,7 @@ export async function migratePostgresDecisions(sql) {
     [inboxSchemaFile, decisionsSchemaFile]);
 }
 
-/** Load all 18 current-state tables in one transaction from a verified, drained shadow import. */
+/** Load all 19 current-state tables in one transaction from a verified, drained shadow import. */
 export async function migratePostgresCurrentState(sql) {
   return migratePostgres(sql, "current state", { ...inboxProjections, ...decisionProjections, ...currentStateProjections },
     [inboxSchemaFile, decisionsSchemaFile, currentStateSchemaFile]);
@@ -76,9 +77,9 @@ async function migratePostgres(sql, scope, projections, schemaFiles) {
 
       phase = "checking the PostgreSQL shadow";
       const tables = Object.entries(projections);
-      const shadowTables = tables.map(([table]) => `ostrom_shadow.${table}`);
+      const shadowTables = new Set(["platform_schema_version", ...tables.map(([table]) => table)]);
       // Block shadow writes from the first check through the final comparison.
-      await tx.unsafe(`LOCK TABLE ostrom_shadow.platform_schema_version, ${shadowTables.join(", ")} IN SHARE MODE`);
+      await tx.unsafe(`LOCK TABLE ${[...shadowTables].map((table) => `ostrom_shadow.${table}`).join(", ")} IN SHARE MODE`);
       const [version] = await tx`
         SELECT min(version) = 1 AND max(version) = ${sourceSchemaVersion}::bigint
           AND count(*) = ${sourceSchemaVersion}::bigint

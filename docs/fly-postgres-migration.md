@@ -140,8 +140,11 @@ or authorize processing imported requests.
 By default the comparison CLI reads `ostrom_shadow`. It can pass even when a table is
 missing from the application schema. For the full current-state rehearsal,
 call `migratePostgresCurrentState(sql)` on a fresh shadow import in place of
-the six- or 16-table migration. This loads 18 tables in one transaction,
-including run observations and append-only lane checkpoints.
+the six- or 16-table migration. One transaction loads the 18 application
+tables and the source migration history in `platform_schema_version`.
+Rebuild older rehearsal databases from a verified snapshot if they lack
+the history. The reader checks the imported version independently of the
+temporary shadow.
 
 Run the comparison again with the same snapshot and instant, using a reader
 with access to the application schema.
@@ -160,6 +163,35 @@ The write tests use synthetic observations. A delayed session link must
 match the run's current identity. A checkpoint must come from the registered
 lane owner. Recording a run does not start a job. HTTP traffic and scheduled
 work stay on the existing service throughout this rehearsal.
+
+## Run the isolated PostgreSQL reader
+
+Use this process to check HTTP responses against the imported application
+tables in a disposable database. The normal daemon opens SQLite and starts
+background workers. This separate process binds only to loopback, opens no
+operator socket and runs no jobs. Starting it leaves the existing daemon
+and client routing unchanged.
+
+Use a PostgreSQL role with USAGE on `ostrom` and SELECT on
+`platform_schema_version`, `lane`, `agent`, `run`, `lane_checkpoints`,
+`decision_read` and `policy_event`. Put its connection URL in a private
+regular file with an explicit database name. Use a separate mode-`0600` HTTP token
+registry with a `read` token bound to the same tenant as the reader.
+
+```sh
+OSTROM_DEPLOYMENT_MODE=fly OSTROM_TENANT_ID=example \
+  node scripts/serve-postgres-reader.mjs \
+  --dsn-file private/reader.url --http-listen 127.0.0.1:0 \
+  --http-tokens-file private/reader-tokens.json
+```
+
+The process prints the bound `httpUrl`. Authenticate every request with the
+reader token. Check `GET /v1/ready` before comparing `GET /v1/current-state`
+at the same `asOf` instant as the source. Compare `GET /v1/metrics` with the
+source counters. A successful `GET /v1/health` only proves the listener is
+alive. Missing or incompatible migration history must give HTTP 503 on
+all three database reads. Other routes and write methods are unavailable.
+Stop the process with SIGTERM or SIGINT after the check.
 
 ## Application work before provisioning
 

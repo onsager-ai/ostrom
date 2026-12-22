@@ -9,6 +9,9 @@ import { fileURLToPath } from "node:url";
 import postgres from "postgres";
 
 import { latestPlatformSchemaVersion, migrate } from "../src/platform/migrations.ts";
+import { readCurrentState } from "../src/platform/postgres/current-state.ts";
+import { readReadiness } from "../src/platform/postgres/readiness.ts";
+import { formatPlatformMetrics, PlatformStore } from "../src/platform/store.ts";
 import { importPostgresShadow } from "./import-postgres-shadow.mjs";
 import { migratePostgresCurrentState, migratePostgresDecisions, migratePostgresInbox } from "./migrate-postgres-inbox.mjs";
 
@@ -303,6 +306,7 @@ test("imports verified rows into a disposable PostgreSQL shadow", { skip: !dsn }
     await sql`DELETE FROM ostrom_shadow.platform_schema_version WHERE version = 2`;
     try {
       await assert.rejects(migratePostgresInbox(sql), /requires platform schema version/);
+      await assert.rejects(migratePostgresCurrentState(sql), /requires platform schema version/);
       assert.equal(await schemaExists("ostrom"), false);
     } finally {
       await sql`INSERT INTO ostrom_shadow.platform_schema_version (version) VALUES (2)`;
@@ -485,16 +489,19 @@ test("imports verified rows into a disposable PostgreSQL shadow", { skip: !dsn }
     }
   });
 
-  await t.test("imports all 18 current-state tables and preserves run and checkpoint rows", async () => {
+  await t.test("imports all 19 current-state tables and preserves version, run and checkpoint rows", async () => {
     const result = await migratePostgresCurrentState(sql);
     ownsInbox = true;
     const [rules] = await sql`SELECT count(*)::int AS rows FROM ostrom_shadow.policy_rule`;
-    assert.deepEqual(result, { tables: 18, rows: 24 + rules.rows });
+    assert.deepEqual(result, { tables: 19, rows: 24 + rules.rows + latestPlatformSchemaVersion });
     const [tableCount] = await sql`
       SELECT count(*)::int AS tables FROM information_schema.tables
       WHERE table_schema = 'ostrom' AND table_type = 'BASE TABLE'
     `;
-    assert.equal(tableCount.tables, 18);
+    assert.equal(tableCount.tables, 19);
+    const versions = await sql`SELECT version::text FROM ostrom.platform_schema_version AS history ORDER BY history.version`;
+    const shadowVersions = await sql`SELECT version::text FROM ostrom_shadow.platform_schema_version AS history ORDER BY history.version`;
+    assert.deepEqual([...versions], [...shadowVersions]);
     const [preserved] = await sql`
       SELECT (SELECT status FROM ostrom.decision_read WHERE id = 'decision') AS decision_status,
         (SELECT inbox_order::text FROM ostrom.lane_inbox WHERE id = 'a-second') AS inbox_order
@@ -549,5 +556,82 @@ test("imports verified rows into a disposable PostgreSQL shadow", { skip: !dsn }
         ref_id: null, actor_thread: "thread", created_at: sqliteTime, owner_line: null,
       },
     ]);
+  });
+
+  await t.test("reads PostgreSQL health counters and formats the same metrics as SQLite", async () => {
+    const store = PlatformStore.openReadOnlySnapshot(join(directory, "snapshot.sqlite"));
+    try {
+      const readiness = await readReadiness(sql);
+      assert.deepEqual(readiness, { schemaVersion: latestPlatformSchemaVersion, activeRuns: 1, pendingDecisions: 0, openAlerts: 1 });
+      assert.deepEqual(readiness, store.readReadiness());
+      assert.equal(formatPlatformMetrics(readiness), store.readMetrics());
+    } finally {
+      store.close();
+    }
+
+    await sql`INSERT INTO ostrom.decision (id, authority, category, urgency, title, evidence_json, recommendation,
+      options_json, status, requested_by, answer_json, created_at)
+      VALUES ('pending', 'owner', 'direction', 'digest', 'Pending', '{}', 'Approve', '[]', 'pending', 'fixture', 'null', ${sqliteTime})`;
+    await sql`INSERT INTO ostrom.policy_event (id, rule_code, summary, detail_json, created_at, resolved_at)
+      VALUES ('resolved-alert', 'decision_delivery_failed', 'Resolved', '{}', ${sqliteTime}, ${sqliteTime})`;
+    await sql`INSERT INTO ostrom.run (id, agent_id, connector_kind, host_id, external_run_ref, status,
+      completed_at, failure_count, waiting_detail_json, updated_at)
+      VALUES ('finished-live-run', 'agent-id', 't3', 'host', 'finished-live', 'running', ${sqliteTime}, 0, 'null', ${sqliteTime})`;
+
+    await sql`ALTER SCHEMA ostrom_shadow RENAME TO ostrom_shadow_hidden`;
+    try {
+      assert.deepEqual(await readReadiness(sql), {
+        schemaVersion: latestPlatformSchemaVersion, activeRuns: 1, pendingDecisions: 1, openAlerts: 1,
+      });
+      const state = await readCurrentState(sql, new Date(sqliteTime));
+      assert.equal(state.activeRunCount, 1);
+      assert.equal(state.currentCheckpointCount, 2);
+    } finally {
+      await sql`ALTER SCHEMA ostrom_shadow_hidden RENAME TO ostrom_shadow`;
+    }
+  });
+
+  await t.test("rejects gaps, extra versions and incompatible version columns in application history", async () => {
+    const assertInvalidHistory = async () => {
+      await assert.rejects(readReadiness(sql), /platform schema is not current/);
+      await assert.rejects(readCurrentState(sql), /platform schema is not current/);
+    };
+    const futureVersion = latestPlatformSchemaVersion + 1;
+    await sql`INSERT INTO ostrom.platform_schema_version (version) VALUES (${futureVersion})`;
+    try {
+      await assertInvalidHistory();
+    } finally {
+      await sql`DELETE FROM ostrom.platform_schema_version WHERE version = ${futureVersion}`;
+    }
+    await sql`DELETE FROM ostrom.platform_schema_version WHERE version = 2`;
+    try {
+      await assertInvalidHistory();
+      await sql`INSERT INTO ostrom.platform_schema_version (version) VALUES (0)`;
+      await assertInvalidHistory();
+    } finally {
+      await sql`DELETE FROM ostrom.platform_schema_version WHERE version = 0`;
+      await sql`INSERT INTO ostrom.platform_schema_version (version) VALUES (2)`;
+    }
+    await sql`ALTER TABLE ostrom.platform_schema_version ALTER COLUMN version TYPE integer`;
+    try {
+      await assertInvalidHistory();
+    } finally {
+      await sql`ALTER TABLE ostrom.platform_schema_version ALTER COLUMN version TYPE bigint`;
+    }
+  });
+
+  await t.test("fails closed when application relations or current-state columns are missing", async () => {
+    await sql`ALTER TABLE ostrom.lane_checkpoints RENAME COLUMN owner_line TO hidden_owner_line`;
+    try {
+      await assert.rejects(readReadiness(sql), { code: "42703" });
+    } finally {
+      await sql`ALTER TABLE ostrom.lane_checkpoints RENAME COLUMN hidden_owner_line TO owner_line`;
+    }
+    await sql`DROP TABLE ostrom.lane_checkpoints`;
+    await assert.rejects(readReadiness(sql), { code: "42P01" });
+    await assert.rejects(readCurrentState(sql), { code: "42P01" });
+    await sql`DROP TABLE ostrom.platform_schema_version`;
+    await assert.rejects(readReadiness(sql), { code: "42P01", message: /platform_schema_version/ });
+    await assert.rejects(readCurrentState(sql), { code: "42P01", message: /platform_schema_version/ });
   });
 });

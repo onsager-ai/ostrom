@@ -1,5 +1,4 @@
 #!/usr/bin/env node
-import { lstatSync, readFileSync } from "node:fs";
 import { isDeepStrictEqual, parseArgs } from "node:util";
 import postgres from "postgres";
 
@@ -8,6 +7,7 @@ import { decisionColumns } from "../src/platform/decisions-store.ts";
 import { decisionDeliveryStatusRead, latestPlatformSchemaVersion } from "../src/platform/migrations.ts";
 import { projectPostgresCurrentState, readCurrentState } from "../src/platform/postgres/current-state.ts";
 import { isoTimestamp, PlatformStore } from "../src/platform/store.ts";
+import { readDsn } from "./postgres-dsn.mjs";
 
 // The import contains only tables. Recreate the decision_read projection for this query.
 const decisions = `WITH decision_read AS (
@@ -52,14 +52,6 @@ export async function comparePostgresCurrentState(sql, sqlitePath, now = new Dat
   const revisionEqual = sqliteRevision === postgresRevision;
   const contentEqual = isDeepStrictEqual(sqliteContent, postgresContent);
   return { ok: revisionEqual && contentEqual, revisionEqual, contentEqual };
-}
-
-function readDsn(path) {
-  const file = lstatSync(path);
-  if (!file.isFile() || (file.mode & 0o077) !== 0) throw new Error("Expected a private PostgreSQL DSN file");
-  const dsn = readFileSync(path, "utf8").trim();
-  if (!/^postgres(?:ql)?:\/\/[^\r\n]+$/.test(dsn) || !new URL(dsn).hostname) throw new Error("Expected a PostgreSQL URL");
-  return dsn;
 }
 
 async function main(argv) {
