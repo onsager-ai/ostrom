@@ -10,11 +10,13 @@ import postgres from "postgres";
 
 import { latestPlatformSchemaVersion, migrate } from "../src/platform/migrations.ts";
 import { importPostgresShadow } from "./import-postgres-shadow.mjs";
+import { migratePostgresInbox } from "./migrate-postgres-inbox.mjs";
 
 const dsn = process.env.TEST_DATABASE_URL;
 const sqliteTime = "2026-01-02T03:04:05.123Z";
 const payload = ' { "label": "漢字" } ';
 const bigId = 9007199254740993n;
+const firstInboxRowid = 17n;
 
 function makeSnapshot(path, configure) {
   const db = new DatabaseSync(path);
@@ -44,27 +46,35 @@ test("shadow CLI accepts a private DSN file and excludes raw credentials from er
 });
 
 test("imports verified rows into a disposable PostgreSQL shadow", { skip: !dsn }, async (t) => {
-  assert.ok(["127.0.0.1", "[::1]", "localhost"].includes(new URL(dsn).hostname),
-    "TEST_DATABASE_URL must point to the disposable loopback PostgreSQL service");
+  const url = URL.canParse(dsn) ? new URL(dsn) : null;
+  assert.ok(url && ["postgres:", "postgresql:"].includes(url.protocol) &&
+    ["127.0.0.1", "[::1]", "localhost"].includes(url.hostname) &&
+    url.pathname === "/ostrom_test" && !url.search && !url.hash,
+    "TEST_DATABASE_URL must point to a disposable localhost database named ostrom_test");
   const directory = mkdtempSync(join(tmpdir(), "ostrom-postgres-import-"));
   t.after(() => rmSync(directory, { recursive: true, force: true }));
   const sql = postgres(dsn, { max: 1, debug: false, onnotice: () => {} });
   let ownsShadow = false;
+  let ownsInbox = false;
   t.after(async () => {
     try {
+      if (ownsInbox) await sql`DROP SCHEMA ostrom CASCADE`;
       if (ownsShadow) await sql`DROP SCHEMA ostrom_shadow CASCADE`;
     } finally {
       await sql.end();
     }
   });
-  async function schemaExists() {
+  async function schemaExists(name = "ostrom_shadow") {
     const [row] = await sql`
-      SELECT EXISTS (SELECT 1 FROM pg_namespace WHERE nspname = 'ostrom_shadow') AS present
+      SELECT EXISTS (SELECT 1 FROM pg_namespace WHERE nspname = ${name}) AS present
     `;
     return row.present;
   }
 
+  const [database] = await sql`SELECT current_database() AS name`;
+  assert.equal(database.name, "ostrom_test");
   assert.equal(await schemaExists(), false, "the disposable database must start without ostrom_shadow");
+  assert.equal(await schemaExists("ostrom"), false, "the disposable database must start without ostrom");
 
   await t.test("rejects a corrupt or out-of-date source before creating the shadow", async () => {
     const corrupt = join(directory, "corrupt.sqlite");
@@ -142,6 +152,32 @@ test("imports verified rows into a disposable PostgreSQL shadow", { skip: !dsn }
       const insert = db.prepare("INSERT INTO zz_shadow_fixture VALUES (?, ?, ?, ?, ?)");
       insert.run(bigId, sqliteTime, payload, 0.12345678901234568, Buffer.from([0, 255, 91]));
       for (let id = 1; id <= 260; id += 1) insert.run(id, sqliteTime, null, null, null);
+      db.prepare(`
+        INSERT INTO lane (id, slug, name, status, priority_rank, created_at, updated_at,
+          owner_env_id, owner_thread_id, project_paths_json, owner_harness, lane_group)
+        VALUES ('lane-id', 'fixture', 'Fixture', 'active', 1, ?, ?, 'env', 'thread', ?, 'codex', 'example')
+      `).run(sqliteTime, sqliteTime, payload);
+      db.prepare(`
+        INSERT INTO agent (id, role, lane_id, connector_kind, host_id, external_ref, label, status, updated_at, delegation_json)
+        VALUES ('agent-id', 'manager', 'lane-id', 't3', 'host', 'ref', 'Fixture', 'idle', ?, ?)
+      `).run(sqliteTime, payload);
+      db.exec("UPDATE lane SET owner_agent_id = 'agent-id' WHERE id = 'lane-id'");
+      db.prepare(`
+        INSERT INTO lane_owner_history (id, lane_id, moved_at, moved_by, generation)
+        VALUES ('history-id', 'lane-id', ?, 'fixture', 2)
+      `).run(sqliteTime);
+      db.prepare("UPDATE roster_meta SET generation = 2, as_of = ? WHERE id = 1").run(sqliteTime);
+      db.exec("INSERT INTO lane_inbox_seq (lane_id, next_seq) VALUES ('lane-id', 2)");
+      const inbox = db.prepare(`
+        INSERT INTO lane_inbox (rowid, id, sender_lane_id, sender_lane_slug, sender_role, target_lane_id,
+          target_lane_slug, target_role, kind, wb_msg_id, body_sha256, client_request_id, body,
+          t3_receipt_id, queued_at_t3, created_at, updated_at)
+        VALUES (?, ?, 'lane-id', 'fixture', 'lane', 'lane-id', 'fixture', 'lane',
+          'note', ?, 'digest', ?, ?, ?, ?, ?, ?)
+      `);
+      inbox.setReadBigInts(true);
+      inbox.run(bigId, "a-second", "fixture:2", "request-2", "Second", "receipt", sqliteTime, sqliteTime, sqliteTime);
+      inbox.run(firstInboxRowid, "z-first", "fixture:1", "request-1", "First", null, null, sqliteTime, sqliteTime);
       db.prepare("INSERT INTO alert_condition (source, condition_key, starts_at) VALUES (?, ?, ?)")
         .run("synthetic", "condition", sqliteTime);
       db.prepare("INSERT INTO alert_condition_evidence VALUES (?, ?, ?)")
@@ -184,9 +220,101 @@ test("imports verified rows into a disposable PostgreSQL shadow", { skip: !dsn }
     });
     const [view] = await sql`SELECT to_regclass('ostrom_shadow.zz_shadow_view') AS name`;
     assert.equal(view.name, null);
+    const [rowid] = await sql`
+      SELECT __sqlite_rowid::text AS rowid FROM ostrom_shadow.lane_inbox WHERE id = 'a-second'
+    `;
+    assert.equal(rowid.rowid, String(bigId));
+    const [rowidColumns] = await sql`
+      SELECT array_agg(table_name::text) AS tables FROM information_schema.columns
+      WHERE table_schema = 'ostrom_shadow' AND column_name = '__sqlite_rowid'
+    `;
+    assert.deepEqual(rowidColumns.tables, ["lane_inbox"]);
 
     await assert.rejects(importPostgresShadow(sql, path), /schema ostrom_shadow already exists/);
     const [count] = await sql`SELECT count(*)::int AS rows FROM ostrom_shadow.zz_shadow_fixture`;
     assert.equal(count.rows, 261);
+  });
+
+  await t.test("refuses a shadow with a missing migration version", async () => {
+    await sql`DELETE FROM ostrom_shadow.platform_schema_version WHERE version = 2`;
+    try {
+      await assert.rejects(migratePostgresInbox(sql), /requires platform schema version/);
+      assert.equal(await schemaExists("ostrom"), false);
+    } finally {
+      await sql`INSERT INTO ostrom_shadow.platform_schema_version (version) VALUES (2)`;
+    }
+  });
+
+  await t.test("rejects unconfirmed inbox leases even after expiry", async () => {
+    try {
+      for (const [status, expires] of [["leased", "9999-01-01T00:00:00.000Z"], ["leased", sqliteTime], ["queued", null]]) {
+        await sql`
+          UPDATE ostrom_shadow.lane_inbox SET status = ${status}, lease_owner = 'fixture-worker', lease_expires_at = ${expires}
+          WHERE id = 'z-first'
+        `;
+        await assert.rejects(migratePostgresInbox(sql), /active or uncertain inbox leases/);
+        assert.equal(await schemaExists("ostrom"), false);
+      }
+    } finally {
+      await sql`
+        UPDATE ostrom_shadow.lane_inbox SET status = 'queued', lease_owner = NULL, lease_expires_at = NULL
+        WHERE id = 'z-first'
+      `;
+    }
+  });
+
+  await t.test("rolls back all target DDL and rows when a deferred foreign key fails", async () => {
+    await sql`UPDATE ostrom_shadow.lane SET owner_agent_id = 'fixture-missing-agent' WHERE id = 'lane-id'`;
+    try {
+      await assert.rejects(migratePostgresInbox(sql), { message: /checking deferred foreign keys/ });
+      assert.equal(await schemaExists("ostrom"), false);
+      const [lane] = await sql`SELECT owner_agent_id FROM ostrom_shadow.lane WHERE id = 'lane-id'`;
+      assert.equal(lane.owner_agent_id, "fixture-missing-agent");
+    } finally {
+      await sql`UPDATE ostrom_shadow.lane SET owner_agent_id = 'agent-id' WHERE id = 'lane-id'`;
+    }
+  });
+
+  await t.test("imports the six constrained tables and continues FIFO order above imported rowids", async () => {
+    const result = await migratePostgresInbox(sql);
+    ownsInbox = true;
+    assert.deepEqual(result, { tables: 6, rows: 7 });
+    const [roster] = await sql`
+      SELECT l.project_paths_json, l.owner_harness, l.lane_group, a.delegation_json, a.lane_id,
+        h.generation::int, r.as_of, s.next_seq::int
+      FROM ostrom.lane l JOIN ostrom.agent a ON a.id = l.owner_agent_id
+      JOIN ostrom.lane_owner_history h ON h.lane_id = l.id
+      JOIN ostrom.lane_inbox_seq s ON s.lane_id = l.id
+      CROSS JOIN ostrom.roster_meta r
+    `;
+    assert.deepEqual(roster, {
+      project_paths_json: payload, owner_harness: "codex", lane_group: "example", delegation_json: payload,
+      lane_id: "lane-id", generation: 2, as_of: sqliteTime, next_seq: 2,
+    });
+    const [queued] = await sql`
+      INSERT INTO ostrom.lane_inbox (id, sender_lane_slug, sender_role, target_lane_id, target_lane_slug,
+        target_role, kind, wb_msg_id, body_sha256, client_request_id, created_at, updated_at)
+      VALUES ('new', 'system-fixture', 'system', 'lane-id', 'fixture', 'lane', 'note', 'fixture:3',
+        'digest', 'request-3', ${sqliteTime}, ${sqliteTime})
+      RETURNING inbox_order::text AS inbox_order, status, attempts::int
+    `;
+    assert.deepEqual(queued, { inbox_order: String(bigId + 1n), status: "queued", attempts: 0 });
+    const ordered = await sql`
+      SELECT id, inbox_order::text AS inbox_order, t3_receipt_id, queued_at_t3
+      FROM ostrom.lane_inbox ORDER BY created_at, inbox_order
+    `;
+    assert.deepEqual([...ordered], [
+      { id: "z-first", inbox_order: String(firstInboxRowid), t3_receipt_id: null, queued_at_t3: null },
+      { id: "a-second", inbox_order: String(bigId), t3_receipt_id: "receipt", queued_at_t3: sqliteTime },
+      { id: "new", inbox_order: String(bigId + 1n), t3_receipt_id: null, queued_at_t3: null },
+    ]);
+    await assert.rejects(sql`UPDATE ostrom.lane SET project_paths_json = 'invalid'`, { code: "23514" });
+    await assert.rejects(sql`
+      INSERT INTO ostrom.lane (id, slug, name, status, priority_rank, created_at, updated_at, owner_env_id, owner_thread_id)
+      VALUES ('other-id', 'other', 'Other', 'active', 1, ${sqliteTime}, ${sqliteTime}, 'env', 'thread')
+    `, { code: "23505" });
+    await assert.rejects(migratePostgresInbox(sql), /schema ostrom already exists/);
+    const [count] = await sql`SELECT count(*)::int AS rows FROM ostrom.lane_inbox`;
+    assert.equal(count.rows, 3);
   });
 });

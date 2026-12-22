@@ -78,6 +78,40 @@ The comparison must report `ok`, `revisionEqual` and `contentEqual` as true.
 An equal `asOf` controls expiry and freshness calculations. It cannot reconstruct
 historical rows from a changed source.
 
+## Inbox write rehearsal
+
+The first write path to verify is the lane inbox. Two workers could otherwise
+claim the same message, or a delayed response from an expired lease could
+overwrite the next worker's result. A successful read comparison cannot
+detect either failure.
+
+The hosted job uses a disposable database. It imports a drained snapshot into
+`ostrom_shadow` and exercises the inbox in a separate `ostrom` schema. The
+source SQLite file, HTTP routes and running router remain independent of this
+exercise. Do not start a delivery worker on the imported data.
+
+For messages created at the same instant, SQLite uses its implicit row ID to
+determine delivery order. Message IDs are random. Sorting by message ID could
+reverse two requests, so the import preserves the original row ID in
+`inbox_order` and lets PostgreSQL allocate subsequent values. This value is
+internal to the database and does not change the message API.
+
+Before connecting a dispatcher, verify the following with synthetic messages.
+
+- Two submissions with the same sender and request ID create one message.
+  A conflicting payload fails even after the original body is pruned.
+- Competing workers claim distinct eligible messages. Pauses, rate limits,
+  lease expiry and the attempt limit still apply.
+- An old worker cannot release a newer lease. Once a queued receipt is stored,
+  restarting the worker cannot make the message eligible again. Only the
+  target lane may acknowledge it.
+
+A queued receipt records transport acceptance. Acknowledgement records the
+recipient's action. If the transport accepted a request but the worker died
+before persisting the receipt, the database alone cannot prove delivery.
+Reconcile that case using the original transport request ID before enabling
+retries. Keep ambiguous deliveries on hold.
+
 ## Application work before provisioning
 
 1. **Storage interface.** Extract the SQL operations used by `PlatformStore`

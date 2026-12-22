@@ -346,6 +346,36 @@ function laneOwner({ ownerAgentId, ownerHost, ownerEnvId, ownerThreadId, ownerHa
   return { ownerAgentId: ownerAgentId ?? id, ownerHost, ownerEnvId, ownerThreadId, ownerHarness };
 }
 
+export function buildRosterSnapshot(
+  { generation, as_of }: RosterMeta, entries: { lane: Lane; history: PreviousLaneThread[] }[],
+): RosterSnapshot {
+  const lanes = entries.map(({ lane, history }) => {
+    const active = lane.status === "active";
+    return { id: lane.slug, name: rosterText(lane.name, 120), state: active ? "active" : "parked", role: lane.role,
+      host: lane.ownerHost, env: lane.ownerEnvId, thread: lane.ownerThreadId, harness: active ? lane.ownerHarness : null,
+      ...(lane.group === null ? {} : { group: lane.group }),
+      previous_threads: history,
+      paths: lane.projectPaths.slice(0, 16).map((value) => rosterText(value, 256)),
+      repos: lane.repositories.slice(0, 16).map((value) => rosterText(value, 128)) };
+  });
+  const serialize = () => Buffer.from(JSON.stringify({ schema: "ostrom-roster/v1", generation, as_of, generated_at: as_of, lanes }));
+  let body = serialize();
+  if (body.byteLength > 40_960) {
+    for (const lane of lanes) { lane.paths = []; lane.repos = []; }
+    body = serialize();
+  }
+  if (body.byteLength > 40_960) {
+    for (const lane of lanes) lane.previous_threads = lane.previous_threads.slice(0, 1);
+    body = serialize();
+  }
+  if (body.byteLength > 40_960) {
+    for (const lane of lanes) lane.previous_threads = [];
+    body = serialize();
+  }
+  if (body.byteLength > 40_960) throw new Error("minimal roster snapshot exceeds 40,960 bytes");
+  return { etag: `"ostrom-roster-v1-${generation}"`, body };
+}
+
 function rosterText(value: string, limit: number): string {
   return value.length <= limit ? value : Array.from(value).slice(0, limit).join("");
 }
@@ -3172,32 +3202,10 @@ export class PlatformStore {
       const { generation, as_of } = this.get<RosterMeta>("SELECT generation, as_of FROM roster_meta WHERE id = 1")!;
       const history = this.db.prepare(`SELECT env_id AS env, thread_id AS thread, moved_at FROM lane_owner_history
         WHERE lane_id = ? AND env_id IS NOT NULL AND thread_id IS NOT NULL ORDER BY moved_at DESC, id DESC LIMIT 5`);
-      const lanes = this.all<LaneRow>(`SELECT ${laneColumns} FROM lane ORDER BY slug`).map((row) => {
-        const lane = laneFromRow(row);
-        const active = lane.status === "active";
-        return { id: lane.slug, name: rosterText(lane.name, 120), state: active ? "active" : "parked", role: lane.role,
-          host: lane.ownerHost, env: lane.ownerEnvId, thread: lane.ownerThreadId, harness: active ? lane.ownerHarness : null,
-          ...(lane.group === null ? {} : { group: lane.group }),
-          previous_threads: history.all(lane.id) as PreviousLaneThread[],
-          paths: lane.projectPaths.slice(0, 16).map((value) => rosterText(value, 256)),
-          repos: lane.repositories.slice(0, 16).map((value) => rosterText(value, 128)) };
-      });
-      const serialize = () => Buffer.from(JSON.stringify({ schema: "ostrom-roster/v1", generation, as_of, generated_at: as_of, lanes }));
-      let body = serialize();
-      if (body.byteLength > 40_960) {
-        for (const lane of lanes) { lane.paths = []; lane.repos = []; }
-        body = serialize();
-      }
-      if (body.byteLength > 40_960) {
-        for (const lane of lanes) lane.previous_threads = lane.previous_threads.slice(0, 1);
-        body = serialize();
-      }
-      if (body.byteLength > 40_960) {
-        for (const lane of lanes) lane.previous_threads = [];
-        body = serialize();
-      }
-      if (body.byteLength > 40_960) throw new Error("minimal roster snapshot exceeds 40,960 bytes");
-      return { etag: `"ostrom-roster-v1-${generation}"`, body };
+      const entries = this.all<LaneRow>(`SELECT ${laneColumns} FROM lane ORDER BY slug`).map((row) => ({
+        lane: laneFromRow(row), history: history.all(row.id) as PreviousLaneThread[],
+      }));
+      return buildRosterSnapshot({ generation, as_of }, entries);
     }, "read");
   }
 

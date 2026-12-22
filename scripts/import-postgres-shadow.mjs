@@ -136,11 +136,14 @@ async function copyTable(db, tx, table, decoder) {
     if (!pgType) throw new ImportError("SQLite snapshot contains an unsupported column type");
     return { name: identifier(column.name), type: column.type, pgType, required: column.required || column.pk };
   });
+  if (table.name === "lane_inbox") {
+    columns.push({ name: '"__sqlite_rowid"', source: "rowid", type: "INTEGER", pgType: "bigint", required: true });
+  }
   // Migrations 49 and 50 created ordinary SQLite tables. Check storage classes
   // before casting TEXT to bytes so an incompatible value cannot be coerced.
   if (!table.strict) {
-    const mismatches = columns.map(({ name, type }) =>
-      `(${name} IS NOT NULL AND typeof(${name}) <> '${type.toLowerCase()}')`);
+    const mismatches = columns.map(({ name, source = name, type }) =>
+      `(${source} IS NOT NULL AND typeof(${source}) <> '${type.toLowerCase()}')`);
     if (db.prepare(`SELECT 1 FROM main.${name} WHERE ${mismatches.join(" OR ")} LIMIT 1`).get()) {
       throw new ImportError("SQLite value does not match its declared column type");
     }
@@ -151,7 +154,8 @@ async function copyTable(db, tx, table, decoder) {
   await tx.unsafe(`CREATE TABLE ${destination} (${definitions.join(", ")})`);
 
   // Read TEXT as bytes so invalid text and embedded NULs cannot be silently truncated.
-  const sourceColumns = columns.map(({ name, type }) => type === "TEXT" ? `CAST(${name} AS BLOB)` : name);
+  const sourceColumns = columns.map(({ name, source = name, type }) =>
+    type === "TEXT" ? `CAST(${source} AS BLOB)` : source);
   const source = db.prepare(`SELECT ${sourceColumns.join(", ")} FROM main.${name}`);
   source.setReturnArrays(true);
   source.setReadBigInts(true);
