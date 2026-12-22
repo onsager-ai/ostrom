@@ -103,15 +103,15 @@ test("PostgreSQL checkpoint writes match SQLite ownership and project current st
     const initial = await readCurrentState(sql, asOf);
     assert.deepEqual(initial.lanes.find(({ lane }) => lane.slug === "active").checkpoints, [older]);
 
-    const evidence = { re: "deadbeef:5", detail: { passed: true } };
+    const evidence = { re: "fixture-reference", detail: { passed: true } };
     const latest = await addCheckpointAsOwner(sql, thread, {
       ...status, callerEnvironment: registeredEnv, summary: " Latest status ",
-      ownerLine: " Ostrom shows current checkpoints. ", evidence, refId: " deadbeef:5 ",
+      ownerLine: " Ostrom shows current checkpoints. ", evidence, refId: " fixture-reference ",
     }, "2026-12-21T12:00:00+01:00");
     assert.match(latest.id, /^chk_[0-9a-f]{12}$/);
     assert.deepEqual(latest, {
       id: latest.id, laneId: "active", laneSlug: "active", laneName: "Active fixture", kind: "status",
-      summary: "Latest status", ownerLine: "Ostrom shows current checkpoints.", evidence, refId: "deadbeef:5",
+      summary: "Latest status", ownerLine: "Ostrom shows current checkpoints.", evidence, refId: "fixture-reference",
       actorThread: thread, createdAt: now,
     });
 
@@ -160,7 +160,7 @@ test("PostgreSQL checkpoint writes match SQLite ownership and project current st
     await assert.rejects(write(`${registeredEnv}/thread:delegated-task:fixture`), PlatformForbiddenError);
     for (const invalid of [
       { laneSlug: "../active" }, { kind: "unknown" }, { kind: "shipped" }, { kind: "eta" },
-      { summary: " " }, { summary: "Ready\n-- WB_MSG" }, { refId: "deadbeef:0" }, { evidence: [] },
+      { summary: " " }, { summary: "Ready\n-- WB_MSG" }, { refId: "invalid reference" }, { evidence: [] },
     ]) {
       await assert.rejects(write(caller, invalid), PlatformValidationError);
     }
