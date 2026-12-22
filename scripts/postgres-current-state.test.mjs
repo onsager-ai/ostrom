@@ -10,8 +10,10 @@ import postgres from "postgres";
 
 import { readCurrentStateAudit } from "../src/platform/current-state.ts";
 import { createServerWritePolicyConfig, verifyDecisionOwner } from "../src/platform/m4-write-policy.ts";
+import { readCurrentState } from "../src/platform/postgres/current-state.ts";
 import { PlatformStore } from "../src/platform/store.ts";
 import { importPostgresShadow } from "./import-postgres-shadow.mjs";
+import { migratePostgresCurrentState } from "./migrate-postgres-inbox.mjs";
 import { comparePostgresCurrentState, readPostgresCurrentState } from "./postgres-current-state.mjs";
 
 const testDsn = process.env.TEST_DATABASE_URL;
@@ -68,18 +70,21 @@ function createSnapshot(path) {
   return audit;
 }
 
-test("PostgreSQL current-state read matches nonempty SQLite state and rejects drift", {
-  skip: !testDsn && "TEST_DATABASE_URL is required for the disposable PostgreSQL fixture",
-}, async (t) => {
+function openTestPostgres() {
   const url = new URL(testDsn);
   assert(["postgres:", "postgresql:"].includes(url.protocol));
   assert(["localhost", "127.0.0.1", "[::1]"].includes(url.hostname) && url.pathname.length > 1 && !url.search && !url.hash,
     "TEST_DATABASE_URL must point to a disposable localhost database");
+  return postgres(testDsn, { max: 1, onnotice: () => {} });
+}
 
+test("PostgreSQL shadow current-state read matches nonempty SQLite state and rejects drift", {
+  skip: !testDsn && "TEST_DATABASE_URL is required for the disposable PostgreSQL fixture",
+}, async (t) => {
+  const sql = openTestPostgres();
   const directory = mkdtempSync(join(tmpdir(), "ostrom-current-state-"));
   const snapshotPath = join(directory, "snapshot # fixture.sqlite");
   const dsnPath = join(directory, "dsn");
-  const sql = postgres(testDsn, { max: 1, onnotice: () => {} });
   let imported = false;
   t.after(async () => {
     try {
@@ -143,4 +148,78 @@ test("PostgreSQL current-state read matches nonempty SQLite state and rejects dr
   assert.equal(exposedDsn.stderr, "PostgreSQL current-state comparison failed\n");
   assert.deepEqual(readFileSync(snapshotPath), originalBytes);
   assert.deepEqual(readdirSync(directory).sort(), ["dsn", "snapshot # fixture.sqlite"]);
+});
+
+test("PostgreSQL application current state matches SQLite and reads independently of the shadow", {
+  skip: !testDsn && "TEST_DATABASE_URL is required for the disposable PostgreSQL fixture",
+}, async (t) => {
+  const sql = openTestPostgres();
+  const directory = mkdtempSync(join(tmpdir(), "ostrom-app-current-state-"));
+  const snapshotPath = join(directory, "snapshot.sqlite");
+  const dsnPath = join(directory, "dsn");
+  const compareApplication = () => spawnSync(process.execPath, ["--no-warnings", cliPath, "--application",
+    "--snapshot", snapshotPath, "--dsn-file", dsnPath, "--as-of", asOf.toISOString()], { encoding: "utf8" });
+  let imported = false;
+  let migrated = false;
+  t.after(async () => {
+    try {
+      try {
+        if (migrated) await sql`DROP SCHEMA ostrom CASCADE`;
+      } finally {
+        if (imported) await sql`DROP SCHEMA ostrom_shadow CASCADE`;
+      }
+    } finally {
+      await sql.end({ timeout: 5 }).finally(() => rmSync(directory, { recursive: true, force: true }));
+    }
+  });
+
+  const [schemas] = await sql`SELECT to_regnamespace('ostrom_shadow') IS NULL AND to_regnamespace('ostrom') IS NULL AS absent`;
+  assert.equal(schemas.absent, true, "A test schema already exists");
+  const expected = createSnapshot(snapshotPath);
+  writeFileSync(dsnPath, testDsn + "\n", { mode: 0o600 });
+  await importPostgresShadow(sql, snapshotPath);
+  imported = true;
+  // A matching shadow cannot substitute for a missing application schema.
+  const missing = compareApplication();
+  assert.equal(missing.status, 1);
+  assert.equal(missing.stdout, "");
+  assert.equal(missing.stderr, "PostgreSQL current-state comparison failed\n");
+  await migratePostgresCurrentState(sql);
+  migrated = true;
+
+  const baseline = await readCurrentState(sql, asOf);
+  assert.deepEqual(baseline, expected);
+
+  await sql`UPDATE ostrom_shadow.run SET failure_count = 4 WHERE id = 'active-run'`;
+  assert.notEqual((await readPostgresCurrentState(sql, asOf)).revision, expected.revision);
+  assert.deepEqual(await readCurrentState(sql, asOf), expected);
+  const match = compareApplication();
+  assert.equal(match.status, 0);
+  assert.deepEqual(JSON.parse(match.stdout), { ok: true, revisionEqual: true, contentEqual: true });
+
+  await sql`UPDATE ostrom.run SET failure_count = 5 WHERE id = 'active-run'`;
+  const withRunChange = await readCurrentState(sql, asOf);
+  assert.notEqual(withRunChange.revision, baseline.revision);
+  assert.equal(withRunChange.lanes[0].activeRuns[0].failureCount, 5);
+
+  const [{ id: globalDecisionId }] = baseline.globalDecisions;
+  await sql`UPDATE ostrom.decision SET status = 'expired' WHERE id = ${globalDecisionId}`;
+  const withDecisionChange = await readCurrentState(sql, asOf);
+  assert.notEqual(withDecisionChange.revision, withRunChange.revision);
+  assert.deepEqual(withDecisionChange.globalDecisions, []);
+
+  const [{ id: decisionId }] = baseline.lanes[0].decisions;
+  await sql`UPDATE ostrom.decision_outbox SET delivery_status = 'inbox_retry'
+    WHERE audit_id IN (SELECT audit_id FROM ostrom.decision_audit WHERE decision_id = ${decisionId})`;
+  const withProjectionChange = await readCurrentState(sql, asOf);
+  assert.notEqual(withProjectionChange.revision, withDecisionChange.revision);
+  assert.equal(withProjectionChange.lanes[0].decisions[0].ownerDeliveryStatus, "pending_retry");
+
+  await sql`DROP SCHEMA ostrom_shadow CASCADE`;
+  imported = false;
+  assert.deepEqual(await readCurrentState(sql, asOf), withProjectionChange);
+  const drift = compareApplication();
+  assert.equal(drift.status, 1);
+  assert.equal(drift.stderr, "");
+  assert.deepEqual(JSON.parse(drift.stdout), { ok: false, revisionEqual: false, contentEqual: false });
 });

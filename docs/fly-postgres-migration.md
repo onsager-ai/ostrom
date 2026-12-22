@@ -135,6 +135,32 @@ alone cannot confirm it. Leave legacy deliveries untouched and keep the live
 dispatcher disconnected. This exercise does not establish transport recovery
 or authorize processing imported requests.
 
+## Current state from the application tables
+
+By default the comparison CLI reads `ostrom_shadow`. It can pass even when a table is
+missing from the application schema. For the full current-state rehearsal,
+call `migratePostgresCurrentState(sql)` on a fresh shadow import in place of
+the six- or 16-table migration. This loads 18 tables in one transaction,
+including run observations and append-only lane checkpoints.
+
+Run the comparison again with the same snapshot and instant, using a reader
+with access to the application schema.
+
+```sh
+node scripts/postgres-current-state.mjs --application \
+  --snapshot restored/platform.sqlite --dsn-file private/reader.url \
+  --as-of 2026-12-22T00:00:00.000Z
+```
+
+Require both `revisionEqual` and `contentEqual`. The hosted test removes its own
+temporary shadow and repeats the read to catch accidental dependencies on
+the import. The application reader must use only the `ostrom` schema.
+
+The write tests use synthetic observations. A delayed session link must
+match the run's current identity. A checkpoint must come from the registered
+lane owner. Recording a run does not start a job. HTTP traffic and scheduled
+work stay on the existing service throughout this rehearsal.
+
 ## Application work before provisioning
 
 1. **Storage interface.** Extract the SQL operations used by `PlatformStore`
