@@ -11,6 +11,8 @@ import postgres from "postgres";
 
 import { createServerWritePolicyConfig, verifyDecisionOwner } from "../src/platform/m4-write-policy.ts";
 import { readCurrentState } from "../src/platform/postgres/current-state.ts";
+import { enqueueLaneInboxMessage } from "../src/platform/postgres/inbox.ts";
+import { leaseNextLaneInboxMessage, recordLaneInboxQueuedReceipt } from "../src/platform/postgres/inbox-leases.ts";
 import { readReadiness } from "../src/platform/postgres/readiness.ts";
 import { readHeldT3Work } from "../src/platform/postgres/t3.ts";
 import { PlatformStore, t3AgentId } from "../src/platform/store.ts";
@@ -19,6 +21,10 @@ import { migratePostgresCurrentState } from "./migrate-postgres-inbox.mjs";
 
 const fixtureTime = "2026-12-21T11:00:00.000Z";
 const asOf = new Date("2026-12-21T12:00:00.000Z");
+const inboxRequest = { callerEnvironment: "fixture-env", callerThread: "fixture-thread",
+  to: "fixture-target", kind: "work_request", body: "Synthetic inbox message",
+  clientRequestId: "fixture-restore", nowMs: Date.parse(fixtureTime) };
+const lease = { leaseOwner: "fixture-router", leaseTtlMs: 60_000, pausedLaneSlugs: [], maxAttempts: 5, now: fixtureTime };
 const fixtureUser = "ostrom_test";
 const readerPassword = "ostrom-restore-fixture";
 const pgOptions = ["--host=/var/run/postgresql", `--username=${fixtureUser}`, "--no-password"];
@@ -51,11 +57,11 @@ function createSnapshot(path) {
     const lane = store.createLane({ ...endpoint, slug: "fixture-lane", name: "Synthetic restore lane",
       ownerThreadId: "previous-thread", group: "background" }, owner);
     store.moveLane(lane.slug, { to: "t3:fixture-host/fixture-env/fixture-thread" }, owner);
-    const target = store.createLane({ ...endpoint, slug: "fixture-target", name: "Synthetic inbox target",
+    store.createLane({ ...endpoint, slug: "fixture-target", name: "Synthetic inbox target",
       ownerThreadId: "target-thread", group: "background" }, owner);
-    store.enqueueLaneInboxMessage({ callerEnvironment: endpoint.ownerEnvId, callerThread: "fixture-thread",
-      to: target.slug, kind: "work_request", body: "Synthetic inbox message", clientRequestId: "fixture-restore",
-      nowMs: Date.parse(fixtureTime) });
+    const { message } = store.enqueueLaneInboxMessage(inboxRequest);
+    assert.equal(store.leaseNextLaneInboxMessage(lease)?.id, message.id);
+    store.recordLaneInboxQueuedReceipt({ id: message.id, leaseOwner: lease.leaseOwner, receiptId: "accepted-before-import" });
 
     const agent = store.upsertAgent({ id: t3AgentId(hostId, endpoint.ownerEnvId, "worker-thread"),
       laneId: lane.id, role: "worker", connectorKind: "t3",
@@ -191,6 +197,12 @@ test("PostgreSQL custom archive restores all application data and reader access"
   await sql`DROP SCHEMA ostrom_shadow CASCADE`;
   ownsShadow = false;
 
+  // Import requires a drained SQLite source. Only create an outstanding lease on the PostgreSQL side.
+  const pending = await enqueueLaneInboxMessage(sql, { ...inboxRequest, clientRequestId: "pending-at-backup" });
+  const original = await leaseNextLaneInboxMessage(sql, lease);
+  assert.equal(original?.id, pending.message.id);
+  assert.equal(original.attempts, 1);
+
   // Exercise absolute sequence position and the next-value flag independently of the stored rows.
   await sql`SELECT setval(pg_get_serial_sequence('ostrom.lane_inbox', 'inbox_order')::regclass, 41, false)`;
   await sql.begin(async (tx) => {
@@ -248,6 +260,30 @@ test("PostgreSQL custom archive restores all application data and reader access"
     assert.deepEqual(await sequencePositions(restored), sequences, "Sequence positions differ after restore");
     assert(isDeepStrictEqual(await readAsReader(restoreUrl, readerRole), expected),
       "Application current state or reader readiness differs after restore");
+
+    await t.test("restore retains receipts and only reclaims expired work", async () => {
+      assert.equal(await leaseNextLaneInboxMessage(restored, lease), null);
+      const retry = await enqueueLaneInboxMessage(restored, { ...inboxRequest, nowMs: asOf.getTime() });
+      assert.equal(retry.deduplicated, true);
+      assert.equal(retry.message.t3ReceiptId, "accepted-before-import");
+      assert.equal(retry.message.queuedAtT3, fixtureTime);
+
+      const now = asOf.toISOString();
+      const reclaimed = await leaseNextLaneInboxMessage(restored, { ...lease, now });
+      assert.equal(reclaimed?.id, original.id);
+      assert.equal(reclaimed.attempts, 2);
+      const receipt = { id: original.id, leaseOwner: original.leaseOwner, receiptId: "accepted-after-restore" };
+      assert.equal(await recordLaneInboxQueuedReceipt(restored, { ...receipt, leasedAt: original.leasedAt }, now), false);
+      assert.equal(await recordLaneInboxQueuedReceipt(restored, { ...receipt, leasedAt: reclaimed.leasedAt }, now), true);
+      assert.equal(await leaseNextLaneInboxMessage(restored, { ...lease, now }), null);
+
+      const fresh = await enqueueLaneInboxMessage(restored, { ...inboxRequest, clientRequestId: "after-restore",
+        nowMs: asOf.getTime() });
+      assert.equal(fresh.message.wbMsgId, "fixture-lane:3");
+      const [row] = await restored`SELECT inbox_order::int AS position FROM ostrom.lane_inbox WHERE id = ${fresh.message.id}`;
+      assert.equal(row.position, 41);
+      assert.equal((await leaseNextLaneInboxMessage(restored, { ...lease, now }))?.id, fresh.message.id);
+    });
   } finally {
     try {
       await restored?.end({ timeout: 5 });
