@@ -1,0 +1,85 @@
+#!/usr/bin/env node
+import { parseArgs } from "node:util";
+import postgres from "postgres";
+
+import { startPostgresReader } from "../src/platform/postgres/reader.ts";
+import { readDsn } from "./postgres-dsn.mjs";
+
+async function main(argv) {
+  let values;
+  try {
+    const parsed = parseArgs({ args: argv, tokens: true, options: {
+      "dsn-file": { type: "string" },
+      "http-listen": { type: "string" },
+      "http-tokens-file": { type: "string" },
+    } });
+    values = parsed.values;
+    if (parsed.tokens.length !== 3 || parsed.tokens.some(({ kind }) => kind !== "option") ||
+        !values["dsn-file"] || !values["http-listen"] || !values["http-tokens-file"]) {
+      throw new Error("Expected all three options exactly once");
+    }
+  } catch {
+    console.error("Usage: node scripts/serve-postgres-reader.mjs --dsn-file PATH --http-listen 127.0.0.1:0 --http-tokens-file PATH");
+    process.exitCode = 2;
+    return;
+  }
+
+  const stop = Promise.withResolvers();
+  let deadline;
+  const startShutdownDeadline = () => {
+    deadline ??= setTimeout(() => {
+      console.error("PostgreSQL reader shutdown timed out");
+      process.exit(1);
+    }, 10_000);
+  };
+  const onSignal = () => {
+    startShutdownDeadline();
+    stop.resolve();
+  };
+  process.on("SIGINT", onSignal);
+  process.on("SIGTERM", onSignal);
+  let sql;
+  let reader;
+  try {
+    const dsn = readDsn(values["dsn-file"]);
+    if (new URL(dsn).pathname.length <= 1) throw new Error("Expected an explicit PostgreSQL database");
+    // The pool connects on the first query, so liveness does not depend on PostgreSQL.
+    sql = postgres(dsn, {
+      max: 2,
+      connect_timeout: 5,
+      connection: { statement_timeout: "3000", default_transaction_read_only: "on" },
+      debug: false,
+      onnotice: () => {},
+    });
+    reader = await startPostgresReader({
+      sql,
+      httpListen: values["http-listen"],
+      httpTokensFile: values["http-tokens-file"],
+      env: process.env,
+    });
+    console.log(JSON.stringify({ httpUrl: reader.httpUrl }));
+    await stop.promise;
+  } catch {
+    console.error("PostgreSQL reader failed to start");
+    process.exitCode = 1;
+  } finally {
+    if (sql !== undefined) {
+      startShutdownDeadline();
+      try {
+        try {
+          await reader?.close();
+        } finally {
+          await sql.end({ timeout: 5 });
+        }
+      } catch {
+        console.error("PostgreSQL reader shutdown failed");
+        process.exitCode = 1;
+      }
+    }
+    clearTimeout(deadline);
+    process.off("SIGINT", onSignal);
+    process.off("SIGTERM", onSignal);
+  }
+}
+
+if (import.meta.main) await main(process.argv.slice(2));

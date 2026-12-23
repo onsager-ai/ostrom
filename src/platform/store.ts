@@ -1485,6 +1485,30 @@ export interface OwnerLogDecisionLink {
   createdAt: string;
 }
 
+export type PlatformReadiness = { schemaVersion: number; activeRuns: number; pendingDecisions: number; openAlerts: number };
+
+/** Prometheus text is intentionally derived from existing counters only. */
+export function formatPlatformMetrics(readiness: PlatformReadiness): string {
+  const lines = [
+    "# HELP ostrom_platform_ready Whether the platform database and schema are readable.",
+    "# TYPE ostrom_platform_ready gauge",
+    "ostrom_platform_ready 1",
+    "# HELP ostrom_platform_schema_version Applied platform schema version.",
+    "# TYPE ostrom_platform_schema_version gauge",
+    `ostrom_platform_schema_version ${readiness.schemaVersion}`,
+    "# HELP ostrom_active_runs Number of active runs.",
+    "# TYPE ostrom_active_runs gauge",
+    `ostrom_active_runs ${readiness.activeRuns}`,
+    "# HELP ostrom_pending_decisions Number of pending decisions.",
+    "# TYPE ostrom_pending_decisions gauge",
+    `ostrom_pending_decisions ${readiness.pendingDecisions}`,
+    "# HELP ostrom_open_policy_alerts Number of unresolved policy alerts.",
+    "# TYPE ostrom_open_policy_alerts gauge",
+    `ostrom_open_policy_alerts ${readiness.openAlerts}`,
+  ];
+  return `${lines.join("\n")}\n`;
+}
+
 export class PlatformStore {
   private rosterSnapshot: RosterSnapshot | undefined;
   private readonly t3LaneOwnerLists = new Map<string, {
@@ -2536,7 +2560,7 @@ export class PlatformStore {
   }
 
   /** A small dependency check for a hosted readiness probe. */
-  readReadiness(): { schemaVersion: number; activeRuns: number; pendingDecisions: number; openAlerts: number } {
+  readReadiness(): PlatformReadiness {
     const schema = this.get<{ version: number }>(
       "SELECT coalesce(max(version), 0) AS version FROM platform_schema_version",
     );
@@ -2544,27 +2568,8 @@ export class PlatformStore {
     return { schemaVersion: schema.version, ...this.countHealthItems() };
   }
 
-  /** Prometheus text is intentionally derived from existing counters only. */
   readMetrics(): string {
-    const readiness = this.readReadiness();
-    const lines = [
-      "# HELP ostrom_platform_ready Whether the platform database and schema are readable.",
-      "# TYPE ostrom_platform_ready gauge",
-      "ostrom_platform_ready 1",
-      "# HELP ostrom_platform_schema_version Applied platform schema version.",
-      "# TYPE ostrom_platform_schema_version gauge",
-      `ostrom_platform_schema_version ${readiness.schemaVersion}`,
-      "# HELP ostrom_active_runs Number of active runs.",
-      "# TYPE ostrom_active_runs gauge",
-      `ostrom_active_runs ${readiness.activeRuns}`,
-      "# HELP ostrom_pending_decisions Number of pending decisions.",
-      "# TYPE ostrom_pending_decisions gauge",
-      `ostrom_pending_decisions ${readiness.pendingDecisions}`,
-      "# HELP ostrom_open_policy_alerts Number of unresolved policy alerts.",
-      "# TYPE ostrom_open_policy_alerts gauge",
-      `ostrom_open_policy_alerts ${readiness.openAlerts}`,
-    ];
-    return `${lines.join("\n")}\n`;
+    return formatPlatformMetrics(this.readReadiness());
   }
 
   latestGoalUpdateAt(): string | null {

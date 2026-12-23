@@ -142,6 +142,7 @@ jobs:
           node --test --test-concurrency=1 --test-timeout=60000
           scripts/postgres-import.test.mjs
           scripts/postgres-current-state.test.mjs
+          scripts/postgres-reader.test.mjs
           scripts/postgres-runs.test.mjs
           scripts/postgres-checkpoints.test.mjs
           scripts/postgres-inbox.test.mjs

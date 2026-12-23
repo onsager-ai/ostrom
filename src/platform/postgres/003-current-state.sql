@@ -1,3 +1,7 @@
+CREATE TABLE ostrom.platform_schema_version (
+  version bigint PRIMARY KEY
+);
+
 CREATE TABLE ostrom.run (
   id text PRIMARY KEY,
   agent_id text NOT NULL REFERENCES ostrom.agent(id),
