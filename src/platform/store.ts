@@ -1130,6 +1130,29 @@ export function runFromRow(row: RunRow): Run {
   return { ...row, waitingDetail: decode(row.waitingDetail), semonIdentity: JSON.parse(row.semonIdentity) as Run["semonIdentity"] };
 }
 
+export function validateUpsertRun(input: UpsertRunInput): { failures: number; identityJson: string } {
+  nonEmpty(input.id, "id");
+  nonEmpty(input.agentId, "agentId");
+  nonEmpty(input.hostId, "hostId");
+  nonEmpty(input.externalRunRef, "externalRunRef");
+  choice(input.connectorKind, connectorKinds, "connectorKind");
+  choice(input.status, runStatuses, "status");
+  optionalText(input.model, "model");
+  optionalText(input.startedAt, "startedAt");
+  optionalText(input.completedAt, "completedAt");
+  if (input.semonSessionUid != null) nonEmpty(input.semonSessionUid, "semonSessionUid");
+  const identity = input.semonIdentity;
+  if (identity != null && (!isSemonKey(identity.originNamespace) || !isSemonKey(identity.nativeHarness)
+    || !isSemonKey(identity.nativeSessionId))) throw new PlatformValidationError("invalid Semon session identity");
+  const identityJson = identity == null ? "null" : JSON.stringify({
+    originNamespace: identity.originNamespace, nativeHarness: identity.nativeHarness, nativeSessionId: identity.nativeSessionId,
+  });
+  const failures = input.failureCount === undefined ? 0 : input.failureCount;
+  number(failures, "failureCount", { integer: true, min: 0 });
+  if (input.laneId != null) nonEmpty(input.laneId, "laneId");
+  return { failures, identityJson };
+}
+
 export function weekOf(iso: string): string {
   const date = new Date(iso);
   date.setUTCDate(date.getUTCDate() - ((date.getUTCDay() + 6) % 7));
@@ -5510,24 +5533,8 @@ export class PlatformStore {
   }
 
   upsertRun(input: UpsertRunInput): Run {
-    nonEmpty(input.id, "id");
-    nonEmpty(input.agentId, "agentId");
-    nonEmpty(input.hostId, "hostId");
-    nonEmpty(input.externalRunRef, "externalRunRef");
-    choice(input.connectorKind, connectorKinds, "connectorKind");
-    choice(input.status, runStatuses, "status");
-    optionalText(input.model, "model");
-    optionalText(input.startedAt, "startedAt");
-    optionalText(input.completedAt, "completedAt");
-    if (input.semonSessionUid != null) nonEmpty(input.semonSessionUid, "semonSessionUid");
+    const { failures, identityJson } = validateUpsertRun(input);
     const identity = input.semonIdentity;
-    if (identity != null && (!isSemonKey(identity.originNamespace) || !isSemonKey(identity.nativeHarness)
-      || !isSemonKey(identity.nativeSessionId))) throw new PlatformValidationError("invalid Semon session identity");
-    const identityJson = identity == null ? "null" : JSON.stringify({
-      originNamespace: identity.originNamespace, nativeHarness: identity.nativeHarness, nativeSessionId: identity.nativeSessionId,
-    });
-    const failures = input.failureCount === undefined ? 0 : input.failureCount;
-    number(failures, "failureCount", { integer: true, min: 0 });
     this.validateLane(input.laneId);
     const row = this.write<RunRow>(`INSERT INTO run (id, agent_id, lane_id, connector_kind, host_id, external_run_ref,
       status, model, started_at, completed_at, failure_count, waiting_detail_json, semon_session_uid, semon_identity_json, updated_at)

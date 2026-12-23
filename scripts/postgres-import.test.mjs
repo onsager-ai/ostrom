@@ -10,11 +10,12 @@ import postgres from "postgres";
 
 import { latestPlatformSchemaVersion, migrate } from "../src/platform/migrations.ts";
 import { importPostgresShadow } from "./import-postgres-shadow.mjs";
-import { migratePostgresDecisions, migratePostgresInbox } from "./migrate-postgres-inbox.mjs";
+import { migratePostgresCurrentState, migratePostgresDecisions, migratePostgresInbox } from "./migrate-postgres-inbox.mjs";
 
 const dsn = process.env.TEST_DATABASE_URL;
 const sqliteTime = "2026-01-02T03:04:05.123Z";
 const payload = ' { "label": "漢字" } ';
+const semonIdentity = ' { "originNamespace": "fixture", "nativeHarness": "codex", "nativeSessionId": "session" } ';
 const bigId = 9007199254740993n;
 const firstInboxRowid = 17n;
 
@@ -162,6 +163,24 @@ test("imports verified rows into a disposable PostgreSQL shadow", { skip: !dsn }
         VALUES ('agent-id', 'manager', 'lane-id', 't3', 'host', 'ref', 'Fixture', 'idle', ?, ?)
       `).run(sqliteTime, payload);
       db.exec("UPDATE lane SET owner_agent_id = 'agent-id' WHERE id = 'lane-id'");
+      db.prepare(`
+        INSERT INTO run (id, agent_id, lane_id, connector_kind, host_id, external_run_ref, status,
+          model, started_at, completed_at, failure_count, waiting_detail_json, semon_session_uid, updated_at, semon_identity_json)
+        VALUES ('run', 'agent-id', 'lane-id', 'codex', 'host', 'run-ref', 'completed',
+          'fixture-model', ?, ?, ?, ?, 'semon-session', ?, ?)
+      `).run(sqliteTime, sqliteTime, bigId, payload, sqliteTime, semonIdentity);
+      db.prepare(`
+        INSERT INTO run (id, agent_id, connector_kind, host_id, external_run_ref, status, failure_count, waiting_detail_json, updated_at)
+        VALUES ('run-legacy', 'agent-id', 't3', 'host', 'legacy-ref', 'running', 0, 'null', ?)
+      `).run(sqliteTime);
+      db.prepare(`
+        INSERT INTO lane_checkpoints (id, lane_id, kind, summary, evidence_json, ref_id, actor_thread, created_at, owner_line)
+        VALUES ('checkpoint', 'lane-id', 'shipped', 'Shipped', ?, 'fixture:1', 'thread', ?, 'Fixture shipped')
+      `).run(payload, sqliteTime);
+      db.prepare(`
+        INSERT INTO lane_checkpoints (id, lane_id, kind, summary, actor_thread, created_at)
+        VALUES ('checkpoint-legacy', 'lane-id', 'status', 'Legacy status', 'thread', ?)
+      `).run(sqliteTime);
       db.prepare(`
         INSERT INTO lane_owner_history (id, lane_id, moved_at, moved_by, generation)
         VALUES ('history-id', 'lane-id', ?, 'fixture', 2)
@@ -450,5 +469,85 @@ test("imports verified rows into a disposable PostgreSQL shadow", { skip: !dsn }
       INSERT INTO ostrom.policy_event (id, rule_code, summary, detail_json, created_at, dedupe_key)
       VALUES ('duplicate', 'decision_delivery_failed', 'Fixture', '{}', ${sqliteTime}, 'fixture')
     `, { code: "23505" });
+    await sql`DROP SCHEMA ostrom CASCADE`;
+    ownsInbox = false;
+  });
+
+  await t.test("rolls back the full current-state import when a checkpoint references a missing lane", async () => {
+    await sql`UPDATE ostrom_shadow.lane_checkpoints SET lane_id = 'missing' WHERE id = 'checkpoint'`;
+    try {
+      await assert.rejects(migratePostgresCurrentState(sql), /copying or verifying lane_checkpoints rows/);
+      assert.equal(await schemaExists("ostrom"), false);
+      const [checkpoint] = await sql`SELECT lane_id FROM ostrom_shadow.lane_checkpoints WHERE id = 'checkpoint'`;
+      assert.equal(checkpoint.lane_id, "missing");
+    } finally {
+      await sql`UPDATE ostrom_shadow.lane_checkpoints SET lane_id = 'lane-id' WHERE id = 'checkpoint'`;
+    }
+  });
+
+  await t.test("imports all 18 current-state tables and preserves run and checkpoint rows", async () => {
+    const result = await migratePostgresCurrentState(sql);
+    ownsInbox = true;
+    const [rules] = await sql`SELECT count(*)::int AS rows FROM ostrom_shadow.policy_rule`;
+    assert.deepEqual(result, { tables: 18, rows: 24 + rules.rows });
+    const [tableCount] = await sql`
+      SELECT count(*)::int AS tables FROM information_schema.tables
+      WHERE table_schema = 'ostrom' AND table_type = 'BASE TABLE'
+    `;
+    assert.equal(tableCount.tables, 18);
+    const [preserved] = await sql`
+      SELECT (SELECT status FROM ostrom.decision_read WHERE id = 'decision') AS decision_status,
+        (SELECT inbox_order::text FROM ostrom.lane_inbox WHERE id = 'a-second') AS inbox_order
+    `;
+    assert.deepEqual(preserved, { decision_status: "retracted", inbox_order: String(bigId) });
+
+    const runs = await sql`
+      SELECT id, agent_id, lane_id, connector_kind, host_id, external_run_ref, status, model, started_at, completed_at,
+        failure_count::text AS failure_count, waiting_detail_json, semon_session_uid, updated_at, semon_identity_json
+      FROM ostrom.run ORDER BY id
+    `;
+    assert.deepEqual([...runs], [
+      {
+        id: "run", agent_id: "agent-id", lane_id: "lane-id", connector_kind: "codex", host_id: "host",
+        external_run_ref: "run-ref", status: "completed", model: "fixture-model", started_at: sqliteTime,
+        completed_at: sqliteTime, failure_count: String(bigId), waiting_detail_json: payload,
+        semon_session_uid: "semon-session", updated_at: sqliteTime, semon_identity_json: semonIdentity,
+      },
+      {
+        id: "run-legacy", agent_id: "agent-id", lane_id: null, connector_kind: "t3", host_id: "host",
+        external_run_ref: "legacy-ref", status: "running", model: null, started_at: null, completed_at: null,
+        failure_count: "0", waiting_detail_json: "null", semon_session_uid: null, updated_at: sqliteTime,
+        semon_identity_json: "null",
+      },
+    ]);
+    await assert.rejects(sql`UPDATE ostrom.run SET waiting_detail_json = 'invalid' WHERE id = 'run'`, { code: "23514" });
+    await assert.rejects(sql`UPDATE ostrom.run SET semon_identity_json = 'invalid' WHERE id = 'run'`, { code: "23514" });
+    await assert.rejects(sql`UPDATE ostrom.run SET failure_count = -1 WHERE id = 'run'`, { code: "23514" });
+
+    await assert.rejects(sql`UPDATE ostrom.lane_checkpoints SET summary = 'changed'`, /append-only/);
+    await assert.rejects(sql`DELETE FROM ostrom.lane_checkpoints`, /append-only/);
+    await assert.rejects(sql`TRUNCATE ostrom.lane_checkpoints`, /append-only/);
+    await assert.rejects(sql`
+      INSERT INTO ostrom.lane_checkpoints (id, lane_id, kind, summary, actor_thread, created_at)
+      VALUES ('checkpoint', 'lane-id', 'status', 'replacement', 'thread', ${sqliteTime})
+      ON CONFLICT (id) DO UPDATE SET summary = EXCLUDED.summary
+    `, /append-only/);
+    await assert.rejects(sql`
+      INSERT INTO ostrom.lane_checkpoints (id, lane_id, kind, summary, actor_thread, created_at, evidence_json)
+      VALUES ('invalid', 'lane-id', 'status', 'invalid', 'thread', ${sqliteTime}, 'invalid')
+    `, { code: "23514" });
+    await assert.rejects(migratePostgresCurrentState(sql), /schema ostrom already exists/);
+
+    const checkpoints = await sql`SELECT * FROM ostrom.lane_checkpoints ORDER BY id`;
+    assert.deepEqual([...checkpoints], [
+      {
+        id: "checkpoint", lane_id: "lane-id", kind: "shipped", summary: "Shipped", evidence_json: payload,
+        ref_id: "fixture:1", actor_thread: "thread", created_at: sqliteTime, owner_line: "Fixture shipped",
+      },
+      {
+        id: "checkpoint-legacy", lane_id: "lane-id", kind: "status", summary: "Legacy status", evidence_json: null,
+        ref_id: null, actor_thread: "thread", created_at: sqliteTime, owner_line: null,
+      },
+    ]);
   });
 });
