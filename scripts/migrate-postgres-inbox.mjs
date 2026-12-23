@@ -6,6 +6,7 @@ const sourceSchemaVersion = 60;
 const inboxSchemaFile = new URL("../src/platform/postgres/001-inbox.sql", import.meta.url);
 const decisionsSchemaFile = new URL("../src/platform/postgres/002-decisions.sql", import.meta.url);
 const currentStateSchemaFile = new URL("../src/platform/postgres/003-current-state.sql", import.meta.url);
+const capabilityWriteAuditSchemaFile = new URL("../src/platform/postgres/004-capability-write-audit.sql", import.meta.url);
 const inboxProjections = {
   lane: `id, slug, name, status, owner_agent_id, priority_rank, created_at, updated_at,
     owner_host, owner_env_id, owner_thread_id, role, parked_reason, project_paths_json,
@@ -41,6 +42,8 @@ const currentStateProjections = {
   run: `id, agent_id, lane_id, connector_kind, host_id, external_run_ref, status, model, started_at,
     completed_at, failure_count, waiting_detail_json, semon_session_uid, updated_at, semon_identity_json`,
   lane_checkpoints: "id, lane_id, kind, summary, evidence_json, ref_id, actor_thread, created_at, owner_line",
+  capability_write_audit: `id, occurred_at, capability_id, capability_name, interface, actor, target_id,
+    outcome, error_code, identity_status, identity_key_id, identity_lane_id`,
 };
 const rowidColumns = {
   lane_inbox: "inbox_order",
@@ -50,6 +53,7 @@ const identityColumns = {
   ...rowidColumns,
   decision_event: "id",
   operator_audit_log: "id",
+  capability_write_audit: "id",
 };
 
 class MigrationError extends Error {}
@@ -87,10 +91,10 @@ export async function migratePostgresDecisions(sql) {
     [inboxSchemaFile, decisionsSchemaFile]);
 }
 
-/** Load all 19 current-state tables in one transaction from a verified, drained shadow import. */
+/** Load all 20 current-state tables in one transaction from a verified, drained shadow import. */
 export async function migratePostgresCurrentState(sql) {
   return migratePostgres(sql, "current state", { ...inboxProjections, ...decisionProjections, ...currentStateProjections },
-    [inboxSchemaFile, decisionsSchemaFile, currentStateSchemaFile]);
+    [inboxSchemaFile, decisionsSchemaFile, currentStateSchemaFile, capabilityWriteAuditSchemaFile]);
 }
 
 async function migratePostgres(sql, scope, projections, schemaFiles) {

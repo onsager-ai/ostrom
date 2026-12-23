@@ -242,6 +242,16 @@ test("imports verified rows into a disposable PostgreSQL shadow", { skip: !dsn }
         VALUES (?, ?, 'owner', 'decision_resolve', 'succeeded', ' { "channel": "hayek" } ')
       `).run(bigId, sqliteTime);
       db.prepare(`
+        INSERT INTO capability_write_audit (id, occurred_at, capability_id, capability_name, interface, actor,
+          target_id, outcome, error_code, identity_status, identity_key_id, identity_lane_id)
+        VALUES (?, ?, 'CAP-23', 'checkpoint_add', 'http', 'fixture',
+          'checkpoint', 'failed', 'fixture-error', 'verified', 'fixture-key', 'fixture-lane')
+      `).run(bigId, sqliteTime);
+      db.prepare(`
+        INSERT INTO capability_write_audit (id, occurred_at, capability_id, capability_name, interface, actor, outcome)
+        VALUES (17, ?, 'CAP-23', 'checkpoint_add', 'cli', 'owner', 'succeeded')
+      `).run(sqliteTime);
+      db.prepare(`
         INSERT INTO policy_event (id, rule_code, lane_id, summary, detail_json, created_at, dedupe_key)
         VALUES ('policy-event', 'decision_delivery_failed', 'lane-id', 'Fixture', ?, ?, 'fixture')
       `).run(payload, sqliteTime);
@@ -489,16 +499,16 @@ test("imports verified rows into a disposable PostgreSQL shadow", { skip: !dsn }
     }
   });
 
-  await t.test("imports all 19 current-state tables and preserves version, run and checkpoint rows", async () => {
+  await t.test("imports all 20 current-state tables and preserves version, run and checkpoint rows", async () => {
     const result = await migratePostgresCurrentState(sql);
     ownsInbox = true;
     const [rules] = await sql`SELECT count(*)::int AS rows FROM ostrom_shadow.policy_rule`;
-    assert.deepEqual(result, { tables: 19, rows: 24 + rules.rows + latestPlatformSchemaVersion });
+    assert.deepEqual(result, { tables: 20, rows: 26 + rules.rows + latestPlatformSchemaVersion });
     const [tableCount] = await sql`
       SELECT count(*)::int AS tables FROM information_schema.tables
       WHERE table_schema = 'ostrom' AND table_type = 'BASE TABLE'
     `;
-    assert.equal(tableCount.tables, 19);
+    assert.equal(tableCount.tables, 20);
     const versions = await sql`SELECT version::text FROM ostrom.platform_schema_version AS history ORDER BY history.version`;
     const shadowVersions = await sql`SELECT version::text FROM ostrom_shadow.platform_schema_version AS history ORDER BY history.version`;
     assert.deepEqual([...versions], [...shadowVersions]);
@@ -556,6 +566,48 @@ test("imports verified rows into a disposable PostgreSQL shadow", { skip: !dsn }
         ref_id: null, actor_thread: "thread", created_at: sqliteTime, owner_line: null,
       },
     ]);
+  });
+
+  await t.test("preserves capability write audit history and continues its append-only identity", async () => {
+    const shadowHistory = await sql`
+      SELECT id::text AS id, occurred_at, capability_id, capability_name, interface, actor, target_id,
+        outcome, error_code, identity_status, identity_key_id, identity_lane_id
+      FROM ostrom_shadow.capability_write_audit ORDER BY occurred_at DESC, capability_write_audit.id DESC
+    `;
+    assert.deepEqual([...shadowHistory], [
+      {
+        id: String(bigId), occurred_at: sqliteTime, capability_id: "CAP-23",
+        capability_name: "checkpoint_add", interface: "http", actor: "fixture", target_id: "checkpoint",
+        outcome: "failed", error_code: "fixture-error", identity_status: "verified", identity_key_id: "fixture-key",
+        identity_lane_id: "fixture-lane",
+      },
+      {
+        id: "17", occurred_at: sqliteTime, capability_id: "CAP-23",
+        capability_name: "checkpoint_add", interface: "cli", actor: "owner", target_id: null,
+        outcome: "succeeded", error_code: null, identity_status: null, identity_key_id: null, identity_lane_id: null,
+      },
+    ]);
+    await assert.rejects(sql`UPDATE ostrom.capability_write_audit SET actor = 'changed'`, /append-only/);
+    await assert.rejects(sql`DELETE FROM ostrom.capability_write_audit`, /append-only/);
+    await assert.rejects(sql`TRUNCATE ostrom.capability_write_audit`, /append-only/);
+    await assert.rejects(sql`
+      INSERT INTO ostrom.capability_write_audit (id, occurred_at, capability_id, capability_name, interface, actor, outcome)
+      VALUES (17, ${sqliteTime}, 'CAP-23', 'checkpoint_add', 'cli', 'changed', 'succeeded')
+      ON CONFLICT (id) DO UPDATE SET actor = EXCLUDED.actor
+    `, /append-only/);
+    const history = await sql`
+      SELECT id::text AS id, occurred_at, capability_id, capability_name, interface, actor, target_id,
+        outcome, error_code, identity_status, identity_key_id, identity_lane_id
+      FROM ostrom.capability_write_audit ORDER BY occurred_at DESC, capability_write_audit.id DESC
+    `;
+    assert.deepEqual([...history], [...shadowHistory]);
+
+    const [audit] = await sql`
+      INSERT INTO ostrom.capability_write_audit (occurred_at, capability_id, capability_name, interface, actor, outcome)
+      VALUES (${sqliteTime}, 'CAP-23', 'checkpoint_add', 'http', 'owner', 'succeeded')
+      RETURNING id::text AS id
+    `;
+    assert.equal(audit.id, String(bigId + 1n));
   });
 
   await t.test("reads PostgreSQL health counters and formats the same metrics as SQLite", async () => {

@@ -146,11 +146,18 @@ disposable database. Use the import role, then switch back to the reader.
 node scripts/migrate-postgres-inbox.mjs --current-state --dsn-file private/import.url
 ```
 
-The command refuses to replace an existing application schema. One transaction loads the 18 application
-tables and the source migration history in `platform_schema_version`.
-Rebuild older rehearsal databases from a verified snapshot if they lack
-the history. The reader checks the imported version independently of the
-temporary shadow.
+The command refuses to replace an existing application schema. One transaction
+loads 19 application tables, including the capability write audit, plus the
+source migration history in `platform_schema_version`. Rebuild older rehearsal
+databases from a verified snapshot if they lack either history. The reader
+checks the imported version independently of the temporary shadow.
+
+The hosted recovery test dumps the application schema with `pg_dump` and
+restores it to a fresh database in the same disposable cluster. It compares
+all 20 tables and five sequence positions. The restricted reader must return
+the same current state and readiness while direct access to the write audit
+remains denied. A restore to another cluster also requires recreating roles
+and verifying access there.
 
 Run the comparison again with the same snapshot and instant, using a reader
 with access to the application schema.
