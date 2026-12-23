@@ -1,0 +1,232 @@
+import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
+import { randomUUID } from "node:crypto";
+import { chmodSync, mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
+import test from "node:test";
+import { isDeepStrictEqual } from "node:util";
+import postgres from "postgres";
+
+import { createServerWritePolicyConfig, verifyDecisionOwner } from "../src/platform/m4-write-policy.ts";
+import { readCurrentState } from "../src/platform/postgres/current-state.ts";
+import { readReadiness } from "../src/platform/postgres/readiness.ts";
+import { PlatformStore } from "../src/platform/store.ts";
+import { importPostgresShadow } from "./import-postgres-shadow.mjs";
+import { migratePostgresCurrentState } from "./migrate-postgres-inbox.mjs";
+
+const fixtureTime = "2026-12-21T11:00:00.000Z";
+const asOf = new Date("2026-12-21T12:00:00.000Z");
+const fixtureUser = "ostrom_test";
+const readerPassword = "ostrom-restore-fixture";
+const pgOptions = ["--host=/var/run/postgresql", `--username=${fixtureUser}`, "--no-password"];
+
+function docker(operation, args, input) {
+  const result = spawnSync("docker", args, { input, timeout: 15_000, killSignal: "SIGKILL", maxBuffer: 4 * 1024 * 1024 });
+  // The archive and subprocess diagnostics stay out of the test log.
+  assert(!result.error, `${operation} failed (${result.error?.code})`);
+  assert.equal(result.status, 0, `${operation} failed (${result.signal ?? "exit status"})`);
+  return result.stdout;
+}
+
+function createSnapshot(path) {
+  const store = PlatformStore.open(path, { now: () => fixtureTime });
+  const actor = { sub: "fixture-owner", email: "fixture-owner@example.test" };
+  const owner = verifyDecisionOwner(actor, createServerWritePolicyConfig({ ownerSub: actor.sub, ownerEmails: [actor.email] }));
+  const endpoint = { ownerHost: "fixture-host", ownerEnvId: "fixture-env" };
+  try {
+    const lane = store.createLane({ ...endpoint, slug: "fixture-lane", name: "Synthetic restore lane",
+      ownerThreadId: "previous-thread", group: "background" }, owner);
+    store.moveLane(lane.slug, { to: "t3:fixture-host/fixture-env/fixture-thread" }, owner);
+    const target = store.createLane({ ...endpoint, slug: "fixture-target", name: "Synthetic inbox target",
+      ownerThreadId: "target-thread", group: "background" }, owner);
+    store.enqueueLaneInboxMessage({ callerEnvironment: endpoint.ownerEnvId, callerThread: "fixture-thread",
+      to: target.slug, kind: "work_request", body: "Synthetic inbox message", clientRequestId: "fixture-restore",
+      nowMs: Date.parse(fixtureTime) });
+
+    const agent = store.upsertAgent({ id: "fixture-worker", laneId: lane.id, role: "worker", connectorKind: "t3",
+      hostId: endpoint.ownerHost, externalRef: "fixture-env/worker-thread", label: "Synthetic worker", status: "idle" });
+    const run = { agentId: agent.id, connectorKind: "t3", hostId: endpoint.ownerHost };
+    store.upsertRun({ ...run, id: "active-run", externalRunRef: "active-ref", status: "waiting_input",
+      waitingDetail: { source: "synthetic" } });
+    store.upsertRun({ ...run, id: "completed-run", externalRunRef: "completed-ref", status: "completed",
+      completedAt: fixtureTime });
+    store.addCheckpointAsOwner("fixture-thread", { kind: "status", summary: "Synthetic checkpoint" });
+    store.recordPolicyEvent({ laneId: lane.id, ruleCode: "two_failure_stop", summary: "Synthetic policy alert" });
+
+    const goal = store.setGoal({ laneId: lane.id, statement: "Synthetic follow-up", metricName: "count", metricTarget: 1.5 });
+    const decision = store.createDecision({ laneId: lane.id, title: "Synthetic decision", authority: "owner",
+      category: "direction", urgency: "digest", recommendation: "Proceed", requestedBy: "fixture-manager",
+      followUpGoalId: goal.id });
+    const { confirmationToken } = store.issueOwnerDecisionChallenge(decision.id, "approve", owner);
+    store.recordOwnerDecision(decision.id, "approve", owner, confirmationToken, null, "https://fixture.example.test");
+  } finally {
+    store.close();
+  }
+
+  const snapshot = new DatabaseSync(path);
+  try {
+    snapshot.exec("PRAGMA journal_mode = DELETE");
+  } finally {
+    snapshot.close();
+  }
+  chmodSync(path, 0o600);
+}
+
+function connect(url) {
+  return postgres(url.href, { max: 1, connect_timeout: 5, debug: false, onnotice: () => {} });
+}
+
+async function readAsReader(url, role) {
+  const readerUrl = new URL(url);
+  readerUrl.username = role;
+  readerUrl.password = readerPassword;
+  const reader = connect(readerUrl);
+  try {
+    return { state: await readCurrentState(reader, asOf), ready: await readReadiness(reader) };
+  } finally {
+    await reader.end({ timeout: 5 });
+  }
+}
+
+async function tableNames(sql) {
+  const rows = await sql`SELECT tablename FROM pg_catalog.pg_tables
+    WHERE schemaname = 'ostrom' ORDER BY tablename COLLATE "C"`;
+  return rows.map(({ tablename }) => tablename);
+}
+
+async function tableContents(sql, name) {
+  // Compare complete rows as text to preserve bigint precision and JSON stored as text.
+  const [snapshot] = await sql`SELECT count(*)::int AS count, array_agg(body ORDER BY body COLLATE "C") AS rows
+    FROM (SELECT row_to_json(entry)::text AS body FROM ostrom.${sql(name)} AS entry) AS contents`;
+  return snapshot;
+}
+
+async function sequencePositions(sql) {
+  const sequences = await sql`SELECT sequencename FROM pg_catalog.pg_sequences
+    WHERE schemaname = 'ostrom' ORDER BY sequencename COLLATE "C"`;
+  const positions = [];
+  for (const { sequencename } of sequences) {
+    const [position] = await sql`SELECT last_value::text, is_called FROM ostrom.${sql(sequencename)}`;
+    positions.push({ sequencename, ...position });
+  }
+  return positions;
+}
+
+test("PostgreSQL custom archive restores all application data and reader access", async (t) => {
+  assert(process.env.GITHUB_ACTIONS === "true" && process.env.RUNNER_ENVIRONMENT === "github-hosted",
+    "The restore test requires a GitHub-hosted Actions runner");
+  const dsn = process.env.TEST_DATABASE_URL ?? "";
+  const url = URL.canParse(dsn) ? new URL(dsn) : null;
+  assert(url && ["postgres:", "postgresql:"].includes(url.protocol) &&
+    ["localhost", "127.0.0.1", "[::1]"].includes(url.hostname) && url.pathname === "/ostrom_test" &&
+    !url.search && !url.hash && url.username === fixtureUser && url.password === fixtureUser,
+    "TEST_DATABASE_URL must point to the disposable localhost ostrom_test fixture");
+  const service = process.env.RESTORE_POSTGRES_ID ?? "";
+  assert(/^[a-f0-9]{64}$/.test(service), "RESTORE_POSTGRES_ID must identify the CI PostgreSQL service");
+  const image = docker("Inspect PostgreSQL service", ["inspect", "--type=container", "--format", "{{.Config.Image}}", service]);
+  assert(image.toString().trim() === "postgres:16-bookworm", "The restore test requires postgres:16-bookworm");
+
+  const suffix = randomUUID().replaceAll("-", "");
+  const restoreDb = `ostrom_restore_${suffix}`;
+  const readerRole = `ostrom_reader_${suffix}`;
+  const sql = connect(url);
+  let ownsShadow = false;
+  let ownsSchema = false;
+  let ownsReader = false;
+  t.after(async () => {
+    try {
+      if (ownsShadow || ownsSchema || ownsReader) await sql.begin(async (tx) => {
+        if (ownsShadow) await tx`DROP SCHEMA ostrom_shadow CASCADE`;
+        if (ownsSchema) await tx`DROP SCHEMA ostrom CASCADE`;
+        if (ownsReader) await tx`DROP ROLE ${tx(readerRole)}`;
+      });
+    } finally {
+      await sql.end({ timeout: 5 });
+    }
+  });
+
+  const [source] = await sql`SELECT current_database() AS name, system_identifier::text AS cluster,
+    current_setting('server_version_num')::int / 10000 AS version,
+    to_regnamespace('ostrom') IS NULL AND to_regnamespace('ostrom_shadow') IS NULL AS schemas_absent
+    FROM pg_catalog.pg_control_system()`;
+  assert.equal(source.name, "ostrom_test");
+  assert.equal(source.version, 16);
+  assert(source.schemas_absent, "A test schema already exists");
+  const cluster = docker("Identify PostgreSQL service", ["exec", service, "psql", ...pgOptions,
+    "--dbname=ostrom_test", "--no-psqlrc", "--tuples-only", "--no-align",
+    "--command=SELECT system_identifier FROM pg_catalog.pg_control_system()"]);
+  assert(cluster.toString().trim() === source.cluster, "The localhost fixture must be the Docker service database");
+
+  const dir = mkdtempSync(join(tmpdir(), "ostrom-postgres-restore-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const path = join(dir, "snapshot.sqlite");
+  createSnapshot(path);
+  await importPostgresShadow(sql, path);
+  ownsShadow = true;
+  await migratePostgresCurrentState(sql);
+  ownsSchema = true;
+  await sql`DROP SCHEMA ostrom_shadow CASCADE`;
+  ownsShadow = false;
+
+  // Exercise absolute sequence position and the next-value flag independently of the stored rows.
+  await sql`SELECT setval(pg_get_serial_sequence('ostrom.lane_inbox', 'inbox_order')::regclass, 41, false)`;
+  await sql.begin(async (tx) => {
+    await tx`CREATE ROLE ${tx(readerRole)} LOGIN PASSWORD 'ostrom-restore-fixture'`;
+    await tx`GRANT USAGE ON SCHEMA ostrom TO ${tx(readerRole)}`;
+    await tx`GRANT SELECT ON ostrom.platform_schema_version, ostrom.lane, ostrom.agent, ostrom.run,
+      ostrom.lane_checkpoints, ostrom.decision_read, ostrom.policy_event TO ${tx(readerRole)}`;
+  });
+  ownsReader = true;
+
+  const expected = await readAsReader(url, readerRole);
+  assert.equal(expected.state.activeRunCount, 1);
+  assert.equal(expected.state.currentCheckpointCount, 1);
+  assert.equal(expected.state.effectiveDecisionCount, 1);
+  assert.equal(expected.ready.openAlerts, 1);
+  const tables = await tableNames(sql);
+  assert.equal(tables.length, 19);
+  const sourceContents = new Map();
+  for (const table of tables) {
+    const snapshot = await tableContents(sql, table);
+    assert(snapshot.count > 0, `The source fixture is missing rows in ${table}`);
+    sourceContents.set(table, snapshot);
+  }
+  const sequences = await sequencePositions(sql);
+  assert.equal(sequences.length, 4);
+
+  const archive = docker("Dump application schema", ["exec", service, "pg_dump", ...pgOptions,
+    "--dbname=ostrom_test", "--schema=ostrom", "--strict-names", "-Fc"]);
+  assert(archive.length > 0, "The PostgreSQL archive is empty");
+
+  await sql`CREATE DATABASE ${sql(restoreDb)} TEMPLATE template0`;
+  let restored;
+  try {
+    docker("Restore application schema", ["exec", "-i", service, "pg_restore", ...pgOptions,
+      `--dbname=${restoreDb}`, "--exit-on-error", "--single-transaction"], archive);
+    const restoreUrl = new URL(url);
+    restoreUrl.pathname = `/${restoreDb}`;
+    restored = connect(restoreUrl);
+    const [target] = await restored`SELECT current_database() AS name,
+      to_regnamespace('ostrom_shadow') IS NULL AS shadow_absent`;
+    assert.equal(target.name, restoreDb);
+    assert(target.shadow_absent, "The archive restored an unexpected ostrom_shadow schema");
+
+    assert.deepEqual(await tableNames(restored), tables, "Application tables differ after restore");
+    for (const [table, before] of sourceContents) {
+      const after = await tableContents(restored, table);
+      assert.equal(after.count, before.count, `Row count differs in ${table}`);
+      assert(isDeepStrictEqual(after.rows, before.rows), `Row content differs in ${table}`);
+    }
+    assert.deepEqual(await sequencePositions(restored), sequences, "Sequence positions differ after restore");
+    assert(isDeepStrictEqual(await readAsReader(restoreUrl, readerRole), expected),
+      "Application current state or reader readiness differs after restore");
+  } finally {
+    try {
+      await restored?.end({ timeout: 5 });
+    } finally {
+      await sql`DROP DATABASE ${sql(restoreDb)}`;
+    }
+  }
+});

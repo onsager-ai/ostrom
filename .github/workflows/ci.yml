@@ -140,12 +140,14 @@ jobs:
       - name: Verify PostgreSQL import, current state, writes and restore
         env:
           READER_IMAGE_POSTGRES_ID: ${{ job.services.postgres.id }}
+          RESTORE_POSTGRES_ID: ${{ job.services.postgres.id }}
           TEST_DATABASE_URL: postgres://ostrom_test:ostrom_test@127.0.0.1:5432/ostrom_test
         run: >-
           node --test --test-concurrency=1 --test-timeout=60000
           scripts/postgres-import.test.mjs
           scripts/postgres-current-state.test.mjs
           scripts/postgres-reader.test.mjs
+          scripts/postgres-restore.test.mjs
           scripts/postgres-runs.test.mjs
           scripts/postgres-checkpoints.test.mjs
           scripts/postgres-inbox.test.mjs
