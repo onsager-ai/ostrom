@@ -25,7 +25,7 @@ interface ReconcileOptions {
   anchors?: ReadonlyMap<T3MilestoneName, string | null>;
   resetCursors?: boolean;
   activeOnly?: boolean;
-  held?: { environmentId: string; liveRuns: Map<string, string> };
+  heldEnvironmentId?: string;
   threadLimit?: number;
   listPageLimit?: number;
   writeBatchSize?: number;
@@ -126,7 +126,7 @@ function isThreadNotFound(error: unknown): boolean {
 
 async function readSnapshot(client: T3McpClient, store: PlatformStore, context: ThreadContext, threadId: string,
   { details, signal, event, held }: { details: boolean; signal?: AbortSignal | undefined; event?: T3MilestoneEvent;
-    held?: ReconcileOptions["held"] }): Promise<T3ThreadSnapshot | null> {
+    held?: ReadonlyMap<string, ReadonlySet<string>> | undefined }): Promise<T3ThreadSnapshot | null> {
   const result = await client.readThread({ threadId, view: "messages", limit: held ? 1 : 5,
     runLimit: held ? 1 : runLimit, maxCharsPerItem: 256 }, rpcSignal(signal))
     .catch((error: unknown) => {
@@ -156,7 +156,7 @@ async function readSnapshot(client: T3McpClient, store: PlatformStore, context: 
   const id = t3AgentId(context.host.id, context.environmentId, threadId);
   // A held snapshot may finish a run seen live, but must never import older runs.
   const visibleRuns = held ? recentRuns.slice(0, 1).filter((run) =>
-    run.runId === held.liveRuns.get(threadId) ||
+    held.get(threadId)?.has(run.runId) ||
     (run.runId === (thread.activeRunId ?? thread.latestRunId) && (isRunning(run.status) || run.status === "waiting"))) : recentRuns;
   const runs: T3ThreadSnapshot["runs"] = visibleRuns.map((run) => {
     const runStatus: RunStatus = run.status === "waiting"
@@ -213,10 +213,10 @@ export async function reconcileT3HostOnce(client: T3McpClient, store: PlatformSt
   host: PlatformT3Host, opts: ReconcileOptions = {}): Promise<T3HostState> {
   const { signal, threadLimit = 500, listPageLimit = 40 } = opts;
   const environment = await client.readEnvironment({}, rpcSignal(signal));
-  const { held } = opts;
-  if (held && environment.environmentId !== held.environmentId) {
+  if (opts.heldEnvironmentId !== undefined && environment.environmentId !== opts.heldEnvironmentId) {
     throw new T3AuthError("Held T3 environment does not match the configured environment");
   }
+  const held = opts.heldEnvironmentId === undefined ? undefined : store.listOpenT3Threads(host.id, environment.environmentId);
   const activeOnly = held !== undefined || opts.activeOnly;
   const context = held ? { host, environmentId: environment.environmentId, laneId: null }
     : contextFor(store, host, environment.environmentId);
@@ -267,13 +267,9 @@ export async function reconcileT3HostOnce(client: T3McpClient, store: PlatformSt
   const candidates = [...listed.values()].filter(needsDetail).sort((a, b) =>
     Number(active(b)) - Number(active(a)) || Number(changed(b)) - Number(changed(a))
     || b.updatedAt.localeCompare(a.updatedAt) || a.threadId.localeCompare(b.threadId));
-  const selected = candidates.slice(0, threadLimit).map((thread) => thread.threadId);
-  // Active lists omit newly settled threads. Recheck only runs this process saw live.
-  if (held) {
-    for (const threadId of held.liveRuns.keys()) {
-      if (!selected.includes(threadId) && selected.length < threadLimit) selected.push(threadId);
-    }
-  }
+  // Check omitted open work first so a busy active page cannot hide settlement.
+  const omitted = held ? [...held.keys()].filter((id) => !listed.has(id)) : [];
+  const selected = [...omitted, ...candidates.map((thread) => thread.threadId)].slice(0, threadLimit);
   const partialCoverage = held !== undefined || coverageCursor !== null || selected.length < candidates.length;
   const snapshots: T3ThreadSnapshot[] = [];
   const removedThreadIds: string[] = [];
@@ -325,6 +321,7 @@ export async function reconcileT3HostOnce(client: T3McpClient, store: PlatformSt
     ...(!activeOnly || partialCoverage ? { partialCoverage } : {}),
   }, [], {
     observedAt,
+    preservePrWatches: held !== undefined,
     removedThreads: removedThreadIds.map((threadId) => ({ threadId, agentId: idFor(threadId) })),
     ...(!activeOnly && fullCursor === null ? {
       listedAgentIds: [...listed.keys()].map(idFor),
@@ -333,15 +330,6 @@ export async function reconcileT3HostOnce(client: T3McpClient, store: PlatformSt
     ...(held || opts.anchors === undefined ? {} : { anchors: opts.anchors }),
     ...(held || opts.resetCursors === undefined ? {} : { resetCursors: opts.resetCursors }),
   });
-  if (held) {
-    for (const threadId of selected) held.liveRuns.delete(threadId);
-    for (const { threadId, runs } of snapshots) {
-      const run = runs[0];
-      if (run && ["running", "waiting_input", "waiting_approval"].includes(run.status)) {
-        held.liveRuns.set(threadId, run.externalRunRef);
-      }
-    }
-  }
   if (!activeOnly && !partialCoverage) {
     await yieldToEventLoop();
     signal?.throwIfAborted();
@@ -398,8 +386,7 @@ export class T3HostSupervisor {
 
   private async runHost(store: PlatformStore, host: PlatformT3Host, options: SupervisorOptions): Promise<void> {
     const signal = this.abort.signal;
-    const held = options.heldEnvironmentId === undefined ? undefined
-      : { environmentId: options.heldEnvironmentId, liveRuns: new Map<string, string>() };
+    const { heldEnvironmentId } = options;
     let consecutiveFailures = 0;
     let transport: "stream" | "poll" = "stream";
     const previous = store.listT3HostStates().find((state) => state.hostId === host.id);
@@ -424,8 +411,8 @@ export class T3HostSupervisor {
           }
           store.upsertT3HostState({ ...hostUpdate(host, consecutiveFailures === 0 ? "connecting" : "stale"), tokenExpiresAt });
           const client = new T3McpClient(host, token.accessToken);
-          if (held) {
-            await reconcileT3HostOnce(client, store, host, { signal, held });
+          if (heldEnvironmentId !== undefined) {
+            await reconcileT3HostOnce(client, store, host, { signal, heldEnvironmentId });
             await delay(activeRefreshMs, undefined, { signal });
             continue;
           }
@@ -466,7 +453,7 @@ export class T3HostSupervisor {
             lastError = "T3 event stream disconnected";
           }
           store.upsertT3HostState({ ...hostUpdate(host, "stale"), lastError, consecutiveFailures });
-          if (held) return;
+          if (heldEnvironmentId !== undefined) return;
           // Bound reconnection traffic even if a busy host keeps overflowing its buffer.
           const retryMs = options.retryMs ?? Math.min(30_000, 1_000 * 2 ** Math.min(consecutiveFailures - 1, 5));
           await delay(retryMs, undefined, { signal });

@@ -97,8 +97,10 @@ pair a host, require an inbound connector listener or start the normal automatio
 
 The supervisor checks the environment before listing active threads at startup
 and every five minutes. It records current runs and pending waits in Ostrom
-and checks for completion of runs it observed live. It never consumes milestones,
-replays saved cursors, queries PR watches or synchronizes lane owners. Short
+and rechecks open runs and waits for that host and environment, including after
+restart. Only the latest run can confirm a matching completion. A missing thread
+closes its outstanding work without clearing its PR watches. The collector never
+consumes milestones, replays saved cursors, queries PR watches or synchronizes lane owners. Short
 runs between snapshots may be missed. Check `ostrom host list --json` for
 `connected`, the expected environment, an advancing `lastReconciledAt` and
 `partialCoverage: true`. An authorization or environment mismatch stops
