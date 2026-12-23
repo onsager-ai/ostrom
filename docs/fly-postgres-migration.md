@@ -139,8 +139,14 @@ or authorize processing imported requests.
 
 By default the comparison CLI reads `ostrom_shadow`. It can pass even when a table is
 missing from the application schema. For the full current-state rehearsal,
-call `migratePostgresCurrentState(sql)` on a fresh shadow import in place of
-the six- or 16-table migration. One transaction loads the 18 application
+run the following command after the shadow comparison passes in the fresh
+disposable database. Use the import role, then switch back to the reader.
+
+```sh
+node scripts/migrate-postgres-inbox.mjs --current-state --dsn-file private/import.url
+```
+
+The command refuses to replace an existing application schema. One transaction loads the 18 application
 tables and the source migration history in `platform_schema_version`.
 Rebuild older rehearsal databases from a verified snapshot if they lack
 the history. The reader checks the imported version independently of the
@@ -168,7 +174,7 @@ work stay on the existing service throughout this rehearsal.
 
 Use this process to check HTTP responses against the imported application
 tables in a disposable database. The normal daemon opens SQLite and starts
-background workers. This separate process binds only to loopback, opens no
+background workers. This example binds to loopback. The reader opens no
 operator socket and runs no jobs. Starting it leaves the existing daemon
 and client routing unchanged.
 
@@ -192,6 +198,59 @@ source counters. A successful `GET /v1/health` only proves the listener is
 alive. Missing or incompatible migration history must give HTTP 503 on
 all three database reads. Other routes and write methods are unavailable.
 Stop the process with SIGTERM or SIGINT after the check.
+
+## Private Fly reader
+
+The reader runs separately from the writer. Keep the dashboard, clients,
+OAuth, workers and all writes on the existing host. Start with a synthetic
+import and the restricted database role described above. Never point the
+reader at the importer's account.
+
+The image uses [Fly private networking](https://docs.fly.io/networking/private-networking/).
+It resolves `fly-local-6pn` at boot and listens on that Machine's private
+IPv6 address on port 8080. The configuration declares no public service.
+Fleet must verify the target is a dedicated private app with no public IPs,
+no other workloads and no path from untrusted clients. Check the app and
+database region and record any previous image digest and configuration.
+
+Use the [Fly file mounts](https://docs.fly.io/reference/configuration/#the-files-section)
+in `deploy/fly.reader.toml`. The existing secret manager must supply
+`OSTROM_READER_DSN_B64` and `OSTROM_READER_TOKENS_B64` as base64 of the
+reader URL file and the tenant-bound token registry respectively. Keep
+the bearer token with the client. Never pass credentials as build arguments.
+
+Use the `postgres-reader-<commit>` artifact from the successful push to
+`main`. The image is saved before any private configuration is mounted.
+On the authorized release runner, verify the artifact digest against the
+Actions record and unpack it into a fresh directory. In that directory:
+
+```sh
+set -eu
+sha256sum --check SHA256SUMS
+docker image load --input reader.tar.gz
+test "$(docker image inspect --format '{{.Id}}' ostrom-reader:ci)" = "$(cat image-id)"
+test "$(docker image inspect --format '{{index .Config.Labels "org.opencontainers.image.revision"}}' ostrom-reader:ci)" = "${RELEASE_SHA:?}"
+```
+
+For an authorized deployment, push that image to the verified app's private
+registry and record the returned manifest digest. From the repository root,
+use the registry image reference pinned to that digest. Supply the app name,
+region and tenant separately.
+
+```sh
+fly deploy --config deploy/fly.reader.toml --app "${READER_APP:?}" \
+  --primary-region "${READER_REGION:?}" --ha=false \
+  --image "${READER_IMAGE_BY_DIGEST:?}" --env "OSTROM_TENANT_ID=${READER_TENANT:?}"
+```
+
+Verify one running Machine with the expected image and no public listeners.
+From an approved client on the same private network check that a missing
+token returns 401, a different tenant returns 403 and the reader token
+returns 200 for `/v1/ready`. Compare `/v1/current-state` with the imported
+snapshot at the same instant. If a check fails, stop the new reader
+Machine or restore the recorded reader image and configuration. The source
+database and client routes are unchanged. This reader cannot replace the
+writer or serve the full dashboard.
 
 ## Application work before provisioning
 
