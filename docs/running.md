@@ -98,7 +98,13 @@ pair a host, require an inbound connector listener or start the normal automatio
 The supervisor checks the environment before listing active threads at startup
 and every five minutes. It records current runs and pending waits in Ostrom
 and rechecks open runs and waits for that host and environment, including after
-restart. Only the latest run can confirm a matching completion. A missing thread
+restart. A single thread read checks up to ten recent runs by ID. A newer queue
+cancellation can appear before the active run. Only the current live run and
+outcomes for previously open runs are recorded. If the live run is outside
+that window, its ID can keep an existing row open but cannot create one.
+The next snapshot rechecks the active thread even without a run row. If T3 no longer
+identifies an open run as live and its outcome is outside the window, Ostrom
+marks it interrupted. A missing thread
 closes its outstanding work without clearing its PR watches. The collector never
 consumes milestones, replays saved cursors, queries PR watches or synchronizes lane owners. Short
 runs between snapshots may be missed. Check `ostrom host list --json` for

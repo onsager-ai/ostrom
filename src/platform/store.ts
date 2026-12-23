@@ -411,6 +411,7 @@ export interface T3ThreadSnapshot {
   threadId: string;
   agent: UpsertAgentInput;
   runs: Omit<UpsertRunInput, "semonSessionUid">[];
+  retainedRunId?: string;
   waits?: T3WaitInput[];
   prs?: T3PrInput[];
 }
@@ -5515,13 +5516,16 @@ export class PlatformStore {
   // waits without a run, using the same host/environment identity as the collector.
   listOpenT3Threads(hostId: string, environmentId: string): Map<string, Set<string>> {
     const open = new Map<string, Set<string>>();
-    const rows = this.all<{ agentId: string; runRef: string }>(`SELECT agent_id AS agentId, external_run_ref AS runRef
-      FROM run WHERE connector_kind = 't3' AND host_id = ? AND status IN (${liveRunStatuses}) AND completed_at IS NULL`, hostId);
+    // An active agent may have no run row if its run was outside the detail window.
+    const rows = this.all<{ agentId: string; runRef: string | null }>(`SELECT agent_id AS agentId, external_run_ref AS runRef
+      FROM run WHERE connector_kind = 't3' AND host_id = ? AND status IN (${liveRunStatuses}) AND completed_at IS NULL
+      UNION ALL SELECT id, NULL FROM agent
+      WHERE connector_kind = 't3' AND host_id = ? AND status IN ('active', 'waiting')`, hostId, hostId);
     for (const { agentId, runRef } of rows) {
       const parts = parseT3OwnerParts(agentId);
       if (!parts || parts[0] !== hostId || parts[1] !== environmentId) continue;
       const refs = open.get(parts[2]) ?? new Set<string>();
-      refs.add(runRef);
+      if (runRef !== null) refs.add(runRef);
       open.set(parts[2], refs);
     }
     // Waits are keyed by host and thread only. Require the matching agent before rechecking.
@@ -5897,11 +5901,13 @@ export class PlatformStore {
     const waits = agent.status !== "waiting" || (reason !== undefined && reason !== "input") ? [] : snapshot.waits;
     this.upsertAgent(agent);
     for (const run of runs) this.upsertRun(run);
-    // If a previous active run has fallen outside T3's bounded history, stop counting it as live.
+    // Close unconfirmed runs, but never invent a row for an ID without run details.
+    const confirmed = runs.map((run) => run.id);
+    if (snapshot.retainedRunId) confirmed.push(snapshot.retainedRunId);
     this.db.prepare(`UPDATE run SET status = 'interrupted', completed_at = ?, updated_at = ?
       WHERE agent_id = ? AND status IN ('running', 'waiting_input', 'waiting_approval', 'stalled')
         AND id NOT IN (SELECT value FROM json_each(?))`).run(
-      observedAt, observedAt, agent.id, JSON.stringify(runs.map((run) => run.id)));
+      observedAt, observedAt, agent.id, JSON.stringify(confirmed));
     if (waits !== undefined) {
       for (const wait of waits) this.recordT3Wait(wait, true);
       this.db.prepare(`UPDATE t3_pending_wait SET resolved_at = ?, resolution = 'reconciled'
