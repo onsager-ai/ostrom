@@ -128,7 +128,7 @@ async function readSnapshot(client: T3McpClient, store: PlatformStore, context: 
   { details, signal, event, held }: { details: boolean; signal?: AbortSignal | undefined; event?: T3MilestoneEvent;
     held?: ReadonlyMap<string, ReadonlySet<string>> | undefined }): Promise<T3ThreadSnapshot | null> {
   const result = await client.readThread({ threadId, view: "messages", limit: held ? 1 : 5,
-    runLimit: held ? 1 : runLimit, maxCharsPerItem: 256 }, rpcSignal(signal))
+    runLimit, maxCharsPerItem: 256 }, rpcSignal(signal))
     .catch((error: unknown) => {
       if (isThreadNotFound(error)) return null;
       throw error;
@@ -154,10 +154,15 @@ async function readSnapshot(client: T3McpClient, store: PlatformStore, context: 
     : waitingFor !== null ? "waiting"
     : isRunning(thread.status) ? "active" : "idle";
   const id = t3AgentId(context.host.id, context.environmentId, threadId);
-  // A held snapshot may finish a run seen live, but must never import older runs.
-  const visibleRuns = held ? recentRuns.slice(0, 1).filter((run) =>
-    held.get(threadId)?.has(run.runId) ||
-    (run.runId === (thread.activeRunId ?? thread.latestRunId) && (isRunning(run.status) || run.status === "waiting"))) : recentRuns;
+  // A cancelled queue entry can precede the active run. Match by identity within
+  // this one bounded read, accepting terminal records only for previously open runs.
+  const liveRef = !thread.archived && (isRunning(thread.status) || thread.status === "waiting")
+    ? thread.activeRunId ?? thread.latestRunId : null;
+  const open = held?.get(threadId);
+  const visibleRuns = held ? recentRuns.slice(0, runLimit).filter((run) =>
+    isRunning(run.status) || run.status === "waiting"
+      ? run.runId === liveRef && run.completedAt == null
+      : open?.has(run.runId)) : recentRuns;
   const runs: T3ThreadSnapshot["runs"] = visibleRuns.map((run) => {
     const runStatus: RunStatus = run.status === "waiting"
       ? waitingFor === null ? "interrupted" : waitingFor === "input" ? waitingStatus : "running"
@@ -199,6 +204,9 @@ async function readSnapshot(client: T3McpClient, store: PlatformStore, context: 
       status, lastSeenAt: thread.updatedAt,
       delegation: { parentRef: parent === null ? null : `${parent.environmentId}/${parent.threadId}`, awaitedThreadIds, waitingFor } },
     runs,
+    // The thread can still identify an open run that fell outside the detail window.
+    ...(liveRef && open?.has(liveRef) && !recentRuns.some((run) => run.runId === liveRef)
+      ? { retainedRunId: runId(id, liveRef) } : {}),
     waits,
     ...(prs === undefined ? {} : { prs }),
   };

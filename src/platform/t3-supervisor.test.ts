@@ -50,6 +50,7 @@ async function mockHost(id: string, options: { deny?: number; polling?: boolean;
   const runLimits: (number | undefined)[] = [];
   let requests = 0;
   let threadReads = 0;
+  const newerRuns: FixtureRun[] = [];
   let settledRuns: FixtureRun[] | undefined;
   let threadReadFailure: "structured" | "text" | "transient" | undefined;
   let nextEnvironment: Promise<void> | undefined;
@@ -153,8 +154,9 @@ async function mockHost(id: string, options: { deny?: number; polling?: boolean;
               }] };
               break;
             }
-            data = { thread, recentRuns: settledRuns ?? [{ runId: "run", status: runStatus, startedAt: time,
-              completedAt: runStatus === "completed" ? later : null, model: "test" }] };
+            const runs = settledRuns ?? [{ runId: "run", status: runStatus, startedAt: time,
+              completedAt: runStatus === "completed" ? later : null, model: "test" }];
+            data = { thread, recentRuns: [...newerRuns, ...runs].slice(0, args.runLimit) };
             break;
           case "t3_pending_request":
             data = args.action === "list" ? { requestIds: [...pending].filter(([, kind]) => kind === "user_input").map(([key]) => key) }
@@ -190,7 +192,7 @@ async function mockHost(id: string, options: { deny?: number; polling?: boolean;
     get streamCount() { return streams.size; },
     get environmentReads() { return environmentReads; },
     listRequests,
-    calls, runLimits,
+    calls, runLimits, newerRuns,
     get threadReads() { return threadReads; },
     get requests() { return requests; },
     polls,
@@ -280,7 +282,7 @@ test("a hold selects one explicit host and excludes automation, history and othe
   assert.deepEqual(store.listRuns().map((run) => run.status), ["waiting_input"]);
   assert.equal(store.listOpenT3Waits().length, 1);
   assert.deepEqual(store.listT3ThreadPrs(), []);
-  assert.deepEqual(east.runLimits, [1]);
+  assert.deepEqual(east.runLimits, [10]);
   assert.deepEqual(east.calls, ["t3_environment_read", "t3_thread_list", "t3_thread_list",
     "t3_thread_read", "t3_pending_request/list", "t3_pending_request/read"]);
   for (const args of east.listRequests) {
@@ -317,11 +319,68 @@ test("held snapshots recover only outstanding work after restart and skip unrela
   await refresh();
   await refresh();
   assert.equal(mock.threadReads, 2);
-  assert.deepEqual(mock.runLimits, [1, 1]);
+  assert.deepEqual(mock.runLimits, [10, 10]);
   assert.deepEqual(store.listRuns().map((run) => [run.externalRunRef, run.status]), [["run", "completed"]]);
   assert.deepEqual(store.listOpenT3Waits(), []);
   assert.deepEqual(mock.polls, []);
   assert.deepEqual(mock.streamOpens, []);
+});
+
+test("held snapshots find the exact live run and its settlement behind a cancelled queue entry", async (t) => {
+  const mock = await mockHost("east");
+  const store = PlatformStore.open(":memory:");
+  t.after(async () => { store.close(); await mock.close(); });
+  const client = new T3McpClient(mock.host, "fixture");
+  const refresh = () => reconcileT3HostOnce(client, store, mock.host, { heldEnvironmentId: "env-east" });
+  mock.pending.clear();
+  mock.setStatus("running");
+  mock.newerRuns.push({ runId: "cancelled-queue", status: "cancelled", startedAt: later, completedAt: later, model: "other" });
+  await refresh();
+  assert.deepEqual(store.listRuns({ active: true }).map((run) => [run.externalRunRef, run.status, run.model]),
+    [["run", "running", "test"]]);
+  assert.equal(store.listAgents()[0]?.status, "active");
+  mock.setSettledRuns([
+    { runId: "run", status: "completed", startedAt: time, completedAt: later, model: "test" },
+    { runId: "history", status: "failed", startedAt: time, completedAt: time, model: "other" },
+  ]);
+  await refresh();
+  await refresh();
+  assert.deepEqual(store.listRuns().map((run) => [run.externalRunRef, run.status, run.completedAt]),
+    [["run", "completed", later]]);
+  assert.deepEqual(store.listRuns({ active: true }), []);
+  assert.equal(store.listAgents()[0]?.status, "idle");
+  assert.deepEqual(mock.runLimits, [10, 10]);
+  assert.deepEqual(mock.polls, []);
+  assert.deepEqual(mock.streamOpens, []);
+  assert(!mock.calls.includes("list_thread_pull_requests"));
+});
+
+test("a held run outside the window is never invented or prematurely interrupted", async (t) => {
+  const mock = await mockHost("east");
+  const store = PlatformStore.open(":memory:");
+  t.after(async () => { store.close(); await mock.close(); });
+  const client = new T3McpClient(mock.host, "fixture");
+  const refresh = () => reconcileT3HostOnce(client, store, mock.host, { heldEnvironmentId: "env-east" });
+  mock.pending.clear();
+  mock.setStatus("running");
+  const queue = Array.from({ length: 10 }, (_, index) => ({
+    runId: "queue-" + index, status: "cancelled", startedAt: later, completedAt: later, model: "other",
+  }));
+  mock.newerRuns.push(...queue);
+  await refresh();
+  assert.deepEqual(store.listRuns(), []);
+  assert.deepEqual(store.listOpenT3Threads("east", "env-east").get("thread"), new Set());
+  mock.newerRuns.length = 0;
+  await refresh();
+  mock.newerRuns.push(...queue);
+  await refresh();
+  assert.deepEqual(store.listRuns({ active: true }).map((run) => run.externalRunRef), ["run"]);
+  mock.setStatus("completed");
+  await refresh();
+  assert.equal(store.listAgents()[0]?.status, "idle");
+  assert.deepEqual(store.listRuns({ active: true }), []);
+  assert.deepEqual(store.listRuns().map((run) => [run.externalRunRef, run.status]), [["run", "interrupted"]]);
+  assert.deepEqual(mock.runLimits, [10, 10, 10, 10]);
 });
 
 test("held snapshots resolve a wait without a live run and never import a different completion", async (t) => {
