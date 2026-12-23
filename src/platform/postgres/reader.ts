@@ -1,4 +1,6 @@
+import { lookup } from "node:dns/promises";
 import { createServer } from "node:http";
+import { isIPv6 } from "node:net";
 import type { Sql } from "postgres";
 
 import { PlatformApiError, reply, requireLoopbackHttpToken } from "../api.ts";
@@ -12,6 +14,23 @@ import { readReadiness } from "./readiness.ts";
 
 const readRoutes = new Set(["/v1/health", "/v1/ready", "/v1/metrics", "/v1/current-state"]);
 
+export async function resolvePostgresReaderListen(
+  input: string,
+  lookupHost: (hostname: string, options: { family: 6 }) => Promise<{ address: string; family: number }> = lookup,
+): Promise<{ host: string; port: number }> {
+  if (input !== "fly-local-6pn:8080") return parseHttpListen(input);
+
+  const { address, family } = await lookupHost("fly-local-6pn", { family: 6 });
+  if (family !== 6 || !/^fdaa:/i.test(address) || !isIPv6(address) || address.includes("%")) {
+    throw new Error("fly-local-6pn must resolve to a Fly private IPv6 address");
+  }
+  return { host: address, port: 8080 };
+}
+
+export function formatPostgresReaderHttpUrl(host: string, port: number): string {
+  return `http://${isIPv6(host) ? `[${host}]` : host}:${port}`;
+}
+
 /** Serve the hosted rehearsal reads using the caller's PostgreSQL connection. */
 export async function startPostgresReader({
   sql, httpListen, httpTokensFile, env = process.env, now = Date.now,
@@ -22,12 +41,12 @@ export async function startPostgresReader({
   env?: NodeJS.ProcessEnv;
   now?: () => number;
 }): Promise<{ httpUrl: string; close(): Promise<void> }> {
-  const httpAddress = parseHttpListen(httpListen);
   const { mode, tenantId } = platformDeployment(env);
   if (mode !== "fly" || tenantId === undefined) {
     throw new Error("The PostgreSQL reader requires OSTROM_DEPLOYMENT_MODE=fly and OSTROM_TENANT_ID");
   }
   const tokens = loadHttpTokens(httpTokensFile);
+  const httpAddress = await resolvePostgresReaderListen(httpListen);
 
   const server = createServer(async (request, response) => {
     try {
@@ -83,10 +102,9 @@ export async function startPostgresReader({
     });
   });
   const address = server.address();
-  if (address === null || typeof address === "string") throw new Error("Expected a bound loopback HTTP address");
-  const host = httpAddress.host === "::1" ? "[::1]" : httpAddress.host;
+  if (address === null || typeof address === "string") throw new Error("Expected a bound HTTP address");
   return {
-    httpUrl: `http://${host}:${address.port}`,
+    httpUrl: formatPostgresReaderHttpUrl(httpAddress.host, address.port),
     close: () => new Promise<void>((resolve, reject) => {
       // Stop accepting requests and let active reads drain within the CLI shutdown deadline.
       server.close((error) => error ? reject(error) : resolve());

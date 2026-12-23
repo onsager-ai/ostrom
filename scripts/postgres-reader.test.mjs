@@ -11,9 +11,9 @@ import postgres from "postgres";
 
 import { readCurrentStateAudit } from "../src/platform/current-state.ts";
 import { createHttpToken } from "../src/platform/http-tokens.ts";
+import { formatPostgresReaderHttpUrl, resolvePostgresReaderListen } from "../src/platform/postgres/reader.ts";
 import { PlatformStore } from "../src/platform/store.ts";
 import { importPostgresShadow } from "./import-postgres-shadow.mjs";
-import { migratePostgresCurrentState } from "./migrate-postgres-inbox.mjs";
 
 const cli = fileURLToPath(new URL("./serve-postgres-reader.mjs", import.meta.url));
 const testDsn = process.env.TEST_DATABASE_URL;
@@ -30,6 +30,45 @@ const readerArgs = (dsn, tokens, listen = "127.0.0.1:0") =>
 function assertRedacted(output, secrets, context) {
   assert(secrets.every((secret) => !output.includes(secret)), `${context} leaked a fixture credential`);
 }
+
+test("hosted reader resolves the Fly alias as IPv6 and reports a literal private URL", async () => {
+  const address = "fdaa:1:2::3";
+  const listener = await resolvePostgresReaderListen("fly-local-6pn:8080", async (hostname, options) => {
+    assert.equal(hostname, "fly-local-6pn");
+    assert.deepEqual(options, { family: 6 });
+    return { address, family: 6 };
+  });
+  assert.deepEqual(listener, { host: address, port: 8080 });
+  assert.equal(formatPostgresReaderHttpUrl(listener.host, listener.port), "http://[fdaa:1:2::3]:8080");
+});
+
+test("hosted reader refuses invalid or missing private DNS results", async () => {
+  for (const [address, family] of [
+    ["192.0.2.1", 4], ["::", 6], ["::1", 6], ["2001:db8::1", 6], ["fdab::1", 6],
+    ["fdaa:not-an-ip", 6], ["fdaa::1%eth0", 6], ["fdaa::1", 4],
+  ]) {
+    await assert.rejects(resolvePostgresReaderListen("fly-local-6pn:8080", async () => ({ address, family })),
+      /must resolve to a Fly private IPv6 address/, address);
+  }
+  const lookupError = new Error("No IPv6 address found");
+  await assert.rejects(resolvePostgresReaderListen("fly-local-6pn:8080", async () => { throw lookupError; }), lookupError);
+});
+
+test("hosted reader accepts loopback and rejects other listener inputs without DNS", async () => {
+  const unexpectedLookup = () => { throw new Error("Unexpected DNS lookup"); };
+  assert.deepEqual(await resolvePostgresReaderListen("127.0.0.1:0", unexpectedLookup), { host: "127.0.0.1", port: 0 });
+  for (const input of ["[::1]:0", "::1:0"]) {
+    const listener = await resolvePostgresReaderListen(input, unexpectedLookup);
+    assert.deepEqual(listener, { host: "::1", port: 0 });
+    assert.equal(formatPostgresReaderHttpUrl(listener.host, 8080), "http://[::1]:8080");
+  }
+  for (const input of [
+    "0.0.0.0:8080", "[::]:8080", "[fdaa::1]:8080", "fdaa::1:8080", "192.0.2.1:8080",
+    "reader.internal:8080", "fly-local-6pn:8081", "fly-local-6pn:8080\n",
+  ]) {
+    await assert.rejects(resolvePostgresReaderListen(input, unexpectedLookup), /--http-listen requires/, input);
+  }
+});
 
 test("standalone PostgreSQL reader rejects invalid startup configuration", (t) => {
   const dir = mkdtempSync(join(tmpdir(), "ostrom-pg-reader-args-"));
@@ -179,8 +218,20 @@ test("standalone hosted PostgreSQL reader matches SQLite and exposes only authen
 
     await importPostgresShadow(sql, snapshotPath);
     shadowCreated = true;
-    await migratePostgresCurrentState(sql);
+    const importPath = join(dir, "import.url");
+    writeFileSync(importPath, testDsn, { mode: 0o600 });
+    const migrate = () => spawnSync(process.execPath, [
+      fileURLToPath(new URL("./migrate-postgres-inbox.mjs", import.meta.url)),
+      "--current-state", "--dsn-file", importPath,
+    ], { encoding: "utf8", timeout: childTimeout });
+    const loaded = migrate();
+    assert.equal(loaded.status, 0);
     schemaCreated = true;
+    assert.equal(JSON.parse(loaded.stdout).tables, 19);
+    const duplicate = migrate();
+    assert.equal(duplicate.status, 1);
+    assert.match(duplicate.stderr, /schema ostrom already exists/);
+    assertRedacted(duplicate.stderr, [testDsn, importPath], "Migration failure");
     await sql`DROP SCHEMA ostrom_shadow CASCADE`;
     shadowCreated = false;
 
@@ -206,6 +257,13 @@ test("standalone hosted PostgreSQL reader matches SQLite and exposes only authen
       (SELECT count(*)::int FROM ostrom.lane_inbox) AS messages,
       (SELECT count(*)::int FROM ostrom.lane_inbox_seq) AS counters`)[0];
     const inboxBefore = await readInboxCounts();
+
+    if (process.env.READER_IMAGE_POSTGRES_ID) {
+      await t.test("private reader image serves the restricted PostgreSQL fixture", async () => {
+        const { checkReaderImage } = await import("./postgres-reader-image.mjs");
+        await checkReaderImage({ dsnPath, tokensPath, token, wrongTenant, tenant, expected, asOf });
+      });
+    }
 
     await t.test("read-only HTTP contract and graceful SIGTERM", async (t) => {
       const reader = startReader(t, readerArgs(dsnPath, tokensPath));

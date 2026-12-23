@@ -1,3 +1,6 @@
+import postgres from "postgres";
+import { readDsn } from "./postgres-dsn.mjs";
+
 // The PostgreSQL DDL and these projections describe the SQLite platform schema at v60.
 const sourceSchemaVersion = 60;
 const inboxSchemaFile = new URL("../src/platform/postgres/001-inbox.sql", import.meta.url);
@@ -50,6 +53,28 @@ const identityColumns = {
 };
 
 class MigrationError extends Error {}
+
+// Only promote an already verified shadow. Never import or replace the source here.
+if (import.meta.main) {
+  const [operation, flag, path, ...extra] = process.argv.slice(2);
+  if (operation !== "--current-state" || flag !== "--dsn-file" || !path || extra.length) {
+    console.error("Usage: node scripts/migrate-postgres-inbox.mjs --current-state --dsn-file PATH");
+    process.exitCode = 2;
+  } else {
+    let sql;
+    try {
+      const dsn = readDsn(path);
+      if (new URL(dsn).pathname.length <= 1) throw new Error("Missing database");
+      sql = postgres(dsn, { max: 1, connect_timeout: 5, debug: false, onnotice: () => {} });
+      console.log(JSON.stringify(await migratePostgresCurrentState(sql)));
+    } catch (error) {
+      console.error(error instanceof MigrationError ? error.message : "Could not open the migration client");
+      process.exitCode = 1;
+    } finally {
+      await sql?.end({ timeout: 5 });
+    }
+  }
+}
 
 /** Load the six inbox and roster tables from a verified, drained shadow import. */
 export async function migratePostgresInbox(sql) {

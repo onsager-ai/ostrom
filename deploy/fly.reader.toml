@@ -1,0 +1,17 @@
+# Fleet supplies the app, primary region, and OSTROM_TENANT_ID.
+kill_signal = "SIGTERM"
+kill_timeout = "15s"
+
+[build]
+  dockerfile = "deploy/postgres-reader.Dockerfile"
+
+[env]
+  OSTROM_DEPLOYMENT_MODE = "fly"
+
+[[files]]
+  guest_path = "/root/ostrom-reader/reader.url"
+  secret_name = "OSTROM_READER_DSN_B64"
+
+[[files]]
+  guest_path = "/root/ostrom-reader/reader-tokens.json"
+  secret_name = "OSTROM_READER_TOKENS_B64"

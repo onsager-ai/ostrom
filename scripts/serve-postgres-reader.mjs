@@ -19,7 +19,7 @@ async function main(argv) {
       throw new Error("Expected all three options exactly once");
     }
   } catch {
-    console.error("Usage: node scripts/serve-postgres-reader.mjs --dsn-file PATH --http-listen 127.0.0.1:0 --http-tokens-file PATH");
+    console.error("Usage: node scripts/serve-postgres-reader.mjs --dsn-file PATH --http-listen <127.0.0.1:PORT|[::1]:PORT|fly-local-6pn:8080> --http-tokens-file PATH");
     process.exitCode = 2;
     return;
   }
