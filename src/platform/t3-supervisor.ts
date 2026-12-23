@@ -135,6 +135,7 @@ async function readSnapshot(client: T3McpClient, store: PlatformStore, context: 
     });
   if (result === null) return null;
   const { thread, recentRuns } = result;
+  if (held && thread.threadId !== threadId) throw new Error("Held T3 thread identity mismatch");
   const finished = ["completed", "cancelled", "failed", "interrupted", "rolled_back"].includes(thread.status);
   const waitingForInput = !thread.archived && !finished && thread.pendingRequestCount > 0;
   const waits = waitingForInput
@@ -277,7 +278,16 @@ export async function reconcileT3HostOnce(client: T3McpClient, store: PlatformSt
     || b.updatedAt.localeCompare(a.updatedAt) || a.threadId.localeCompare(b.threadId));
   // Check omitted open work first so a busy active page cannot hide settlement.
   const omitted = held ? [...held.keys()].filter((id) => !listed.has(id)) : [];
-  const selected = [...omitted, ...candidates.map((thread) => thread.threadId)].slice(0, threadLimit);
+  // Idle owners are absent from the active listing. Give outstanding and active
+  // work first claim on the existing read budget, then fill it from the current roster.
+  const roster = new Set<string>();
+  if (held) {
+    for (const lane of store.listLanes()) {
+      if (lane.status === "active" && lane.ownerHost === host.id && lane.ownerEnvId === environment.environmentId
+        && lane.ownerThreadId && lane.ownerAgentId === idFor(lane.ownerThreadId)) roster.add(lane.ownerThreadId);
+    }
+  }
+  const selected = [...new Set([...omitted, ...candidates.map((thread) => thread.threadId), ...roster])].slice(0, threadLimit);
   const partialCoverage = held !== undefined || coverageCursor !== null || selected.length < candidates.length;
   const snapshots: T3ThreadSnapshot[] = [];
   const removedThreadIds: string[] = [];
@@ -330,7 +340,9 @@ export async function reconcileT3HostOnce(client: T3McpClient, store: PlatformSt
   }, [], {
     observedAt,
     preservePrWatches: held !== undefined,
-    removedThreads: removedThreadIds.map((threadId) => ({ threadId, agentId: idFor(threadId) })),
+    removedThreads: removedThreadIds.map((threadId) => ({
+      threadId, agentId: idFor(threadId), status: roster.has(threadId) ? "unknown" : "offline",
+    })),
     ...(!activeOnly && fullCursor === null ? {
       listedAgentIds: [...listed.keys()].map(idFor),
       listedThreadIds: [...listed.keys()],
