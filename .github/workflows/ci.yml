@@ -135,7 +135,7 @@ jobs:
           node-version-file: .node-version
           cache: npm
       - run: npm ci
-      - name: Verify PostgreSQL import, read parity, inbox transactions and restore
+      - name: Verify PostgreSQL import, read parity, inbox, decision outbox and restore
         env:
           TEST_DATABASE_URL: postgres://ostrom_test:ostrom_test@127.0.0.1:5432/ostrom_test
         run: >-
@@ -143,6 +143,7 @@ jobs:
           scripts/postgres-import.test.mjs
           scripts/postgres-current-state.test.mjs
           scripts/postgres-inbox.test.mjs
+          scripts/postgres-decisions.test.mjs
           scripts/ostrom-state-manifest.test.mjs
 
   pwa-gate:

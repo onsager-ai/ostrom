@@ -1,7 +1,8 @@
-// 001-inbox.sql and these projections describe the SQLite platform schema at v60.
+// The PostgreSQL DDL and these projections describe the SQLite platform schema at v60.
 const sourceSchemaVersion = 60;
-const schemaFile = new URL("../src/platform/postgres/001-inbox.sql", import.meta.url);
-const projections = {
+const inboxSchemaFile = new URL("../src/platform/postgres/001-inbox.sql", import.meta.url);
+const decisionsSchemaFile = new URL("../src/platform/postgres/002-decisions.sql", import.meta.url);
+const inboxProjections = {
   lane: `id, slug, name, status, owner_agent_id, priority_rank, created_at, updated_at,
     owner_host, owner_env_id, owner_thread_id, role, parked_reason, project_paths_json,
     repositories_json, silent_threshold_hours, owner_harness, lane_group`,
@@ -15,11 +16,46 @@ const projections = {
     last_error, t3_receipt_id, queued_at_t3, created_at, updated_at, acked_at, body_pruned_at`,
   lane_inbox_seq: "lane_id, next_seq",
 };
+const decisionProjections = {
+  decision: `id, lane_id, authority, category, urgency, title, evidence_json, recommendation, options_json,
+    status, requested_by, decided_by, answer_json, rationale, superseded_by_id, created_at, decided_at, expires_at`,
+  decision_event: "id, decision_id, kind, actor, detail_json, created_at",
+  decision_challenge: "id, token_digest, decision_id, action, actor_sub, event_id, expires_at",
+  decision_audit: `audit_id, decision_id, actor_sub, actor_email, action, note, challenge_id, decision_sha256,
+    confirmed_at, client_origin, retracts_audit_id`,
+  decision_outbox: "audit_id, client_request_id, wb_msg_id, delivery_status, delivered_at, thread_mismatches, delivery_path",
+  goal: `id, lane_id, statement, metric_name, metric_unit, metric_current, metric_target, week_start,
+    weekly_plan_json, approved_decision_id, updated_at, completed_at, metric_source`,
+  decision_follow_up_goal: "decision_id, goal_id, linked_at",
+  operator_audit_log: `id, occurred_at, actor, connector_kind, host_id, target_session_id, action,
+    delivery_mode, reason, client_request_id, outcome, detail_json`,
+  policy_rule: "id, code, source_ref, mode, params_json, enabled, updated_at",
+  policy_event: "id, rule_code, lane_id, summary, detail_json, created_at, dedupe_key, resolved_at",
+};
+const rowidColumns = {
+  lane_inbox: "inbox_order",
+  decision_outbox: "outbox_order",
+};
+const identityColumns = {
+  ...rowidColumns,
+  decision_event: "id",
+  operator_audit_log: "id",
+};
 
-class InboxMigrationError extends Error {}
+class MigrationError extends Error {}
 
 /** Load the six inbox and roster tables from a verified, drained shadow import. */
 export async function migratePostgresInbox(sql) {
+  return migratePostgres(sql, "inbox", inboxProjections, [inboxSchemaFile]);
+}
+
+/** Load inbox, roster and decision tables together from a verified, drained shadow import. */
+export async function migratePostgresDecisions(sql) {
+  return migratePostgres(sql, "decisions", { ...inboxProjections, ...decisionProjections },
+    [inboxSchemaFile, decisionsSchemaFile]);
+}
+
+async function migratePostgres(sql, scope, projections, schemaFiles) {
   let phase = "opening the transaction";
   try {
     return await sql.begin(async (tx) => {
@@ -38,7 +74,7 @@ export async function migratePostgresInbox(sql) {
         FROM ostrom_shadow.platform_schema_version
       `;
       if (!version.valid) {
-        throw new InboxMigrationError(`PostgreSQL shadow requires platform schema version ${sourceSchemaVersion}`);
+        throw new MigrationError(`PostgreSQL shadow requires platform schema version ${sourceSchemaVersion}`);
       }
       // Expiry does not tell us whether a leased message was delivered before the worker stopped.
       const [leases] = await tx`
@@ -47,13 +83,13 @@ export async function migratePostgresInbox(sql) {
           WHERE status = 'leased' OR lease_owner IS NOT NULL OR leased_at IS NOT NULL OR lease_expires_at IS NOT NULL
         ) AS present
       `;
-      if (leases.present) throw new InboxMigrationError("PostgreSQL shadow contains active or uncertain inbox leases");
+      if (leases.present) throw new MigrationError("PostgreSQL shadow contains active or uncertain inbox leases");
 
       phase = "creating the PostgreSQL schema";
       try {
-        await tx.file(schemaFile);
+        for (const schemaFile of schemaFiles) await tx.file(schemaFile);
       } catch (error) {
-        if (error?.code === "42P06") throw new InboxMigrationError("PostgreSQL schema ostrom already exists");
+        if (error?.code === "42P06") throw new MigrationError("PostgreSQL schema ostrom already exists");
         throw error;
       }
 
@@ -62,8 +98,9 @@ export async function migratePostgresInbox(sql) {
         phase = `copying or verifying ${table} rows`;
         const from = `ostrom_shadow.${table}`;
         const to = `ostrom.${table}`;
-        const sourceColumns = table === "lane_inbox" ? `${columns}, __sqlite_rowid` : columns;
-        const targetColumns = table === "lane_inbox" ? `${columns}, inbox_order` : columns;
+        const orderColumn = rowidColumns[table];
+        const sourceColumns = orderColumn ? `${columns}, __sqlite_rowid` : columns;
+        const targetColumns = orderColumn ? `${columns}, ${orderColumn}` : columns;
         await tx.unsafe(`INSERT INTO ${to} (${targetColumns}) SELECT ${sourceColumns} FROM ${from}`);
         const [parity] = await tx.unsafe(`
           SELECT count(*)::text AS rows,
@@ -76,26 +113,31 @@ export async function migratePostgresInbox(sql) {
           FROM ${to}
         `);
         if (!parity.count_matches || !parity.content_matches) {
-          throw new InboxMigrationError(`PostgreSQL inbox migration count or content mismatch for ${table}`);
+          throw new MigrationError(`PostgreSQL ${scope} migration count or content mismatch for ${table}`);
         }
         rows += Number(parity.rows);
       }
 
       phase = "checking deferred foreign keys";
       await tx`SET CONSTRAINTS ALL IMMEDIATE`;
-      phase = "resetting the inbox order sequence";
-      // The identity sequence belongs to the new table and is rolled back with its creation.
-      await tx`
-        SELECT setval(pg_get_serial_sequence('ostrom.lane_inbox', 'inbox_order')::regclass,
-          greatest(max(inbox_order), 0) + 1, false)
-        FROM ostrom.lane_inbox
-      `;
+      for (const [table] of tables) {
+        const identity = identityColumns[table];
+        if (!identity) continue;
+        phase = `resetting the ${table} identity sequence`;
+        // The new sequences are rolled back with their tables. Mark positive maxima as
+        // used without adding one here, so even the largest bigint imports intact.
+        await tx.unsafe(`
+          SELECT setval(pg_get_serial_sequence('ostrom.${table}', '${identity}')::regclass,
+            greatest(max(${identity}), 1), coalesce(max(${identity}) >= 1, false))
+          FROM ostrom.${table}
+        `);
+      }
 
       phase = "committing the PostgreSQL schema";
       return { tables: tables.length, rows };
     });
   } catch (error) {
-    if (error instanceof InboxMigrationError) throw error;
-    throw new InboxMigrationError(`PostgreSQL inbox migration failed while ${phase}`);
+    if (error instanceof MigrationError) throw error;
+    throw new MigrationError(`PostgreSQL ${scope} migration failed while ${phase}`);
   }
 }

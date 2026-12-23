@@ -112,6 +112,29 @@ before persisting the receipt, the database alone cannot prove delivery.
 Reconcile that case using the original transport request ID before enabling
 retries. Keep ambiguous deliveries on hold.
 
+## Decision write and delivery rehearsal
+
+An approved decision can be lost if the process commits the answer and exits
+before scheduling its delivery. The PostgreSQL rehearsal commits the answer,
+event, audit record and outbox entry together. Two confirmations of the same
+decision must produce only one resolution. A rollback must leave the challenge
+usable until it expires.
+
+Use a fresh disposable database for the combined rehearsal. After importing
+the snapshot into `ostrom_shadow`, call `migratePostgresDecisions` instead of
+running the inbox migration first. It loads all 16 roster, inbox and decision
+tables in one transaction. Older shadow imports lack the SQLite row IDs needed
+to preserve outbox order. Reimport the verified snapshot into a fresh database
+with the current importer. A retraction waits for its original notification to
+reach a terminal delivery state.
+
+The hosted job exercises one delivery step at a time using synthetic data.
+After a restart, the same request must reuse its inbox message. Only a stored
+transport receipt and queue timestamp confirm delivery. An acknowledgement
+alone cannot confirm it. Leave legacy deliveries untouched and keep the live
+dispatcher disconnected. This exercise does not establish transport recovery
+or authorize processing imported requests.
+
 ## Application work before provisioning
 
 1. **Storage interface.** Extract the SQL operations used by `PlatformStore`

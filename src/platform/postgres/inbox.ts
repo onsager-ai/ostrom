@@ -101,22 +101,37 @@ export async function enqueueLaneInboxMessage(sql: Sql, input: EnqueueLaneInboxI
   });
 }
 
+async function enqueueSystemDecisionNoticeInTransaction(
+  tx: TransactionSql, input: EnqueueSystemDecisionNoticeInput, now: string,
+  { lanes, snapshot }: Awaited<ReturnType<typeof readEnqueueRoster>>,
+): Promise<EnqueueLaneInboxResult> {
+  const nowMs = Date.parse(now);
+  const target = lanes.find((lane) => lane.slug === input.targetLaneSlug.trim());
+  assertGroupMessageAllowed(evaluateGroupMessagePolicy({ snapshot, fetchedAtMs: nowMs,
+    channel: "router_queue_send", systemOrigin: "owner_decision_outbox", sender: {},
+    target: { laneSlug: input.targetLaneSlug }, kind: "decision", reId: input.reId, nowMs,
+  }));
+  const message = validateSystemDecisionNotice(input);
+  if (!target) throw new PlatformNotFoundError("Target lane not found");
+  const sender = { id: null, slug: SYSTEM_DECISION_OUTBOX_SENDER_SLUG, role: "system" };
+  const retry = await findRetry(tx, sender, message);
+  return retry ?? insertMessage(tx, sender, target, message, message.wbMsgId, now);
+}
+
 export async function enqueueSystemDecisionNotice(sql: Sql, input: EnqueueSystemDecisionNoticeInput): Promise<EnqueueLaneInboxResult> {
-  const nowMs = input.nowMs ?? Date.now();
-  const now = new Date(nowMs).toISOString();
-  return sql.begin("ISOLATION LEVEL READ COMMITTED", async (tx) => {
-    const { lanes, snapshot } = await readEnqueueRoster(tx);
-    const target = lanes.find((lane) => lane.slug === input.targetLaneSlug.trim());
-    assertGroupMessageAllowed(evaluateGroupMessagePolicy({ snapshot, fetchedAtMs: nowMs,
-      channel: "router_queue_send", systemOrigin: "owner_decision_outbox", sender: {},
-      target: { laneSlug: input.targetLaneSlug }, kind: "decision", reId: input.reId, nowMs,
-    }));
-    const message = validateSystemDecisionNotice(input);
-    if (!target) throw new PlatformNotFoundError("Target lane not found");
-    const sender = { id: null, slug: SYSTEM_DECISION_OUTBOX_SENDER_SLUG, role: "system" };
-    const retry = await findRetry(tx, sender, message);
-    return retry ?? insertMessage(tx, sender, target, message, message.wbMsgId, now);
-  });
+  const now = new Date(input.nowMs ?? Date.now()).toISOString();
+  return sql.begin("ISOLATION LEVEL READ COMMITTED", async (tx) =>
+    enqueueSystemDecisionNoticeInTransaction(tx, input, now, await readEnqueueRoster(tx)));
+}
+
+export async function enqueueChiefDecisionNoticeInTransaction(
+  tx: TransactionSql, input: Omit<EnqueueSystemDecisionNoticeInput, "targetLaneSlug" | "nowMs">, now: string,
+): Promise<EnqueueLaneInboxResult | null> {
+  const roster = await readEnqueueRoster(tx);
+  const chiefs = roster.lanes.filter(({ status, role }) => status === "active" && role === "chief_pm");
+  const [chief] = chiefs;
+  if (chiefs.length !== 1 || !chief?.ownerEnvId?.trim() || !chief.ownerThreadId?.trim()) return null;
+  return enqueueSystemDecisionNoticeInTransaction(tx, { ...input, targetLaneSlug: chief.slug }, now, roster);
 }
 
 function lockCallerLane(tx: TransactionSql, env: string, thread: string) {

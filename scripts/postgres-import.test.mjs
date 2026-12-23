@@ -10,7 +10,7 @@ import postgres from "postgres";
 
 import { latestPlatformSchemaVersion, migrate } from "../src/platform/migrations.ts";
 import { importPostgresShadow } from "./import-postgres-shadow.mjs";
-import { migratePostgresInbox } from "./migrate-postgres-inbox.mjs";
+import { migratePostgresDecisions, migratePostgresInbox } from "./migrate-postgres-inbox.mjs";
 
 const dsn = process.env.TEST_DATABASE_URL;
 const sqliteTime = "2026-01-02T03:04:05.123Z";
@@ -178,6 +178,51 @@ test("imports verified rows into a disposable PostgreSQL shadow", { skip: !dsn }
       inbox.setReadBigInts(true);
       inbox.run(bigId, "a-second", "fixture:2", "request-2", "Second", "receipt", sqliteTime, sqliteTime, sqliteTime);
       inbox.run(firstInboxRowid, "z-first", "fixture:1", "request-1", "First", null, null, sqliteTime, sqliteTime);
+      db.prepare(`
+        INSERT INTO decision (id, lane_id, authority, category, urgency, title, evidence_json,
+          recommendation, options_json, status, requested_by, decided_by, answer_json, created_at, decided_at)
+        VALUES ('decision', 'lane-id', 'owner', 'direction', 'digest', 'Fixture decision', ?,
+          'Approve', '[]', 'approved', 'fixture', 'owner', 'null', ?, ?)
+      `).run(payload, sqliteTime, sqliteTime);
+      const event = db.prepare(`
+        INSERT INTO decision_event (id, decision_id, kind, actor, detail_json, created_at)
+        VALUES (?, 'decision', ?, 'owner', ?, ?)
+      `);
+      event.run(17n, "created", payload, sqliteTime);
+      event.run(bigId, "answered", payload, sqliteTime);
+      const challenge = db.prepare(`
+        INSERT INTO decision_challenge (id, token_digest, decision_id, action, actor_sub, event_id, expires_at)
+        VALUES (?, ?, 'decision', ?, 'owner', ?, ?)
+      `);
+      challenge.run("approval", "approval-token", "approve", 17n, sqliteTime);
+      challenge.run("retraction", "retraction-token", "retract", bigId, sqliteTime);
+      const audit = db.prepare(`
+        INSERT INTO decision_audit (audit_id, decision_id, actor_sub, actor_email, action, challenge_id,
+          decision_sha256, confirmed_at, client_origin, retracts_audit_id)
+        VALUES (?, 'decision', 'owner', 'owner@example.test', ?, ?, 'digest', ?, 'fixture', ?)
+      `);
+      audit.run("z-approval", "approved", "approval", sqliteTime, null);
+      audit.run("a-retraction", "retracted", "retraction", sqliteTime, "z-approval");
+      const outbox = db.prepare(`
+        INSERT INTO decision_outbox (rowid, audit_id, client_request_id, wb_msg_id, delivery_status, delivery_path, delivered_at)
+        VALUES (?, ?, ?, ?, ?, ?, ?)
+      `);
+      outbox.run(17n, "z-approval", "approval-request", "approval-msg", "delivered", "legacy", sqliteTime);
+      outbox.run(bigId, "a-retraction", "retraction-request", "retraction-msg", "inbox_retry", "inbox", null);
+      db.prepare(`
+        INSERT INTO goal (id, lane_id, statement, metric_name, metric_target, week_start, weekly_plan_json,
+          approved_decision_id, updated_at, metric_source)
+        VALUES ('goal', 'lane-id', 'Follow up', 'metric', 1.5, '2026-01-01', '[]', 'decision', ?, 'fixture')
+      `).run(sqliteTime);
+      db.prepare("INSERT INTO decision_follow_up_goal VALUES ('decision', 'goal', ?)").run(sqliteTime);
+      db.prepare(`
+        INSERT INTO operator_audit_log (id, occurred_at, actor, action, outcome, detail_json)
+        VALUES (?, ?, 'owner', 'decision_resolve', 'succeeded', ' { "channel": "hayek" } ')
+      `).run(bigId, sqliteTime);
+      db.prepare(`
+        INSERT INTO policy_event (id, rule_code, lane_id, summary, detail_json, created_at, dedupe_key)
+        VALUES ('policy-event', 'decision_delivery_failed', 'lane-id', 'Fixture', ?, ?, 'fixture')
+      `).run(payload, sqliteTime);
       db.prepare("INSERT INTO alert_condition (source, condition_key, starts_at) VALUES (?, ?, ?)")
         .run("synthetic", "condition", sqliteTime);
       db.prepare("INSERT INTO alert_condition_evidence VALUES (?, ?, ?)")
@@ -225,10 +270,10 @@ test("imports verified rows into a disposable PostgreSQL shadow", { skip: !dsn }
     `;
     assert.equal(rowid.rowid, String(bigId));
     const [rowidColumns] = await sql`
-      SELECT array_agg(table_name::text) AS tables FROM information_schema.columns
+      SELECT array_agg(table_name::text ORDER BY table_name) AS tables FROM information_schema.columns
       WHERE table_schema = 'ostrom_shadow' AND column_name = '__sqlite_rowid'
     `;
-    assert.deepEqual(rowidColumns.tables, ["lane_inbox"]);
+    assert.deepEqual(rowidColumns.tables, ["decision_outbox", "lane_inbox"]);
 
     await assert.rejects(importPostgresShadow(sql, path), /schema ostrom_shadow already exists/);
     const [count] = await sql`SELECT count(*)::int AS rows FROM ostrom_shadow.zz_shadow_fixture`;
@@ -314,7 +359,96 @@ test("imports verified rows into a disposable PostgreSQL shadow", { skip: !dsn }
       VALUES ('other-id', 'other', 'Other', 'active', 1, ${sqliteTime}, ${sqliteTime}, 'env', 'thread')
     `, { code: "23505" });
     await assert.rejects(migratePostgresInbox(sql), /schema ostrom already exists/);
+    await assert.rejects(migratePostgresDecisions(sql), /schema ostrom already exists/);
     const [count] = await sql`SELECT count(*)::int AS rows FROM ostrom.lane_inbox`;
     assert.equal(count.rows, 3);
+    await sql`DROP SCHEMA ostrom CASCADE`;
+    ownsInbox = false;
+  });
+
+  await t.test("rolls back inbox and decision tables together when a decision reference is invalid", async () => {
+    await sql`
+      UPDATE ostrom_shadow.decision SET status = 'superseded', superseded_by_id = 'missing'
+      WHERE id = 'decision'
+    `;
+    try {
+      await assert.rejects(migratePostgresDecisions(sql), /checking deferred foreign keys/);
+      assert.equal(await schemaExists("ostrom"), false);
+      const [decision] = await sql`SELECT superseded_by_id FROM ostrom_shadow.decision WHERE id = 'decision'`;
+      assert.equal(decision.superseded_by_id, "missing");
+    } finally {
+      await sql`
+        UPDATE ostrom_shadow.decision SET status = 'approved', superseded_by_id = NULL WHERE id = 'decision'
+      `;
+    }
+  });
+
+  await t.test("preserves decision history and continues identities above the imported values", async () => {
+    const result = await migratePostgresDecisions(sql);
+    ownsInbox = true;
+    const [rules] = await sql`SELECT count(*)::int AS rows FROM ostrom_shadow.policy_rule`;
+    assert.deepEqual(result, { tables: 16, rows: 20 + rules.rows });
+
+    const [decision] = await sql`
+      SELECT status, delivery_status, follow_up_goal_id, follow_up_goal_status, evidence_json
+      FROM ostrom.decision_read WHERE id = 'decision'
+    `;
+    assert.deepEqual(decision, {
+      status: "retracted", delivery_status: "pending_retry", follow_up_goal_id: "goal",
+      follow_up_goal_status: "active", evidence_json: payload,
+    });
+    await sql`UPDATE ostrom.goal SET completed_at = ${sqliteTime} WHERE id = 'goal'`;
+    const [completed] = await sql`SELECT follow_up_goal_status FROM ostrom.decision_read WHERE id = 'decision'`;
+    assert.equal(completed.follow_up_goal_status, "completed");
+    const outbox = await sql`
+      SELECT audit_id, outbox_order::text AS outbox_order FROM ostrom.decision_outbox ORDER BY outbox_order
+    `;
+    assert.deepEqual([...outbox], [
+      { audit_id: "z-approval", outbox_order: "17" },
+      { audit_id: "a-retraction", outbox_order: String(bigId) },
+    ]);
+    const [challengeEvent] = await sql`
+      SELECT e.id::text AS id, e.detail_json FROM ostrom.decision_challenge c
+      JOIN ostrom.decision_event e ON e.id = c.event_id WHERE c.id = 'retraction'
+    `;
+    assert.deepEqual(challengeEvent, { id: String(bigId), detail_json: payload });
+
+    const [event] = await sql`
+      INSERT INTO ostrom.decision_event (decision_id, kind, actor, detail_json, created_at)
+      VALUES ('decision', 'answered', 'owner', '{}', ${sqliteTime}) RETURNING id::text AS id
+    `;
+    const [audit] = await sql`
+      INSERT INTO ostrom.operator_audit_log (occurred_at, actor, action, outcome, detail_json)
+      VALUES (${sqliteTime}, 'owner', 'decision_reply', 'intent', '{}') RETURNING id::text AS id
+    `;
+    await sql`DELETE FROM ostrom.decision_outbox WHERE audit_id = 'z-approval'`;
+    const [newOutbox] = await sql`
+      INSERT INTO ostrom.decision_outbox (audit_id, client_request_id, wb_msg_id)
+      VALUES ('z-approval', 'new-request', 'new-msg') RETURNING outbox_order::text AS id
+    `;
+    for (const row of [event, audit, newOutbox]) assert.equal(row.id, String(bigId + 1n));
+
+    await assert.rejects(sql`UPDATE ostrom.decision SET title = 'changed' WHERE id = 'decision'`, /immutable/);
+    await assert.rejects(sql`DELETE FROM ostrom.decision WHERE id = 'decision'`, /cannot be deleted/);
+    await assert.rejects(sql`UPDATE ostrom.decision_event SET actor = 'changed'`, /append-only/);
+    await assert.rejects(sql`
+      INSERT INTO ostrom.decision_event (id, decision_id, kind, actor, detail_json, created_at)
+      VALUES (17, 'decision', 'created', 'changed', '{}', ${sqliteTime})
+      ON CONFLICT (id) DO UPDATE SET actor = EXCLUDED.actor
+    `, /append-only/);
+    await assert.rejects(sql`DELETE FROM ostrom.decision_audit`, /append-only/);
+    await assert.rejects(sql`UPDATE ostrom.operator_audit_log SET actor = 'changed'`, /append-only/);
+    await assert.rejects(sql`TRUNCATE ostrom.operator_audit_log`, /append-only/);
+    await assert.rejects(sql`
+      INSERT INTO ostrom.operator_audit_log (occurred_at, actor, action, outcome, detail_json)
+      VALUES (${sqliteTime}, 'owner', 'decision_resolve', 'succeeded', '{}')
+    `, { code: "23514" });
+    await assert.rejects(sql`
+      UPDATE ostrom.decision_outbox SET delivery_status = 'pending' WHERE audit_id = 'a-retraction'
+    `, { code: "23514" });
+    await assert.rejects(sql`
+      INSERT INTO ostrom.policy_event (id, rule_code, summary, detail_json, created_at, dedupe_key)
+      VALUES ('duplicate', 'decision_delivery_failed', 'Fixture', '{}', ${sqliteTime}, 'fixture')
+    `, { code: "23505" });
   });
 });
