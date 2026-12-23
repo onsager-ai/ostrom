@@ -7,6 +7,7 @@ const inboxSchemaFile = new URL("../src/platform/postgres/001-inbox.sql", import
 const decisionsSchemaFile = new URL("../src/platform/postgres/002-decisions.sql", import.meta.url);
 const currentStateSchemaFile = new URL("../src/platform/postgres/003-current-state.sql", import.meta.url);
 const capabilityWriteAuditSchemaFile = new URL("../src/platform/postgres/004-capability-write-audit.sql", import.meta.url);
+const t3SchemaFile = new URL("../src/platform/postgres/005-t3.sql", import.meta.url);
 const inboxProjections = {
   lane: `id, slug, name, status, owner_agent_id, priority_rank, created_at, updated_at,
     owner_host, owner_env_id, owner_thread_id, role, parked_reason, project_paths_json,
@@ -39,6 +40,13 @@ const decisionProjections = {
 };
 const currentStateProjections = {
   platform_schema_version: "version",
+  t3_host_state: `host_id, label, mcp_url, web_url, origin_namespace, environment_id, server_version,
+    token_expires_at, connection_state, last_reconciled_at, last_event_at, last_error, consecutive_failures,
+    updated_at, partial_coverage`,
+  t3_cursor: "host_id, event_type, cursor, updated_at",
+  t3_pending_wait: "host_id, thread_id, request_id, kind, questions_json, occurred_at, resolved_at, resolution",
+  t3_thread_pr: `host_id, thread_id, pr_host, repository, number, url, source, state, watching, title, head_branch,
+    base_branch, is_draft, last_wake_outcome, last_wake_summary, last_wake_at, merged_at`,
   run: `id, agent_id, lane_id, connector_kind, host_id, external_run_ref, status, model, started_at,
     completed_at, failure_count, waiting_detail_json, semon_session_uid, updated_at, semon_identity_json`,
   lane_checkpoints: "id, lane_id, kind, summary, evidence_json, ref_id, actor_thread, created_at, owner_line",
@@ -91,10 +99,10 @@ export async function migratePostgresDecisions(sql) {
     [inboxSchemaFile, decisionsSchemaFile]);
 }
 
-/** Load all 20 current-state tables in one transaction from a verified, drained shadow import. */
+/** Load the application tables in one transaction from a verified, drained shadow import. */
 export async function migratePostgresCurrentState(sql) {
   return migratePostgres(sql, "current state", { ...inboxProjections, ...decisionProjections, ...currentStateProjections },
-    [inboxSchemaFile, decisionsSchemaFile, currentStateSchemaFile, capabilityWriteAuditSchemaFile]);
+    [inboxSchemaFile, decisionsSchemaFile, currentStateSchemaFile, capabilityWriteAuditSchemaFile, t3SchemaFile]);
 }
 
 async function migratePostgres(sql, scope, projections, schemaFiles) {

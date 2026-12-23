@@ -12,7 +12,8 @@ import postgres from "postgres";
 import { createServerWritePolicyConfig, verifyDecisionOwner } from "../src/platform/m4-write-policy.ts";
 import { readCurrentState } from "../src/platform/postgres/current-state.ts";
 import { readReadiness } from "../src/platform/postgres/readiness.ts";
-import { PlatformStore } from "../src/platform/store.ts";
+import { readHeldT3Work } from "../src/platform/postgres/t3.ts";
+import { PlatformStore, t3AgentId } from "../src/platform/store.ts";
 import { importPostgresShadow } from "./import-postgres-shadow.mjs";
 import { migratePostgresCurrentState } from "./migrate-postgres-inbox.mjs";
 
@@ -36,6 +37,17 @@ function createSnapshot(path) {
   const owner = verifyDecisionOwner(actor, createServerWritePolicyConfig({ ownerSub: actor.sub, ownerEmails: [actor.email] }));
   const endpoint = { ownerHost: "fixture-host", ownerEnvId: "fixture-env" };
   try {
+    const hostId = endpoint.ownerHost;
+    store.upsertT3HostState({ hostId, label: "Fixture", mcpUrl: "https://fixture.example/mcp",
+      originNamespace: null, environmentId: endpoint.ownerEnvId, connectionState: "connected",
+      lastReconciledAt: fixtureTime, partialCoverage: true });
+    store.setT3Cursor(hostId, "thread.run_settled", "saved-position");
+    store.recordT3Wait({ hostId, threadId: "worker-thread", requestId: "pending", kind: "user_input",
+      questions: [{ question: "Synthetic request" }], occurredAt: fixtureTime });
+    store.resolveT3Wait({ hostId, threadId: "worker-thread", requestId: "finished", kind: "approval",
+      occurredAt: fixtureTime }, "answered");
+    store.recordT3PrWake({ hostId, threadId: "worker-thread", prHost: "forge.example", repository: "org/repo",
+      number: 7, outcome: "check", summary: "Synthetic watch", occurredAt: fixtureTime, watchEnded: false });
     const lane = store.createLane({ ...endpoint, slug: "fixture-lane", name: "Synthetic restore lane",
       ownerThreadId: "previous-thread", group: "background" }, owner);
     store.moveLane(lane.slug, { to: "t3:fixture-host/fixture-env/fixture-thread" }, owner);
@@ -45,7 +57,8 @@ function createSnapshot(path) {
       to: target.slug, kind: "work_request", body: "Synthetic inbox message", clientRequestId: "fixture-restore",
       nowMs: Date.parse(fixtureTime) });
 
-    const agent = store.upsertAgent({ id: "fixture-worker", laneId: lane.id, role: "worker", connectorKind: "t3",
+    const agent = store.upsertAgent({ id: t3AgentId(hostId, endpoint.ownerEnvId, "worker-thread"),
+      laneId: lane.id, role: "worker", connectorKind: "t3",
       hostId: endpoint.ownerHost, externalRef: "fixture-env/worker-thread", label: "Synthetic worker", status: "idle" });
     const run = { agentId: agent.id, connectorKind: "t3", hostId: endpoint.ownerHost };
     store.upsertRun({ ...run, id: "active-run", externalRunRef: "active-ref", status: "waiting_input",
@@ -89,6 +102,9 @@ async function readAsReader(url, role) {
   const reader = connect(readerUrl);
   try {
     await assert.rejects(reader`SELECT id FROM ostrom.capability_write_audit LIMIT 1`, { code: "42501" });
+    for (const table of ["t3_host_state", "t3_cursor", "t3_pending_wait", "t3_thread_pr"]) {
+      await assert.rejects(reader`SELECT * FROM ostrom.${reader(table)} LIMIT 1`, { code: "42501" });
+    }
     return { state: await readCurrentState(reader, asOf), ready: await readReadiness(reader) };
   } finally {
     await reader.end({ timeout: 5 });
@@ -185,13 +201,17 @@ test("PostgreSQL custom archive restores all application data and reader access"
   });
   ownsReader = true;
 
+  const host = { hostId: "fixture-host", environmentId: "fixture-env" };
+  const work = await readHeldT3Work(sql, host);
+  assert.deepEqual(work.roster, new Set(["fixture-thread", "target-thread"]));
+  assert.deepEqual(work.open, new Map([["worker-thread", new Set(["active-ref"])]]));
   const expected = await readAsReader(url, readerRole);
   assert.equal(expected.state.activeRunCount, 1);
   assert.equal(expected.state.currentCheckpointCount, 1);
   assert.equal(expected.state.effectiveDecisionCount, 1);
   assert.equal(expected.ready.openAlerts, 1);
   const tables = await tableNames(sql);
-  assert.equal(tables.length, 20);
+  assert.equal(tables.length, 24);
   const sourceContents = new Map();
   for (const table of tables) {
     const snapshot = await tableContents(sql, table);
@@ -224,6 +244,7 @@ test("PostgreSQL custom archive restores all application data and reader access"
       assert.equal(after.count, before.count, `Row count differs in ${table}`);
       assert(isDeepStrictEqual(after.rows, before.rows), `Row content differs in ${table}`);
     }
+    assert.deepEqual(await readHeldT3Work(restored, host), work);
     assert.deepEqual(await sequencePositions(restored), sequences, "Sequence positions differ after restore");
     assert(isDeepStrictEqual(await readAsReader(restoreUrl, readerRole), expected),
       "Application current state or reader readiness differs after restore");

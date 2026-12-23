@@ -499,16 +499,27 @@ test("imports verified rows into a disposable PostgreSQL shadow", { skip: !dsn }
     }
   });
 
-  await t.test("imports all 20 current-state tables and preserves version, run and checkpoint rows", async () => {
+  await t.test("an orphaned T3 cursor rolls back the entire application import", async () => {
+    await sql`INSERT INTO ostrom_shadow.t3_cursor (host_id, event_type, cursor, updated_at)
+      VALUES ('missing-host', 'thread.run_settled', 'saved', ${sqliteTime})`;
+    try {
+      await assert.rejects(migratePostgresCurrentState(sql), /copying or verifying t3_cursor rows/);
+      assert.equal(await schemaExists("ostrom"), false);
+    } finally {
+      await sql`DELETE FROM ostrom_shadow.t3_cursor WHERE host_id = 'missing-host'`;
+    }
+  });
+
+  await t.test("imports all 24 application tables and preserves version, run and checkpoint rows", async () => {
     const result = await migratePostgresCurrentState(sql);
     ownsInbox = true;
     const [rules] = await sql`SELECT count(*)::int AS rows FROM ostrom_shadow.policy_rule`;
-    assert.deepEqual(result, { tables: 20, rows: 26 + rules.rows + latestPlatformSchemaVersion });
+    assert.deepEqual(result, { tables: 24, rows: 26 + rules.rows + latestPlatformSchemaVersion });
     const [tableCount] = await sql`
       SELECT count(*)::int AS tables FROM information_schema.tables
       WHERE table_schema = 'ostrom' AND table_type = 'BASE TABLE'
     `;
-    assert.equal(tableCount.tables, 20);
+    assert.equal(tableCount.tables, 24);
     const versions = await sql`SELECT version::text FROM ostrom.platform_schema_version AS history ORDER BY history.version`;
     const shadowVersions = await sql`SELECT version::text FROM ostrom_shadow.platform_schema_version AS history ORDER BY history.version`;
     assert.deepEqual([...versions], [...shadowVersions]);
