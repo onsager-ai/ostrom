@@ -1207,6 +1207,7 @@ async function runCli(argv: readonly string[], program: "ostrom" | "ostrom-platf
       const { required, optional } = flagReaders(flags);
       const csv = (name: string) => optional(name)?.split(",");
       const result = createHttpToken(resolve(required("tokens-file")), required("id"), required("scopes"), {
+        ...(optional("tenant") === undefined ? {} : { tenant: optional("tenant")! }),
         ...(optional("lane") === undefined ? {} : { lane: optional("lane")! }),
         ...(optional("owner-host") === undefined ? {} : { ownerHost: optional("owner-host")! }),
         ...(csv("reminder-sources") === undefined ? {} : { reminderSources: csv("reminder-sources")! }),

@@ -13,11 +13,11 @@ type JsonColumns<T, K extends keyof T> = Omit<T, K> & Record<K, string>;
 type DecisionRow = JsonColumns<Omit<Decision, "expiresAt" | "ownerDeliveryStatus" | "chosenOption">, "evidence" | "options" | "answer">
   & { expiresAt: string | null; ownerDeliveryStatus?: Decision["ownerDeliveryStatus"] | null };
 
-const decisionColumns = `id, lane_id AS laneId, authority, category, urgency, title,
-  evidence_json AS evidence, recommendation, options_json AS options, status, requested_by AS requestedBy,
-  decided_by AS decidedBy, answer_json AS answer, rationale, superseded_by_id AS supersededById,
-  created_at AS createdAt, decided_at AS decidedAt, expires_at AS expiresAt,
-  follow_up_goal_id AS followUpGoalId, follow_up_goal_status AS followUpGoalStatus`;
+export const decisionColumns = `id, lane_id AS "laneId", authority, category, urgency, title,
+  evidence_json AS evidence, recommendation, options_json AS options, status, requested_by AS "requestedBy",
+  decided_by AS "decidedBy", answer_json AS answer, rationale, superseded_by_id AS "supersededById",
+  created_at AS "createdAt", decided_at AS "decidedAt", expires_at AS "expiresAt",
+  follow_up_goal_id AS "followUpGoalId", follow_up_goal_status AS "followUpGoalStatus"`;
 
 interface DecisionReader {
   get<T>(sql: string, ...args: SQLInputValue[]): T | null;
@@ -152,7 +152,7 @@ export function verifyDecisionAudit(reader: Pick<DecisionReader, "get">, auditId
   return { ...audit, actor: { sub, email }, active: audit.action !== "retracted" && audit.retracted_at === null };
 }
 
-function decisionFromRow(row: DecisionRow): Decision {
+export function decisionFromRow(row: DecisionRow): Decision {
   const answer = JSON.parse(row.answer) as Decision["answer"];
   return {
     id: row.id, laneId: row.laneId, authority: row.authority, category: row.category, urgency: row.urgency,

@@ -31,7 +31,7 @@ export function formatLaneInboxDeliveryMessage(row: LaneInboxMessage, fromRef: s
   const wireKind = row.targetRole === "chief_pm" && !isSystemDecision ? mapInboxKindToNativeKind(row.kind) ?? row.kind : row.kind;
   return `[Ostrom Inbox ${row.id} · from=${row.senderLaneSlug} · attempt=${row.attempts}]\n${row.body ?? ""}\n\n-- WB_MSG from=${fromRef} kind=${wireKind} sent=${sentUtcMinute} id=${row.wbMsgId} re=${row.reId ?? "none"}${row.eta ? ` eta=${row.eta}` : ""} inbox_id=${row.id} attempt=${row.attempts}`;
 }
-export function enqueueLaneInboxMessage(db: Reader, input: EnqueueLaneInboxInput, now: string): EnqueueLaneInboxResult {
+export function validateLaneInboxMessage(input: EnqueueLaneInboxInput) {
   const to = input.to.trim(), kind = input.kind.trim(), trimmedBody = input.body.trim();
   if (Buffer.byteLength(trimmedBody, "utf8") > 65_536) throw new PlatformValidationError("Message body must be non-empty and at most 65536 UTF-8 bytes");
   const body = stripAuthoredFooters(trimmedBody);
@@ -43,48 +43,71 @@ export function enqueueLaneInboxMessage(db: Reader, input: EnqueueLaneInboxInput
   if (eta !== undefined && !isValidUtcIsoTimestamp(eta)) throw new PlatformValidationError("eta must be a UTC ISO timestamp");
   const requestId = input.clientRequestId === undefined ? `inb_req_${randomBytes(12).toString("hex")}` : input.clientRequestId.trim();
   if (!requestId || requestId.length > 128) throw new PlatformValidationError("client_request_id must be 1 to 128 characters");
+  return { to, kind, body, reId, eta: eta ?? null, requestId, digest: createHash("sha256").update(body, "utf8").digest("hex") };
+}
+
+export function validateSystemDecisionNotice(input: EnqueueSystemDecisionNoticeInput) {
+  const to = input.targetLaneSlug.trim();
+  const requestId = input.clientRequestId.trim();
+  const wbMsgId = input.wbMsgId.trim();
+  const reId = input.reId === undefined ? null : input.reId.trim();
+  const body = stripAuthoredFooters(input.body.trim());
+  if (!to) throw new PlatformValidationError("target lane must be non-empty");
+  if (!requestId || requestId.length > 256) throw new PlatformValidationError("client_request_id must be 1 to 256 characters");
+  if (!wbMsgId || wbMsgId.length > 128) throw new PlatformValidationError("wb_msg_id must be 1 to 128 characters");
+  if (reId !== null && !reId) throw new PlatformValidationError("re must be non-empty");
+  if (!body || Buffer.byteLength(body, "utf8") > 65_536) throw new PlatformValidationError("Message body must be non-empty and at most 65536 UTF-8 bytes");
+  return { to, kind: "decision", body, reId, eta: null, requestId, wbMsgId, digest: createHash("sha256").update(body, "utf8").digest("hex") };
+}
+
+export function matchLaneInboxRetry(
+  existing: LaneInboxMessage,
+  input: Pick<ReturnType<typeof validateLaneInboxMessage>, "to" | "kind" | "reId" | "eta" | "digest"> & { wbMsgId?: string },
+  senderLaneId: string | null,
+): EnqueueLaneInboxResult {
+  if (existing.senderLaneId !== senderLaneId || existing.targetLaneSlug !== input.to || existing.kind !== input.kind
+      || existing.reId !== input.reId || existing.eta !== input.eta || existing.bodySha256 !== input.digest
+      || (input.wbMsgId !== undefined && existing.wbMsgId !== input.wbMsgId)) {
+    throw new PlatformConflictError("client_request_id already used for another message");
+  }
+  return { message: existing, deduplicated: true };
+}
+
+export function enqueueLaneInboxMessage(db: Reader, input: EnqueueLaneInboxInput, now: string): EnqueueLaneInboxResult {
+  const message = validateLaneInboxMessage(input);
+  const { to, kind, body, reId, eta, requestId, digest } = message;
   const lanes = db.all<{ id: string; slug: string; role: string; owner_env_id: string | null; owner_thread_id: string | null }>("SELECT id, slug, role, owner_env_id, owner_thread_id FROM lane WHERE status = 'active'");
   const sender = lanes.find((x) => x.owner_env_id === input.callerEnvironment && x.owner_thread_id === input.callerThread);
   const target = lanes.find((x) => x.slug === to);
   if (!sender || !target) throw new PlatformNotFoundError("Enrolled sender or target lane not found");
-  const digest = createHash("sha256").update(body, "utf8").digest("hex");
   db.exec("BEGIN IMMEDIATE");
   try {
     const existing = db.get<LaneInboxMessage>(`SELECT ${columns} FROM lane_inbox WHERE sender_lane_slug = ? AND client_request_id = ?`, sender.slug, requestId);
     if (existing) {
-      if (existing.targetLaneSlug !== to || existing.kind !== kind || existing.reId !== reId || existing.eta !== (eta ?? null) || existing.bodySha256 !== digest) throw new PlatformConflictError("client_request_id already used for another message");
-      db.exec("COMMIT"); return { message: existing, deduplicated: true };
+      const result = matchLaneInboxRetry(existing, message, sender.id);
+      db.exec("COMMIT"); return result;
     }
     const seq = db.get<{ next_seq: number }>("INSERT INTO lane_inbox_seq(lane_id,next_seq) VALUES (?,1) ON CONFLICT(lane_id) DO UPDATE SET next_seq=next_seq+1 RETURNING next_seq", sender.id)?.next_seq;
     const wbMsgId = `${sender.slug}:${seq}`;
     const id = `msg_${randomBytes(6).toString("hex")}`;
     db.run(`INSERT INTO lane_inbox(id,sender_lane_id,sender_lane_slug,sender_role,target_lane_id,target_lane_slug,target_role,kind,re_id,eta,wb_msg_id,body_sha256,client_request_id,body,status,created_at,updated_at)
-      VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,'queued',?,?)`, id,sender.id,sender.slug,sender.role,target.id,target.slug,target.role,kind,reId,eta ?? null,wbMsgId,digest,requestId,body,now,now);
+      VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,'queued',?,?)`, id,sender.id,sender.slug,sender.role,target.id,target.slug,target.role,kind,reId,eta,wbMsgId,digest,requestId,body,now,now);
     if (reId !== null) db.run(`UPDATE lane_inbox SET status='acked', acked_at=?, updated_at=?, lease_owner=NULL, leased_at=NULL, lease_expires_at=NULL WHERE target_lane_id=? AND (id=? OR wb_msg_id=?) AND status IN ('queued','leased') AND acked_at IS NULL`, now,now,sender.id,reId,reId);
     const row = db.get<LaneInboxMessage>(`SELECT ${columns} FROM lane_inbox WHERE id=?`, id)!;
     db.exec("COMMIT"); return { message: row, deduplicated: false };
   } catch (error) { db.exec("ROLLBACK"); throw error; }
 }
 export function enqueueSystemDecisionNotice(db: Reader, input: EnqueueSystemDecisionNoticeInput, now: string): EnqueueLaneInboxResult {
-  const targetSlug = input.targetLaneSlug.trim();
-  const requestId = input.clientRequestId.trim();
-  const wbMsgId = input.wbMsgId.trim();
-  const reId = input.reId === undefined ? null : input.reId.trim();
-  const body = stripAuthoredFooters(input.body.trim());
-  if (!targetSlug) throw new PlatformValidationError("target lane must be non-empty");
-  if (!requestId || requestId.length > 256) throw new PlatformValidationError("client_request_id must be 1 to 256 characters");
-  if (!wbMsgId || wbMsgId.length > 128) throw new PlatformValidationError("wb_msg_id must be 1 to 128 characters");
-  if (reId !== null && !reId) throw new PlatformValidationError("re must be non-empty");
-  if (!body || Buffer.byteLength(body, "utf8") > 65_536) throw new PlatformValidationError("Message body must be non-empty and at most 65536 UTF-8 bytes");
+  const message = validateSystemDecisionNotice(input);
+  const { to: targetSlug, requestId, wbMsgId, reId, body, digest } = message;
   const target = db.get<{ id: string; slug: string; role: string }>("SELECT id,slug,role FROM lane WHERE slug=? AND status='active'", targetSlug);
   if (!target) throw new PlatformNotFoundError("Target lane not found");
-  const digest = createHash("sha256").update(body, "utf8").digest("hex");
   db.exec("BEGIN IMMEDIATE");
   try {
     const existing = db.get<LaneInboxMessage>(`SELECT ${columns} FROM lane_inbox WHERE sender_lane_slug=? AND client_request_id=?`, SYSTEM_DECISION_OUTBOX_SENDER_SLUG, requestId);
     if (existing) {
-      if (existing.targetLaneSlug !== targetSlug || existing.kind !== "decision" || existing.reId !== reId || existing.wbMsgId !== wbMsgId || existing.bodySha256 !== digest) throw new PlatformConflictError("client_request_id already used for another message");
-      db.exec("COMMIT"); return { message: existing, deduplicated: true };
+      const result = matchLaneInboxRetry(existing, message, null);
+      db.exec("COMMIT"); return result;
     }
     const id = `msg_${randomBytes(6).toString("hex")}`;
     db.run(`INSERT INTO lane_inbox(id,sender_lane_id,sender_lane_slug,sender_role,target_lane_id,target_lane_slug,target_role,kind,re_id,eta,wb_msg_id,body_sha256,client_request_id,body,status,created_at,updated_at)

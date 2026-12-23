@@ -1,8 +1,9 @@
 import { spendRollupPaused } from "./spend-rollup-status.ts";
 import { randomBytes, randomUUID } from "node:crypto";
-import { chmodSync, closeSync, lstatSync, mkdirSync, openSync } from "node:fs";
+import { chmodSync, closeSync, existsSync, lstatSync, mkdirSync, openSync } from "node:fs";
 import { dirname } from "node:path";
 import { DatabaseSync, type SQLInputValue } from "node:sqlite";
+import { pathToFileURL } from "node:url";
 import { isDeepStrictEqual } from "node:util";
 
 import type { T3ThreadListItem } from "../connectors/t3/index.ts";
@@ -56,7 +57,7 @@ import {
   sanitizeClientRequestId, validateConfirmation, validatePairingTokenExpiry,
 } from "./m4-write-policy.ts";
 import type { OperatorAction, OperatorAuditAction, OperatorConfirmation, PolicyErrorCode, ServerWritePolicyConfig, VerifiedDecisionOwner, VerifiedOwnerActor } from "./m4-write-policy.ts";
-import { migrate, parseT3OwnerParts } from "./migrations.ts";
+import { latestPlatformSchemaVersion, migrate, parseT3OwnerParts } from "./migrations.ts";
 import { orchestratorKinds, sendDeliveryModes } from "./orchestrator-adapter.ts";
 import type { HostAccessCeiling, OrchestratorHost, OrchestratorKind, OrchestratorSession, PairingCredential, SendDeliveryMode } from "./orchestrator-adapter.ts";
 import { isOwnerPageAlert } from "./policy-alert-routing.ts";
@@ -343,6 +344,36 @@ function laneOwner({ ownerAgentId, ownerHost, ownerEnvId, ownerThreadId, ownerHa
     throw new PlatformValidationError("ownerAgentId must match ownerHost, ownerEnvId and ownerThreadId");
   }
   return { ownerAgentId: ownerAgentId ?? id, ownerHost, ownerEnvId, ownerThreadId, ownerHarness };
+}
+
+export function buildRosterSnapshot(
+  { generation, as_of }: RosterMeta, entries: { lane: Lane; history: PreviousLaneThread[] }[],
+): RosterSnapshot {
+  const lanes = entries.map(({ lane, history }) => {
+    const active = lane.status === "active";
+    return { id: lane.slug, name: rosterText(lane.name, 120), state: active ? "active" : "parked", role: lane.role,
+      host: lane.ownerHost, env: lane.ownerEnvId, thread: lane.ownerThreadId, harness: active ? lane.ownerHarness : null,
+      ...(lane.group === null ? {} : { group: lane.group }),
+      previous_threads: history,
+      paths: lane.projectPaths.slice(0, 16).map((value) => rosterText(value, 256)),
+      repos: lane.repositories.slice(0, 16).map((value) => rosterText(value, 128)) };
+  });
+  const serialize = () => Buffer.from(JSON.stringify({ schema: "ostrom-roster/v1", generation, as_of, generated_at: as_of, lanes }));
+  let body = serialize();
+  if (body.byteLength > 40_960) {
+    for (const lane of lanes) { lane.paths = []; lane.repos = []; }
+    body = serialize();
+  }
+  if (body.byteLength > 40_960) {
+    for (const lane of lanes) lane.previous_threads = lane.previous_threads.slice(0, 1);
+    body = serialize();
+  }
+  if (body.byteLength > 40_960) {
+    for (const lane of lanes) lane.previous_threads = [];
+    body = serialize();
+  }
+  if (body.byteLength > 40_960) throw new Error("minimal roster snapshot exceeds 40,960 bytes");
+  return { etag: `"ostrom-roster-v1-${generation}"`, body };
 }
 
 function rosterText(value: string, limit: number): string {
@@ -650,14 +681,14 @@ type CiCounts = Pick<FactoryMetrics["ciFailureRate"], "totalPrs" | "observedPrs"
 const observedCheckSql = `ci.rollup_state != 'error' AND (ci.merged_checked_at IS NOT NULL
   OR ci.rollup_state IN ('success', 'failure') OR ci.total_checks > 0)`;
 
-const laneColumns = `id, slug, name, status, owner_agent_id AS ownerAgentId,
-  priority_rank AS priorityRank, created_at AS createdAt, updated_at AS updatedAt,
-  role, owner_host AS ownerHost, owner_env_id AS ownerEnvId, owner_thread_id AS ownerThreadId, owner_harness AS ownerHarness,
-  parked_reason AS parkedReason, project_paths_json AS projectPathsJson, repositories_json AS repositoriesJson,
-  silent_threshold_hours AS silentThresholdHours, lane_group AS "group"`;
+export const laneColumns = `id, slug, name, status, owner_agent_id AS "ownerAgentId",
+  priority_rank AS "priorityRank", created_at AS "createdAt", updated_at AS "updatedAt",
+  role, owner_host AS "ownerHost", owner_env_id AS "ownerEnvId", owner_thread_id AS "ownerThreadId", owner_harness AS "ownerHarness",
+  parked_reason AS "parkedReason", project_paths_json AS "projectPathsJson", repositories_json AS "repositoriesJson",
+  silent_threshold_hours AS "silentThresholdHours", lane_group AS "group"`;
 type LaneRow = Omit<Lane, "projectPaths" | "repositories"> & { projectPathsJson: string; repositoriesJson: string };
 
-function laneFromRow({ projectPathsJson, repositoriesJson, ...lane }: LaneRow): Lane {
+export function laneFromRow({ projectPathsJson, repositoriesJson, ...lane }: LaneRow): Lane {
   return { ...lane, projectPaths: JSON.parse(projectPathsJson) as string[], repositories: JSON.parse(repositoriesJson) as string[] };
 }
 
@@ -690,12 +721,12 @@ function spendRollupFromRow(row: SpendRollupRow): SpendRollup {
   const { windows } = JSON.parse(dashboardEstimateJson) as DashboardSpendEstimate;
   return { ...rollup, dashboardEstimate: { windows } };
 }
-const agentColumns = `id, role, lane_id AS laneId, connector_kind AS connectorKind,
-  host_id AS hostId, external_ref AS externalRef, label, status, last_seen_at AS lastSeenAt,
-  delegation_json AS delegation, updated_at AS updatedAt`;
+export const agentColumns = `id, role, lane_id AS "laneId", connector_kind AS "connectorKind",
+  host_id AS "hostId", external_ref AS "externalRef", label, status, last_seen_at AS "lastSeenAt",
+  delegation_json AS delegation, updated_at AS "updatedAt"`;
 type AgentRow = Omit<Agent, "delegation"> & { delegation: string | null };
-const liveRunStatuses = "'running', 'waiting_input', 'waiting_approval', 'stalled'";
-function agentFromRow(row: AgentRow): Agent {
+export const liveRunStatuses = "'running', 'waiting_input', 'waiting_approval', 'stalled'";
+export function agentFromRow(row: AgentRow): Agent {
   return { ...row, delegation: row.delegation === null ? null : JSON.parse(row.delegation) as Agent["delegation"] };
 }
 const resolvedRunLane = `coalesce(
@@ -709,12 +740,12 @@ const resolvedRunLane = `coalesce(
     ORDER BY (l.status = 'active') DESC, (l.owner_host = r.host_id) DESC, l.priority_rank, l.id LIMIT 1)
 )`;
 
-function runColumns(prefix = "", lane = `${prefix}lane_id`): string {
-  return `${prefix}id, ${prefix}agent_id AS agentId, ${lane} AS laneId, ${prefix}connector_kind AS connectorKind,
-    ${prefix}host_id AS hostId, ${prefix}external_run_ref AS externalRunRef, ${prefix}status, ${prefix}model,
-    ${prefix}started_at AS startedAt, ${prefix}completed_at AS completedAt, ${prefix}failure_count AS failureCount,
-    ${prefix}waiting_detail_json AS waitingDetail, ${prefix}semon_session_uid AS semonSessionUid,
-    ${prefix}semon_identity_json AS semonIdentity, ${prefix}updated_at AS updatedAt`;
+export function runColumns(prefix = "", lane = `${prefix}lane_id`): string {
+  return `${prefix}id, ${prefix}agent_id AS "agentId", ${lane} AS "laneId", ${prefix}connector_kind AS "connectorKind",
+    ${prefix}host_id AS "hostId", ${prefix}external_run_ref AS "externalRunRef", ${prefix}status, ${prefix}model,
+    ${prefix}started_at AS "startedAt", ${prefix}completed_at AS "completedAt", ${prefix}failure_count AS "failureCount",
+    ${prefix}waiting_detail_json AS "waitingDetail", ${prefix}semon_session_uid AS "semonSessionUid",
+    ${prefix}semon_identity_json AS "semonIdentity", ${prefix}updated_at AS "updatedAt"`;
 }
 
 const selectRuns = `SELECT ${runColumns("r.", resolvedRunLane)} FROM run r LEFT JOIN agent a ON a.id = r.agent_id`;
@@ -736,11 +767,11 @@ type BudgetRow = Omit<Budget, "enabled"> & { enabled: number };
 type RunRow = JsonColumns<Run, "waitingDetail" | "semonIdentity">;
 
 type CheckpointRow = Omit<LaneCheckpoint, "evidence"> & { evidenceJson: string | null };
-const checkpointColumns = `c.id, c.lane_id AS laneId, l.slug AS laneSlug, l.name AS laneName,
-  c.kind, c.summary, c.owner_line AS ownerLine, c.evidence_json AS evidenceJson, c.ref_id AS refId,
-  c.actor_thread AS actorThread, c.created_at AS createdAt`;
+export const checkpointColumns = `c.id, c.lane_id AS "laneId", l.slug AS "laneSlug", l.name AS "laneName",
+  c.kind, c.summary, c.owner_line AS "ownerLine", c.evidence_json AS "evidenceJson", c.ref_id AS "refId",
+  c.actor_thread AS "actorThread", c.created_at AS "createdAt"`;
 
-function checkpointFromRow({ evidenceJson, ...row }: CheckpointRow): LaneCheckpoint {
+export function checkpointFromRow({ evidenceJson, ...row }: CheckpointRow): LaneCheckpoint {
   return { ...row, evidence: evidenceJson === null ? null : decode(evidenceJson) };
 }
 
@@ -1059,7 +1090,7 @@ export function goalExceededKey(laneId: string, goalId: string): string {
   return `goal-exceeded:${laneId}:${goalId}`;
 }
 
-function runFromRow(row: RunRow): Run {
+export function runFromRow(row: RunRow): Run {
   return { ...row, waitingDetail: decode(row.waitingDetail), semonIdentity: JSON.parse(row.semonIdentity) as Run["semonIdentity"] };
 }
 
@@ -1460,6 +1491,26 @@ export class PlatformStore {
         CREATE INDEX IF NOT EXISTS agent_recent_health ON agent(updated_at DESC, id)`);
       const { now = () => new Date(), ...displayConfig } = opts;
       return new PlatformStore(db, now, displayConfig);
+    } catch (error) {
+      db.close();
+      throw error;
+    }
+  }
+
+  static openReadOnlySnapshot(path: string): PlatformStore {
+    const file = lstatSync(path);
+    if (!file.isFile() || (file.mode & 0o077) !== 0 ||
+        ["-wal", "-shm", "-journal"].some((suffix) => existsSync(path + suffix))) {
+      throw new Error("Expected a private, standalone SQLite snapshot");
+    }
+    // Immutable mode prevents SQLite from creating WAL sidecars for a detached backup.
+    const db = new DatabaseSync(`${pathToFileURL(path).href}?immutable=1`, { readOnly: true });
+    try {
+      db.exec("PRAGMA query_only = ON; PRAGMA trusted_schema = OFF");
+      const store = new PlatformStore(db, () => new Date());
+      const schema = store.get<{ version: number }>("SELECT max(version) AS version FROM platform_schema_version");
+      if (schema?.version !== latestPlatformSchemaVersion) throw new Error("Platform snapshot schema is not current");
+      return store;
     } catch (error) {
       db.close();
       throw error;
@@ -2425,6 +2476,38 @@ export class PlatformStore {
     return `${row.local}/${row.external}`;
   }
 
+  /** A small dependency check for a hosted readiness probe. */
+  readReadiness(): { schemaVersion: number; activeRuns: number; pendingDecisions: number; openAlerts: number } {
+    const schema = this.get<{ version: number }>(
+      "SELECT coalesce(max(version), 0) AS version FROM platform_schema_version",
+    );
+    if (schema === null || schema.version !== latestPlatformSchemaVersion) throw new Error("platform schema is not current");
+    return { schemaVersion: schema.version, ...this.countHealthItems() };
+  }
+
+  /** Prometheus text is intentionally derived from existing counters only. */
+  readMetrics(): string {
+    const readiness = this.readReadiness();
+    const lines = [
+      "# HELP ostrom_platform_ready Whether the platform database and schema are readable.",
+      "# TYPE ostrom_platform_ready gauge",
+      "ostrom_platform_ready 1",
+      "# HELP ostrom_platform_schema_version Applied platform schema version.",
+      "# TYPE ostrom_platform_schema_version gauge",
+      `ostrom_platform_schema_version ${readiness.schemaVersion}`,
+      "# HELP ostrom_active_runs Number of active runs.",
+      "# TYPE ostrom_active_runs gauge",
+      `ostrom_active_runs ${readiness.activeRuns}`,
+      "# HELP ostrom_pending_decisions Number of pending decisions.",
+      "# TYPE ostrom_pending_decisions gauge",
+      `ostrom_pending_decisions ${readiness.pendingDecisions}`,
+      "# HELP ostrom_open_policy_alerts Number of unresolved policy alerts.",
+      "# TYPE ostrom_open_policy_alerts gauge",
+      `ostrom_open_policy_alerts ${readiness.openAlerts}`,
+    ];
+    return `${lines.join("\n")}\n`;
+  }
+
   latestGoalUpdateAt(): string | null {
     return this.get<{ at: string | null }>("SELECT max(updated_at) AS at FROM goal")!.at;
   }
@@ -3119,32 +3202,10 @@ export class PlatformStore {
       const { generation, as_of } = this.get<RosterMeta>("SELECT generation, as_of FROM roster_meta WHERE id = 1")!;
       const history = this.db.prepare(`SELECT env_id AS env, thread_id AS thread, moved_at FROM lane_owner_history
         WHERE lane_id = ? AND env_id IS NOT NULL AND thread_id IS NOT NULL ORDER BY moved_at DESC, id DESC LIMIT 5`);
-      const lanes = this.all<LaneRow>(`SELECT ${laneColumns} FROM lane ORDER BY slug`).map((row) => {
-        const lane = laneFromRow(row);
-        const active = lane.status === "active";
-        return { id: lane.slug, name: rosterText(lane.name, 120), state: active ? "active" : "parked", role: lane.role,
-          host: lane.ownerHost, env: lane.ownerEnvId, thread: lane.ownerThreadId, harness: active ? lane.ownerHarness : null,
-          ...(lane.group === null ? {} : { group: lane.group }),
-          previous_threads: history.all(lane.id) as PreviousLaneThread[],
-          paths: lane.projectPaths.slice(0, 16).map((value) => rosterText(value, 256)),
-          repos: lane.repositories.slice(0, 16).map((value) => rosterText(value, 128)) };
-      });
-      const serialize = () => Buffer.from(JSON.stringify({ schema: "ostrom-roster/v1", generation, as_of, generated_at: as_of, lanes }));
-      let body = serialize();
-      if (body.byteLength > 40_960) {
-        for (const lane of lanes) { lane.paths = []; lane.repos = []; }
-        body = serialize();
-      }
-      if (body.byteLength > 40_960) {
-        for (const lane of lanes) lane.previous_threads = lane.previous_threads.slice(0, 1);
-        body = serialize();
-      }
-      if (body.byteLength > 40_960) {
-        for (const lane of lanes) lane.previous_threads = [];
-        body = serialize();
-      }
-      if (body.byteLength > 40_960) throw new Error("minimal roster snapshot exceeds 40,960 bytes");
-      return { etag: `"ostrom-roster-v1-${generation}"`, body };
+      const entries = this.all<LaneRow>(`SELECT ${laneColumns} FROM lane ORDER BY slug`).map((row) => ({
+        lane: laneFromRow(row), history: history.all(row.id) as PreviousLaneThread[],
+      }));
+      return buildRosterSnapshot({ generation, as_of }, entries);
     }, "read");
   }
 

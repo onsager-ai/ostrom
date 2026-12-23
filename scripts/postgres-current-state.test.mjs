@@ -1,0 +1,146 @@
+import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
+import { chmodSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
+import test from "node:test";
+import { fileURLToPath } from "node:url";
+import postgres from "postgres";
+
+import { readCurrentStateAudit } from "../src/platform/current-state.ts";
+import { createServerWritePolicyConfig, verifyDecisionOwner } from "../src/platform/m4-write-policy.ts";
+import { PlatformStore } from "../src/platform/store.ts";
+import { importPostgresShadow } from "./import-postgres-shadow.mjs";
+import { comparePostgresCurrentState, readPostgresCurrentState } from "./postgres-current-state.mjs";
+
+const testDsn = process.env.TEST_DATABASE_URL;
+const asOf = new Date("2026-12-21T12:00:00.000Z");
+const cliPath = fileURLToPath(new URL("./postgres-current-state.mjs", import.meta.url));
+
+function createSnapshot(path) {
+  let clock = "2026-12-21T08:00:00.000Z";
+  const store = PlatformStore.open(path, { now: () => clock });
+  let audit;
+  try {
+    const lane = store.setLaneRoster("fixture-active", {
+      name: "Synthetic active lane", ownerHost: "fixture-host", ownerEnvId: "fixture-env", ownerThreadId: "fixture-thread",
+      priorityRank: 7, silentThresholdHours: 2.5,
+    });
+    const parked = store.createLane({ slug: "fixture-parked", name: "Synthetic parked lane", status: "paused" });
+    store.upsertAgent({ id: "fixture-worker", hostId: "fixture-host", connectorKind: "t3", role: "worker",
+      externalRef: "fixture-env/fixture-worker-thread", label: "Fixture worker", status: "idle",
+      delegation: { parentRef: "fixture-env/fixture-thread", awaitedThreadIds: [] } });
+    const run = { agentId: "fixture-worker", connectorKind: "t3", hostId: "fixture-host" };
+    store.upsertRun({ ...run, id: "active-run", externalRunRef: "fixture-active-run", status: "waiting_input",
+      failureCount: 3, waitingDetail: { source: "synthetic" } });
+    store.upsertRun({ ...run, id: "completed-run", externalRunRef: "fixture-completed-run", status: "completed",
+      completedAt: clock });
+    store.addCheckpointAsOwner("fixture-thread", { kind: "status", summary: "Earlier status" });
+    clock = "2026-12-21T11:00:00.000Z";
+    store.addCheckpointAsOwner("fixture-thread", { kind: "status", summary: "Latest status",
+      evidence: { generatedAt: "original synthetic value" } });
+    const goal = store.setGoal({ laneId: lane.id, statement: "Synthetic follow-up", metricName: "count", metricTarget: 1 });
+    const decision = { authority: "owner", category: "direction", urgency: "digest",
+      recommendation: "Proceed with the fixture", requestedBy: "fixture-manager" };
+    const approved = store.createDecision({ ...decision, title: "Synthetic lane decision", laneId: lane.id,
+      followUpGoalId: goal.id });
+    store.createDecision({ ...decision, title: "Synthetic global decision" });
+    store.createDecision({ ...decision, title: "Synthetic expired decision", expiresAt: asOf.toISOString() });
+    store.createDecision({ ...decision, title: "Synthetic parked decision", laneId: parked.id });
+    const actor = { sub: "fixture-owner", email: "fixture-owner@example.test" };
+    const owner = verifyDecisionOwner(actor, createServerWritePolicyConfig({ ownerSub: actor.sub, ownerEmails: [actor.email] }));
+    const { confirmationToken } = store.issueOwnerDecisionChallenge(approved.id, "approve", owner);
+    store.recordOwnerDecision(approved.id, "approve", owner, confirmationToken, null, "https://fixture.example.test",
+      null, { deliveryPath: "inbox" });
+    audit = readCurrentStateAudit(store, asOf);
+  } finally {
+    store.close();
+  }
+
+  const snapshot = new DatabaseSync(path);
+  try {
+    snapshot.exec("PRAGMA journal_mode = DELETE");
+  } finally {
+    snapshot.close();
+  }
+  chmodSync(path, 0o600);
+  return audit;
+}
+
+test("PostgreSQL current-state read matches nonempty SQLite state and rejects drift", {
+  skip: !testDsn && "TEST_DATABASE_URL is required for the disposable PostgreSQL fixture",
+}, async (t) => {
+  const url = new URL(testDsn);
+  assert(["postgres:", "postgresql:"].includes(url.protocol));
+  assert(["localhost", "127.0.0.1", "[::1]"].includes(url.hostname) && url.pathname.length > 1 && !url.search && !url.hash,
+    "TEST_DATABASE_URL must point to a disposable localhost database");
+
+  const directory = mkdtempSync(join(tmpdir(), "ostrom-current-state-"));
+  const snapshotPath = join(directory, "snapshot # fixture.sqlite");
+  const dsnPath = join(directory, "dsn");
+  const sql = postgres(testDsn, { max: 1, onnotice: () => {} });
+  let imported = false;
+  t.after(async () => {
+    try {
+      if (imported) await sql`DROP SCHEMA ostrom_shadow CASCADE`;
+    } finally {
+      await sql.end({ timeout: 5 });
+      rmSync(directory, { recursive: true, force: true });
+    }
+  });
+
+  const expected = createSnapshot(snapshotPath);
+  const originalBytes = readFileSync(snapshotPath);
+  writeFileSync(dsnPath, testDsn + "\n", { mode: 0o600 });
+  const cli = () => spawnSync(process.execPath, ["--no-warnings", cliPath, "--snapshot", snapshotPath,
+    "--dsn-file", dsnPath, "--as-of", asOf.toISOString()], { encoding: "utf8" });
+  assert.equal(expected.activeLaneCount, 1);
+  assert.equal(expected.activeRunCount, 1);
+  assert.equal(expected.effectiveDecisionCount, 2);
+  assert.equal(expected.currentCheckpointCount, 1);
+  assert.equal(expected.entityCoverage.runEvent.observedCount, 2);
+  const [active] = expected.lanes;
+  assert.equal(active.lane.priorityRank, 7);
+  assert.equal(active.lane.silentThresholdHours, 2.5);
+  assert.equal(active.activeRuns[0].laneId, active.lane.id);
+  assert.equal(active.activeRuns[0].failureCount, 3);
+  assert.equal(active.decisions[0].ownerDeliveryStatus, "pending");
+  assert.equal(active.decisions[0].followUpGoalStatus, "active");
+  assert.equal(active.checkpoints[0].summary, "Latest status");
+  assert(expected.gaps.some(({ kind }) => kind === "stale_active_run"));
+
+  const [beforeImport] = await sql`SELECT to_regnamespace('ostrom_shadow') IS NULL AS absent`;
+  assert.equal(beforeImport.absent, true, "A test schema already exists");
+  await importPostgresShadow(sql, snapshotPath);
+  imported = true;
+
+  assert.deepEqual(await readPostgresCurrentState(sql, asOf), expected);
+  const match = cli();
+  assert.equal(match.status, 0);
+  assert.equal(match.stderr, "");
+  assert.deepEqual(JSON.parse(match.stdout), { ok: true, revisionEqual: true, contentEqual: true });
+
+  // The revision omits generatedAt keys, including those nested in evidence.
+  await sql`UPDATE ostrom_shadow.lane_checkpoints SET evidence_json = ${JSON.stringify({ generatedAt: "changed synthetic value" })}
+    WHERE id = ${active.checkpoints[0].id}`;
+  assert.deepEqual(await comparePostgresCurrentState(sql, snapshotPath, asOf),
+    { ok: false, revisionEqual: true, contentEqual: false });
+  const drift = cli();
+  assert.equal(drift.status, 1);
+  assert.equal(drift.stderr, "");
+  assert.deepEqual(JSON.parse(drift.stdout), { ok: false, revisionEqual: true, contentEqual: false });
+
+  await sql`UPDATE ostrom_shadow.lane SET name = 'Different synthetic lane' WHERE id = ${active.lane.id}`;
+  assert.deepEqual(await comparePostgresCurrentState(sql, snapshotPath, asOf),
+    { ok: false, revisionEqual: false, contentEqual: false });
+
+  chmodSync(dsnPath, 0o644);
+  const exposedDsn = cli();
+  chmodSync(dsnPath, 0o600);
+  assert.equal(exposedDsn.status, 1);
+  assert.equal(exposedDsn.stdout, "");
+  assert.equal(exposedDsn.stderr, "PostgreSQL current-state comparison failed\n");
+  assert.deepEqual(readFileSync(snapshotPath), originalBytes);
+  assert.deepEqual(readdirSync(directory).sort(), ["dsn", "snapshot # fixture.sqlite"]);
+});

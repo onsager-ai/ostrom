@@ -5,7 +5,7 @@ import {
 } from "node:fs";
 
 export type Scope = "read" | "lane-write" | "reminder-sync" | "owner-interactions-write";
-export type TokenBindings = { lane?: string; ownerHost?: string; reminderSources?: readonly string[]; ownerInteractionHosts?: readonly string[] };
+export type TokenBindings = { tenant?: string; lane?: string; ownerHost?: string; reminderSources?: readonly string[]; ownerInteractionHosts?: readonly string[] };
 type TokenEntry = { id: string; sha256: string; scopes: readonly Scope[] } & TokenBindings;
 export type HttpToken = { id: string; digest: Buffer; scopes: readonly Scope[] } & TokenBindings;
 
@@ -48,8 +48,9 @@ function readRegistry(path: string): TokenEntry[] {
   return registry.tokens.map((value: unknown) => {
     const entry = object(value);
     const { id, sha256, scopes, ...bindings } = entry;
-    if (Object.keys(entry).some((key) => !["id", "sha256", "scopes", "lane", "ownerHost", "reminderSources", "ownerInteractionHosts"].includes(key)) || !validId(id) || typeof sha256 !== "string"
+    if (Object.keys(entry).some((key) => !["id", "sha256", "scopes", "tenant", "lane", "ownerHost", "reminderSources", "ownerInteractionHosts"].includes(key)) || !validId(id) || typeof sha256 !== "string"
       || sha256.length !== 64 || !/^[0-9a-f]+$/.test(sha256) || !validScopes(scopes)
+      || ("tenant" in entry && !validBinding(entry.tenant))
       || (("lane" in entry || "ownerHost" in entry) && (!scopes.includes("lane-write") || ("lane" in entry && "ownerHost" in entry)))
       || ("lane" in entry && !validBinding(entry.lane)) || ("ownerHost" in entry && !validBinding(entry.ownerHost))
       || (scopes.includes("reminder-sync") !== ("reminderSources" in entry)) || ("reminderSources" in entry && !validList(entry.reminderSources))
@@ -63,7 +64,7 @@ function readRegistry(path: string): TokenEntry[] {
 
 export function loadHttpTokens(path: string): HttpToken[] {
   try {
-    return readRegistry(path).map(({ id, sha256, scopes, lane, ownerHost, reminderSources, ownerInteractionHosts }) => ({ id, digest: Buffer.from(sha256, "hex"), scopes, ...(lane === undefined ? {} : { lane }), ...(ownerHost === undefined ? {} : { ownerHost }), ...(reminderSources === undefined ? {} : { reminderSources }), ...(ownerInteractionHosts === undefined ? {} : { ownerInteractionHosts }) }));
+    return readRegistry(path).map(({ id, sha256, scopes, tenant, lane, ownerHost, reminderSources, ownerInteractionHosts }) => ({ id, digest: Buffer.from(sha256, "hex"), scopes, ...(tenant === undefined ? {} : { tenant }), ...(lane === undefined ? {} : { lane }), ...(ownerHost === undefined ? {} : { ownerHost }), ...(reminderSources === undefined ? {} : { reminderSources }), ...(ownerInteractionHosts === undefined ? {} : { ownerInteractionHosts }) }));
   } catch {
     throw new Error(tokenRegistryError);
   }
@@ -96,6 +97,7 @@ export function createHttpToken(path: string, id: string, scopeList: string, opt
   const scopes = scopeList.split(",");
   if (!validScopes(scopes)) throw new Error("--scopes must be a unique subset of read,lane-write,reminder-sync,owner-interactions-write");
   const bindings = Object.fromEntries(Object.entries(options).filter(([, value]) => value !== undefined)) as TokenBindings;
+  if (bindings.tenant !== undefined && !validBinding(bindings.tenant)) throw new Error("tenant must be a non-empty trimmed value");
   if ((bindings.lane !== undefined || bindings.ownerHost !== undefined) && (!scopes.includes("lane-write") || (bindings.lane !== undefined && bindings.ownerHost !== undefined))) throw new Error("--lane and --owner-host require lane-write and are mutually exclusive");
   if (bindings.lane !== undefined && !validBinding(bindings.lane) || bindings.ownerHost !== undefined && !validBinding(bindings.ownerHost)) throw new Error("lane and owner host must be non-empty trimmed values");
   if (scopes.includes("reminder-sync") !== (bindings.reminderSources !== undefined) || bindings.reminderSources !== undefined && !validList(bindings.reminderSources)) throw new Error("reminder-sync requires unique --reminder-sources values");
