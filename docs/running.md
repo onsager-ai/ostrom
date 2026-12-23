@@ -86,6 +86,28 @@ can still take effect.
 Review pending deliveries and reconcile any uncertain prior attempts before clearing the setting
 and restarting. Normal startup can process the backlog immediately.
 
+#### Optional single-host observation during a hold
+
+Collection stays off unless the operator sets both `OSTROM_HELD_T3_HOST` to one exact
+host ID from `--hosts-config` and `OSTROM_HELD_T3_ENVIRONMENT` to its independently
+verified T3 environment ID. Keep `OSTROM_AUTOMATION_HOLD=1` set. An incomplete
+selection, unknown host or missing hold prevents startup. Use the existing
+read-only T3 authorization for that host in `--tokens-dir`. This mode does not
+pair a host, require an inbound connector listener or start the normal automation.
+
+The supervisor checks the environment before listing active threads at startup
+and every five minutes. It records current runs and pending waits in Ostrom
+and rechecks open runs and waits for that host and environment, including after
+restart. Only the latest run can confirm a matching completion. A missing thread
+closes its outstanding work without clearing its PR watches. The collector never
+consumes milestones, replays saved cursors, queries PR watches or synchronizes lane owners. Short
+runs between snapshots may be missed. Check `ostrom host list --json` for
+`connected`, the expected environment, an advancing `lastReconciledAt` and
+`partialCoverage: true`. An authorization or environment mismatch stops
+collection with `auth_expired`. Other collection failures stop it with `stale`.
+To return to a full hold, remove both collector settings and restart with the
+hold still set.
+
 See [Architecture](architecture.md) for the deployment flow and service boundaries.
 
 `ostromd` is a user service. Install the CLI and daemon from a checkout with `npm link`

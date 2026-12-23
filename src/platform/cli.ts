@@ -28,7 +28,7 @@ import { isCheckpointForRef } from "./checkpoint-validation.ts";
 import { remoteHttpTransport, remoteTransport } from "./cli-transport.ts";
 import type { SshRunner } from "./cli-transport.ts";
 import { defaultConnectorT3TokenPath, defaultHostsConfigPath, loadAdoptionProducts, loadAdoptionTokens,
-  loadPlatformDisplayConfig, loadPlatformHosts, loadTrackedRepos, platformAutomationHeld } from "./config.ts";
+  heldT3Collector, loadPlatformDisplayConfig, loadPlatformHosts, loadTrackedRepos, platformAutomationHeld } from "./config.ts";
 import type { PlatformT3Host } from "./config.ts";
 import { defaultLocalT3Url } from "./connector-state.ts";
 import { authorizeConnectorT3, defaultT3OAuthTimeoutMs, revokeConnectorT3Token } from "./connector-t3-oauth.ts";
@@ -1082,6 +1082,7 @@ async function serve(dbPath: string, socketPath: string, hosts: readonly Platfor
   factory: FactoryPolling, env: NodeJS.ProcessEnv,
   listeners: Pick<Parameters<typeof startPlatformApiServer>[0], "connectorListen" | "connectorHost" | "httpListen" | "httpTokensFile">,
 ): Promise<void> {
+  const collector = heldT3Collector(env, hosts);
   const store = PlatformStore.open(dbPath, loadPlatformDisplayConfig(env));
   try {
     const server = await startPlatformApiServer({ store, socketPath, env, ...listeners });
@@ -1090,6 +1091,10 @@ async function serve(dbPath: string, socketPath: string, hosts: readonly Platfor
       const onListening = () => started(server.httpUrl);
       if (platformAutomationHeld(env)) {
         factory.log("Platform automation is held (OSTROM_AUTOMATION_HOLD=1)");
+        if (collector) {
+          supervisor = new T3HostSupervisor(store, [collector.host], { tokensDir, heldEnvironmentId: collector.environmentId });
+          factory.log("Held T3 collection enabled for " + collector.host.id);
+        }
         await waitForShutdown(onListening);
         return;
       }

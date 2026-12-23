@@ -17,6 +17,17 @@ export function platformAutomationHeld(env: NodeJS.ProcessEnv): boolean {
   return env["OSTROM_AUTOMATION_HOLD"] === "1";
 }
 
+export function heldT3Collector(env: NodeJS.ProcessEnv, hosts: readonly PlatformT3Host[] | undefined) {
+  const hostId = env["OSTROM_HELD_T3_HOST"];
+  const environmentId = env["OSTROM_HELD_T3_ENVIRONMENT"];
+  if (hostId === undefined && environmentId === undefined) return undefined;
+  const host = hosts?.find((entry) => entry.id === hostId);
+  if (!platformAutomationHeld(env) || !host || !environmentId || /[\s,]/.test(environmentId)) {
+    throw new Error("Held T3 collection requires OSTROM_AUTOMATION_HOLD=1, one configured OSTROM_HELD_T3_HOST and its OSTROM_HELD_T3_ENVIRONMENT");
+  }
+  return { host, environmentId };
+}
+
 function configPath(file: string, env: NodeJS.ProcessEnv): string {
   const config = env["XDG_CONFIG_HOME"] ?? "";
   return join(isAbsolute(config) ? config : join(homedir(), ".config"), "ostrom", file);

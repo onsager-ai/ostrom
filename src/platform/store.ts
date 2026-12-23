@@ -5511,6 +5511,31 @@ export class PlatformStore {
     ORDER BY (SELECT min(r.id) FROM run r WHERE r.agent_id = requested.agent)`, JSON.stringify(agentIds));
   }
 
+  // Active listings omit settled threads. Recover only outstanding work, including
+  // waits without a run, using the same host/environment identity as the collector.
+  listOpenT3Threads(hostId: string, environmentId: string): Map<string, Set<string>> {
+    const open = new Map<string, Set<string>>();
+    const rows = this.all<{ agentId: string; runRef: string }>(`SELECT agent_id AS agentId, external_run_ref AS runRef
+      FROM run WHERE connector_kind = 't3' AND host_id = ? AND status IN (${liveRunStatuses}) AND completed_at IS NULL`, hostId);
+    for (const { agentId, runRef } of rows) {
+      const parts = parseT3OwnerParts(agentId);
+      if (!parts || parts[0] !== hostId || parts[1] !== environmentId) continue;
+      const refs = open.get(parts[2]) ?? new Set<string>();
+      refs.add(runRef);
+      open.set(parts[2], refs);
+    }
+    // Waits are keyed by host and thread only. Require the matching agent before rechecking.
+    const waits = this.all<{ threadId: string }>(`SELECT DISTINCT thread_id AS threadId FROM t3_pending_wait AS w
+      WHERE host_id = ? AND resolved_at IS NULL AND EXISTS (
+        SELECT 1 FROM agent WHERE id = json_array('t3', w.host_id, ?, w.thread_id)
+          AND host_id = w.host_id AND connector_kind = 't3'
+      )`, hostId, environmentId);
+    for (const { threadId } of waits) {
+      if (!open.has(threadId)) open.set(threadId, new Set());
+    }
+    return open;
+  }
+
   listT3LatestRunRefs(hostId: string): Map<string, string> {
     const rows = this.all<{ agentId: string; externalRunRef: string }>(`SELECT agentId, externalRunRef FROM (
       SELECT agent_id AS agentId, external_run_ref AS externalRunRef,
@@ -5903,6 +5928,7 @@ export class PlatformStore {
     listedAgentIds?: string[];
     listedThreadIds?: string[];
     removedThreads?: { threadId: string; agentId: string }[];
+    preservePrWatches?: boolean;
     anchors?: ReadonlyMap<string, string | null>;
     resetCursors?: boolean;
   }): T3HostState {
@@ -5915,7 +5941,9 @@ export class PlatformStore {
         else this.setT3Cursor(host.hostId, name, cursor);
       }
       if (snapshots.length > 0) this.applyT3ThreadBatch(snapshots, opts.observedAt);
-      for (const { threadId, agentId } of opts.removedThreads ?? []) this.markT3ThreadRemoved(host.hostId, threadId, agentId);
+      for (const { threadId, agentId } of opts.removedThreads ?? []) {
+        this.markT3ThreadRemoved(host.hostId, threadId, agentId, opts.preservePrWatches);
+      }
       if (opts.listedAgentIds !== undefined) {
         const listed = JSON.stringify(opts.listedAgentIds);
         this.db.prepare(`UPDATE agent SET status = 'offline', updated_at = ?
@@ -5930,7 +5958,7 @@ export class PlatformStore {
         this.db.prepare(`UPDATE t3_pending_wait SET resolved_at = ?, resolution = 'reconciled'
           WHERE host_id = ? AND resolved_at IS NULL AND thread_id NOT IN (SELECT value FROM json_each(?))`)
           .run(opts.observedAt, host.hostId, listed);
-        this.db.prepare(`UPDATE t3_thread_pr SET watching = 0
+        if (!opts.preservePrWatches) this.db.prepare(`UPDATE t3_thread_pr SET watching = 0
           WHERE host_id = ? AND watching = 1 AND thread_id NOT IN (SELECT value FROM json_each(?))`)
           .run(host.hostId, listed);
       }
@@ -5951,7 +5979,7 @@ export class PlatformStore {
   }
 
   // Event handling calls this inside applyT3Event's transaction so removal and cursor commit together.
-  markT3ThreadRemoved(hostId: string, threadId: string, agentId: string): void {
+  markT3ThreadRemoved(hostId: string, threadId: string, agentId: string, preservePrWatches = false): void {
     const now = this.now();
     this.db.prepare("UPDATE agent SET status = 'offline', updated_at = ? WHERE id = ? AND status <> 'offline'")
       .run(now, agentId);
@@ -5959,7 +5987,7 @@ export class PlatformStore {
       WHERE agent_id = ? AND status IN ('running', 'waiting_input', 'waiting_approval', 'stalled')`).run(now, now, agentId);
     this.db.prepare(`UPDATE t3_pending_wait SET resolved_at = ?, resolution = 'reconciled'
       WHERE host_id = ? AND thread_id = ? AND resolved_at IS NULL`).run(now, hostId, threadId);
-    this.db.prepare("UPDATE t3_thread_pr SET watching = 0 WHERE host_id = ? AND thread_id = ? AND watching = 1")
+    if (!preservePrWatches) this.db.prepare("UPDATE t3_thread_pr SET watching = 0 WHERE host_id = ? AND thread_id = ? AND watching = 1")
       .run(hostId, threadId);
   }
 

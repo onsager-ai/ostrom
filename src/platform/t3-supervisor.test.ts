@@ -11,7 +11,7 @@ import { setTimeout as delay } from "node:timers/promises";
 import { loadToken, saveToken, T3McpClient } from "../connectors/t3/index.ts";
 import type { T3MilestoneEvent, T3MilestoneName } from "../connectors/t3/index.ts";
 import { runPlatformCli } from "./cli.ts";
-import { loadPlatformHosts } from "./config.ts";
+import { heldT3Collector, loadPlatformHosts } from "./config.ts";
 import { createServerWritePolicyConfig, verifyOwnerActor } from "./m4-write-policy.ts";
 import { evaluatePolicyAndHealth, readPlatformHealth } from "./policy-observer.ts";
 import { PlatformStore, t3AgentId } from "./store.ts";
@@ -25,7 +25,7 @@ const prKey = { host: "forge.example", repository: "org/repo", number: 17 };
 type Rpc = { id: number; method: string; params: {
   name: string; cursor?: string; arguments: {
     action?: string; requestId?: string; cursor?: number; threadId?: string;
-    allProjects?: boolean; includeSubagents?: boolean; limit?: number; settled?: boolean; statuses?: string[];
+    allProjects?: boolean; includeSubagents?: boolean; limit?: number; runLimit?: number; settled?: boolean; statuses?: string[];
   };
 } };
 type FixtureRun = { runId: string; status: string; startedAt: string; completedAt: string; model: string };
@@ -46,6 +46,8 @@ async function mockHost(id: string, options: { deny?: number; polling?: boolean;
   let activity = 0;
   let environmentReads = 0;
   const listRequests: Rpc["params"]["arguments"][] = [];
+  const calls: string[] = [];
+  const runLimits: (number | undefined)[] = [];
   let requests = 0;
   let threadReads = 0;
   let settledRuns: FixtureRun[] | undefined;
@@ -69,6 +71,7 @@ async function mockHost(id: string, options: { deny?: number; polling?: boolean;
       for await (const chunk of request.setEncoding("utf8")) input += chunk;
       const rpc = JSON.parse(input) as Rpc;
       const { name, arguments: args } = rpc.params;
+      calls.push(name === "t3_pending_request" ? name + "/" + args.action : name);
       requests++;
       if (options.deny !== undefined) {
         response.writeHead(options.deny).end("Access revoked");
@@ -125,6 +128,7 @@ async function mockHost(id: string, options: { deny?: number; polling?: boolean;
           }
           case "t3_thread_read":
             threadReads++;
+            runLimits.push(args.runLimit);
             if (threadReadFailure !== undefined) {
               if (threadReadFailure === "transient") {
                 response.writeHead(503, { "content-type": "application/json" }).end(JSON.stringify({
@@ -186,6 +190,7 @@ async function mockHost(id: string, options: { deny?: number; polling?: boolean;
     get streamCount() { return streams.size; },
     get environmentReads() { return environmentReads; },
     listRequests,
+    calls, runLimits,
     get threadReads() { return threadReads; },
     get requests() { return requests; },
     polls,
@@ -233,6 +238,129 @@ function envelope(id: string) {
   return { id, occurredAt: later, projectId: null, threadId: "thread", parentThreadId: null,
     actor: { type: "agent" as const }, isSubagentChild: false };
 }
+
+test("a hold selects one explicit host and excludes automation, history and other hosts", async (t) => {
+  const [east, west] = await Promise.all([mockHost("east"), mockHost("west")]);
+  const directory = await mkdtemp(join(tmpdir(), "ostrom-held-"));
+  const store = PlatformStore.open(":memory:");
+  let supervisor: T3HostSupervisor | undefined;
+  t.after(async () => {
+    await supervisor?.close();
+    store.close();
+    await Promise.all([east.close(), west.close(), rm(directory, { recursive: true, force: true })]);
+  });
+  const hosts = [west.host, east.host];
+  const hold = { OSTROM_AUTOMATION_HOLD: "1" };
+  const env = { ...hold, OSTROM_HELD_T3_HOST: "east", OSTROM_HELD_T3_ENVIRONMENT: "env-east" };
+  assert.equal(heldT3Collector(hold, hosts), undefined);
+  assert.throws(() => heldT3Collector(env, undefined));
+  assert.throws(() => heldT3Collector({ ...env, OSTROM_AUTOMATION_HOLD: "0" }, hosts));
+  assert.throws(() => heldT3Collector({ ...env, OSTROM_HELD_T3_HOST: "east,west" }, hosts));
+  assert.throws(() => heldT3Collector({ ...hold, OSTROM_HELD_T3_HOST: "east" }, hosts));
+  assert.throws(() => new T3HostSupervisor(store, hosts, { heldEnvironmentId: "env-east" }));
+  const selected = heldT3Collector(env, hosts)!;
+  const other = store.upsertT3HostState({ hostId: "west", label: "west", mcpUrl: west.host.mcpUrl,
+    originNamespace: null, connectionState: "connected" });
+  const lane = store.createLane({ slug: "fixture", name: "Fixture", ownerHost: "east",
+    ownerEnvId: "env-east", ownerThreadId: "thread" });
+  store.upsertT3HostState({ hostId: "east", label: "east", mcpUrl: east.host.mcpUrl,
+    originNamespace: null, connectionState: "disconnected" });
+  store.setT3Cursor("east", "thread.run_settled", "saved");
+  await saveToken("east", { accessToken: "fixture", expiresAt: Date.now() + 60_000 }, directory);
+  supervisor = new T3HostSupervisor(store, [selected.host], {
+    tokensDir: directory, heldEnvironmentId: selected.environmentId,
+  });
+  await eventually(() => store.listT3HostStates().some((h) => h.hostId === "east" && h.connectionState === "connected"));
+  await supervisor.close();
+  supervisor = undefined;
+  assert.equal(west.requests, 0);
+  assert.deepEqual(store.listT3HostStates().find((h) => h.hostId === "west"), other);
+  assert.deepEqual(store.getLaneBySlug("fixture"), lane);
+  assert.equal(store.getT3Cursor("east", "thread.run_settled"), "saved");
+  assert.deepEqual(store.listRuns().map((run) => run.status), ["waiting_input"]);
+  assert.equal(store.listOpenT3Waits().length, 1);
+  assert.deepEqual(store.listT3ThreadPrs(), []);
+  assert.deepEqual(east.runLimits, [1]);
+  assert.deepEqual(east.calls, ["t3_environment_read", "t3_thread_list", "t3_thread_list",
+    "t3_thread_read", "t3_pending_request/list", "t3_pending_request/read"]);
+  for (const args of east.listRequests) {
+    assert.deepEqual(args.statuses, ["preparing", "queued", "starting", "running", "waiting"]);
+  }
+});
+
+test("held snapshots recover only outstanding work after restart and skip unrelated history", async (t) => {
+  const mock = await mockHost("east");
+  const directory = await mkdtemp(join(tmpdir(), "ostrom-held-"));
+  const path = join(directory, "store.db");
+  let store = PlatformStore.open(path);
+  t.after(async () => {
+    store.close();
+    await mock.close();
+    await rm(directory, { recursive: true, force: true });
+  });
+  const refresh = (heldEnvironmentId = "env-east") => reconcileT3HostOnce(
+    new T3McpClient(mock.host, "fixture"), store, mock.host, { heldEnvironmentId });
+  await assert.rejects(refresh("env-other"), /environment does not match/);
+  assert.deepEqual(mock.calls, ["t3_environment_read"]);
+  assert.deepEqual(store.listT3HostStates(), []);
+  assert.equal((await refresh()).partialCoverage, true);
+  assert.equal(store.listRuns({ active: true }).length, 1);
+  assert.equal(store.listOpenT3Waits().length, 1);
+  store.close();
+  mock.setSettledRuns([
+    { runId: "run", status: "completed", startedAt: time, completedAt: later, model: "test" },
+    { runId: "older", status: "failed", startedAt: time, completedAt: time, model: "test" },
+  ]);
+  store = PlatformStore.open(path);
+  assert.equal(store.listOpenT3Threads("east", "env-other").size, 0);
+  assert.equal(store.listOpenT3Threads("west", "env-east").size, 0);
+  await refresh();
+  await refresh();
+  assert.equal(mock.threadReads, 2);
+  assert.deepEqual(mock.runLimits, [1, 1]);
+  assert.deepEqual(store.listRuns().map((run) => [run.externalRunRef, run.status]), [["run", "completed"]]);
+  assert.deepEqual(store.listOpenT3Waits(), []);
+  assert.deepEqual(mock.polls, []);
+  assert.deepEqual(mock.streamOpens, []);
+});
+
+test("held snapshots resolve a wait without a live run and never import a different completion", async (t) => {
+  const mock = await mockHost("east");
+  const store = PlatformStore.open(":memory:");
+  t.after(async () => { store.close(); await mock.close(); });
+  const client = new T3McpClient(mock.host, "fixture");
+  const refresh = () => reconcileT3HostOnce(client, store, mock.host, { heldEnvironmentId: "env-east" });
+  await refresh();
+  const [run] = store.listRuns();
+  assert(run);
+  store.upsertRun({ ...run, status: "interrupted", completedAt: later });
+  assert.deepEqual(store.listOpenT3Threads("east", "env-east").get("thread"), new Set());
+  mock.setSettledRuns([{ runId: "unseen", status: "completed", startedAt: time, completedAt: later, model: "test" }]);
+  await refresh();
+  assert.equal(mock.threadReads, 2);
+  assert.deepEqual(store.listOpenT3Waits(), []);
+  assert.deepEqual(store.listRuns().map((row) => row.externalRunRef), ["run"]);
+});
+
+test("a missing held thread clears open work but preserves the entire PR watch", async (t) => {
+  const mock = await mockHost("east");
+  const store = PlatformStore.open(":memory:");
+  t.after(async () => { store.close(); await mock.close(); });
+  const client = new T3McpClient(mock.host, "fixture");
+  const refresh = () => reconcileT3HostOnce(client, store, mock.host, { heldEnvironmentId: "env-east" });
+  await refresh();
+  store.recordT3PrWake({ hostId: "east", threadId: "thread", prHost: prKey.host, repository: prKey.repository,
+    number: prKey.number, outcome: "check", summary: "Checking", occurredAt: time, watchEnded: false });
+  const before = store.listT3ThreadPrs();
+  assert.equal(before[0]?.watching, true);
+  mock.failThreadRead("structured");
+  await refresh();
+  assert.equal(store.listAgents()[0]?.status, "offline");
+  assert.equal(store.listRuns()[0]?.status, "interrupted");
+  assert.deepEqual(store.listOpenT3Waits(), []);
+  assert.deepEqual(store.listT3ThreadPrs(), before);
+  assert(!mock.calls.includes("list_thread_pull_requests"));
+});
 
 test("reconciles separate hosts, projects live milestones, and rebuilds after both gap signals", async () => {
   const [east, west] = await Promise.all([mockHost("east"), mockHost("west")]);

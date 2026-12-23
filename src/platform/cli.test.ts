@@ -987,13 +987,15 @@ test("the daemon serves requests during initial owner interaction collection and
   assert.deepEqual(JSON.parse(persisted.stdout), [lane]);
 });
 
-test("the daemon serves health and writes during a startup automation hold", async (t) => {
+for (const collect of [false, true]) test("the daemon keeps automation held " +
+  (collect ? "with one selected collector missing authorization" : "without collection"), async (t) => {
   const directory = mkdtempSync(join(tmpdir(), "ostrom-serve-hold-"));
   const dbPath = join(directory, "platform.sqlite");
   const socketPath = join(directory, "api.sock");
   const hostsPath = join(directory, "hosts.json");
   writeFileSync(hostsPath, JSON.stringify({ hosts: [
     { id: "fixture-host", label: "Fixture", mcpUrl: "http://127.0.0.1:1/mcp" },
+    { id: "other-host", label: "Other", mcpUrl: "http://127.0.0.1:2/mcp" },
   ] }));
   const store = PlatformStore.open(dbPath);
   try {
@@ -1006,7 +1008,8 @@ test("the daemon serves health and writes during a startup automation hold", asy
   const child = spawn(process.execPath, [script, "daemon", "serve", "--db", dbPath, "--socket", socketPath,
     "--hosts-config", hostsPath, "--tokens-dir", directory, "--json"], {
     stdio: ["ignore", "pipe", "pipe"],
-    env: { XDG_CONFIG_HOME: directory, XDG_STATE_HOME: directory, OSTROM_AUTOMATION_HOLD: "1" },
+    env: { XDG_CONFIG_HOME: directory, XDG_STATE_HOME: directory, OSTROM_AUTOMATION_HOLD: "1",
+      ...(collect ? { OSTROM_HELD_T3_HOST: "fixture-host", OSTROM_HELD_T3_ENVIRONMENT: "fixture-env" } : {}) },
   });
   const exited = once(child, "exit");
   t.after(async () => {
@@ -1029,7 +1032,15 @@ test("the daemon serves health and writes during a startup automation hold", asy
   assert.deepEqual(await client.request("GET", "/v1/health"), { ok: true });
   const lane = await client.request<Lane>("POST", "/v1/lanes", { slug: "fixture", name: "Fixture" });
   assert.equal(lane.slug, "fixture");
-  assert.deepEqual(await client.request("GET", "/v1/hosts"), []);
+  const readHosts = () => client.request<{ hostId: string; connectionState: string }[]>("GET", "/v1/hosts");
+  let states = await readHosts();
+  const deadline = Date.now() + 3_000;
+  while (collect && states[0]?.connectionState === "connecting" && Date.now() < deadline) {
+    await delay(10);
+    states = await readHosts();
+  }
+  assert.deepEqual(states.map(({ hostId, connectionState }) => [hostId, connectionState]),
+    collect ? [["fixture-host", "auth_expired"]] : []);
   assert.deepEqual(await client.request("GET", "/v1/policy/events?rule=authority_routing"), []);
   child.kill("SIGTERM");
   assert.deepEqual(await exited, [0, null]);
