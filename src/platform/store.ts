@@ -5933,7 +5933,7 @@ export class PlatformStore {
     observedAt: string;
     listedAgentIds?: string[];
     listedThreadIds?: string[];
-    removedThreads?: { threadId: string; agentId: string }[];
+    removedThreads?: { threadId: string; agentId: string; status?: "offline" | "unknown" }[];
     preservePrWatches?: boolean;
     anchors?: ReadonlyMap<string, string | null>;
     resetCursors?: boolean;
@@ -5947,8 +5947,8 @@ export class PlatformStore {
         else this.setT3Cursor(host.hostId, name, cursor);
       }
       if (snapshots.length > 0) this.applyT3ThreadBatch(snapshots, opts.observedAt);
-      for (const { threadId, agentId } of opts.removedThreads ?? []) {
-        this.markT3ThreadRemoved(host.hostId, threadId, agentId, opts.preservePrWatches);
+      for (const { threadId, agentId, status } of opts.removedThreads ?? []) {
+        this.markT3ThreadRemoved(host.hostId, threadId, agentId, opts.preservePrWatches, status);
       }
       if (opts.listedAgentIds !== undefined) {
         const listed = JSON.stringify(opts.listedAgentIds);
@@ -5985,10 +5985,11 @@ export class PlatformStore {
   }
 
   // Event handling calls this inside applyT3Event's transaction so removal and cursor commit together.
-  markT3ThreadRemoved(hostId: string, threadId: string, agentId: string, preservePrWatches = false): void {
+  markT3ThreadRemoved(hostId: string, threadId: string, agentId: string, preservePrWatches = false,
+    status: "offline" | "unknown" = "offline"): void {
     const now = this.now();
-    this.db.prepare("UPDATE agent SET status = 'offline', updated_at = ? WHERE id = ? AND status <> 'offline'")
-      .run(now, agentId);
+    this.db.prepare("UPDATE agent SET status = ?, updated_at = ? WHERE id = ? AND status <> ?")
+      .run(status, now, agentId, status);
     this.db.prepare(`UPDATE run SET status = 'interrupted', completed_at = ?, updated_at = ?
       WHERE agent_id = ? AND status IN ('running', 'waiting_input', 'waiting_approval', 'stalled')`).run(now, now, agentId);
     this.db.prepare(`UPDATE t3_pending_wait SET resolved_at = ?, resolution = 'reconciled'

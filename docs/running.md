@@ -96,7 +96,13 @@ read-only T3 authorization for that host in `--tokens-dir`. This mode does not
 pair a host, require an inbound connector listener or start the normal automation.
 
 The supervisor checks the environment before listing active threads at startup
-and every five minutes. It records current runs and pending waits in Ostrom
+and every five minutes. After outstanding and active work, the same bounded
+snapshot checks active roster owners on the selected host and environment,
+including idle owners. Each thread is read once. Last seen comes from T3’s
+thread update time. A missing owner stays assigned with unknown status and
+its last known timestamp. A failed read does not advance the snapshot.
+
+The supervisor records current runs and pending waits in Ostrom
 and rechecks open runs and waits for that host and environment, including after
 restart. A single thread read checks up to ten recent runs by ID. A newer queue
 cancellation can appear before the active run. Only the current live run and

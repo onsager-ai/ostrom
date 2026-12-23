@@ -290,6 +290,70 @@ test("a hold selects one explicit host and excludes automation, history and othe
   }
 });
 
+test("held snapshots include only current local roster owners after active work and read each once", async (t) => {
+  const busy = { ...idleThread("busy"), status: "waiting", pendingRequestCount: 1 };
+  const mock = await mockHost("east", { threads: [busy, idleThread("quiet"), idleThread("unassigned")] });
+  const store = PlatformStore.open(":memory:");
+  t.after(async () => { store.close(); await mock.close(); });
+  const client = new T3McpClient(mock.host, "fixture");
+  const refresh = (threadLimit: number) => reconcileT3HostOnce(client, store, mock.host,
+    { heldEnvironmentId: "env-east", threadLimit });
+  const owner = { ownerHost: "east", ownerEnvId: "env-east" };
+  const quiet = store.createLane({ ...owner, slug: "a-quiet", name: "Quiet", ownerThreadId: "quiet" });
+  store.createLane({ ...owner, slug: "busy", name: "Busy", ownerThreadId: "busy" });
+  for (const status of ["paused", "archived"] as const) {
+    store.createLane({ ...owner, slug: status, name: status, status, ownerThreadId: status });
+  }
+  store.createLane({ ...owner, slug: "remote", name: "Remote", ownerHost: "west", ownerThreadId: "remote" });
+  store.createLane({ ...owner, slug: "other", name: "Other", ownerEnvId: "env-other", ownerThreadId: "other" });
+  const roster = store.readRosterSnapshot();
+  await refresh(1);
+  assert.equal(store.getAgent(quiet.ownerAgentId!)?.status, "unknown");
+  assert.equal(store.listOpenT3Waits()[0]?.threadId, "busy");
+  await refresh(20);
+  assert.equal(mock.threadReads, 3, "busy once per snapshot and quiet once despite overlapping sources");
+  const observed = store.getAgent(quiet.ownerAgentId!)!;
+  assert.equal(observed.status, "idle");
+  assert.equal(observed.lastSeenAt, time);
+  assert.equal(observed.laneId, null);
+  assert.deepEqual(store.listRuns().map((run) => run.agentId), [t3AgentId("east", "env-east", "busy")]);
+  assert.equal(store.listAgents().filter((agent) => agent.status === "unknown").length, 4);
+  assert.equal(store.getAgent(t3AgentId("east", "env-east", "unassigned")), null);
+  assert.deepEqual(store.readRosterSnapshot(), roster);
+  assert.deepEqual(store.getLaneBySlug(quiet.slug), quiet);
+  assert(!mock.calls.includes("list_thread_pull_requests"));
+  assert.deepEqual(mock.polls, []);
+});
+
+test("held roster misses preserve uncertainty and a failed read cannot refresh the snapshot", async (t) => {
+  const mock = await mockHost("east", { threads: [idleThread("quiet")] });
+  const store = PlatformStore.open(":memory:");
+  t.after(async () => { store.close(); await mock.close(); });
+  const client = new T3McpClient(mock.host, "fixture");
+  const lane = store.createLane({ slug: "quiet", name: "Quiet", ownerHost: "east",
+    ownerEnvId: "env-east", ownerThreadId: "quiet" });
+  const refresh = (at: string) => reconcileT3HostOnce(client, store, mock.host,
+    { heldEnvironmentId: "env-east", now: () => new Date(at) });
+  mock.failThreadRead("structured");
+  await refresh(time);
+  const agent = () => store.getAgent(lane.ownerAgentId!)!;
+  assert.equal(agent().status, "unknown");
+  assert.equal(agent().lastSeenAt, null);
+  mock.failThreadRead(undefined);
+  await refresh(later);
+  assert.equal(agent().status, "idle");
+  mock.failThreadRead("transient");
+  await assert.rejects(refresh("2026-11-27T01:02:00.000Z"));
+  assert.equal(store.listT3HostStates()[0]?.lastReconciledAt, later);
+  assert.equal(agent().lastSeenAt, time);
+  mock.failThreadRead("structured");
+  await refresh("2026-11-27T01:03:00.000Z");
+  assert.equal(agent().status, "unknown");
+  assert.equal(agent().lastSeenAt, time);
+  assert.deepEqual(store.listRuns(), []);
+  assert.deepEqual(store.getLaneBySlug(lane.slug), lane);
+});
+
 test("held snapshots recover only outstanding work after restart and skip unrelated history", async (t) => {
   const mock = await mockHost("east");
   const directory = await mkdtemp(join(tmpdir(), "ostrom-held-"));
