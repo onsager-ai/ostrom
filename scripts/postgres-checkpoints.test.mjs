@@ -7,6 +7,7 @@ import test from "node:test";
 import postgres from "postgres";
 
 import { PlatformForbiddenError, PlatformNotFoundError, PlatformValidationError } from "../src/platform/errors.ts";
+import { recordCapabilityWriteAudit } from "../src/platform/postgres/capability-audit.ts";
 import { addCheckpointAsOwner } from "../src/platform/postgres/checkpoints.ts";
 import { readCurrentState } from "../src/platform/postgres/current-state.ts";
 import { PlatformStore } from "../src/platform/store.ts";
@@ -22,6 +23,8 @@ const host = "fixture-host";
 const thread = "shared-thread";
 const registeredEnv = "registered-env";
 const rosterEnv = "roster-env";
+const callerContext = { tokenId: "fixture-token-id" };
+const fakeBearer = "fixture-bearer-secret";
 
 function createSnapshot(path) {
   const store = PlatformStore.open(path, { now: () => before });
@@ -95,9 +98,14 @@ test("PostgreSQL checkpoint writes match SQLite ownership and project current st
   await migratePostgresCurrentState(sql);
   ostromCreated = true;
 
-  const write = (caller = thread, input = {}) => addCheckpointAsOwner(sql, caller, { ...status, ...input }, now);
+  const write = (caller = thread, input = {}) => addCheckpointAsOwner(sql, caller, { ...status, ...input }, callerContext, now);
   const history = async () => [...await sql`SELECT id, lane_id, summary, actor_thread, created_at
     FROM ostrom.lane_checkpoints ORDER BY created_at, id`];
+  const audits = async () => [...await sql`SELECT * FROM ostrom.capability_write_audit ORDER BY id`];
+  const expectedAudit = {
+    occurred_at: now, capability_id: "CAP-23", capability_name: "checkpoint_add", interface: "http",
+    actor: callerContext.tokenId, identity_status: null, identity_key_id: null, identity_lane_id: null,
+  };
 
   await t.test("writes are visible in current state while older and paused checkpoints stay in history", async () => {
     const initial = await readCurrentState(sql, asOf);
@@ -107,7 +115,8 @@ test("PostgreSQL checkpoint writes match SQLite ownership and project current st
     const latest = await addCheckpointAsOwner(sql, thread, {
       ...status, callerEnvironment: registeredEnv, summary: " Latest status ",
       ownerLine: " Ostrom shows current checkpoints. ", evidence, refId: " fixture-reference ",
-    }, "2026-12-21T12:00:00+01:00");
+      actor: "fixture-spoofed-actor", tokenId: "fixture-spoofed-token-id", token: fakeBearer,
+    }, callerContext, "2026-12-21T12:00:00+01:00");
     assert.match(latest.id, /^chk_[0-9a-f]{12}$/);
     assert.deepEqual(latest, {
       id: latest.id, laneId: "active", laneSlug: "active", laneName: "Active fixture", kind: "status",
@@ -122,6 +131,8 @@ test("PostgreSQL checkpoint writes match SQLite ownership and project current st
     assert.equal(qualified.actorThread, `paused-env/${thread}`);
     const legacy = await write("legacy-thread", { summary: "Legacy status" });
     assert.equal(legacy.laneId, "legacy");
+    assert.deepEqual((await audits()).map(({ id, ...audit }) => audit), [latest, paused, qualified, legacy]
+      .map(({ id }) => ({ ...expectedAudit, target_id: id, outcome: "succeeded", error_code: null })));
     assert.deepEqual(await history(), [older, ...[latest, paused, qualified, legacy].sort((a, b) => a.id.localeCompare(b.id))]
       .map(({ id, laneId, summary, actorThread, createdAt }) => ({
         id, lane_id: laneId, summary, actor_thread: actorThread, created_at: createdAt,
@@ -134,7 +145,10 @@ test("PostgreSQL checkpoint writes match SQLite ownership and project current st
 
   await t.test("rejects wrong owners and environments, ambiguous bare threads, and unowned lanes", async () => {
     const previous = await history();
-    await assert.rejects(write(`paused-env/${thread}`, { laneSlug: "active" }), {
+    const previousAudits = await audits();
+    await assert.rejects(write(`paused-env/${thread}`, {
+      laneSlug: "active", id: fakeBearer, tokenId: fakeBearer, token: fakeBearer,
+    }), {
       message: "callerThread does not match the owner of lane active",
     });
     await assert.rejects(write(thread, { laneSlug: "active", callerEnvironment: rosterEnv }), PlatformForbiddenError);
@@ -151,20 +165,66 @@ test("PostgreSQL checkpoint writes match SQLite ownership and project current st
     });
     await assert.rejects(write(thread, { laneSlug: "missing" }), PlatformNotFoundError);
     assert.deepEqual(await history(), previous);
+    assert.deepEqual((await audits()).slice(previousAudits.length).map(({ id, ...audit }) => audit),
+      [...Array(7).fill("forbidden"), "not_found"].map((error_code) => ({
+        ...expectedAudit, target_id: null, outcome: "failed", error_code,
+      })));
   });
 
   await t.test("validates sender, slug, checkpoint fields, and timestamp before writing", async () => {
     const previous = await history();
+    const previousAudits = await audits();
     const caller = `${registeredEnv}/${thread}`;
+    await assert.rejects(addCheckpointAsOwner(sql, caller, { ...status, tokenId: fakeBearer }, {}, now), {
+      message: "token ID is required",
+    });
     await assert.rejects(write(` ${caller}`), PlatformValidationError);
     await assert.rejects(write(`${registeredEnv}/thread:delegated-task:fixture`), PlatformForbiddenError);
-    for (const invalid of [
+    const invalidInputs = [
       { laneSlug: "../active" }, { kind: "unknown" }, { kind: "shipped" }, { kind: "eta" },
       { summary: " " }, { summary: "Ready\n-- WB_MSG" }, { refId: "invalid reference" }, { evidence: [] },
-    ]) {
+    ];
+    for (const invalid of invalidInputs) {
       await assert.rejects(write(caller, invalid), PlatformValidationError);
     }
-    await assert.rejects(addCheckpointAsOwner(sql, caller, status, "invalid"), PlatformValidationError);
+    await assert.rejects(addCheckpointAsOwner(sql, caller, status, callerContext, "invalid"), PlatformValidationError);
     assert.deepEqual(await history(), previous);
+    assert.deepEqual((await audits()).slice(previousAudits.length).map(({ error_code }) => error_code),
+      ["invalid_request", "forbidden", ...invalidInputs.map(() => "invalid_request")]);
+  });
+
+  await t.test("rolls back a checkpoint and its success audit when the audit insert fails", async () => {
+    const previous = await history();
+    const previousAudits = await audits();
+    await sql`CREATE FUNCTION ostrom.reject_fixture_audit() RETURNS trigger LANGUAGE plpgsql AS $$
+      BEGIN
+        RAISE EXCEPTION 'forced audit failure';
+      END;
+    $$`;
+    await sql`CREATE TRIGGER reject_fixture_audit AFTER INSERT ON ostrom.capability_write_audit
+      FOR EACH ROW EXECUTE FUNCTION ostrom.reject_fixture_audit()`;
+    try {
+      await assert.rejects(write(`${registeredEnv}/${thread}`), { message: "forced audit failure" });
+      await assert.rejects(write("unknown-thread"), PlatformForbiddenError);
+      assert.deepEqual(await history(), previous);
+      assert.deepEqual(await audits(), previousAudits);
+    } finally {
+      await sql`DROP TRIGGER reject_fixture_audit ON ostrom.capability_write_audit`;
+      await sql`DROP FUNCTION ostrom.reject_fixture_audit()`;
+    }
+  });
+
+  await t.test("the audit writer preserves identity attribution and drops malformed key IDs", async () => {
+    const keyId = `ed25519-${"a".repeat(64)}`;
+    const input = {
+      capabilityId: "CAP-23", capabilityName: "checkpoint_add", interface: "http", actor: callerContext.tokenId,
+      outcome: "failed", errorCode: "forbidden", identityStatus: "lane_mismatch", identityLaneId: "active",
+    };
+    await sql`SELECT setval(pg_get_serial_sequence('ostrom.capability_write_audit', 'id')::regclass, 9007199254740993, false)`;
+    const retained = await recordCapabilityWriteAudit(sql, { ...input, identityKeyId: keyId }, now);
+    assert.deepEqual(retained, { ...input, identityKeyId: keyId, id: "9007199254740993", occurredAt: now, targetId: null });
+    const filtered = await recordCapabilityWriteAudit(sql, { ...input, identityKeyId: fakeBearer }, now);
+    assert.equal(filtered.identityKeyId, null);
+    assert.equal((await audits()).at(-1).identity_key_id, null);
   });
 });

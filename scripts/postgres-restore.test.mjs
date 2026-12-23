@@ -52,7 +52,11 @@ function createSnapshot(path) {
       waitingDetail: { source: "synthetic" } });
     store.upsertRun({ ...run, id: "completed-run", externalRunRef: "completed-ref", status: "completed",
       completedAt: fixtureTime });
-    store.addCheckpointAsOwner("fixture-thread", { kind: "status", summary: "Synthetic checkpoint" });
+    const checkpoint = store.addCheckpointAsOwner("fixture-thread", { kind: "status", summary: "Synthetic checkpoint" });
+    store.recordCapabilityWriteAudit({
+      capabilityId: "CAP-23", capabilityName: "checkpoint_add", interface: "http",
+      actor: "fixture-client", targetId: checkpoint.id, outcome: "succeeded", identityLaneId: lane.id,
+    });
     store.recordPolicyEvent({ laneId: lane.id, ruleCode: "two_failure_stop", summary: "Synthetic policy alert" });
 
     const goal = store.setGoal({ laneId: lane.id, statement: "Synthetic follow-up", metricName: "count", metricTarget: 1.5 });
@@ -84,6 +88,7 @@ async function readAsReader(url, role) {
   readerUrl.password = readerPassword;
   const reader = connect(readerUrl);
   try {
+    await assert.rejects(reader`SELECT id FROM ostrom.capability_write_audit LIMIT 1`, { code: "42501" });
     return { state: await readCurrentState(reader, asOf), ready: await readReadiness(reader) };
   } finally {
     await reader.end({ timeout: 5 });
@@ -186,7 +191,7 @@ test("PostgreSQL custom archive restores all application data and reader access"
   assert.equal(expected.state.effectiveDecisionCount, 1);
   assert.equal(expected.ready.openAlerts, 1);
   const tables = await tableNames(sql);
-  assert.equal(tables.length, 19);
+  assert.equal(tables.length, 20);
   const sourceContents = new Map();
   for (const table of tables) {
     const snapshot = await tableContents(sql, table);
@@ -194,7 +199,7 @@ test("PostgreSQL custom archive restores all application data and reader access"
     sourceContents.set(table, snapshot);
   }
   const sequences = await sequencePositions(sql);
-  assert.equal(sequences.length, 4);
+  assert.equal(sequences.length, 5);
 
   const archive = docker("Dump application schema", ["exec", service, "pg_dump", ...pgOptions,
     "--dbname=ostrom_test", "--schema=ostrom", "--strict-names", "-Fc"]);
