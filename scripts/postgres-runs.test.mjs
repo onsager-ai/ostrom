@@ -9,7 +9,8 @@ import postgres from "postgres";
 import { readCurrentStateAudit } from "../src/platform/current-state.ts";
 import { readCurrentState } from "../src/platform/postgres/current-state.ts";
 import { linkRunSemonSession, upsertRun } from "../src/platform/postgres/runs.ts";
-import { PlatformNotFoundError, PlatformStore, PlatformValidationError } from "../src/platform/store.ts";
+import { applyHeldT3Snapshot, readHeldT3Work } from "../src/platform/postgres/t3.ts";
+import { t3AgentId, PlatformNotFoundError, PlatformStore, PlatformValidationError } from "../src/platform/store.ts";
 import { importPostgresShadow } from "./import-postgres-shadow.mjs";
 import { migratePostgresCurrentState } from "./migrate-postgres-inbox.mjs";
 
@@ -63,10 +64,23 @@ test("PostgreSQL run writes match SQLite and survive reconnect", {
 
   let clock = iso();
   const openSqlite = () => PlatformStore.open(path, { now: () => clock });
+  const host = { hostId: "observed", environmentId: "fixture-env" };
+  const threadId = "manager";
+  const agentId = t3AgentId(host.hostId, host.environmentId, threadId);
   const seed = openSqlite();
   const imported = { ...run, id: "imported-run", externalRunRef: "imported-external" };
   let lane;
   try {
+    seed.upsertT3HostState({ ...host, label: "Fixture", originNamespace: null,
+      mcpUrl: "https://fixture.example/mcp", connectionState: "connected", partialCoverage: true,
+      lastReconciledAt: clock });
+    seed.setT3Cursor(host.hostId, "thread.run_settled", "saved-position");
+    seed.recordT3PrWake({ hostId: host.hostId, threadId, prHost: "forge.example", repository: "org/repo",
+      number: 7, outcome: "check", summary: "Synthetic watch", occurredAt: clock, watchEnded: false });
+    const owner = { ownerHost: host.hostId, ownerEnvId: host.environmentId };
+    seed.createLane({ ...owner, slug: "manager", name: "Manager", ownerThreadId: threadId });
+    seed.createLane({ ...owner, slug: "parked", name: "Parked", ownerThreadId: "parked", status: "paused" });
+    seed.createLane({ ...owner, slug: "other", name: "Other", ownerThreadId: "other", ownerEnvId: "elsewhere" });
     lane = seed.createLane({ slug: "fixture", name: "Run fixtures" });
     seed.upsertAgent({ id: run.agentId, laneId: lane.id, role: "worker", connectorKind: run.connectorKind,
       hostId: run.hostId, externalRef: "fixture-agent-ref", label: "Fixture worker", status: "active" });
@@ -145,7 +159,7 @@ test("PostgreSQL run writes match SQLite and survive reconnect", {
     const linked = await link(run.id, "uid-current", changed.semonIdentity);
     assert.equal(linked.semonSessionUid, "uid-current");
     assert.equal(await link(run.id, "uid-delayed", changed.semonIdentity), null);
-    const [visible] = (await readCurrentState(sql, new Date(clock))).lanes[0].activeRuns;
+    const [visible] = (await readCurrentState(sql, new Date(clock))).lanes.find((item) => item.lane.id === lane.id).activeRuns;
     assert.deepEqual(visible, { ...linked, laneId: lane.id });
     assert.equal((await link(run.id, "uid-manual")).semonSessionUid, "uid-manual");
     assert.equal(await link("missing-run", "uid-current", changed.semonIdentity), null);
@@ -183,10 +197,81 @@ test("PostgreSQL run writes match SQLite and survive reconnect", {
     assert.deepEqual(actual, readCurrentStateAudit(sqlite, now));
     assert.equal(actual.activeRunCount, 1);
     assert.equal(actual.entityCoverage.runEvent.observedCount, 2);
-    const [visible] = actual.lanes[0].activeRuns;
+    const [visible] = actual.lanes.find((item) => item.lane.id === lane.id).activeRuns;
     assert.deepEqual([visible.id, visible.laneId, visible.semonSessionUid, visible.failureCount],
       [run.id, lane.id, "uid-manual", 3]);
   } finally {
     await restarted.end({ timeout: 5 });
   }
+
+  await t.test("held observations resume the exact open work and never replay watches or cursors", async () => {
+    const { hostId, environmentId } = host;
+    const agent = { id: agentId, hostId, connectorKind: "t3", externalRef: environmentId + "/" + threadId,
+      role: "manager", label: "Manager", status: "waiting", lastSeenAt: iso(),
+      delegation: { parentRef: null, awaitedThreadIds: [], waitingFor: "input" } };
+    const observed = { id: JSON.stringify([agentId, "live"]), agentId, hostId, connectorKind: "t3",
+      externalRunRef: "live", status: "waiting_input", startedAt: iso() };
+    const wait = { hostId, threadId, requestId: "question", kind: "user_input", occurredAt: iso(),
+      questions: [{ question: "Example?" }] };
+    const snapshot = { threadId, agent, runs: [observed], waits: [wait] };
+    const readHost = async () => (await sql`SELECT last_reconciled_at, partial_coverage::int AS partial
+      FROM ostrom.t3_host_state WHERE host_id = ${hostId}`)[0];
+    const savedState = async () => (await sql`SELECT
+      (SELECT row_to_json(p)::text FROM ostrom.t3_thread_pr p) AS watch,
+      (SELECT row_to_json(c)::text FROM ostrom.t3_cursor c) AS position`)[0];
+    const before = await savedState();
+    assert.match(before.watch, /"watching":1/);
+    assert.match(before.position, /saved-position/);
+    assert.deepEqual(await readHeldT3Work(sql, host), { open: new Map(), roster: new Set([threadId]) });
+    await assert.rejects(readHeldT3Work(sql, { ...host, environmentId: "other" }), /Unknown T3 host/);
+
+    tick();
+    await assert.rejects(applyHeldT3Snapshot(sql, { ...host, environmentId: "other" }, [snapshot], clock),
+      /unknown host binding/);
+    await assert.rejects(applyHeldT3Snapshot(sql, host, [{ ...snapshot, waits: [{ ...wait, hostId: "other" }] }], clock),
+      /wait identity/);
+    assert.deepEqual(await readHost(), { last_reconciled_at: iso(), partial: 1 });
+    assert.deepEqual(await readCurrentState(sql, new Date(clock)), readCurrentStateAudit(sqlite, new Date(clock)));
+    assert.equal((await sql`SELECT count(*)::int AS n FROM ostrom.run WHERE agent_id = ${agentId}`)[0].n, 0);
+    await assert.rejects(applyHeldT3Snapshot(sql, host, [snapshot], clock, [threadId]), /Duplicate T3 thread/);
+    await assert.rejects(applyHeldT3Snapshot(sql, host, [{ ...snapshot, prs: [] }], clock), /watch data/);
+    await assert.rejects(applyHeldT3Snapshot(sql, host, [{ ...snapshot, runs: [{ ...observed, status: "failed" }] }], clock),
+      /unobserved T3 outcome/);
+
+    await applyHeldT3Snapshot(sql, host, [snapshot], clock);
+    sqlite.applyT3ThreadBatch([snapshot], clock);
+    assert.deepEqual(await readCurrentState(sql, new Date(clock)), readCurrentStateAudit(sqlite, new Date(clock)));
+    const reopened = connect();
+    try {
+      assert.deepEqual((await readHeldT3Work(reopened, host)).open, new Map([[threadId, new Set(["live"])]]));
+      tick();
+      await applyHeldT3Snapshot(reopened, host, [{ ...snapshot, runs: [], retainedRunId: observed.id }], clock);
+      assert.deepEqual((await readHeldT3Work(reopened, host)).open.get(threadId), new Set(["live"]));
+      const previous = clock;
+      tick();
+      const settled = { threadId, agent: { ...agent, status: "idle", delegation: null, lastSeenAt: previous },
+        runs: [{ ...observed, status: "completed", completedAt: previous }], waits: [] };
+      await applyHeldT3Snapshot(reopened, host, [settled], clock);
+      sqlite.applyT3ThreadBatch([settled], clock);
+      assert.deepEqual(await readCurrentState(sql, new Date(clock)), readCurrentStateAudit(sqlite, new Date(clock)));
+      await assert.rejects(applyHeldT3Snapshot(sql, host, [snapshot], previous), /Stale T3 snapshot/);
+      assert.equal((await readHeldT3Work(sql, host)).open.size, 0);
+      assert.deepEqual(await readHost(), { last_reconciled_at: clock, partial: 1 });
+      assert.deepEqual((await sql`SELECT occurred_at, resolved_at, resolution FROM ostrom.t3_pending_wait`)[0],
+        { occurred_at: iso(), resolved_at: clock, resolution: "reconciled" });
+
+      tick();
+      const next = { ...observed, id: JSON.stringify([agentId, "next"]), externalRunRef: "next" };
+      await applyHeldT3Snapshot(sql, host, [{ ...snapshot, runs: [next] }], clock);
+      tick();
+      await applyHeldT3Snapshot(sql, host, [], clock, [threadId]);
+      assert.equal((await readHeldT3Work(sql, host)).open.size, 0);
+      assert.deepEqual((await sql`SELECT status, last_seen_at FROM ostrom.agent WHERE id = ${agentId}`)[0],
+        { status: "unknown", last_seen_at: iso() });
+      assert.equal((await sql`SELECT status FROM ostrom.run WHERE id = ${next.id}`)[0].status, "interrupted");
+      assert.deepEqual(await savedState(), before);
+    } finally {
+      await reopened.end({ timeout: 5 });
+    }
+  });
 });

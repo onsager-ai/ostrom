@@ -147,16 +147,16 @@ node scripts/migrate-postgres-inbox.mjs --current-state --dsn-file private/impor
 ```
 
 The command refuses to replace an existing application schema. One transaction
-loads 19 application tables, including the capability write audit, plus the
+loads 23 application tables, including the write audit and T3 state, plus the
 source migration history in `platform_schema_version`. Rebuild older rehearsal
 databases from a verified snapshot if they lack either history. The reader
 checks the imported version independently of the temporary shadow.
 
 The hosted recovery test dumps the application schema with `pg_dump` and
 restores it to a fresh database in the same disposable cluster. It compares
-all 20 tables and five sequence positions. The restricted reader must return
+all 24 tables and five sequence positions. The restricted reader must return
 the same current state and readiness while direct access to the write audit
-remains denied. A restore to another cluster also requires recreating roles
+and the four T3 tables remains denied. A restore to another cluster also requires recreating roles
 and verifying access there.
 
 Run the comparison again with the same snapshot and instant, using a reader
@@ -171,6 +171,18 @@ node scripts/postgres-current-state.mjs --application \
 Require both `revisionEqual` and `contentEqual`. The hosted test removes its own
 temporary shadow and repeats the read to catch accidental dependencies on
 the import. The application reader must use only the `ostrom` schema.
+
+The same transaction imports T3 host bindings, event cursors, pending and
+resolved waits, and pull request watches. After restore, the collector must
+find the same active owners and open work for each host and environment.
+The rehearsal uses synthetic snapshots only. It never connects to T3, advances
+a cursor, or resumes a watch.
+
+A held snapshot records partial coverage. Its observation time must be newer
+than the host's last reconciliation. Agent, run, wait and host updates commit
+together. A missing thread in a partial listing cannot close work. Only an
+explicit missing response can do that for an unobserved thread. A current run
+outside the history window keeps its existing ID.
 
 The write tests use synthetic observations. A delayed session link must
 match the run's current identity. A checkpoint must come from the registered
