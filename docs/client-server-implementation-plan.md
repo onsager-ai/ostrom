@@ -12,9 +12,15 @@ two separate Linux users cannot answer that question.
 
 ## 1. Limit the impact of a mistaken or stolen identity
 
-Issue a distinct revocable credential for each enrolled manager thread.
-Reuse the existing token lookup. Bind the credential server-side to the
-tenant, lane and specific enrolled owner (host, environment and thread).
+For the disposable local pilot, issue one fresh, revocable key per
+enrollment. Keep the client key and server verification state in memory
+only in the combined process. Start with no enrollments on every restart.
+Never reload pilot keys from configuration or fall back to a legacy token.
+Revocation removes the verifier. Re-enrollment always issues a new key.
+Keep checkpoint data, receipts and audit history durable across restarts.
+
+Bind the credential server-side to the tenant, lane and specific enrolled
+owner (host, environment and thread).
 Reject stale bindings on every request, including after reassignment.
 Revoke the old key on replacement even if the same owner later returns.
 Changing a shell variable or request field must never select another owner.
@@ -60,7 +66,10 @@ Keep role defaults in code. Managers operate in their lanes, workers on
 assigned work, coordinators on routine decisions, fleet operators on
 infrastructure and the chief of staff on organization-wide coordination.
 The owner retains administration. These responsibilities alone never
-confer an unspecified operation. Resolve the current role, tenant and
+confer an unspecified operation. Before enabling role permissions, enumerate
+each role's allowed actions and resource scopes in code. Deny unlisted
+pairs and show the effective list and its sources in `whoami`.
+Resolve the current role, tenant and
 target from server records. A caller cannot select a role or a scope.
 
 For each action on a specific resource, apply the same rule in combined
@@ -70,6 +79,14 @@ current role permits it **or** an active grant covers it. Existing route
 restrictions, owner reservations and holds always win. Check again in the
 write transaction. A promotion or grant cannot widen a routine key.
 
+**Shared account limit.** Keep delegated approvals on the independent
+operator path by default. Use an eligible key only when a trusted client
+prevents other processes from reading or invoking it, or the owner explicitly
+accepts the exposure for that action and resource. In the latter case allow
+at most one eligible enrollment on that shared account and show that any
+process with its key could exercise the grant. The limit reduces the number
+of exposed identities. It cannot establish who used a copied key.
+
 **Example.** The owner authorizes the chief of staff to approve deployments
 for one service for seven days. Preview the named recipient, exact service,
 action, UTC expiry and any blocking hold before confirming. A key already
@@ -78,6 +95,10 @@ key stays limited. Show that distinction on grant creation and in
 `whoami`. Never pass the owner's key to the recipient. Deny approvals
 for other services, execution, retries and further delegation. If approval
 automatically starts a deployment, exclude that path from this grant.
+Classify decision kinds by their downstream effects before enabling them.
+The server denies delegated approval for unknown kinds and kinds that
+trigger execution. Job claimers must reject a grant-backed approval as
+authority to start a job, including when processing it later.
 
 The first version uses the owner's independent operator path to issue
 and revoke grants. Reject self-grants, nondelegable actions, ambiguous
@@ -93,8 +114,13 @@ cannot establish who temporarily authorized a specific action or when
 that authority ended. Check existing durable records before adding one
 `permission_grants` table with `id`, `grantor_id`, `grantee_id`,
 `permission`, `scope`, `created_at`, `expires_at` and `revoked_at`.
-Use a stable operator identity for the grantor, the recipient's specific
+Use a stable operator identity for the grantor, the recipient's immutable
 enrollment for the grantee and a tenant-qualified resource ID for scope.
+Verify that the database enforces the same tenant for both principals
+and the resource. Keep the owner approval reference, revoking actor and
+reason in the audit record linked by grant ID. Derive expiry from server
+time. Add fields only for information the existing records cannot enforce
+or reconstruct. A lane-created decision alone cannot confer a grant.
 Grant creation and revocation must commit with their audit records.
 Invalidate grants on role loss, reassignment or enrollment replacement
 in the same transaction. A successor or a later return to the role must
@@ -103,9 +129,9 @@ not inherit them. Keep expired and revoked records for attribution.
 **Acceptance cases.** Exercise the same synthetic approval before, during
 and after a grant. Check the exact expiry boundary, a concurrent revocation,
 a held target, another tenant, role loss and replacement. Verify the
-recorded authority and that no job starts. Repeat with a routine key and
-a copied eligible key. A copy can use the same active grants. Where
-that exposure is unacceptable, retain the independent operator path.
+recorded authority and that no job starts, including after delayed claim
+processing. Repeat with a routine key and a copied eligible key. A copy
+can use the same active grants.
 
 ### What the code establishes about thread identity
 
@@ -298,10 +324,11 @@ checkpoint contents out of logs. An unrun case remains open.
 5. Attempt to access synthetic daemon state, database, operator socket,
    signing key and legacy tokens as each agent. Verify access is denied even
    when the target exists.
-6. Kill the daemon with `SIGKILL`. A fresh write while it is down reports
-   `unavailable_not_sent`. Restart without manual cleanup. Verify a second
-   instance cannot take over and writes require fresh enrollment. Show
-   the enrollment action instead of reporting an unreachable daemon.
+6. Revoke A and leave B active. Kill the daemon with `SIGKILL`. A fresh
+   write while it is down reports `unavailable_not_sent`. Restart without
+   manual cleanup. Verify a second instance cannot take over. Reject both
+   old keys before and after re-enrollment, including on direct HTTP where
+   enabled. Show the enrollment action when the daemon is reachable.
 7. Exercise recovery without legacy credentials. Check text, JSON, CLI exit
    codes and MCP results for each outcome, including conflicting content.
    - **7a. Restart.** Drop the reply after commit, kill the daemon, restart,
@@ -311,6 +338,16 @@ checkpoint contents out of logs. An unrun case remains open.
      checkpoint and repeats the request with the same operation key.
    - In both cases verify `replayed: true`, one checkpoint, one success
      audit and unchanged authorship.
+8. With a status-only key, verify that messages, decisions, goals and
+   other checkpoint kinds are denied across all exposed transports.
+   Exercise the permitted status write on a quiet synthetic lane.
+   Check the dashboard and current-state views, shipment list, lane
+   check-in and nudge candidates. The existing [store](../src/platform/store.ts)
+   uses the latest checkpoint time in `readLaneCheckin` and derives
+   `readLaneNudgeCandidates` from it. A copied key could suppress a nudge.
+   Keep pilot writes off live lanes until self-reports can be displayed
+   without changing automated follow-up. Verify no shipment, decision,
+   wake or job results from the status content.
 
 Repeat the same cases remotely only after the local results pass. Record
 the harness used. A native-only result leaves the T3 cases open.
@@ -344,8 +381,14 @@ Run the same fixtures against disposable PostgreSQL. The existing
 [checkpoint writer](../src/platform/postgres/checkpoints.ts) already locks
 the lane and its owner in `lockOwnedLane`. Retain those locks, check active
 status and include any new binding in the same transaction. Use a consistent
-lock order shared with reassignment and revocation. Demonstrate
-with concurrent transactions that a stale owner cannot commit after the
+lock order shared with reassignment and revocation. For delegated actions
+lock lane, owner and enrollment first, then the authorizing grant row.
+Hold a shared row lock on that grant through the action transaction.
+Revocation takes a conflicting update lock in the same order. Check expiry
+against current server time after lock acquisition at the authorization
+point. Test both orderings of approval and revocation, including a wait
+that crosses expiry. A revocation ordered first must block use of that grant.
+Demonstrate with concurrent transactions that a stale owner cannot commit after the
 move, and that two submissions of one operation produce one receipt.
 
 Before cutover, inventory enabled operations and side effects against the
