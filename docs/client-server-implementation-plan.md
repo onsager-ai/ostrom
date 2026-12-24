@@ -475,6 +475,25 @@ the harness used. A native-only result leaves the T3 cases open.
 
 ## 3. Change transport while keeping the same database
 
+**Boundary for the synthetic HTTPS step.** Use a disposable loopback
+listener in hosted tests only. The agent account must have no alternate
+path to the authority's database, administrative socket, server key,
+machine shell or volume before any real deployment. Verify this through
+the hosting operator using account and access metadata. A local client
+configuration file is insufficient evidence either way. Keep real service
+access disabled while custody remains unverified.
+
+Send the bearer only in the Authorization header over validated TLS.
+Reject query parameters. Never log headers, keys, payloads or raw errors.
+Keep the signing credential and the enrolled bearer distinct. Reuse
+the connector's request proof with a dedicated pilot route and key.
+Start without enrollments. An old proof is unusable after restart since
+it names a discarded enrollment. Keep nonce rejection for the lifetime
+of a valid proof. Distinguish a pre-connection failure (exit 4) from an
+ambiguous write after sending (exit 5). Never resend automatically.
+Repeat the copy, scope denial, revocation, lost reply, restart and receipt
+cases against this listener. This cannot prove isolation on a shared host.
+
 Keep one distribution and one authorization function. In combined mode
 (`ostrom start`), the client calls the service in process with SQLite and
 needs no network listener. In distributed mode (`ostrom client start` and
