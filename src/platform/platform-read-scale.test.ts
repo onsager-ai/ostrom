@@ -62,7 +62,7 @@ test("policy evaluation and lane detail handle populated run and PR history", (t
     ["old-failure", -15, "failed", 3], ["reset", -14, "completed", 3],
     ["first", -13, "failed", 0], ["second", -12, "failed", 0], ["latest", -11, "failed", 2],
   ] as const) seedRun(store, "agent-0", id, status, { startedAt: at(minute), failureCount });
-  // Policy has always treated this as live, but Lane Detail excludes completed rows.
+  // The failure alert stays open even though health and lane detail exclude this completed run.
   seedRun(store, "agent-1999", "live-with-completion", "running", { startedAt: at(-1), completedAt: now, failureCount: 2 });
   seedRun(store, "agent-1999", "owner-live", "waiting_input", { startedAt: at(-2) });
   seedRun(store, "agent-1", "explicit-lane-live", "stalled", { laneId: lane.id, startedAt: at(-3) });
@@ -86,6 +86,7 @@ test("policy evaluation and lane detail handle populated run and PR history", (t
   assert(detailed - evaluated < 500, "lane detail should take less than 500 ms");
   assert.equal(listRuns.mock.callCount(), 0);
   assert.equal(listPrs.mock.callCount(), 0);
+  assert.deepEqual(health.activeRuns.map(({ id }) => id), ["explicit-lane-live", "owner-live"]);
   assert.deepEqual(health.events.slice(0, 3).map(({ ruleCode, detail }) => [ruleCode, detail]), [
     ["two_failure_stop", { agentId: "agent-0", runIds: ["first", "second"] }],
     ["two_failure_stop", { runId: "live-with-completion", agentId: "agent-1999", failureCount: 2 }],

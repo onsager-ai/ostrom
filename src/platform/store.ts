@@ -5612,6 +5612,11 @@ export class PlatformStore {
     return this.all<RunRow>(`${selectRuns} WHERE r.status IN (${liveRunStatuses}) AND r.completed_at IS NULL ORDER BY r.id`).map(runFromRow);
   }
 
+  listFailureRuleUnsettledRuns(): Run[] {
+    // The failure rule partitions by status. A completion timestamp alone must not clear an alert.
+    return this.all<RunRow>(`${selectRuns} WHERE r.status IN (${liveRunStatuses}) ORDER BY r.id`).map(runFromRow);
+  }
+
   listFailureRuleSettledRuns(): Run[] {
     // The latest settled run is either the last reset or the last failure after it.
     // Keep only those rows and the trailing failures needed to identify the start of the streak.
