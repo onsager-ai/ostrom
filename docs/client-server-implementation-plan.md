@@ -27,11 +27,20 @@ can supply the missing evidence.
 
 ### Next experiment
 
-Use a harness-owned tool invocation with a synthetic roster and no write
-capability. Start at the gateway's existing verified invocation context.
-Determine whether T3 can convey that context to Ostrom over a channel the
-agent cannot call directly or impersonate. If it requires T3 support, record
-the missing interface before implementing a second authentication system.
+**Case 0. Establish isolation before sending traffic.** Review the service
+and shell account boundaries, file permissions and listener access rules
+using configuration and metadata only. Do not read secret values. Require
+evidence that the agent cannot read or change the gateway's protected state,
+obtain its credentials, invoke its signer directly or bypass it to reach
+the private Ostrom listener. Shared account ownership alone does not
+demonstrate isolation. If any boundary fails or is unknown, stop here.
+
+**Candidate to evaluate.** Use a harness-owned tool invocation with a
+synthetic roster and no write capability. Check whether T3 can supply
+a signed assertion derived from its verified invocation context. Bind the
+environment, thread, live provider session and request digest to this
+invocation and the intended Ostrom service. The signing authority must be
+outside the agent's control. Reject stale, replayed or mismatched assertions.
 Do not turn T3's provider credential into an agent API key.
 
 The trusted side must supply the environment, thread and current session
@@ -48,7 +57,11 @@ enrollment and revocation of the old binding.
 | Delegate work or start a child shell | Neither can act as the manager via inherited handles, credentials, direct HTTP, the operator socket or database files. A worker must be separately identified or denied. |
 | Remove the trusted channel or present conflicting evidence | Report unverified identity. Do not guess from the latest run, choose a default lane or fall back to SSH, a token or local storage. |
 
-If these cases cannot be demonstrated, stop the T3 write path here. Keep
+Proceed to section 2 only with recorded evidence that case 0 and every
+case above pass on the tested T3 version. The inspected gateway route
+does not currently demonstrate the candidate mechanism. If T3 lacks the
+interface, document the missing upstream capability and stop. Do not
+substitute a native-only fixture or grant shared T3 sessions writes. Keep
 owner-initiated foreground control on the existing verified M4 path. Never
 launch or manipulate foreground T3 sessions from a background loop.
 
@@ -75,8 +88,10 @@ Use readable text by default and structured output with `--json`. Keep
 3. **Read.** Show current lane state and waits. Scope read-only `lane checkin`,
    `checkpoint list --limit N` and `checkpoint show ID` to the verified lane.
    Permit the current owner to follow a predecessor's lane handoff without
-   impersonating that predecessor. Keep the original author visible. Deny
-   reads for other lanes, including lookup by a known checkpoint ID.
+   impersonating that predecessor. Keep the original author visible. In
+   this synthetic experiment, deny other lanes' reads even by known ID.
+   Preserve existing cross-lane coordination in production. A change to
+   those read permissions needs a Coordinator or owner decision before pilot.
 4. **Write.** `checkpoint add` accepts content and an optional
    `--idempotency-key`. Generate the key before sending if omitted. Reject
    identity overrides. Revalidate the binding and active owner in
@@ -95,8 +110,10 @@ Existing checkpoint IDs are generated during insertion. A caller that loses
 the response cannot know the ID, and two legitimate summaries can match.
 The existing [checkpoint schema](../src/platform/migrations.ts) permits
 repeated references, so `ref_id` cannot establish uniqueness.
-Check existing durable receipts for lane, principal, operation key, request
-content and result before proposing schema changes. Commit the receipt,
+Require uniqueness on (lane ID, operation key). Keep the original principal
+as author so a successor can reconcile the same operation after a handoff.
+Check whether existing durable receipts support that scope, request content
+and result before proposing schema changes. Commit the receipt,
 checkpoint and success audit together. A failed transaction leaves none.
 
 | Result | What the caller should see |
