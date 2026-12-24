@@ -56,29 +56,40 @@ launch or manipulate foreground T3 sessions from a background loop.
 
 These are proposed behaviors. They are not installed commands. The operator
 uses a separate privileged interface. The agent sees a narrow surface.
+Use readable text by default and structured output with `--json`. Keep
+`ostrom version` available even when session configuration is missing or invalid.
 
 1. **Enroll.** The operator selects an observed session and an existing
    manager. Show the resolved host, harness, thread, lane, current owner and
    any binding that would be displaced. Reject an ambiguous match, a worker,
    a privileged lane and a mismatch with the roster. Do not require hand
-   editing identifiers, groups, directory modes or a sessions file.
+   editing identifiers, groups, directory modes or a sessions file. Provide
+   operator-only `session enroll`, `session list` and `session revoke`.
+   At startup and in `session list`, show the lane, agent, native reference
+   and endpoint together. Name any invalid field and the expected value or
+   permissions without exposing secrets.
 2. **Verify.** `ostrom whoami` shows the verified identity, lane, authority,
-   source and freshness. Show observation-only or unavailable with a reason
+   nonsecret binding ID, source and freshness. Show observation-only or unavailable with a reason
    when proof is absent. Do not expose secrets. A lane is an assignment,
    and a run is one attempt. Neither is a session identifier.
-3. **Read.** Show current lane state and waits. Scope the existing
-   `checkpoint list` and `checkpoint show ID` commands to the verified lane.
+3. **Read.** Show current lane state and waits. Scope read-only `lane checkin`,
+   `checkpoint list --limit N` and `checkpoint show ID` to the verified lane.
    Permit the current owner to follow a predecessor's lane handoff without
    impersonating that predecessor. Keep the original author visible. Deny
    reads for other lanes, including lookup by a known checkpoint ID.
-4. **Write.** `checkpoint add` accepts content and a caller-retained
-   `--idempotency-key`. Reject identity overrides. Revalidate the binding and active owner in
+4. **Write.** `checkpoint add` accepts content and an optional
+   `--idempotency-key`. Generate the key before sending if omitted. Reject
+   identity overrides. Revalidate the binding and active owner in
    the write transaction. Preserve checkpoint validation and audit. Return
    the committed checkpoint ID and resolved lane. Read it back by ID.
 5. **Reconcile.** A missing response after sending can mean the write
-   committed. Look up the operation key under the authenticated scope.
+   committed. Print the key and an exact readback command. Support
+   `checkpoint list --idempotency-key KEY --limit 1` within the verified lane.
+   A missing result alone cannot prove an in-flight request failed.
    The same key and payload must resolve to the original checkpoint, even
-   after restart. Reject reuse with different content. No automatic resends.
+   after restart or session replacement. Recheck the current owner's access
+   before returning a receipt. Preserve the original author. Reject reuse
+   with different content. No automatic resends.
 
 Existing checkpoint IDs are generated during insertion. A caller that loses
 the response cannot know the ID, and two legitimate summaries can match.
@@ -96,13 +107,17 @@ checkpoint and success audit together. A failed transaction leaves none.
 | Lost reply after sending | Outcome unknown, operation key and how to reconcile it |
 | Committed | Checkpoint ID, lane and readback command |
 
+Test invalid input, denied access and a lost reply after sending as three
+distinct nonzero CLI exit codes with corresponding machine-readable errors.
+Reserve “unconfirmed” for a write that may have reached the server.
+
 ### Replacement and recovery
 
 Revoke the old binding in the same serialized operation that replaces it.
 Check the binding on every request, including requests on an open connection.
 Reject new requests and close that session's connections before reporting
-revocation complete. A write
-ordered before revocation may have committed and must remain discoverable.
+revocation complete. A write ordered before revocation may have committed
+and must remain discoverable.
 A write ordered after it must fail. Test both orders, including a pause and
 a move. Keep an unrelated session connected during replacement.
 
@@ -156,8 +171,15 @@ checkpoint contents out of logs. An unrun case remains open.
 5. Attempt to access synthetic daemon state, database, operator socket,
    signing key and legacy tokens as each agent. Verify access is denied even
    when the target exists.
-6. Crash and restart the daemon. Verify a second instance cannot take over
-   and the old binding cannot write before fresh enrollment.
+6. Kill the daemon with `SIGKILL` and restart without manual cleanup. Verify
+   a second instance cannot take over and the old binding cannot write
+   before fresh enrollment.
+7. Run the manager workflow without legacy credentials. Check readable
+   output, JSON and error codes. Drop a reply after commit, restart and
+   replace one session while keeping the other connected during replacement.
+   Have the successor look up the key, read the predecessor's checkpoint
+   and repeat the same request with the same key. Verify one checkpoint,
+   one success audit and unchanged authorship.
 
 Repeat the same cases remotely only after the local results pass. Record
 the harness used. A native-only result leaves the T3 cases open.
