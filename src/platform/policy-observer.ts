@@ -151,7 +151,7 @@ export function evaluatePolicyAndHealth(store: PlatformStore, options: HealthOpt
     || isParkedLane(laneById.get(agent.laneId ?? "") ?? laneByOwner.get(agent.id))).map(({ id }) => id));
 
   if (enabled.has(failureRule)) {
-    const currentRuns = store.listLiveRuns();
+    const currentRuns = store.listFailureRuleUnsettledRuns();
     const settledByAgent = new Map<string, Run[]>();
     for (const run of store.listFailureRuleSettledRuns()) {
       if (!settledByAgent.has(run.agentId)) settledByAgent.set(run.agentId, []);

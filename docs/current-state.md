@@ -7,7 +7,7 @@ existing tables and treats them as evidence sources.
 
 - A lane is an organizational workstream.
 - An agent is an execution identity.
-- A run is one execution attempt and its latest observed source state.
+- A live run describes current harness activity. Semon owns attempt history.
 - A decision is authorization or direction.
 - A checkpoint is evidence of a meaningful state change.
 - Delivery records do not define business state.
@@ -29,28 +29,34 @@ existing tables and treats them as evidence sources.
 - `asOf=ISO_TIMESTAMP` lets local and service readers use the same clock during shadow comparison.
 - `revision` is a deterministic SHA-256 fingerprint of the current projection. It lets shadow
   readers reject a comparison when the two stores do not describe the same snapshot.
+- Adding a settled run to history leaves the current projection and revision unchanged. Settling
+  a live run removes it from the projection and changes the revision.
 - `ostrom current state --json` emits the complete projection. It is exempt from the CLI's ordinary
   20 KiB read cap because truncation would make a shadow comparison unsafe.
 - Global decisions and runs without an active lane are returned in explicit buckets.
 
-The existing history endpoints remain available. A later API revision can make these projections
-the default once callers have migrated to the current-state contract.
+The existing run endpoint remains available for compatibility. See the
+[history query and scope](platform.md#live-execution-and-history). Compare
+revisions only between readers using the same projection contract. The change
+to entity counts changes the revision even for identical source data when the
+two readers run different versions.
 
 The response is versioned as `ostrom.current-state/v1`. `asOf` controls the observation clock and
 does not reconstruct historical rows. Permission labels remain internal
 implementation details. The API-facing model is a tier, a binding and an operation.
 
-## Phase 3 data-gap decision
+## Entity coverage
 
-The audit reports whether the existing model can express three possible entities.
+The v1 audit retains `entityCoverage.workItem`, `entityCoverage.assignment` and
+`entityCoverage.runEvent`. For each, `represented: false` and `observedCount: 0` mean the
+projection models no records of that entity type. Zero describes coverage in this projection.
 
-- `work_item` is currently not represented. The audit reports active runs and lanes with multiple
-  active runs as evidence for whether lane-plus-run is becoming ambiguous.
-- `assignment` is currently inferred from lane ownership and agent membership.
-- `run_event` is currently not represented. `run` stores only its latest state, so source history
-  cannot be reconstructed from the table alone.
+- Use `activeRunCount` and each lane's `activeRuns` to see live executions. Work items have no
+  explicit representation in the current projection.
+- Lane ownership and agent membership describe accountability. The projection has no explicit
+  assignment records.
+- Semon owns execution history and attributed usage. Ostrom reads the latest observed state of
+  active runs from its own store without depending on Semon for the live projection.
 
 No new table is justified by this phase alone. Add `work_item` or `assignment` only when the audit
 shows an active relationship that cannot be represented unambiguously by the existing records.
-Add `run_event` only when a demonstrated incident requires source observation history for recovery
-or audit.

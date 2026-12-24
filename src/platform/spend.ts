@@ -352,16 +352,18 @@ function metadata(value: unknown): string | null {
 export async function refreshSpendSnapshots(
   store: PlatformStore, source: SpendSource, signal: AbortSignal,
 ): Promise<void> {
-  const runs = store.listRuns();
-  const unlinked = runs.filter((run) => run.semonSessionUid === null && run.semonIdentity !== null);
-  const uids = new Set(runs.flatMap((run) => run.semonSessionUid === null ? [] : [run.semonSessionUid]));
+  if (signal.aborted) return;
+  const { uids: linked, unlinked } = store.listSemonRefreshTargets();
+  const uids = new Set(linked);
   if (unlinked.length > 0 && source instanceof SemonCliSpendSource && await source.supportsSessionIdentity()) {
-    for (const run of unlinked) {
+    for (const { identity, runIds } of unlinked) {
       if (signal.aborted) return;
-      if (run.semonIdentity === null) continue;
-      const uid = await source.resolveSessionUid(run.semonIdentity);
+      const uid = await source.resolveSessionUid(identity);
       if (signal.aborted) return;
-      if (uid !== null && store.linkRunSemonSession(run.id, uid, run.semonIdentity) !== null) uids.add(uid);
+      if (uid === null) continue;
+      for (const id of runIds) {
+        if (store.linkRunSemonSession(id, uid, identity) !== null) uids.add(uid);
+      }
     }
   }
   const sessions = [...uids];
