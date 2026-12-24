@@ -1,8 +1,22 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
+import { readPlatformVersion } from "./build.ts";
 import type { PilotCall } from "./credential-pilot.ts";
 import { callPilotTool, runPilotCli } from "./credential-pilot-client.ts";
+
+test("pilot CLI reports the local version without calling the service", () => {
+  const neverCall: PilotCall = () => assert.fail("version reached the service");
+  const version = readPlatformVersion();
+  const display = version.sha === null ? "unknown" : `${version.shortSha} (${version.sha})${version.dirty ? " dirty" : ""}`;
+  assert.deepEqual(runPilotCli(["version"], neverCall), { exitCode: 0, output: display + "\n" });
+  for (const argv of [["--json", "version"], ["version", "--json"]]) {
+    const result = runPilotCli(argv, neverCall);
+    assert.equal(result.exitCode, 0);
+    assert.deepEqual(JSON.parse(result.output), version);
+  }
+  assert.equal(runPilotCli(["version", "--lane", "quiet"], neverCall).exitCode, 2);
+});
 
 test("pilot CLI maps the five commands and preserves service values", () => {
   const cases = [
@@ -14,10 +28,12 @@ test("pilot CLI maps the five commands and preserves service values", () => {
     [["checkpoint", "show", "cp_42", "--lane=quiet"], "checkpoint_show", { id: "cp_42", lane: "quiet" }],
   ] as const;
   for (const [argv, name, args] of cases) {
-    const receipt = name === "checkpoint_add"
-      ? { write_state: "committed", checkpoint_id: "cp_42", original_author: "manager-a", replayed: false, idempotency_key: args.idempotency_key }
-      : {};
-    const reply = { exitCode: 0, lane: "quiet", identity_assurance: "enrolled_key_only", ...receipt };
+    const receipt = { checkpoint_id: "cp_42", original_author: "manager-a" };
+    const reply = { exitCode: 0, lane: "quiet", identity_assurance: "enrolled_key_only",
+      ...(name === "checkpoint_add" && { ...receipt, write_state: "committed", replayed: false, idempotency_key: args.idempotency_key }),
+      ...(name === "checkpoint_list" && { checkpoints: [receipt] }),
+      ...(name === "checkpoint_show" && { checkpoint: receipt }),
+    };
     const call: PilotCall = (tool, passed) => {
       assert.equal(tool, name);
       assert.deepEqual(passed, args);
@@ -26,7 +42,9 @@ test("pilot CLI maps the five commands and preserves service values", () => {
     const cli = runPilotCli(["--json", ...argv], call);
     assert.equal(cli.exitCode, 0);
     assert.deepEqual(JSON.parse(cli.output), reply);
-    assert.match(runPilotCli([...argv], call).output, /lane: quiet/);
+    const text = runPilotCli([...argv], call).output;
+    assert.match(text, /lane: quiet/);
+    if (name.startsWith("checkpoint_")) assert.match(text, /cp_42/);
     assert.deepEqual(callPilotTool(name, args, call).structuredContent, reply);
   }
 });
@@ -36,9 +54,13 @@ test("pilot clients explicitly deny unknown operations and preserve authorizatio
   const unknown = runPilotCli(["checkpoint", "delete", "cp_42"], neverCall);
   assert.equal(unknown.exitCode, 3);
   assert.match(unknown.output, /Unknown pilot request/);
+  assert.doesNotMatch(unknown.output, /write state/);
   const unknownTool = callPilotTool("checkpoint.add", {}, neverCall);
   assert.equal(unknownTool.isError, true);
   assert.equal(unknownTool.structuredContent.exitCode, 3);
+  assert.equal(Object.hasOwn(unknownTool.structuredContent, "write_state"), false);
+  assert.equal(runPilotCli(["session", "enroll"], neverCall).exitCode, 3);
+  assert.equal(callPilotTool("session_enroll", {}, neverCall).structuredContent.exitCode, 3);
 
   const laneMismatch = runPilotCli(["lane", "checkin", "--lane", "other"], (name, args) => {
     assert.equal(name, "lane_checkin");
@@ -60,6 +82,65 @@ test("pilot clients explicitly deny unknown operations and preserve authorizatio
   assert.equal(cli.exitCode, 3);
   assert.match(cli.output, /Remove the identity override/);
   assert.equal(callPilotTool("checkpoint_add", override, denyOverride).structuredContent.denial_reason, "identity_override_denied");
+});
+
+test("pilot CLI reports parser errors without write state on reads", () => {
+  const neverCall: PilotCall = () => assert.fail("invalid request reached the service");
+  for (const argv of [["checkpoint", "list", "--limit", "1", "--limit", "2"], ["whoami", "unexpected"]]) {
+    const result = runPilotCli(["--json", ...argv], neverCall);
+    assert.equal(result.exitCode, 2);
+    assert.equal(Object.hasOwn(JSON.parse(result.output), "write_state"), false);
+  }
+  const write = runPilotCli(["--json", "checkpoint", "add", "unexpected"], neverCall);
+  assert.equal(write.exitCode, 2);
+  assert.equal(JSON.parse(write.output).write_state, "not_written");
+});
+
+test("inactive enrollment directs both callers to the operator with the binding and operation key", () => {
+  const inactive: PilotCall = () => ({
+    exitCode: 3, error_code: "access_denied", denial_reason: "enrollment_inactive", binding_id: "binding_42",
+  });
+  const cli = runPilotCli(["checkpoint", "list", "--idempotency-key", "op_42"], inactive);
+  const mcp = callPilotTool("checkpoint_list", { idempotency_key: "op_42" }, inactive);
+  assert.equal(cli.exitCode, 3);
+  assert.equal(mcp.isError, true);
+  assert.equal(mcp.structuredContent.binding_id, "binding_42");
+  assert.equal(mcp.structuredContent.idempotency_key, "op_42");
+  assert.equal(Object.hasOwn(mcp.structuredContent, "write_state"), false);
+  for (const text of [cli.output, mcp.content[0]!.text]) {
+    assert.match(text, /pilot answered and is reachable/);
+    assert.match(text, /Give the operator/);
+    assert.match(text, /Only the operator can enroll/);
+    assert.match(text, /binding id: binding_42/);
+    assert.match(text, /idempotency key: op_42/);
+    assert.doesNotMatch(text, /session enroll/);
+  }
+});
+
+test("pilot clients show permitted actions and guide checkpoint read failures", () => {
+  const scope: PilotCall = () => ({
+    exitCode: 3, error_code: "access_denied", denial_reason: "scope_insufficient", write_state: "not_written",
+    allowed_actions: ["checkpoint.status.add"],
+  });
+  const cliScope = runPilotCli(["checkpoint", "add", "--kind", "decision", "--idempotency-key", "op_42"], scope);
+  const mcpScope = callPilotTool("checkpoint_add", { kind: "decision", idempotency_key: "op_42" }, scope);
+  assert.deepEqual(mcpScope.structuredContent.allowed_actions, ["checkpoint.status.add"]);
+  for (const text of [cliScope.output, mcpScope.content[0]!.text]) {
+    assert.match(text, /allowed actions: \["checkpoint\.status\.add"\]/);
+  }
+
+  const unavailable: PilotCall = () => ({
+    exitCode: 3, error_code: "access_denied", denial_reason: "checkpoint_unavailable",
+  });
+  const cliUnavailable = runPilotCli(["checkpoint", "show", "cp_42"], unavailable);
+  const mcpUnavailable = callPilotTool("checkpoint_show", { id: "cp_42" }, unavailable);
+  assert.equal(cliUnavailable.exitCode, 3);
+  assert.equal(mcpUnavailable.isError, true);
+  assert.equal(Object.hasOwn(mcpUnavailable.structuredContent, "write_state"), false);
+  for (const text of [cliUnavailable.output, mcpUnavailable.content[0]!.text]) {
+    assert.match(text, /List checkpoints in your authorized lane/);
+    assert.doesNotMatch(text, /cp_42/);
+  }
 });
 
 test("pilot CLI recovers a generated operation key after a lost reply without retrying", () => {
@@ -91,6 +172,7 @@ test("pilot MCP requires a caller key and returns structured reconciliation on a
     const missing = callPilotTool("checkpoint_add", args, () => assert.fail("missing key reached the service"));
     assert.equal(missing.structuredContent.exitCode, 2);
     assert.equal(missing.structuredContent.error_code, "validation_error");
+    assert.equal(missing.structuredContent.write_state, "not_written");
   }
   let attempts = 0;
   const args = { idempotency_key: "op_42", kind: "status", summary: "Making progress" };
@@ -108,6 +190,9 @@ test("pilot MCP requires a caller key and returns structured reconciliation on a
     exitCode: 5, write_state: "unknown", error_code: "unconfirmed", idempotency_key: "op_42",
     reconcile_action: { tool: "checkpoint_list", args: { idempotency_key: "op_42", limit: 1 } },
   });
+  const cli = runPilotCli(["--json", "checkpoint", "add", "--idempotency-key", "op_42",
+    "--kind", "status", "--summary", "Making progress"], () => { throw new Error("synthetic lost reply"); });
+  assert.deepEqual(JSON.parse(cli.output), failure.structuredContent);
 });
 
 test("pilot clients distinguish conflict from confirmed pre-send unavailability", () => {

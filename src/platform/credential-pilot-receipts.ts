@@ -13,7 +13,7 @@ export interface PilotAuthor {
 }
 
 export interface PilotReceipt {
-  id: string;
+  checkpoint_id: string;
   laneId: string;
   kind: "status";
   summary: string;
@@ -27,14 +27,14 @@ export interface PilotReceipt {
 export class PilotConflictError extends PlatformConflictError {}
 
 interface PilotStatusRow extends PilotAuthor, Record<string, SQLOutputValue> {
-  id: string;
+  checkpoint_id: string;
   summary: string;
   ownerLine: string | null;
   createdAt: string;
   idempotency_key: string;
 }
 
-const statusColumns = `id, lane_id AS laneId, summary, owner_line AS ownerLine, created_at AS createdAt,
+const statusColumns = `id AS checkpoint_id, lane_id AS laneId, summary, owner_line AS ownerLine, created_at AS createdAt,
   idempotency_key, environment_id AS environmentId, thread_id AS threadId,
   credential_id AS credentialId, binding_id AS bindingId`;
 

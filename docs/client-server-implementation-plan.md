@@ -68,7 +68,8 @@ infrastructure and the chief of staff on organization-wide coordination.
 The owner retains administration. These responsibilities alone never
 confer an unspecified operation. Before enabling role permissions, enumerate
 each role's allowed actions and resource scopes in code. Deny unlisted
-pairs and show the effective list and its sources in `whoami`.
+pairs. Keep the pilot's `allowed_actions` string list and show each
+resource scope and authorizing role or grant in `effective_permissions`.
 Resolve the current role, tenant and target from server records. A caller
 cannot select a role or a scope.
 
@@ -94,8 +95,9 @@ If no eligible key exists, stop with `no_eligible_key_enrolled`. Only the
 operator can enroll an eligible key under the shared account limit above.
 After the pilot, the operator specifies the action and resource at enrollment.
 Changing that ceiling requires replacement before creating a grant.
-Recheck the preview at creation. Reject held or execution-triggering
-targets. Never pass the owner's key to the recipient. Deny approvals
+Recheck the preview at creation. Reject targets held at creation and
+execution-triggering targets. A later hold suspends use of an existing
+grant. Never pass the owner's key to the recipient. Deny approvals
 for other services, execution, retries and further delegation. If approval
 automatically starts a deployment, exclude that path from this grant.
 Classify decision kinds by their downstream effects before enabling them.
@@ -131,13 +133,18 @@ revocation and delegated approval. Keep the operation key before sending.
 Scope receipts to tenant, authenticated actor, operation and idempotency key. Commit
 the receipt with the change and audit. An authorized replay of an identical
 request returns the original result without a second mutation. Reject changed
-content. On an uncertain result, look up the receipt first. The original
+content. On an uncertain result, look up the receipt first. The proposed
+`operation_receipt` lookup takes `operation` (`grant_create`, `grant_revoke`
+or `delegated_approval`) and `idempotency_key`. Derive the actor and tenant
+from the authenticated session. Grant administration and its receipts
+stay on the operator interface. The original
 actor with current receipt-read access can confirm a prior approval after
 grant expiry. Without that access, refer the key to the operator. A new
 write still needs current authority, including when a prior attempt never
 committed. Never retry automatically.
 
-Revoking an inactive grant returns `already_revoked` or `already_expired`.
+Revoking an inactive grant returns `already_revoked` with the recorded
+invalidation cause or `already_expired` with the expiry time.
 Recompute access even on replay. List any other grant or role still
 permitting the **same action on the same resource** and how the owner
 can revoke each remaining grant. Show unrelated routine rights separately.
@@ -239,9 +246,10 @@ or starting a listener. The [integration cases](../src/platform/credential-pilot
 use the regular hosted test suite. An implemented case still needs a passing run.
 
 The pilot stores a single row per successful operation as the status,
-receipt and author record. Keeping it outside `lane_checkpoints` prevents
-self-reports from changing the inactivity calculation. The restart case
-resets the in-memory authority and reopens the receipt connection. It
+receipt and pilot audit. Production must commit the success audit with
+the receipt. Keeping pilot rows outside `lane_checkpoints` prevents
+self-reports from changing the inactivity calculation. The `resetAuthority()`
+case clears the in-memory keys and reopens the receipt connection. It
 does not exercise process death, socket isolation, a real T3 session or
 live credentials. Those checks remain open.
 
@@ -268,14 +276,20 @@ Use readable text by default and structured output with `--json`. Keep
    possible write is `checkpoint.status.add`. Set `identity_assurance` to
    `enrolled_key_only` for a valid pilot key. Reserve `verified_t3_thread`
    for the separately proven invocation path.
-   Distinguish read-only mode, pause, reassignment, revocation and missing
-   enrollment. Report thread proof separately. A valid limited key can
+   Report the in-process enrollment source and the observed agent's
+   `freshness.last_seen_at`. A pause makes an enrolled owner read-only.
+   Return `enrollment_inactive` and `can_write: false` for invalidated
+   handles. Include their original binding and credential IDs without
+   revealing a successor or the current roster. A valid limited key can
    authorize a status update without proving which thread presented it.
 3. **Read.** Show current lane state and waits. Scope read-only `lane checkin`,
    `checkpoint list --limit N` and `checkpoint show ID` to the verified lane.
    Permit the current owner to follow a predecessor's lane handoff without
    impersonating that predecessor. Keep the original author visible. In
    this synthetic experiment, deny other lanes' reads even by known ID.
+   Missing and foreign checkpoint IDs both return `checkpoint_unavailable`
+   with exit 3. While paused, the bound owner can still check in, list
+   and show its own receipts. All status writes remain blocked.
    Reject a conflicting `--lane` or MCP lane argument explicitly. Show the
    caller's own authorized lane without revealing the requested lane's data.
    Preserve existing cross-lane coordination in production. A change to
@@ -286,7 +300,8 @@ Use readable text by default and structured output with `--json`. Keep
    retains the key even if the entire tool response is lost. Reject
    identity overrides. Revalidate the binding and active owner in
    the write transaction. Preserve checkpoint validation and audit. Return
-   the committed checkpoint ID and resolved lane. Read it back by ID.
+   the committed `checkpoint_id` and resolved lane. List and show return
+   the same identifier under `checkpoint_id`.
 5. **Reconcile.** A missing response after sending can mean the write
    committed. Return the operation key and the appropriate readback action,
    either the CLI command or MCP action below. An empty result may mean a write is in flight. An authorized
@@ -309,8 +324,9 @@ checkpoint and success audit together. A failed transaction leaves none.
 
 ### Proposed outcomes for the limited checkpoint operation
 
-CLI JSON and MCP return `write_state`, `error_code`, `idempotency_key`
-and `reconcile_action`. On exits 5 and 6 default CLI text must print the
+Only write results carry `write_state`. CLI JSON and MCP share the same
+structured `reconcile_action` for unconfirmed writes and conflicts.
+On exits 5 and 6 default CLI text must print the
 actual key and the complete readback command with that key substituted,
 for example `ostrom checkpoint list --idempotency-key op_42 --limit 1`. MCP returns a structured
 `reconcile_action` using the same key, for example

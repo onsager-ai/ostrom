@@ -45,10 +45,10 @@ test("pilot receipts replay normalized content and reject either changed field",
     ...ready, summary: ` \n${ready.summary} `, ownerLine: ` ${ownerLine} `,
   }));
   assert.deepEqual(original, {
-    id: original.id, laneId: author.laneId, kind: "status", summary: ready.summary, ownerLine,
+    checkpoint_id: original.checkpoint_id, laneId: author.laneId, kind: "status", summary: ready.summary, ownerLine,
     createdAt: original.createdAt, idempotency_key: ready.idempotencyKey, original_author: author, replayed: false,
   });
-  assert.ok(original.id);
+  assert.ok(original.checkpoint_id);
   assert.equal(new Date(original.createdAt).toISOString(), original.createdAt);
 
   const replay = transaction(db, () => appendPilotStatus(db, author, { ...ready, ownerLine }));
@@ -105,7 +105,7 @@ test("rollback leaves no pilot status or reservation of the operation key", (t) 
   const committed = transaction(db, () => appendPilotStatus(db, author, { ...ready, summary: "Fresh content." }));
   assert.equal(committed.replayed, false);
   assert.equal(committed.ownerLine, null);
-  assert.notEqual(committed.id, uncommitted.id);
+  assert.notEqual(committed.checkpoint_id, uncommitted.checkpoint_id);
 });
 
 test("pilot receipt reads stay lane-scoped by operation key, by ID, and by both filters", (t) => {
@@ -114,12 +114,12 @@ test("pilot receipt reads stay lane-scoped by operation key, by ID, and by both 
   transaction(db, () => {
     const first = appendPilotStatus(db, author, ready);
     const second = appendPilotStatus(db, otherAuthor, { ...ready, summary: "Other lane status." });
-    assert.notEqual(first.id, second.id);
+    assert.notEqual(first.checkpoint_id, second.checkpoint_id);
     assert.deepEqual(listPilotStatuses(db, otherAuthor.laneId, { limit: 1, idempotencyKey: ready.idempotencyKey }), [second]);
-    assert.deepEqual(listPilotStatuses(db, otherAuthor.laneId, { limit: 1, id: first.id }), []);
-    assert.deepEqual(listPilotStatuses(db, author.laneId, { limit: 1, id: first.id, idempotencyKey: ready.idempotencyKey }), [first]);
-    assert.deepEqual(listPilotStatuses(db, author.laneId, { limit: 1, id: first.id, idempotencyKey: "op_other" }), []);
-    assert.deepEqual(listPilotStatuses(db, author.laneId, { limit: 1, id: second.id, idempotencyKey: ready.idempotencyKey }), []);
+    assert.deepEqual(listPilotStatuses(db, otherAuthor.laneId, { limit: 1, id: first.checkpoint_id }), []);
+    assert.deepEqual(listPilotStatuses(db, author.laneId, { limit: 1, id: first.checkpoint_id, idempotencyKey: ready.idempotencyKey }), [first]);
+    assert.deepEqual(listPilotStatuses(db, author.laneId, { limit: 1, id: first.checkpoint_id, idempotencyKey: "op_other" }), []);
+    assert.deepEqual(listPilotStatuses(db, author.laneId, { limit: 1, id: second.checkpoint_id, idempotencyKey: ready.idempotencyKey }), []);
   });
 });
 

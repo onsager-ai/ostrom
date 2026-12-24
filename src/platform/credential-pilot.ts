@@ -39,12 +39,19 @@ const allowed = new Map<string, string[]>([
   ["checkpoint_show", ["lane", "id"]],
 ]);
 
+// The allowlist rejects every unknown argument. This set only determines
+// whether the caller should correct a typo or remove an identity claim.
+const identityFields = new Set([
+  "host", "hostid", "environment", "environmentid", "thread", "threadid", "callerthread", "callerenvironment",
+  "agent", "agentid", "actor", "actorthread", "owner", "role", "tenant", "tenantid", "credentialid", "bindingid", "token",
+]);
+
 function denied(denial_reason: string): PilotResult {
-  return { exitCode: 3, write_state: "not_written", error_code: "access_denied", denial_reason };
+  return { exitCode: 3, error_code: "access_denied", denial_reason };
 }
 
 function invalid(message: string): PilotResult {
-  return { exitCode: 2, write_state: "not_written", error_code: "validation_error", message };
+  return { exitCode: 2, error_code: "validation_error", message };
 }
 
 function describe(b: Binding) {
@@ -60,7 +67,7 @@ function describe(b: Binding) {
 function resolveOwner(db: DatabaseSync, lane: string, session: PilotSession) {
   const { host, environmentId, threadId } = session;
   const agentId = t3AgentId(host, environmentId, threadId);
-  const row = db.prepare(`SELECT l.id, l.status, l.role,
+  const row = db.prepare(`SELECT l.id, l.status, l.role, a.last_seen_at,
       (SELECT coalesce(max(generation), 0) FROM lane_owner_history WHERE lane_id = l.id) AS generation
     FROM lane l JOIN agent a ON a.id = l.owner_agent_id
     WHERE l.slug = ? AND l.owner_host = ? AND l.owner_env_id = ? AND l.owner_thread_id = ?
@@ -71,7 +78,8 @@ function resolveOwner(db: DatabaseSync, lane: string, session: PilotSession) {
         AND other.owner_env_id = l.owner_env_id AND other.owner_thread_id = l.owner_thread_id)`)
     .get(lane, host, environmentId, threadId, agentId, environmentId + "/" + threadId);
   if (!row || row.role !== "lane" || isPrivilegedLane(lane, row.role) || row.status === "archived") return null;
-  return { laneId: String(row.id), agentId, generation: Number(row.generation), paused: row.status === "paused" };
+  return { laneId: String(row.id), agentId, generation: Number(row.generation),
+    lastSeenAt: String(row.last_seen_at), paused: row.status === "paused" };
 }
 
 export class CredentialPilot {
@@ -93,8 +101,8 @@ export class CredentialPilot {
     rmSync(this.#directory, { recursive: true, force: true });
   }
 
-  // Simulates restarting the combined authority, preserving only SQLite state.
-  restart(): void {
+  // The roster stays open. This exercises key invalidation, not process death.
+  resetAuthority(): void {
     this.#keys.clear();
     this.#db.close();
     this.#db = new DatabaseSync(this.#path);
@@ -136,7 +144,12 @@ export class CredentialPilot {
     this.#keys.set(key, binding);
     const call: PilotCall = (name, args) => {
       const result = this.#call(key, name, args);
-      if (result.denial_reason === "enrollment_inactive") result.binding_id = binding.bindingId;
+      if (result.denial_reason === "enrollment_inactive") {
+        result.binding_id = binding.bindingId;
+        result.credential_id = binding.credentialId;
+        result.can_write = false;
+      }
+      if (name === "checkpoint_add" && result.exitCode !== 0) result.write_state = "not_written";
       return result;
     };
     return { session: describe(binding), call };
@@ -145,12 +158,6 @@ export class CredentialPilot {
   #call(key: string, name: string, args: Record<string, unknown>): PilotResult {
     const b = this.#keys.get(key);
     if (!b) return denied("enrollment_inactive");
-    const fields = allowed.get(name);
-    if (!fields) return denied("scope_insufficient");
-    if (!args || typeof args !== "object" || Array.isArray(args)) return invalid("Expected named arguments");
-    if (Object.keys(args).some(field => !fields.includes(field))) return denied("identity_override_denied");
-    if (name === "checkpoint_add" && args.kind !== "status") return denied("scope_insufficient");
-
     const db = this.#db;
     db.exec(name === "checkpoint_add" ? "BEGIN IMMEDIATE" : "BEGIN");
     try {
@@ -159,45 +166,55 @@ export class CredentialPilot {
       if (!owner || owner.laneId !== b.laneId || owner.generation !== b.generation) {
         this.#keys.delete(key);
         result = denied("enrollment_inactive");
-      } else if (args.lane !== undefined && args.lane !== b.lane) {
-        result = { ...denied("lane_mismatch"), lane: b.lane };
-      } else if (name === "whoami") {
-        result = { exitCode: 0, ...describe(b), identity_assurance: "enrolled_key_only",
-          can_write: !owner.paused, reason: owner.paused ? "lane_paused" : "routine-status",
-          allowed_actions: owner.paused ? [] : ["checkpoint.status.add"],
-          allowed_reads: owner.paused ? ["whoami"] : ["whoami", "lane_checkin", "checkpoint_list", "checkpoint_show"] };
-      } else if (owner.paused) {
-        result = denied("lane_paused");
       } else {
-        result = this.#dispatch(b, name, args);
+        result = this.#dispatch(b, owner, name, args);
       }
       db.exec("COMMIT");
       return result;
     } catch (error) {
       db.exec("ROLLBACK");
-      if (error instanceof PilotConflictError) return { exitCode: 6, write_state: "not_written",
+      if (error instanceof PilotConflictError) return { exitCode: 6,
         error_code: "idempotency_conflict", idempotency_key: args.idempotency_key };
       if (error instanceof PlatformValidationError) return invalid(error.message);
       throw error;
     }
   }
 
-  #dispatch(b: Binding, name: string, args: Record<string, unknown>): PilotResult {
+  #dispatch(b: Binding, owner: { paused: boolean; lastSeenAt: string },
+    name: string, args: Record<string, unknown>): PilotResult {
     const { laneId, lane, environmentId, threadId, credentialId, bindingId } = b;
+    const allowed_actions = owner.paused ? [] : ["checkpoint.status.add"];
+    const fields = allowed.get(name);
+    if (!fields) return { ...denied("scope_insufficient"), allowed_actions };
+    if (!args || typeof args !== "object" || Array.isArray(args)) return invalid("Expected named arguments");
+    for (const field of Object.keys(args)) {
+      if (fields.includes(field)) continue;
+      if (identityFields.has(field.replaceAll("_", "").toLowerCase())) return denied("identity_override_denied");
+      return invalid("Unknown argument " + JSON.stringify(field));
+    }
+    if (args.lane !== undefined && args.lane !== lane) return { ...denied("lane_mismatch"), lane };
     const key = args.idempotency_key;
     if (key !== undefined && (typeof key !== "string" || !/^[a-zA-Z0-9_.-]{1,128}$/.test(key))) {
       return invalid("Invalid idempotency_key");
     }
     switch (name) {
+      case "whoami":
+        return { exitCode: 0, ...describe(b), identity_assurance: "enrolled_key_only",
+          source: "in-process-enrollment", freshness: { last_seen_at: owner.lastSeenAt },
+          can_write: !owner.paused, reason: owner.paused ? "lane_paused" : "routine-status",
+          allowed_actions, allowed_reads: ["whoami", "lane_checkin", "checkpoint_list", "checkpoint_show"] };
       case "lane_checkin": {
         const waits = this.#db.prepare(`SELECT w.kind, w.occurred_at FROM t3_pending_wait w
           JOIN t3_host_state h ON h.host_id = w.host_id WHERE w.host_id = ? AND h.environment_id = ?
           AND w.thread_id = ? AND w.resolved_at IS NULL ORDER BY w.occurred_at DESC LIMIT 50`)
           .all(b.host, environmentId, threadId);
-        return { exitCode: 0, lane, status: "active", waits,
+        return { exitCode: 0, lane, status: owner.paused ? "paused" : "active", waits,
           latest_status: listPilotStatuses(this.#db, laneId, { limit: 1 })[0] ?? null };
       }
       case "checkpoint_add": {
+        if (typeof args.kind !== "string" || !args.kind.trim()) return invalid("Expected --kind status");
+        if (args.kind !== "status") return { ...denied("scope_insufficient"), allowed_actions };
+        if (owner.paused) return denied("lane_paused");
         if (typeof key !== "string" || typeof args.summary !== "string" ||
           (args.owner_line !== undefined && typeof args.owner_line !== "string")) {
           return invalid("Expected idempotency_key, summary and optional owner_line");
@@ -205,7 +222,7 @@ export class CredentialPilot {
         const receipt = appendPilotStatus(this.#db, { laneId, environmentId, threadId, credentialId, bindingId },
           { summary: args.summary, idempotencyKey: key,
             ...(args.owner_line === undefined ? {} : { ownerLine: args.owner_line }) });
-        return { exitCode: 0, lane, write_state: "committed", checkpoint_id: receipt.id,
+        return { exitCode: 0, lane, write_state: "committed", checkpoint_id: receipt.checkpoint_id,
           original_author: receipt.original_author, replayed: receipt.replayed, idempotency_key: key };
       }
       case "checkpoint_list": {
@@ -219,7 +236,7 @@ export class CredentialPilot {
       case "checkpoint_show": {
         if (typeof args.id !== "string" || !args.id) return invalid("Expected checkpoint ID");
         const [checkpoint] = listPilotStatuses(this.#db, laneId, { id: args.id, limit: 1 });
-        return checkpoint ? { exitCode: 0, lane, checkpoint } : invalid("Checkpoint unavailable");
+        return checkpoint ? { exitCode: 0, lane, checkpoint } : denied("checkpoint_unavailable");
       }
       default: return denied("scope_insufficient");
     }

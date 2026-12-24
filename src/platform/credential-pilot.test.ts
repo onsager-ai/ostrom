@@ -47,6 +47,8 @@ test("pilot enrolls only observed managers and does not trust a supplied identit
     assert.equal(me.thread_id, a.threadId);
     assert.equal(me.lane, a.threadId);
     assert.equal(me.identity_assurance, "enrolled_key_only");
+    assert.equal(me.source, "in-process-enrollment");
+    assert.deepEqual(me.freshness, { last_seen_at: "2025-01-01T00:00:00.000Z" });
     assert.equal(me.credential_id, info.credential_id);
     assert.deepEqual(me.allowed_actions, ["checkpoint.status.add"]);
   } finally {
@@ -72,6 +74,56 @@ test("pilot enrolls only observed managers and does not trust a supplied identit
   assert.equal(call("whoami", {}).exitCode, 3);
 });
 
+test("pilot distinguishes mistakes from attempts to change caller or write scope", (t) => {
+  const { call } = fixture(t).enroll(a.threadId, a);
+  const typo = runPilotCli(["checkpoint", "add", "--kind", "status", "--sumary", "Example"], call);
+  assert.equal(typo.exitCode, 2);
+  assert.match(typo.output, /sumary/);
+  const missing = callPilotTool("checkpoint_add", { summary: "Example", idempotency_key: "k" }, call);
+  assert.equal(missing.structuredContent.exitCode, 2);
+  assert.match(missing.content[0]!.text, /kind status/);
+  assert.equal(call("checkpoint_list", { offset: 5 }).error_code, "validation_error");
+  assert.equal(call("checkpoint_list", { offset: 5 }).write_state, undefined);
+  for (const field of ["caller_thread", "credential_id", "role", "environmentId", "tenant"]) {
+    assert.equal(call("checkpoint_add", { ...status, [field]: "other" }).denial_reason, "identity_override_denied");
+  }
+  const scoped = call("checkpoint_add", { ...status, kind: "shipped" });
+  assert.equal(scoped.denial_reason, "scope_insufficient");
+  assert.deepEqual(scoped.allowed_actions, ["checkpoint.status.add"]);
+  assert.equal(scoped.write_state, "not_written");
+  assert.deepEqual(call("checkpoint_list", {}).checkpoints, []);
+});
+
+test("paused owners can reconcile a lost reply until revoked, without writing again", (t) => {
+  const pilot = fixture(t);
+  const { call, session: info } = pilot.enroll(a.threadId, a);
+  const lost = callPilotTool("checkpoint_add", status, (name, args) => {
+    call(name, args);
+    throw new Error("lost response");
+  });
+  assert.equal(lost.structuredContent.write_state, "unknown");
+  pilot.roster.updateLane(a.threadId, { status: "paused" });
+  const me = call("whoami", {});
+  assert.equal(me.can_write, false);
+  assert.deepEqual(me.allowed_actions, []);
+  assert.deepEqual(me.allowed_reads, ["whoami", "lane_checkin", "checkpoint_list", "checkpoint_show"]);
+  assert.equal(call("lane_checkin", {}).status, "paused");
+  const action = lost.structuredContent.reconcile_action as { tool: string; args: Record<string, unknown> };
+  const lookup = callPilotTool(action.tool, action.args, call).structuredContent;
+  assert.equal(lookup.exitCode, 0);
+  const rows = lookup.checkpoints as { checkpoint_id: string }[];
+  assert.equal(rows.length, 1);
+  const id = rows[0]!.checkpoint_id;
+  assert.equal(typeof id, "string");
+  assert.deepEqual(call("checkpoint_show", { id }).checkpoint, rows[0]);
+  assert.equal(call("checkpoint_list", { lane: b.threadId }).denial_reason, "lane_mismatch");
+  assert.equal(call("checkpoint_add", { ...status, idempotency_key: "other" }).denial_reason, "lane_paused");
+  pilot.revoke(info.binding_id);
+  assert.equal(call(action.tool, action.args).denial_reason, "enrollment_inactive");
+  assert.deepEqual(call("whoami", {}), { exitCode: 3, error_code: "access_denied", denial_reason: "enrollment_inactive",
+    can_write: false, binding_id: info.binding_id, credential_id: info.credential_id });
+});
+
 test("a copied capability can write only for its enrolled lane and cannot silence a nudge", (t) => {
   const pilot = fixture(t);
   const first = pilot.enroll(a.threadId, a), second = pilot.enroll(b.threadId, b);
@@ -83,7 +135,11 @@ test("a copied capability can write only for its enrolled lane and cannot silenc
   assert.equal(write.exitCode, 0);
   assert.equal(write.lane, b.threadId);
   assert.equal((write.original_author as { credentialId: string }).credentialId, second.session.credential_id);
-  assert.equal(first.call("checkpoint_show", { id: write.checkpoint_id }).exitCode, 2);
+  const foreign = first.call("checkpoint_show", { id: write.checkpoint_id });
+  assert.deepEqual(foreign, first.call("checkpoint_show", { id: "missing" }));
+  assert.deepEqual(foreign, { exitCode: 3, error_code: "access_denied", denial_reason: "checkpoint_unavailable" });
+  const denied = callPilotTool("checkpoint_show", { id: write.checkpoint_id }, first.call);
+  assert.match(denied.content[0]!.text, /List checkpoints in your authorized lane/);
   assert.deepEqual(first.call("checkpoint_list", { idempotency_key: status.idempotency_key }).checkpoints, []);
   assert.equal(second.call("checkpoint_show", { id: write.checkpoint_id }).exitCode, 0);
   assert.equal(second.call("lane_checkin", {}).lane, b.threadId);
@@ -129,7 +185,7 @@ test("pause, stale replacement and an intervening move away and back fence old c
   assert.equal(other.call("whoami", {}).exitCode, 0);
 });
 
-test("lost response reconciles through MCP after restart without reviving either previous key", (t) => {
+test("lost response reconciles through MCP after authority reset without reviving either previous key", (t) => {
   const pilot = fixture(t);
   const first = pilot.enroll(a.threadId, a), second = pilot.enroll(b.threadId, b);
   let committed: unknown;
@@ -143,7 +199,7 @@ test("lost response reconciles through MCP after restart without reviving either
   assert.equal(typeof committed, "string");
   const { idempotency_key, reconcile_action } = JSON.parse(lost.output);
   pilot.revoke(second.session.binding_id);
-  pilot.restart();
+  pilot.resetAuthority();
   assert.deepEqual(pilot.list(), []);
   for (const old of [first, second]) assert.equal(old.call("whoami", {}).exitCode, 3);
   const fresh = pilot.enroll(a.threadId, a);
@@ -151,9 +207,9 @@ test("lost response reconciles through MCP after restart without reviving either
   for (const old of [first, second]) assert.equal(old.call("checkpoint_add", status).exitCode, 3);
   const lookup = callPilotTool(reconcile_action.tool, reconcile_action.args, fresh.call);
   assert.equal(lookup.isError, false);
-  const rows = lookup.structuredContent.checkpoints as { id: string }[];
+  const rows = lookup.structuredContent.checkpoints as { checkpoint_id: string }[];
   assert.equal(rows.length, 1);
-  assert.equal(rows[0]?.id, committed);
+  assert.equal(rows[0]?.checkpoint_id, committed);
   const replay = callPilotTool("checkpoint_add", { ...status, idempotency_key }, fresh.call);
   assert.equal(replay.structuredContent.replayed, true);
   assert.equal(replay.structuredContent.checkpoint_id, committed);

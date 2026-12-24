@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
 
+import { readPlatformVersion } from "./build.ts";
 import type { PilotCall, PilotResult } from "./credential-pilot.ts";
 
 const commands = [
@@ -12,30 +13,32 @@ const commands = [
 
 function denied(): PilotResult {
   return {
-    exitCode: 3, write_state: "not_written", error_code: "access_denied", denial_reason: "scope_insufficient",
+    exitCode: 3, error_code: "access_denied", denial_reason: "scope_insufficient",
     message: "Unknown pilot request. Use whoami, lane checkin, checkpoint add, checkpoint list, or checkpoint show.",
   };
 }
 
-function validation(message: string): PilotResult {
-  return { exitCode: 2, write_state: "not_written", error_code: "validation_error", message };
+function validation(message: string, write: boolean): PilotResult {
+  return { exitCode: 2, ...(write && { write_state: "not_written" }), error_code: "validation_error", message };
 }
 
 function invoke(name: string, args: Record<string, unknown>, call: PilotCall): PilotResult {
-  const key = name === "checkpoint_add" && typeof args.idempotency_key === "string" ? args.idempotency_key : undefined;
+  const write = name === "checkpoint_add";
+  const key = typeof args.idempotency_key === "string" ? args.idempotency_key : undefined;
   let result: PilotResult;
   try {
     result = call(name, args);
   } catch {
-    result = name === "checkpoint_add"
+    result = write
       ? { exitCode: 5, error_code: "unconfirmed", write_state: "unknown" }
       : { exitCode: 5, error_code: "unconfirmed", message: "No confirmed reply. Repeat the read if needed." };
   }
-  if (key === undefined) return result;
+  const inactiveLookup = name === "checkpoint_list" && result.denial_reason === "enrollment_inactive";
+  if (key === undefined || (!write && !inactiveLookup)) return result;
   return {
     ...result,
     idempotency_key: key,
-    ...((result.exitCode === 5 || result.exitCode === 6) && {
+    ...(write && (result.exitCode === 5 || result.exitCode === 6) && {
       reconcile_action: { tool: "checkpoint_list", args: { idempotency_key: key, limit: 1 } },
     }),
   };
@@ -43,11 +46,13 @@ function invoke(name: string, args: Record<string, unknown>, call: PilotCall): P
 
 function guidance(result: PilotResult): string | undefined {
   switch (result.denial_reason) {
-    case "scope_insufficient": return "Use an allowed action. Run whoami to see your permissions.";
+    case "checkpoint_unavailable": return "List checkpoints in your authorized lane and use an ID from the results.";
+    case "scope_insufficient": return "Use whoami on this channel to see your current permissions.";
     case "lane_mismatch": return "Run whoami to confirm your authorized lane, or omit the lane argument.";
     case "identity_override_denied": return "Remove the identity override.";
     case "lane_paused": return "Wait for the lane to be released.";
-    case "enrollment_inactive": return "Check that the daemon is reachable and run whoami on the current channel. Give the operator your nonsecret session or last known binding reference and any outstanding operation key.";
+    case "enrollment_inactive":
+      return "The pilot answered and is reachable. Use whoami on this channel to check enrollment. Give the operator your nonsecret session or last known binding reference and any outstanding operation key. Only the operator can enroll a session.";
   }
   switch (result.error_code) {
     case "unavailable_not_sent": return "Check that the pilot service is available before submitting again.";
@@ -112,19 +117,27 @@ export function runPilotCli(argv: string[], call: PilotCall): { exitCode: number
     exitCode: result.exitCode,
     output: (json ? JSON.stringify(result) : formatText(result, "cli")) + "\n",
   });
-  if (parseError) return finish(validation(parseError));
-
   const first = words[0];
   const command = first === "whoami" ? first : `${first ?? ""} ${words[1] ?? ""}`;
   const name = commands.find(([cli]) => cli === command)?.[1];
+  const write = name === "checkpoint_add";
+  if (parseError) return finish(validation(parseError, write));
+  if (first === "version") {
+    if (words.length !== 1 || fields.size > 0) {
+      return finish(validation("Pass only --json to version.", false));
+    }
+    const version = readPlatformVersion();
+    const display = version.sha === null ? "unknown" : `${version.shortSha} (${version.sha})${version.dirty ? " dirty" : ""}`;
+    return { exitCode: 0, output: (json ? JSON.stringify(version) : display) + "\n" };
+  }
   if (name === undefined) return finish(denied());
   const positionals = words.slice(first === "whoami" ? 1 : 2);
   if (name === "checkpoint_show" && positionals.length === 1 && !fields.has("id")) {
     fields.set("id", positionals[0]);
   } else if (positionals.length > 0) {
-    return finish(validation(`Unexpected argument for ${command}.`));
+    return finish(validation(`Unexpected argument for ${command}.`, write));
   }
-  if (name === "checkpoint_add" && !fields.has("idempotency_key")) fields.set("idempotency_key", randomUUID());
+  if (write && !fields.has("idempotency_key")) fields.set("idempotency_key", randomUUID());
   return finish(invoke(name, Object.fromEntries(fields), call));
 }
 
@@ -133,7 +146,7 @@ export function callPilotTool(name: string, args: Record<string, unknown>, call:
   if (!commands.some(([, tool]) => tool === name)) {
     result = denied();
   } else if (name === "checkpoint_add" && (typeof args.idempotency_key !== "string" || args.idempotency_key.trim() === "")) {
-    result = validation("Supply a nonempty idempotency_key before submitting checkpoint_add.");
+    result = validation("Supply a nonempty idempotency_key before submitting checkpoint_add.", true);
   } else {
     result = invoke(name, args, call);
   }
