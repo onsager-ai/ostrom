@@ -1,0 +1,161 @@
+import assert from "node:assert/strict";
+import { test, type TestContext } from "node:test";
+
+import { callPilotTool, runPilotCli } from "./credential-pilot-client.ts";
+import { CredentialPilot, type PilotSession } from "./credential-pilot.ts";
+import { PlatformForbiddenError, PlatformValidationError } from "./errors.ts";
+import { t3AgentId } from "./store.ts";
+
+const session = (threadId: string): PilotSession => ({ host: "fixture-host", environmentId: "fixture-env", threadId });
+const a = session("fixture-a"), b = session("fixture-b");
+const status = { kind: "status", summary: "Updated the synthetic fixture", idempotency_key: "op_42" };
+
+function observe(pilot: CredentialPilot, slug: string, s: PilotSession, role: "manager" | "worker" = "manager") {
+  const { host, environmentId, threadId } = s;
+  const lane = pilot.roster.getLaneBySlug(slug)!;
+  pilot.roster.upsertAgent({
+    id: t3AgentId(host, environmentId, threadId), hostId: host, role, connectorKind: "t3", laneId: lane.id,
+    externalRef: environmentId + "/" + threadId, label: lane.name, status: "idle", lastSeenAt: "2025-01-01T00:00:00.000Z",
+  });
+}
+
+function fixture(t: TestContext) {
+  const pilot = new CredentialPilot();
+  t.after(() => pilot.close());
+  for (const s of [a, b]) {
+    pilot.roster.setLaneRoster(s.threadId, { name: s.threadId, ownerHost: s.host,
+      ownerEnvId: s.environmentId, ownerThreadId: s.threadId });
+    observe(pilot, s.threadId, s);
+  }
+  return pilot;
+}
+
+test("pilot enrolls only observed managers and does not trust a supplied identity", (t) => {
+  const pilot = fixture(t);
+  const placeholder = session("unobserved");
+  pilot.roster.setLaneRoster("placeholder", { name: "Placeholder", ownerHost: placeholder.host,
+    ownerEnvId: placeholder.environmentId, ownerThreadId: placeholder.threadId });
+  assert.throws(() => pilot.enroll("placeholder", placeholder), PlatformForbiddenError);
+  assert.throws(() => pilot.enroll(a.threadId, b), PlatformForbiddenError);
+  observe(pilot, b.threadId, b, "worker");
+  assert.throws(() => pilot.enroll(b.threadId, b), PlatformForbiddenError);
+  const { call, session: info } = pilot.enroll(a.threadId, a);
+  const prior = process.env.T3CODE_THREAD_ID;
+  try {
+    process.env.T3CODE_THREAD_ID = b.threadId;
+    const me = call("whoami", {});
+    assert.equal(me.thread_id, a.threadId);
+    assert.equal(me.lane, a.threadId);
+    assert.equal(me.identity_assurance, "enrolled_key_only");
+    assert.equal(me.credential_id, info.credential_id);
+    assert.deepEqual(me.allowed_actions, ["checkpoint.status.add"]);
+  } finally {
+    if (prior === undefined) delete process.env.T3CODE_THREAD_ID;
+    else process.env.T3CODE_THREAD_ID = prior;
+  }
+  assert.deepEqual(pilot.list(), [info]);
+  for (const name of ["message_send", "decision_create", "goal_set", "session_enroll", "grant_create", "job_claim"]) {
+    assert.equal(call(name, {}).denial_reason, "scope_insufficient");
+  }
+  assert.equal(call("checkpoint_add", { ...status, kind: "shipped" }).denial_reason, "scope_insufficient");
+  const mismatch = call("checkpoint_add", { ...status, lane: b.threadId });
+  assert.equal(mismatch.denial_reason, "lane_mismatch");
+  assert.equal(mismatch.lane, a.threadId);
+  assert.ok(!JSON.stringify(mismatch).includes(b.threadId));
+  assert.equal(call("checkpoint_add", { ...status, callerThread: b.threadId }).denial_reason, "identity_override_denied");
+  assert.equal(runPilotCli(["checkpoint", "add", "--kind", "status", "--summary", "Example",
+    "--thread-id", b.threadId], call).exitCode, 3);
+  assert.deepEqual(call("checkpoint_list", {}).checkpoints, []);
+  observe(pilot, a.threadId, a, "worker");
+  assert.equal(call("checkpoint_add", status).denial_reason, "enrollment_inactive");
+  observe(pilot, a.threadId, a);
+  assert.equal(call("whoami", {}).exitCode, 3);
+});
+
+test("a copied capability can write only for its enrolled lane and cannot silence a nudge", (t) => {
+  const pilot = fixture(t);
+  const first = pilot.enroll(a.threadId, a), second = pilot.enroll(b.threadId, b);
+  const options = { now: new Date("2026-01-01T00:00:00.000Z"), silentHours: 1 };
+  const before = pilot.roster.readLaneNudgeCandidates(options);
+  assert.ok(before.candidates.some(candidate => candidate.slug === b.threadId));
+  const copy = second.call;
+  const write = copy("checkpoint_add", status);
+  assert.equal(write.exitCode, 0);
+  assert.equal(write.lane, b.threadId);
+  assert.equal((write.original_author as { credentialId: string }).credentialId, second.session.credential_id);
+  assert.equal(first.call("checkpoint_show", { id: write.checkpoint_id }).exitCode, 2);
+  assert.deepEqual(first.call("checkpoint_list", { idempotency_key: status.idempotency_key }).checkpoints, []);
+  assert.equal(second.call("checkpoint_show", { id: write.checkpoint_id }).exitCode, 0);
+  assert.equal(second.call("lane_checkin", {}).lane, b.threadId);
+  assert.deepEqual(pilot.roster.listCheckpoints({}), []);
+  assert.deepEqual(pilot.roster.listCurrentCheckpoints(), []);
+  assert.deepEqual(pilot.roster.readLaneNudgeCandidates(options), before);
+  pilot.revoke(second.session.binding_id);
+  assert.equal(copy("checkpoint_add", status).denial_reason, "enrollment_inactive");
+  assert.equal(copy("whoami", {}).binding_id, second.session.binding_id);
+  assert.equal(first.call("whoami", {}).exitCode, 0);
+});
+
+test("pause, stale replacement and an intervening move away and back fence old calls", (t) => {
+  const pilot = fixture(t);
+  const initial = pilot.enroll(a.threadId, a);
+  const other = pilot.enroll(b.threadId, b);
+  pilot.roster.updateLane(a.threadId, { status: "paused" });
+  assert.equal(initial.call("whoami", {}).can_write, false);
+  assert.equal(initial.call("checkpoint_add", status).denial_reason, "lane_paused");
+  pilot.roster.updateLane(a.threadId, { status: "active" });
+  const previous = pilot.preview(a.threadId, a).displaced!;
+  const next = pilot.enroll(a.threadId, a, previous.binding_id);
+  assert.throws(() => pilot.enroll(a.threadId, a, previous.binding_id), PlatformValidationError);
+  assert.equal(initial.call("checkpoint_add", status).exitCode, 3);
+  assert.deepEqual(next.call("checkpoint_list", {}).checkpoints, []);
+  const write = next.call("checkpoint_add", status);
+  assert.equal(write.exitCode, 0);
+  const successor = session("fixture-successor");
+  const move = (from: PilotSession, to: PilotSession) => {
+    pilot.roster.moveLane(a.threadId, { to: "t3:" + [to.host, to.environmentId, to.threadId].join("/") },
+      () => ({ thread: from.threadId, environmentId: from.environmentId }));
+    observe(pilot, a.threadId, to);
+  };
+  move(a, successor);
+  move(successor, a);
+  assert.equal(next.call("whoami", {}).denial_reason, "enrollment_inactive");
+  move(a, successor);
+  const replacement = pilot.enroll(a.threadId, successor);
+  const replay = replacement.call("checkpoint_add", status);
+  assert.equal(replay.replayed, true);
+  assert.equal(replay.checkpoint_id, write.checkpoint_id);
+  assert.deepEqual(replay.original_author, write.original_author);
+  assert.equal(other.call("whoami", {}).exitCode, 0);
+});
+
+test("lost response reconciles through MCP after restart without reviving either previous key", (t) => {
+  const pilot = fixture(t);
+  const first = pilot.enroll(a.threadId, a), second = pilot.enroll(b.threadId, b);
+  let committed: unknown;
+  const lost = runPilotCli(["checkpoint", "add", "--kind", "status", "--summary", status.summary, "--json"],
+    (name, args) => {
+      const result = first.call(name, args);
+      committed = result.checkpoint_id;
+      throw new Error("response lost");
+    });
+  assert.equal(lost.exitCode, 5);
+  assert.equal(typeof committed, "string");
+  const { idempotency_key, reconcile_action } = JSON.parse(lost.output);
+  pilot.revoke(second.session.binding_id);
+  pilot.restart();
+  assert.deepEqual(pilot.list(), []);
+  for (const old of [first, second]) assert.equal(old.call("whoami", {}).exitCode, 3);
+  const fresh = pilot.enroll(a.threadId, a);
+  pilot.enroll(b.threadId, b);
+  for (const old of [first, second]) assert.equal(old.call("checkpoint_add", status).exitCode, 3);
+  const lookup = callPilotTool(reconcile_action.tool, reconcile_action.args, fresh.call);
+  assert.equal(lookup.isError, false);
+  const rows = lookup.structuredContent.checkpoints as { id: string }[];
+  assert.equal(rows.length, 1);
+  assert.equal(rows[0]?.id, committed);
+  const replay = callPilotTool("checkpoint_add", { ...status, idempotency_key }, fresh.call);
+  assert.equal(replay.structuredContent.replayed, true);
+  assert.equal(replay.structuredContent.checkpoint_id, committed);
+  assert.equal(fresh.call("checkpoint_add", { ...status, idempotency_key, summary: "Changed" }).exitCode, 6);
+});

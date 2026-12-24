@@ -229,7 +229,23 @@ launch or manipulate foreground T3 sessions from a background loop.
 
 ## 2. Prove one local manager workflow on disposable SQLite
 
-These are proposed behaviors. They are not installed commands. The operator
+**Implementation so far.** The [in-process pilot](../src/platform/credential-pilot.ts)
+creates a fresh temporary SQLite database with the platform roster. It
+accepts no existing database path. The test operator supplies synthetic
+observations, previews an enrollment and hands each simulated client only
+its bound call function. Possession of a copy gives the same limited access.
+The CLI and MCP adapters exercise that interface without registering tools
+or starting a listener. The [integration cases](../src/platform/credential-pilot.test.ts)
+use the regular hosted test suite. An implemented case still needs a passing run.
+
+The pilot stores a single row per successful operation as the status,
+receipt and author record. Keeping it outside `lane_checkpoints` prevents
+self-reports from changing the inactivity calculation. The restart case
+resets the in-memory authority and reopens the receipt connection. It
+does not exercise process death, socket isolation, a real T3 session or
+live credentials. Those checks remain open.
+
+The following behaviors are the target. These are not installed commands. The operator
 uses a separate privileged interface. The agent sees a narrow surface.
 Use readable text by default and structured output with `--json`. Keep
 `ostrom version` available even when session configuration is missing or invalid.
