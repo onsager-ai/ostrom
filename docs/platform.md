@@ -176,7 +176,7 @@ Forward-only `STRICT` SQLite WAL migrations (`src/platform/migrations.ts`):
 | `budget` | Caps and warning thresholds: `id`, `scope_kind` (`team\|lane\|agent`), `scope_id`, `period` (`daily\|weekly\|monthly`), `cap_usd`, `warn_pct`, `spend_source` (`semon\|magpie`), `enabled`, `updated_at`. |
 | `spend_snapshot` | External spend records keyed by Semon `session_uid` (never by T3 `thread_id`): `session_uid`, `source`, `input_tokens`, `output_tokens`, `cached_tokens`, `usd_est`, `source_reported_usd`, `billed_usd`, `coverage`, `snapshot_id`, `as_of`, `observed_at`. All monetary fields are nullable (`null` = unknown/unpriced, never `0`). |
 | `agent` | Managed actor across runtimes: `id`, `role` (`chief_pm\|manager\|worker\|sentinel`), `lane_id` (nullable), `connector_kind` (`t3\|semon\|github\|magpie\|kiro\|antigravity\|codex`), `host_id`, `external_ref`, `label`, `status` (`active\|idle\|waiting\|offline\|unknown`), `last_seen_at`, `updated_at`. |
-| `run` | Execution unit: `id`, `agent_id`, `lane_id` (nullable), `connector_kind`, `host_id`, `external_run_ref`, `status` (`running\|waiting_input\|waiting_approval\|completed\|failed\|interrupted\|cancelled\|stalled`), `model`, `started_at`, `completed_at`, `failure_count`, `waiting_detail_json`, `semon_session_uid` (nullable; resolved strictly on exact `(origin_namespace, native_harness, native_session_id)` via Semon `dim_session`, never guessed from repo/branch/time or double-attributed from parent sidecars), `updated_at`. |
+| `run` | Operational observation retained for recovery, policy and attribution: `id`, `agent_id`, `lane_id` (nullable), `connector_kind`, `host_id`, `external_run_ref`, `status` (`running\|waiting_input\|waiting_approval\|completed\|failed\|interrupted\|cancelled\|stalled`), `model`, `started_at`, `completed_at`, `failure_count`, `waiting_detail_json`, `semon_session_uid` (nullable; resolved strictly on exact `(origin_namespace, native_harness, native_session_id)` via Semon `dim_session`, never guessed from repo/branch/time or double-attributed from parent sidecars), `updated_at`. |
 
 ## 4. Decision Inbox contract (M1 top priority)
 
@@ -204,6 +204,32 @@ The inbox body contains the decision ID, action, notice ID (`wb_msg_id`), audit 
 An inbox event counts as delivered when the decision outbox reconciles the router's `queued_at_t3` receipt. A local inbox row or acknowledgment alone leaves the event pending. A dead inbox row produces a `decision_delivery_failed` policy event. The audit, original notice linkage and decision delivery status remain available after inbox body pruning.
 
 To roll back new writes, unset `OSTROM_DECISION_OUTBOX_INBOX_ENABLED`. Keep the inbox router and current binary running if you need the pinned backlog to settle before downgrading. A notice is settled once its queue receipt is reconciled as delivered or its dead inbox row is reconciled with a recorded failure event. For a binary downgrade to schema 55, stop the daemon and remove only schema marker 56, retaining the table and its data. The older sender selects legacy pending rows. Inbox notices that have yet to settle, including those with an unreconciled queue receipt, remain stranded until re-upgrade.
+
+### Live execution and history
+
+Ostrom reads active work directly from the harness so that routing and recovery
+continue during a Semon outage. `ostrom run list` defaults to active attempts.
+`--all` and `GET /v1/runs` can include retained outcomes. Those results are
+partial and must not be used to count completed tasks or measure throughput.
+
+For execution history, query the authorized Semon source. For example, after
+checking the available columns with `semon query schema`, bind the origin,
+thread and half-open UTC time window as parameters to `semon query sql`.
+
+```sql
+SELECT machine_key, thread_id, run_id, requested_at, started_at, completed_at, status
+FROM fact_t3_run
+WHERE machine_key = ? AND thread_id = ?
+  AND epoch_ms(requested_at) >= ? AND epoch_ms(requested_at) < ?
+ORDER BY requested_at DESC, run_id DESC
+LIMIT 50
+```
+
+The result describes one source and thread. A lane may change owners. Check
+the ownership interval and the mapping from Ostrom host to Semon origin before
+attributing attempts to a lane. Mark unavailable or incomplete history explicitly.
+Never infer a session UID from the thread, replace missing data with a local
+attempt count, or infer successful task completion from an execution outcome.
 
 ## 5. Spend adapter boundary (Semon PM contract)
 

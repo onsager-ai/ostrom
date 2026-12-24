@@ -103,7 +103,6 @@ export function readCurrentStateAudit(store: PlatformStore, now = new Date()): C
     lanes: store.listLanes(),
     agents: store.listAgents(),
     runs: store.listRuns({ active: true }),
-    totalRunCount: store.countRuns(),
     decisions: store.listDecisions({ status: "all" }),
     checkpoints: store.listCurrentCheckpoints({ activeOnly: true }),
   }, now);
@@ -113,7 +112,6 @@ type CurrentStateInputs = {
   lanes: Lane[];
   agents: Agent[];
   runs: Run[];
-  totalRunCount: number;
   decisions: Decision[];
   checkpoints: LaneCheckpoint[];
 };
@@ -157,12 +155,6 @@ export function projectCurrentState(input: CurrentStateInputs, now: Date): Curre
     const laneId = laneForRun(run, agents);
     return laneId === null || !activeLaneIds.has(laneId);
   });
-  const laneRunCounts = new Map<string, number>();
-  for (const run of activeRuns) {
-    const laneId = laneForRun(run, agents);
-    if (laneId !== null && activeLaneIds.has(laneId)) laneRunCounts.set(laneId, (laneRunCounts.get(laneId) ?? 0) + 1);
-  }
-  const multiRunLanes = [...laneRunCounts.values()].filter((count) => count > 1).length;
   const currentLanes = lanes.map((lane) => ({
     lane,
     decisions: effectiveDecisions.filter((decision) => decision.laneId === lane.id).sort((a, b) => a.id.localeCompare(b.id)),
@@ -177,9 +169,9 @@ export function projectCurrentState(input: CurrentStateInputs, now: Date): Curre
     unassignedRuns: [...unassignedRuns].sort((a, b) => a.id.localeCompare(b.id)),
     gaps: [...gaps].sort((a, b) => `${a.kind}:${a.recordId}`.localeCompare(`${b.kind}:${b.recordId}`)),
     entityCoverage: {
-      workItem: { represented: false, observedCount: activeRuns.length, reason: `No work_item relation exists. ${activeRuns.length} active runs and ${multiRunLanes} lanes with multiple active runs were observed.` },
-      assignment: { represented: false, observedCount: activeRuns.length, reason: "Accountability is inferred from lane ownership and agent membership." },
-      runEvent: { represented: false, observedCount: input.totalRunCount, reason: "Run stores only its latest state, so source observation history is not represented." },
+      workItem: { represented: false, observedCount: 0, reason: "Current state has no work item records." },
+      assignment: { represented: false, observedCount: 0, reason: "Accountability is inferred from lane ownership and agent membership." },
+      runEvent: { represented: false, observedCount: 0, reason: "Semon owns execution history. Current state shows live runs." },
     },
   };
   return { ...state, revision: revisionFor(state) };

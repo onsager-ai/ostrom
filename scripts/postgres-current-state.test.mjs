@@ -104,7 +104,7 @@ test("PostgreSQL shadow current-state read matches nonempty SQLite state and rej
   assert.equal(expected.activeRunCount, 1);
   assert.equal(expected.effectiveDecisionCount, 2);
   assert.equal(expected.currentCheckpointCount, 1);
-  assert.equal(expected.entityCoverage.runEvent.observedCount, 2);
+  assert.equal(expected.entityCoverage.runEvent.observedCount, 0);
   const [active] = expected.lanes;
   assert.equal(active.lane.priorityRank, 7);
   assert.equal(active.lane.silentThresholdHours, 2.5);

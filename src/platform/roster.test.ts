@@ -86,8 +86,9 @@ test("current-state audit keeps current projections separate from historical evi
   setClock(48);
   store.upsertAgent({ id: "missing-agent", hostId: "fixture-host", connectorKind: "t3", role: "worker",
     externalRef: "fixture-agent", label: "Fixture agent", status: "idle" });
-  store.upsertRun({ id: "stale-current-run", agentId: "missing-agent", laneId: lane.id, connectorKind: "t3",
-    hostId: "fixture-host", externalRunRef: "fixture-run", status: "running" });
+  const run = { id: "stale-current-run", agentId: "missing-agent", laneId: lane.id, connectorKind: "t3",
+    hostId: "fixture-host", externalRunRef: "fixture-run" } as const;
+  store.upsertRun({ ...run, status: "running" });
   setClock(0);
   store.createDecision({ authority: "owner", category: "direction", urgency: "digest", title: "Current decision",
     recommendation: "Keep", requestedBy: "fixture-manager", laneId: lane.id });
@@ -111,7 +112,10 @@ test("current-state audit keeps current projections separate from historical evi
   const malformed = { ...audit.lanes[0]!.decisions[0]!, expiresAt: "not-a-timestamp" };
   const malformedStore = { listLanes: () => [lane], listDecisions: () => [malformed] } as unknown as import("./store.ts").PlatformStore;
   assert.deepEqual(listEffectiveDecisions(malformedStore, now), []);
-  assert.equal(audit.entityCoverage.workItem.represented, false);
+  for (const coverage of Object.values(audit.entityCoverage)) {
+    assert.equal(coverage.represented, false);
+    assert.equal(coverage.observedCount, 0);
+  }
   assert.deepEqual(listCurrentCheckpoints(store), []);
   assert.equal(listEffectiveDecisions(store, now, lane.id).length, 1);
   const api = await client.request<{ effectiveDecisionCount: number }>("GET", "/v1/current-state");
@@ -121,6 +125,16 @@ test("current-state audit keeps current projections separate from historical evi
   await assert.rejects(client.request("GET", "/v1/current-state?asOf=invalid"), { status: 400 });
   assert.equal((await cliJson<{ activeLaneCount: number }>("current", "state")).activeLaneCount, 1);
   assert.equal((await cliJson<{ generatedAt: string }>("current", "state", "--as-of", "2026-12-20T00:00:00Z")).generatedAt, "2026-12-20T00:00:00.000Z");
+
+  store.upsertRun({ ...run, id: "historical-run", externalRunRef: "fixture-historical-run", status: "completed",
+    completedAt: at(24).toISOString() });
+  assert.deepEqual(readCurrentStateAudit(store, now), audit);
+
+  store.upsertRun({ ...run, status: "completed", completedAt: now.toISOString() });
+  const settled = readCurrentStateAudit(store, now);
+  assert.notEqual(settled.revision, audit.revision);
+  assert.equal(settled.activeRunCount, 0);
+  assert.deepEqual(settled.lanes[0]?.activeRuns, []);
 });
 
 test("current-state checkpoints use the latest active row per kind", async (t) => {

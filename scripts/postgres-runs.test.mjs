@@ -196,13 +196,31 @@ test("PostgreSQL run writes match SQLite and survive reconnect", {
     const actual = await readCurrentState(restarted, now);
     assert.deepEqual(actual, readCurrentStateAudit(sqlite, now));
     assert.equal(actual.activeRunCount, 1);
-    assert.equal(actual.entityCoverage.runEvent.observedCount, 2);
+    assert.equal(actual.entityCoverage.runEvent.observedCount, 0);
     const [visible] = actual.lanes.find((item) => item.lane.id === lane.id).activeRuns;
     assert.deepEqual([visible.id, visible.laneId, visible.semonSessionUid, visible.failureCount],
       [run.id, lane.id, "uid-manual", 3]);
   } finally {
     await restarted.end({ timeout: 5 });
   }
+
+  await t.test("current state ignores added run history and updates when a live run settles", async () => {
+    const now = new Date(clock);
+    const baseline = readCurrentStateAudit(sqlite, now);
+    assert.equal(baseline.activeRunCount, 1);
+    assert.deepEqual(await readCurrentState(sql, now), baseline);
+
+    await upsert({ ...run, id: "historical-run", externalRunRef: "historical-external", status: "completed",
+      completedAt: iso() });
+    assert.deepEqual(readCurrentStateAudit(sqlite, now), baseline);
+    assert.deepEqual(await readCurrentState(sql, now), baseline);
+
+    await upsert({ ...run, status: "completed", completedAt: clock });
+    const settled = readCurrentStateAudit(sqlite, now);
+    assert.notEqual(settled.revision, baseline.revision);
+    assert.equal(settled.activeRunCount, 0);
+    assert.deepEqual(await readCurrentState(sql, now), settled);
+  });
 
   await t.test("held observations resume the exact open work and never replay watches or cursors", async () => {
     const { hostId, environmentId } = host;

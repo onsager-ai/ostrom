@@ -3770,6 +3770,26 @@ test("budgets are scoped by period and updates preserve their identity", (t) => 
   assert.throws(() => store.upsertBudget({ ...input, warnPct: 101 }), PlatformValidationError);
 });
 
+test("linking or re-reading a historical run does not reset lane silence", (t) => {
+  const now = "2026-11-27T04:00:00Z";
+  const store = memory(t, () => now);
+  const lane = store.createLane({ slug: "history", name: "History" });
+  const agent = store.upsertAgent({ id: "worker", hostId: "fixture", connectorKind: "t3",
+    role: "worker", label: "Worker", laneId: lane.id, externalRef: "thread", status: "idle" });
+  const run = { id: "older", agentId: agent.id, hostId: "fixture", connectorKind: "t3",
+    externalRunRef: "prior", status: "completed", completedAt: "2026-11-24T09:00:00+05:00" } as const;
+  store.upsertRun(run);
+  store.linkRunSemonSession(run.id, "linked");
+  store.upsertRun(run);
+  store.upsertRun({ ...run, id: "unknown-time", externalRunRef: "unknown", completedAt: null });
+  const checkin = store.readLaneCheckin({ now: new Date(now), silentHours: 24 }).lanes[0]!;
+  assert.equal(checkin.lastActivityAt, "2026-11-24T04:00:00.000Z");
+  assert.equal(checkin.isSilent, true);
+  assert.equal(checkin.activeRuns, 0);
+  store.upsertRun({ ...run, status: "running" });
+  assert.deepEqual(store.listLiveRuns(), []);
+});
+
 test("run reads resolve lane attribution in precedence order", (t) => {
   let clock = "2026-11-27T04:00:00Z";
   const store = memory(t, () => clock);

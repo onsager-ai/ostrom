@@ -752,7 +752,7 @@ const selectRuns = `SELECT ${runColumns("r.", resolvedRunLane)} FROM run r LEFT 
 
 type PolicyRunOrder = [time: string, completedAt: string, id: string];
 
-function comparePolicyRunOrder(a: PolicyRunOrder, b: PolicyRunOrder): number {
+export function comparePolicyRunOrder(a: PolicyRunOrder, b: PolicyRunOrder): number {
   // When localeCompare ties, the old stable sort kept the SQL ORDER BY id order.
   return a[0].localeCompare(b[0]) || a[1].localeCompare(b[1]) || a[2].localeCompare(b[2])
     || Buffer.compare(Buffer.from(a[2]), Buffer.from(b[2]));
@@ -3380,8 +3380,12 @@ export class PlatformStore {
       const lanes = this.listLanes().filter((lane) => includeParked || lane.status === "active")
         .sort((a, b) => chiefPmFirst(a, b) || Number(b.status === "active") - Number(a.status === "active"));
       // As in lane detail, an unattributed run belongs to the agent's lane, any lane it owns, or its delegated parent lane.
+      // Linking a historical session or re-reading a settlement can rewrite updated_at
+      // long after the agent stopped working. Only live observations can use that clock.
       const activity = this.all<{ laneId: string; latestRunAt: string | null; activeRuns: number }>(`
-        SELECT target.id AS laneId, max(r.updated_at) AS latestRunAt,
+        SELECT target.id AS laneId, max(strftime('%Y-%m-%dT%H:%M:%fZ', CASE
+          WHEN r.status IN (${liveRunStatuses}) AND r.completed_at IS NULL THEN coalesce(r.started_at, r.updated_at)
+          ELSE coalesce(r.completed_at, r.started_at) END)) AS latestRunAt,
           count(*) FILTER (WHERE r.status IN (${liveRunStatuses}) AND r.completed_at IS NULL) AS activeRuns
         FROM run r JOIN agent a ON a.id = r.agent_id
         JOIN lane target ON target.id = coalesce(r.lane_id, a.lane_id)
@@ -5580,8 +5584,21 @@ export class PlatformStore {
     activeFlag, activeFlag, lane?.id ?? null, lane?.id ?? null, limit ?? -1).map(runFromRow);
   }
 
-  countRuns(): number {
-    return this.get<{ count: number }>("SELECT count(*) AS count FROM run")!.count;
+  // Multiple attempts can share one provider session. Keep execution payloads
+  // and lane resolution out of the spend refresh, including for settled rows.
+  listSemonRefreshTargets() {
+    const linked = this.all<{ uid: string }>(`SELECT semon_session_uid AS uid FROM run
+      WHERE semon_session_uid IS NOT NULL GROUP BY semon_session_uid ORDER BY min(id)`);
+    const pending = this.all<{ identity: string; ids: string }>(`SELECT semon_identity_json AS identity,
+      json_group_array(id ORDER BY id) AS ids FROM run
+      WHERE semon_session_uid IS NULL AND semon_identity_json <> 'null'
+      GROUP BY semon_identity_json ORDER BY min(id)`);
+    return {
+      uids: linked.map(({ uid }) => uid),
+      unlinked: pending.map(({ identity, ids }) => ({
+        identity: JSON.parse(identity) as SemonSessionIdentity, runIds: JSON.parse(ids) as string[],
+      })),
+    };
   }
 
   countHealthItems(): { activeRuns: number; pendingDecisions: number; openAlerts: number } {
@@ -5592,7 +5609,7 @@ export class PlatformStore {
   }
 
   listLiveRuns(): Run[] {
-    return this.all<RunRow>(`${selectRuns} WHERE r.status IN (${liveRunStatuses}) ORDER BY r.id`).map(runFromRow);
+    return this.all<RunRow>(`${selectRuns} WHERE r.status IN (${liveRunStatuses}) AND r.completed_at IS NULL ORDER BY r.id`).map(runFromRow);
   }
 
   listFailureRuleSettledRuns(): Run[] {
@@ -5619,6 +5636,13 @@ export class PlatformStore {
     FROM requested JOIN run ON id = (SELECT r.id FROM run r WHERE r.agent_id = requested.agent
       ORDER BY coalesce(r.started_at, r.completed_at, r.updated_at) DESC, r.id LIMIT 1)
     ORDER BY (SELECT min(r.id) FROM run r WHERE r.agent_id = requested.agent)`, JSON.stringify(agentIds));
+  }
+
+  openT3RunsById(agentId: string, ids: readonly string[]) {
+    const rows = this.all<Pick<Run, "id" | "startedAt" | "model">>(`SELECT id, started_at AS startedAt, model
+      FROM run WHERE id IN (SELECT value FROM json_each(?)) AND agent_id = ? AND connector_kind = 't3'
+        AND status IN (${liveRunStatuses}) AND completed_at IS NULL`, JSON.stringify(ids), agentId);
+    return new Map(rows.map((row) => [row.id, row]));
   }
 
   listT3LatestRunRefs(hostId: string): Map<string, string> {

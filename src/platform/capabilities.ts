@@ -401,7 +401,7 @@ export const capabilities: readonly Capability[] = [
     cli("agent list", 0, "limit", "agent list [--limit N]", { remote: true }), { method: "GET", path: "/v1/agents" }, { surface: "Fleet sessions from health" },
     schema({ limit: listReadLimit })),
   capability("CAP-54", "run_list", "Runs & Hosts", "read", "authenticated_reader",
-    "List runs. Defaults to 50 active runs.",
+    "List operational records. Defaults to 50 active runs. Use Semon for execution history.",
     cli("run list", 0, "active all lane limit", "run list [--active | --all] [--lane SLUG] [--limit N]", { remote: true }), { method: "GET", path: "/v1/runs" }, { surface: "Active and stalled runs" },
     schema({ active: bool, lane: str, limit: listReadLimit })),
   capability("CAP-55", "run_link_semon", "Runs & Hosts", "write", "operator_socket",

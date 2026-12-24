@@ -63,12 +63,10 @@ export async function projectPostgresCurrentState(
 ): Promise<CurrentStateAudit> {
   const schema = source === "ostrom_shadow" ? "ostrom_shadow" : "ostrom";
   const { lanes, agents, runs, checkpoints } = await readCurrentStateRows(tx, schema, null);
-  const [total] = await tx.unsafe<{ count: PgInteger }[]>(`SELECT count(*) AS count FROM ${schema}.run`);
   return projectCurrentState({
     lanes: lanes.map((row) => laneFromRow({ ...row, priorityRank: safeInteger(row.priorityRank) })),
     agents: agents.map(agentFromRow),
     runs: runs.map((row) => runFromRow({ ...row, failureCount: safeInteger(row.failureCount) })),
-    totalRunCount: safeInteger(total?.count),
     decisions: decisions.map(decisionFromRow),
     checkpoints: checkpoints.map(checkpointFromRow),
   }, now);

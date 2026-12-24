@@ -226,6 +226,44 @@ test("Semon supports the released fact schema without billed USD or an as-of tim
   assert.equal((await source.getSnapshot("uid")).status, "not_found");
 });
 
+test("refresh resolves a shared identity once and skips a run reassigned during the lookup", async (t) => {
+  const store = PlatformStore.open(":memory:");
+  t.after(() => store.close());
+  const worker = store.upsertAgent({ id: "worker", role: "worker", hostId: "east", connectorKind: "t3",
+    externalRef: "thread", label: "Worker", status: "idle" });
+  const identity = { originNamespace: "east", nativeHarness: "codex", nativeSessionId: "native" };
+  const now = "2026-11-27T13:00:00Z";
+  const input = { agentId: worker.id, hostId: worker.hostId, connectorKind: "t3",
+    status: "completed", startedAt: now, completedAt: now } as const;
+  for (const id of ["a", "b", "moved"]) {
+    store.upsertRun({ ...input, id, externalRunRef: id, semonIdentity: identity });
+  }
+  for (const id of ["c", "d"]) store.upsertRun({ ...input, id, externalRunRef: id, semonSessionUid: "shared" });
+  store.upsertRun({ ...input, id: "unlinked", externalRunRef: "native" });
+  assert.deepEqual(store.listSemonRefreshTargets(), {
+    uids: ["shared"], unlinked: [{ identity, runIds: ["a", "b", "moved"] }],
+  });
+  let resolutions = 0;
+  let snapshots = 0;
+  const source = new SemonCliSpendSource("semon", async (_bin, args) => {
+    if (args[1] === "schema") return JSON.stringify(schema({ dim_session: dimColumns }, { fact_session: factColumns }));
+    if (args[2]?.includes("dim_session")) {
+      resolutions++;
+      store.upsertRun({ ...input, id: "moved", externalRunRef: "other" });
+      return JSON.stringify({ truncated: false, rows: [["shared"]] });
+    }
+    snapshots++;
+    return JSON.stringify({ truncated: false, rows: [[1, 2, 0, 0, 0, 3, null, true, null, null, null]] });
+  });
+  await refreshSpendSnapshots(store, source, new AbortController().signal);
+  assert.deepEqual([resolutions, snapshots], [1, 1]);
+  assert.deepEqual(store.listRuns().map((item) => item.semonSessionUid), ["shared", "shared", "shared", "shared", null, null]);
+  const summary = store.summarizeSpend({ scopeKind: "team", scopeId: null, period: "daily", source: "semon" }, now);
+  assert.equal(summary.sessionCount, 1);
+  assert.equal(summary.preferredUsd, 3);
+  assert.equal(summary.unlinkedRunCount, 2);
+});
+
 test("refresh links only exact native identities and skips a bad UID before a valid session", async (t) => {
   const store = PlatformStore.open(":memory:");
   t.after(() => store.close());

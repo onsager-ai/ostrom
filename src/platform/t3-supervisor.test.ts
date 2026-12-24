@@ -28,7 +28,7 @@ type Rpc = { id: number; method: string; params: {
     allProjects?: boolean; includeSubagents?: boolean; limit?: number; settled?: boolean; statuses?: string[];
   };
 } };
-type FixtureRun = { runId: string; status: string; startedAt: string; completedAt: string; model: string };
+type FixtureRun = { runId: string; status: string; startedAt: string; completedAt: string | null; model: string };
 
 function idleThread(threadId: string, latestRunId: string | null = "run") {
   return { threadId, title: threadId, status: "idle", settled: false, latestRunId,
@@ -48,7 +48,7 @@ async function mockHost(id: string, options: { deny?: number; polling?: boolean;
   const listRequests: Rpc["params"]["arguments"][] = [];
   let requests = 0;
   let threadReads = 0;
-  let settledRuns: FixtureRun[] | undefined;
+  let recentRuns: FixtureRun[] | undefined;
   let threadReadFailure: "structured" | "text" | "transient" | undefined;
   let nextEnvironment: Promise<void> | undefined;
   let runStatus = "waiting";
@@ -99,9 +99,11 @@ async function mockHost(id: string, options: { deny?: number; polling?: boolean;
         result = { events: [], cursor: cursor(), truncated: truncated(rpc.params.cursor), hasMore: false, nextPollMs: 200 };
       } else {
         let data: unknown;
-        const thread = { threadId: "thread", title: id, status: settledRuns?.[0]?.status ?? runStatus,
-          settled: settledRuns !== undefined, latestRunId: settledRuns?.[0]?.runId ?? "run",
-          relationshipToParent: null, updatedAt: later, activeRunId: settledRuns || runStatus === "completed" ? null : "run",
+        const latest = recentRuns?.[0];
+        const settled = latest != null && latest.completedAt !== null;
+        const thread = { threadId: "thread", title: id, status: latest?.status ?? runStatus,
+          settled, latestRunId: latest?.runId ?? "run",
+          relationshipToParent: null, updatedAt: later, activeRunId: settled || runStatus === "completed" ? null : latest?.runId ?? "run",
           pendingRequestCount: pending.size };
         switch (name) {
           case "t3_environment_read":
@@ -149,7 +151,7 @@ async function mockHost(id: string, options: { deny?: number; polling?: boolean;
               }] };
               break;
             }
-            data = { thread, recentRuns: settledRuns ?? [{ runId: "run", status: runStatus, startedAt: time,
+            data = { thread, recentRuns: recentRuns ?? [{ runId: "run", status: runStatus, startedAt: time,
               completedAt: runStatus === "completed" ? later : null, model: "test" }] };
             break;
           case "t3_pending_request":
@@ -193,8 +195,8 @@ async function mockHost(id: string, options: { deny?: number; polling?: boolean;
     pending,
     setStatus: (status: string) => { runStatus = status; },
     setPrState: (state: string) => { prState = state; },
-    setSettledRuns: (runs: FixtureRun[]) => {
-      settledRuns = runs;
+    setRecentRuns: (runs: FixtureRun[]) => {
+      recentRuns = runs;
       pending.clear();
       watching = false;
     },
@@ -278,10 +280,10 @@ test("reconciles separate hosts, projects live milestones, and rebuilds after bo
     east.emit({ ...envelope("resolved"), type: "thread.input_resolved", kind: "user_input", requestId: "input", resolution: "resolved" });
     await eventually(() => !store.listOpenT3Waits("east").some((wait) => wait.requestId === "input"));
     east.pending.clear();
-    east.setStatus("completed");
     east.emit({ ...envelope("settled"), type: "thread.run_settled", runId: "run", outcome: "completed" });
     await eventually(() => store.listRuns().find((item) => item.id === run.id)?.status === "completed");
     assert.deepEqual(store.listOpenT3Waits("east"), []);
+    east.setStatus("completed");
     east.emit({ ...envelope("woke"), type: "pr.watch_wake", pullRequests: [prKey],
       outcome: "completed", summary: "Checks passed", watchEnded: true });
     await eventually(() => store.listT3ThreadPrs("east").some((pr) => pr.lastWakeSummary === "Checks passed"));
@@ -398,12 +400,12 @@ test("reconciles newly settled runs after downtime", async () => {
       completedAt: "2026-11-27T01:" + minute + ":01.000Z", model: "test",
     });
     const first = run("initial-success", "completed", "01");
-    mock.setSettledRuns([first]);
+    mock.setRecentRuns([first]);
     const initial = await reconcileT3HostOnce(client, store, mock.host);
     assert.equal(initial.partialCoverage, false);
     assert.deepEqual(store.listRuns().map((item) => item.externalRunRef), [first.runId]);
     const [failedFirst, failedSecond] = [run("failed-first", "failed", "05"), run("failed-second", "failed", "07")];
-    mock.setSettledRuns([failedSecond, failedFirst, first]);
+    mock.setRecentRuns([failedSecond, failedFirst, first]);
     await reconcileT3HostOnce(client, store, mock.host);
     assert.equal(mock.threadReads, 2);
     assert.equal(store.listRuns().filter((item) => item.status === "failed").length, 2);
@@ -415,6 +417,74 @@ test("reconciles newly settled runs after downtime", async () => {
     store.close();
     await mock.close();
   }
+});
+
+test("retains live runs, known closures and trailing failure evidence from mixed T3 history", async (t) => {
+  const mock = await mockHost("mixed-history");
+  const store = PlatformStore.open(":memory:");
+  t.after(async () => {
+    store.close();
+    await mock.close();
+  });
+  const client = new T3McpClient(mock.host, "fixture");
+  const observedAt = "2026-11-27T01:10:00.000Z";
+  const reconcile = () => reconcileT3HostOnce(client, store, mock.host, { now: () => new Date(observedAt) });
+  const run = (runId: string, status: string, minute: string, open = false): FixtureRun => ({
+    runId, status, model: "test", startedAt: `2026-11-27T01:${minute}:00.000Z`,
+    completedAt: open ? null : `2026-11-27T01:${minute}:01.000Z`,
+  });
+  const recorded = () => new Map(store.listRuns().map((item) => [item.externalRunRef, item]));
+  mock.setRecentRuns([run("old-open", "running", "01", true), run("missing-open", "running", "00", true)]);
+  await reconcile();
+  assert.equal(store.listLiveRuns().length, 2);
+
+  const active = run("active", "running", "09", true);
+  const oldOpen = run("old-open", "cancelled", "01");
+  const reset = run("reset", "completed", "05");
+  const firstFailure = run("first-failure", "failed", "06");
+  const secondFailure = run("second-failure", "failed", "07");
+  const thirdFailure = run("third-failure", "failed", "08");
+  mock.setRecentRuns([active, firstFailure, run("old-failure", "failed", "03"), reset, thirdFailure, secondFailure,
+    run("old-success", "completed", "02"), oldOpen]);
+  await reconcile();
+  await reconcile();
+  const rows = recorded();
+  assert.deepEqual([...rows.keys()].sort(), ["active", "first-failure", "missing-open", "old-open", "reset", "second-failure", "third-failure"]);
+  assert.deepEqual(store.listLiveRuns().map((item) => item.externalRunRef), ["active"]);
+  assert.equal(rows.get("old-open")?.status, "cancelled");
+  assert.equal(rows.get("old-open")?.completedAt, oldOpen.completedAt);
+  assert.equal(rows.get("missing-open")?.status, "interrupted");
+  assert.equal(rows.get("missing-open")?.completedAt, observedAt);
+
+  const { events } = evaluatePolicyAndHealth(store, { now: observedAt });
+  assert.deepEqual(events.map((event) => event.ruleCode), ["two_failure_stop"]);
+  assert.deepEqual(events[0]?.detail, { agentId: rows.get("active")?.agentId,
+    runIds: [rows.get("first-failure")?.id, rows.get("second-failure")?.id] });
+
+  mock.setRecentRuns([run("active", "completed", "09"), thirdFailure, secondFailure, firstFailure, reset]);
+  await reconcile();
+  evaluatePolicyAndHealth(store, { now: observedAt });
+  assert(!store.listOpenPolicyEvents().some((event) => event.ruleCode === "two_failure_stop"));
+  assert.equal(recorded().size, rows.size);
+});
+
+test("reconciliation retains missing attribution inside an enabled budget window", async (t) => {
+  const mock = await mockHost("budget-history");
+  const store = PlatformStore.open(":memory:");
+  t.after(async () => {
+    store.close();
+    await mock.close();
+  });
+  store.upsertBudget({ scopeKind: "team", period: "daily", capUsd: 10, warnPct: 80, spendSource: "semon" });
+  const settled = (runId: string, startedAt: string) =>
+    ({ runId, status: "completed", startedAt, completedAt: startedAt, model: "test" });
+  mock.setRecentRuns([settled("latest", time), settled("unlinked", "2026-11-27T00:00:00Z"),
+    settled("yesterday", "2026-11-26T23:59:59Z")]);
+  await reconcileT3HostOnce(new T3McpClient(mock.host, "fixture"), store, mock.host, { now: () => new Date(later) });
+  assert.deepEqual(store.listRuns().map((run) => run.externalRunRef).sort(), ["latest", "unlinked"]);
+  const spend = store.summarizeSpend({ scopeKind: "team", scopeId: null, period: "daily", source: "semon" }, later);
+  assert.equal(spend.unlinkedRunCount, 2);
+  assert.equal(spend.incompleteRunCount, 2);
 });
 
 test("covers unsettled threads and recent settlements when settled history exceeds the page limit", async () => {
