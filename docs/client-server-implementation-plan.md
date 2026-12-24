@@ -69,8 +69,8 @@ The owner retains administration. These responsibilities alone never
 confer an unspecified operation. Before enabling role permissions, enumerate
 each role's allowed actions and resource scopes in code. Deny unlisted
 pairs and show the effective list and its sources in `whoami`.
-Resolve the current role, tenant and
-target from server records. A caller cannot select a role or a scope.
+Resolve the current role, tenant and target from server records. A caller
+cannot select a role or a scope.
 
 For each action on a specific resource, apply the same rule in combined
 mode, HTTP and MCP. Require an active enrollment and a key scoped for
@@ -88,11 +88,14 @@ process with its key could exercise the grant. The limit reduces the number
 of exposed identities. It cannot establish who used a copied key.
 
 **Example.** The owner authorizes the chief of staff to approve deployments
-for one service for seven days. Preview the named recipient, exact service,
-action, UTC expiry and any blocking hold before confirming. A key already
-eligible for that approval can use the grant immediately. A status-only
-key stays limited. Show that distinction on grant creation and in
-`whoami`. Never pass the owner's key to the recipient. Deny approvals
+for one service for seven days. Preview the named enrollment, exact service,
+action, UTC expiry, remaining duration and all blockers before confirming.
+If no eligible key exists, stop with `no_eligible_key_enrolled`. Only the
+operator can enroll an eligible key under the shared account limit above.
+After the pilot, the operator specifies the action and resource at enrollment.
+Changing that ceiling requires replacement before creating a grant.
+Recheck the preview at creation. Reject held or execution-triggering
+targets. Never pass the owner's key to the recipient. Deny approvals
 for other services, execution, retries and further delegation. If approval
 automatically starts a deployment, exclude that path from this grant.
 Classify decision kinds by their downstream effects before enabling them.
@@ -109,6 +112,36 @@ uses server time and takes effect at the stated instant, even on open
 connections. Record the actor, key ID, action, resource, outcome and
 authorizing role or grant ID in the audit trail. Never log bearer values.
 
+**Recipient view.** For each visible grant, `whoami` reports its ID,
+`usable_by_current_key` and `blocked_reasons`. A grant is active only
+while unrevoked and `server_time < expires_at`. Explain a denied action
+using the same reason in text, JSON and MCP. Disclose only records the
+caller may view. Check tenant scope before reporting any target details.
+
+| Denial reason | Guidance |
+| --- | --- |
+| `key_scope_insufficient` | Identify the current credential ID and grant ID. Ask the operator to check eligibility. A routine key cannot use the grant. |
+| `blocked_by_hold` | Identify the visible hold. Wait for release. A second grant cannot override it. |
+| `action_not_delegated` or `target_out_of_scope` | Show the caller's permitted actions and resources. Correct the request. |
+| `tenant_mismatch` | Show only the caller's tenant. Reveal nothing about the target or its existence. |
+| `grant_expired` or `grant_revoked` | Show expiry and server time in UTC or the recorded revocation cause. Report remaining access separately. |
+
+**Lost replies.** Use the write outcomes in section 2 for grant creation,
+revocation and delegated approval. Keep the operation key before sending.
+Scope receipts to tenant, authenticated actor, operation and idempotency key. Commit
+the receipt with the change and audit. An authorized replay of an identical
+request returns the original result without a second mutation. Reject changed
+content. On an uncertain result, look up the receipt first. The original
+actor with current receipt-read access can confirm a prior approval after
+grant expiry. Without that access, refer the key to the operator. A new
+write still needs current authority, including when a prior attempt never
+committed. Never retry automatically.
+
+Revoking an inactive grant returns `already_revoked` or `already_expired`.
+Recompute access even on replay. List any other grant or role still
+permitting the **same action on the same resource** and how the owner
+can revoke each remaining grant. Show unrelated routine rights separately.
+
 **Proposed storage.** The current roster describes responsibility. It
 cannot establish who temporarily authorized a specific action or when
 that authority ended. Check existing durable records before adding one
@@ -118,7 +151,9 @@ Use a stable operator identity for the grantor, the recipient's immutable
 enrollment for the grantee and a tenant-qualified resource ID for scope.
 Verify that the database enforces the same tenant for both principals
 and the resource. Keep the owner approval reference, revoking actor and
-reason in the audit record linked by grant ID. Derive expiry from server
+reason (owner revocation, role change, reassignment or replacement)
+in the audit record linked by grant ID. Use that record for grant history
+and denial explanations. Derive expiry from server
 time. Add fields only for information the existing records cannot enforce
 or reconstruct. A lane-created decision alone cannot confer a grant.
 Grant creation and revocation must commit with their audit records.
@@ -131,7 +166,12 @@ and after a grant. Check the exact expiry boundary, a concurrent revocation,
 a held target, another tenant, role loss and replacement. Verify the
 recorded authority and that no job starts, including after delayed claim
 processing. Repeat with a routine key and a copied eligible key. A copy
-can use the same active grants.
+can use the same active grants. Revoke one of two overlapping grants and
+check the displayed remaining access against the next action's audit.
+Drop replies to grant creation and approval, then reconcile after expiry.
+Verify one grant, one approval and no duplicate audit or side effect.
+Repeat with an uncommitted approval and expect `grant_expired` on retry
+when that grant was the only authority.
 
 ### What the code establishes about thread identity
 
@@ -200,12 +240,18 @@ Use readable text by default and structured output with `--json`. Keep
    a privileged lane and a mismatch with the roster. Do not require hand
    editing identifiers, groups, directory modes or a sessions file. Provide
    operator-only `session enroll`, `session list` and `session revoke`.
-   At startup and in `session list`, show the nonsecret binding ID, lane,
-   agent, native reference and endpoint together. Replacing a live binding
-   requires `--replace BINDING_ID`. Reject a stale ID if the binding changed
+   In operator startup, enrollment, list and revocation output, correlate
+   each binding ID with its nonsecret `credential_id`, `key_scope`, lane,
+   agent, native reference and endpoint. An empty startup lists no keys.
+   Before replacement or revocation, preview the affected binding and
+   list any grants that will end without transferring. Replacement requires `--replace BINDING_ID`. Reject a stale ID if the binding changed
    after preview. Name invalid fields and expected values without secrets.
 2. **Verify.** `ostrom whoami` shows the credential ID, binding ID, lane,
-   authority, source and freshness. Always report `can_write` and the reason.
+   key scope, source and freshness. Report `can_write` with its reason and
+   enumerate effective `allowed_actions` by resource. The pilot's only
+   possible write is `checkpoint.status.add`. Set `identity_assurance` to
+   `enrolled_key_only` for a valid pilot key. Reserve `verified_t3_thread`
+   for the separately proven invocation path.
    Distinguish read-only mode, pause, reassignment, revocation and missing
    enrollment. Report thread proof separately. A valid limited key can
    authorize a status update without proving which thread presented it.
@@ -219,14 +265,15 @@ Use readable text by default and structured output with `--json`. Keep
    Preserve existing cross-lane coordination in production. A change to
    those read permissions needs a Coordinator or owner decision before pilot.
 4. **Write.** `checkpoint add --kind status` accepts content and an optional
-   `--idempotency-key`. Generate the key before sending if omitted. Reject
+   `--idempotency-key`. The CLI generates a key before sending if omitted.
+   The MCP caller supplies `idempotency_key` to `checkpoint_add` so it
+   retains the key even if the entire tool response is lost. Reject
    identity overrides. Revalidate the binding and active owner in
    the write transaction. Preserve checkpoint validation and audit. Return
    the committed checkpoint ID and resolved lane. Read it back by ID.
 5. **Reconcile.** A missing response after sending can mean the write
    committed. Return the operation key and the appropriate readback action,
-   either `checkpoint list --idempotency-key KEY --limit 1` or its MCP
-   equivalent. An empty result may mean a write is in flight. An authorized
+   either the CLI command or MCP action below. An empty result may mean a write is in flight. An authorized
    caller may manually resubmit the exact payload with the **same** key.
    Never automatically resend or generate a new key for recovery. If revoked,
    hand the operation key to the successor or operator, never the API key.
@@ -247,15 +294,18 @@ checkpoint and success audit together. A failed transaction leaves none.
 ### Proposed outcomes for the limited checkpoint operation
 
 CLI JSON and MCP return `write_state`, `error_code`, `idempotency_key`
-and `reconcile_action`. Use the active channel for instructions. An MCP
-caller needs a tool action it can use without shell access. The proposed
-exit codes below apply only to the new CLI path.
+and `reconcile_action`. On exits 5 and 6 default CLI text must print the
+actual key and the complete readback command with that key substituted,
+for example `ostrom checkpoint list --idempotency-key op_42 --limit 1`. MCP returns a structured
+`reconcile_action` using the same key, for example
+`{"tool":"checkpoint_list","args":{"idempotency_key":"op_42","limit":1}}`.
+These are proposed extensions to [the existing tools](../src/platform/capabilities.ts).
 
 | CLI exit | Write state | Error code | Caller guidance |
 | --- | --- | --- | --- |
 | 0 | `committed` | None | Return lane, checkpoint ID, original author and replay indicator |
 | 2 | `not_written` | `validation_error` | Identify the field to fix |
-| 3 | `not_written` | `access_denied` | Explain the denial and how to recheck enrollment |
+| 3 | `not_written` | `access_denied` | Give the specific `denial_reason` and next action below |
 | 4 | `not_written` | `unavailable_not_sent` | Connection or handshake failed before sending began |
 | 5 | `unknown` | `unconfirmed` | Look up the operation key before taking further action |
 | 6 | `not_written` | `idempotency_conflict` | New content rejected. Look up the original by key |
@@ -264,9 +314,18 @@ Once request bytes may have entered the transport, a timeout or reset
 without a definitive response means `unknown`. Report `unavailable_not_sent`
 only when the caller knows no request bytes were sent.
 
+For `scope_insufficient`, show permitted actions. For `lane_mismatch`,
+show only the caller's lane. For `identity_override_denied`, remove the
+override. For `lane_paused`, wait for release. None requires re-enrollment.
+For `enrollment_inactive`, confirm the daemon is reachable, offer
+`whoami` on the current channel and tell the agent to give the operator
+its nonsecret session or last known binding reference and any outstanding
+operation key. Only the operator runs `session enroll`.
+
 ### Replacement and recovery
 
-Revoke the old binding in the same serialized operation that replaces it.
+Both `session revoke` and `session enroll --replace BINDING_ID` atomically
+invalidate the old binding, credential and any attached grants.
 Check the binding on every request, including requests on an open connection.
 Reject new requests and close that session's connections before reporting
 revocation complete. A write ordered before revocation may have committed
@@ -313,8 +372,11 @@ the tested revision, harness version, expected and observed outcomes and
 the CI run or private test record for each case. Keep credentials and
 checkpoint contents out of logs. An unrun case remains open.
 
-1. Change the thread environment and socket path. The same key retains its
-   scope or gets denied. Separately record the copied-key test in section 1.
+1. Change the thread environment to B while using A's key. Expect A's
+   lane and permissions. An explicit conflicting lane or identity override
+   returns exit 3 with `lane_mismatch` or `identity_override_denied`,
+   respectively. A nonexistent socket fails before sending with exit 4.
+   Separately record the copied-key test in section 1.
 2. Race a checkpoint with a pause and a reassignment. Verify the committed
    rows and audit against the order of the transactions.
 3. Hold a connection open across revocation. Attempt a request on it and
@@ -328,7 +390,8 @@ checkpoint contents out of logs. An unrun case remains open.
    write while it is down reports `unavailable_not_sent`. Restart without
    manual cleanup. Verify a second instance cannot take over. Reject both
    old keys before and after re-enrollment, including on direct HTTP where
-   enabled. Show the enrollment action when the daemon is reachable.
+   enabled. After restart verify exit 3 with `enrollment_inactive` and
+   operator handoff guidance for the agent, distinct from exit 4.
 7. Exercise recovery without legacy credentials. Check text, JSON, CLI exit
    codes and MCP results for each outcome, including conflicting content.
    - **7a. Restart.** Drop the reply after commit, kill the daemon, restart,
