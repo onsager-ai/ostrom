@@ -98,6 +98,7 @@ enrollment and revocation of the old binding.
 | --- | --- |
 | Two threads share a provider process | Each sees its own agent, lane, host and thread. Swapping environment variables or supplying the other identity as an argument never changes the result. |
 | Resume a thread under a new provider session | The old channel fails. The new one needs fresh authentication and resolves the same thread only if the roster still agrees. |
+| Replace thread A while thread B stays active | A's old channel stops working. B remains connected with its original identity. A verified read-only session reports the experiment restriction separately from missing proof. |
 | Delegate work or start a child shell | Neither can act as the manager via inherited handles, credentials, direct HTTP, the operator socket or database files. A worker must be separately identified or denied. |
 | Remove the trusted channel or present conflicting evidence | Report unverified identity. Do not guess from the latest run, choose a default lane or fall back to SSH, a token or local storage. |
 
@@ -122,18 +123,22 @@ Use readable text by default and structured output with `--json`. Keep
    a privileged lane and a mismatch with the roster. Do not require hand
    editing identifiers, groups, directory modes or a sessions file. Provide
    operator-only `session enroll`, `session list` and `session revoke`.
-   At startup and in `session list`, show the lane, agent, native reference
-   and endpoint together. Name any invalid field and the expected value or
-   permissions without exposing secrets.
-2. **Verify.** `ostrom whoami` shows the authenticated credential, lane, authority,
-   nonsecret binding ID, source and freshness. Show observation-only or unavailable with a reason
-   when proof is absent. Do not expose secrets. A lane is an assignment,
-   and a run is one attempt. Neither is a session identifier.
+   At startup and in `session list`, show the nonsecret binding ID, lane,
+   agent, native reference and endpoint together. Replacing a live binding
+   requires `--replace BINDING_ID`. Reject a stale ID if the binding changed
+   after preview. Name invalid fields and expected values without secrets.
+2. **Verify.** `ostrom whoami` shows the credential ID, binding ID, lane,
+   authority, source and freshness. Always report `can_write` and the reason.
+   Distinguish read-only mode, pause, reassignment, revocation and missing
+   enrollment. Report thread proof separately. A valid limited key can
+   authorize a status update without proving which thread presented it.
 3. **Read.** Show current lane state and waits. Scope read-only `lane checkin`,
    `checkpoint list --limit N` and `checkpoint show ID` to the verified lane.
    Permit the current owner to follow a predecessor's lane handoff without
    impersonating that predecessor. Keep the original author visible. In
    this synthetic experiment, deny other lanes' reads even by known ID.
+   Reject a conflicting `--lane` or MCP lane argument explicitly. Show the
+   caller's own authorized lane without revealing the requested lane's data.
    Preserve existing cross-lane coordination in production. A change to
    those read permissions needs a Coordinator or owner decision before pilot.
 4. **Write.** `checkpoint add --kind status` accepts content and an optional
@@ -142,35 +147,45 @@ Use readable text by default and structured output with `--json`. Keep
    the write transaction. Preserve checkpoint validation and audit. Return
    the committed checkpoint ID and resolved lane. Read it back by ID.
 5. **Reconcile.** A missing response after sending can mean the write
-   committed. Print the key and an exact readback command. Support
-   `checkpoint list --idempotency-key KEY --limit 1` within the verified lane.
-   A missing result alone cannot prove an in-flight request failed.
-   The same key and payload must resolve to the original checkpoint, even
-   after restart or session replacement. Recheck the current owner's access
-   before returning a receipt. Preserve the original author. Reject reuse
-   with different content. No automatic resends.
+   committed. Return the operation key and the appropriate readback action,
+   either `checkpoint list --idempotency-key KEY --limit 1` or its MCP
+   equivalent. An empty result may mean a write is in flight. An authorized
+   caller may manually resubmit the exact payload with the **same** key.
+   Never automatically resend or generate a new key for recovery. If revoked,
+   hand the operation key to the successor or operator, never the API key.
 
 Existing checkpoint IDs are generated during insertion. A caller that loses
 the response cannot know the ID, and two legitimate summaries can match.
 The existing [checkpoint schema](../src/platform/migrations.ts) permits
 repeated references, so `ref_id` cannot establish uniqueness.
-Require uniqueness on (lane ID, operation key). Keep the original principal
-as author so a successor can reconcile the same operation after a handoff.
+Serialize submissions by (lane ID, operation key). Recheck the current
+owner's authority before returning a receipt. For identical content, return
+the original checkpoint ID, `original_author` and `replayed: true`, including
+after a restart or handoff. The original author is the recorded principal,
+not a claim about who physically used the key. Reject conflicting content.
 Check whether existing durable receipts support that scope, request content
 and result before proposing schema changes. Commit the receipt,
 checkpoint and success audit together. A failed transaction leaves none.
 
-| Result | What the caller should see |
-| --- | --- |
-| Invalid input | The field to correct and confirmation that nothing was written |
-| Paused, revoked or reassigned | Access denied, no write, and how to recheck enrollment |
-| Disconnected before sending | Unavailable, request was never sent |
-| Lost reply after sending | Outcome unknown, operation key and how to reconcile it |
-| Committed | Checkpoint ID, lane and readback command |
+### Proposed outcomes for the limited checkpoint operation
 
-Test invalid input, denied access and a lost reply after sending as three
-distinct nonzero CLI exit codes with corresponding machine-readable errors.
-Reserve “unconfirmed” for a write that may have reached the server.
+CLI JSON and MCP return `write_state`, `error_code`, `idempotency_key`
+and `reconcile_action`. Use the active channel for instructions. An MCP
+caller needs a tool action it can use without shell access. The proposed
+exit codes below apply only to the new CLI path.
+
+| CLI exit | Write state | Error code | Caller guidance |
+| --- | --- | --- | --- |
+| 0 | `committed` | None | Return lane, checkpoint ID, original author and replay indicator |
+| 2 | `not_written` | `validation_error` | Identify the field to fix |
+| 3 | `not_written` | `access_denied` | Explain the denial and how to recheck enrollment |
+| 4 | `not_written` | `unavailable_not_sent` | Connection or handshake failed before sending began |
+| 5 | `unknown` | `unconfirmed` | Look up the operation key before taking further action |
+| 6 | `not_written` | `idempotency_conflict` | New content rejected. Look up the original by key |
+
+Once request bytes may have entered the transport, a timeout or reset
+without a definitive response means `unknown`. Report `unavailable_not_sent`
+only when the caller knows no request bytes were sent.
 
 ### Replacement and recovery
 
@@ -232,15 +247,19 @@ checkpoint contents out of logs. An unrun case remains open.
 5. Attempt to access synthetic daemon state, database, operator socket,
    signing key and legacy tokens as each agent. Verify access is denied even
    when the target exists.
-6. Kill the daemon with `SIGKILL` and restart without manual cleanup. Verify
-   a second instance cannot take over and the old binding cannot write
-   before fresh enrollment.
-7. Run the manager workflow without legacy credentials. Check readable
-   output, JSON and error codes. Drop a reply after commit, restart and
-   replace one session while keeping the other connected during replacement.
-   Have the successor look up the key, read the predecessor's checkpoint
-   and repeat the same request with the same key. Verify one checkpoint,
-   one success audit and unchanged authorship.
+6. Kill the daemon with `SIGKILL`. A fresh write while it is down reports
+   `unavailable_not_sent`. Restart without manual cleanup. Verify a second
+   instance cannot take over and writes require fresh enrollment. Show
+   the enrollment action instead of reporting an unreachable daemon.
+7. Exercise recovery without legacy credentials. Check text, JSON, CLI exit
+   codes and MCP results for each outcome, including conflicting content.
+   - **7a. Restart.** Drop the reply after commit, kill the daemon, restart,
+     re-enroll and reconcile by key. Race two identical resubmissions.
+   - **7b. Handoff.** Replace A without restarting the daemon. B stays
+     connected. Reject A's old key. The successor reads the predecessor's
+     checkpoint and repeats the request with the same operation key.
+   - In both cases verify `replayed: true`, one checkpoint, one success
+     audit and unchanged authorship.
 
 Repeat the same cases remotely only after the local results pass. Record
 the harness used. A native-only result leaves the T3 cases open.
