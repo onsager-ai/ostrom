@@ -36,7 +36,12 @@ The same actions are available under `/v1/duties/`.
 | POST receipt | Enrolled target | `scope`, `revision`, `appliedAt`, `result` equal to `applied` after successful load |
 
 A target retains its last validated settings offline. Ostrom marks that target
-stale. A successful download does not count as application. A receipt records
+stale. A successful download does not count as application. The target can
+finish loading an older revision after a newer one takes effect. Its receipt
+is retained with the real application time and marked stale. The latest
+application time determines the displayed revision. A delayed retry cannot
+move that time backwards, and a superseded revision that never took effect
+cannot be acknowledged. A receipt records
 what the authenticated target reports, without proving enforcement in a
 particular harness. An offline target must withhold advice based on uncertain
 facts. Rollback goes through the same approval and publication steps with

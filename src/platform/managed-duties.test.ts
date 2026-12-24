@@ -95,11 +95,16 @@ test("publication, effective time, target application and reapproved rollback re
   assert.deepEqual(preview.ownershipChanges, []);
   const status = () => data(api("read", "status"));
   assert.equal((await status()).intended, 2);
-  assert.deepEqual((await status()).targets[0], { id: "north", online: false, applied: 1, appliedAt: at("10:00"), stale: true });
+  assert.deepEqual((await status()).targets[0], { id: "north", online: false, applied: 1, appliedAt: at("10:00"),
+    stale: true, receipts: [{ revision: 1, appliedAt: at("10:00") }] });
   assert.match(await (await request("read", "/duties")).text(), /Offline · Stale/);
   clock.now = at("12:05");
-  assert.equal((await api("read", "pull")).status, 403);
-  assert.equal((await api("read", "receipt", r2)).status, 403);
+  for (const who of ["read", "edit", "approve"] as const) {
+    assert.equal((await api(who, "pull")).status, 403);
+    assert.equal((await api(who, "receipt", r2)).status, 403);
+  }
+  assert.equal((await api("read", "approve", { revision: 999 })).status, 403);
+  assert.equal((await api("north", "preview", {})).status, 403);
   assert.equal((await api("south", "receipt", { ...r2, scope: "other" })).status, 403);
   assert.equal((await api("south", "receipt", { ...r2, target: "north" })).status, 400);
   assert.equal((await api("south", "receipt", { ...r2, appliedAt: at("11:59") })).status, 409);
@@ -118,6 +123,8 @@ test("publication, effective time, target application and reapproved rollback re
   clock.now = at("12:10");
   context.coordinators = ["new-desk"];
   assert.equal((await api("south", "pull")).status, 409);
+  assert.equal((await status()).intendedValid, false);
+  assert.match(await (await request("read", "/duties")).text(), /Coordinator binding changed/);
   const restore = await data(api("edit", "rollback", { base: 2, restoreFrom: 1, effectiveAt: at("12:00") }));
   assert.equal(restore.binding, "new-desk");
   assert.equal(restore.revision, 3);
@@ -131,6 +138,9 @@ test("publication, effective time, target application and reapproved rollback re
   assert.equal((await status()).targets[1].stale, true);
   assert.equal((await api("south", "receipt", { ...r2, revision: 3, appliedAt: at("12:09") })).status, 409);
   assert.equal((await api("south", "receipt", { ...r2, revision: 3, appliedAt: at("12:10") })).status, 200);
+  assert.deepEqual((await status()).targets[0].receipts, [
+    { revision: 2, appliedAt: at("12:05") }, { revision: 1, appliedAt: at("10:00") },
+  ]);
   assert.deepEqual((await status()).history.map((r: { revision: number }) => r.revision), [3, 2, 1]);
   assert.deepEqual(context.objectives, original);
 });
@@ -160,4 +170,37 @@ test("managed forms use the same permissions as JSON and preserve history on reo
   assert.equal(status.head, 1);
   assert.equal(status.history[0].publishedBy, "approver");
   assert.equal(status.history[0].editor, "editor");
+});
+
+test("a late offline load is recorded as stale and cannot replace a newer application", async t => {
+  const { api, clock } = fixture(t);
+  await publish(api, 1, false, clock.now);
+  clock.now = at("11:30");
+  await publish(api, 2, true, at("12:00"));
+  clock.now = at("12:05");
+  assert.equal((await data(api("north", "pull"))).revision, 2);
+  clock.now = at("12:10");
+  await publish(api, 3, false, clock.now);
+  clock.now = at("12:15");
+  const late = { scope: "example", revision: 2, result: "applied", appliedAt: at("12:12") };
+  await data(api("north", "receipt", late));
+  const target = async () => (await data(api("read", "status"))).targets[0];
+  assert.equal((await target()).applied, 2);
+  assert.equal((await target()).stale, true);
+  await data(api("north", "receipt", { ...late, revision: 3, appliedAt: at("12:14") }));
+  await data(api("north", "receipt", { ...late, appliedAt: "2030-01-02T12:12:00.000Z" }));
+  assert.equal((await target()).applied, 3);
+  assert.equal((await target()).stale, false);
+  assert.equal((await target()).receipts.length, 2);
+});
+
+test("a scheduled revision superseded before activation cannot be receipted", async t => {
+  const { api, clock } = fixture(t);
+  await publish(api, 1, false, clock.now);
+  await publish(api, 2, true, at("12:00"));
+  await publish(api, 3, false, at("11:00"));
+  clock.now = at("12:10");
+  assert.equal((await api("north", "receipt", {
+    scope: "example", revision: 2, result: "applied", appliedAt: at("12:05"),
+  })).status, 409);
 });

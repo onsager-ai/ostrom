@@ -91,6 +91,14 @@ export function managedDuties(db: DatabaseSync, scope: string, context: () => Du
 
   function execute(actor: DutyPrincipal, action: string, input: unknown = {}) {
     if (!scope || actor.scope !== scope || !actor.actor.trim()) denied();
+    // Reject requests outside the authenticated role before inspecting input
+    // or looking up the proposed revision.
+    const roles = {
+      target: ["pull", "receipt"], reader: ["status", "preview"],
+      editor: ["status", "preview", "draft", "rollback"],
+      approver: ["status", "preview", "approve", "publish"],
+    };
+    if (!Object.hasOwn(roles, actor.role) || !roles[actor.role].includes(action)) denied();
     const now = clock().toISOString().replace(".000Z", "Z");
     const current = context();
     const binding = coordinator(current);
@@ -114,31 +122,36 @@ export function managedDuties(db: DatabaseSync, scope: string, context: () => Du
         const { revision, base, publishedAt, effectiveAt: start } = intended;
         return { scope, revision, base, publishedAt, effectiveAt: start, agents: dutyAgents(intended.enabled) };
       }
-      if (action !== "receipt") denied();
       fields(input, ["scope", "revision", "appliedAt", "result"]);
       if (input.scope !== scope) denied();
       const row = published.find(r => r.revision === input.revision);
-      const appliedAt = timestamp(input.appliedAt);
+      const appliedAt = new Date(timestamp(input.appliedAt)).toISOString().replace(".000Z", "Z");
+      // A target may finish loading a previously downloaded revision after
+      // its successor takes effect. Record that fact without making it current.
       if (!row || input.result !== "applied" || Date.parse(appliedAt) > Date.parse(now) ||
-          published.find(r => effectiveAt(r) <= Date.parse(appliedAt)) !== row) conflict("Revision was not effective");
+          Date.parse(appliedAt) < effectiveAt(row) ||
+          published.some(newer => newer.revision > row.revision && effectiveAt(newer) <= effectiveAt(row))) {
+        conflict("Revision was never effective by the reported application time");
+      }
       const previous = db.prepare("SELECT applied_at FROM duty_receipt WHERE scope=? AND target=? AND revision=?")
         .get(scope, target, row.revision);
-      if (previous && previous.applied_at !== appliedAt) conflict("Conflicting adoption receipt");
+      if (previous && Date.parse(String(previous.applied_at)) !== Date.parse(appliedAt)) conflict("Conflicting adoption receipt");
       if (!previous) db.prepare("INSERT INTO duty_receipt VALUES(?,?,?,?)").run(scope, target, row.revision, appliedAt);
       return { target, revision: row.revision, appliedAt, result: "applied" };
     }
     if (action === "status") {
       fields(input, []);
       const targets = current.targets.map(({ id, online }) => {
-        const receipt = db.prepare(`SELECT revision,applied_at AS appliedAt FROM duty_receipt
-          WHERE scope=? AND target=? ORDER BY revision DESC LIMIT 1`).get(scope, id);
-        return { id, online, applied: receipt?.revision ?? null, appliedAt: receipt?.appliedAt ?? null,
+        const receipts = db.prepare(`SELECT revision,applied_at AS appliedAt FROM duty_receipt
+          WHERE scope=? AND target=? ORDER BY julianday(applied_at) DESC, revision DESC`).all(scope, id);
+        const receipt = receipts[0];
+        return { id, online, receipts, applied: receipt?.revision ?? null, appliedAt: receipt?.appliedAt ?? null,
           stale: !online || !intended || !valid(intended) || receipt?.revision !== intended.revision };
       });
-      return { scope, head, intended: intended?.revision ?? null, binding, history, targets, now };
+      return { scope, head, intended: intended?.revision ?? null, intendedValid: !!intended && valid(intended),
+        binding, history, targets, now };
     }
     if (action === "draft" || action === "rollback") {
-      if (actor.role !== "editor") denied();
       fields(input, ["base", "effectiveAt", action === "draft" ? "enabled" : "restoreFrom"]);
       if (input.base !== head) conflict("Reload the latest publication");
       const prior = action === "rollback" ? published.find(r => r.revision === input.restoreFrom) : undefined;
@@ -153,7 +166,6 @@ export function managedDuties(db: DatabaseSync, scope: string, context: () => Du
     const row = history.find(r => r.revision === input.revision);
     if (!row) bad("Unknown duty revision");
     if (action === "approve" || action === "publish") {
-      if (actor.role !== "approver") denied();
       if (!valid(row) || row.base !== head || row.publishedAt) conflict("Binding or base changed. Preview a new revision.");
     }
     if (action === "preview" || action === "approve" || action === "publish") {

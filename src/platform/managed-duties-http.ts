@@ -12,7 +12,7 @@ const escape = (s: unknown) => String(s).replaceAll("&", "&amp;").replaceAll("<"
 function page(service: Service, actor: DutyPrincipal, selected: string | null) {
   const state = service(actor, "status");
   if (!("history" in state) || !state.history) throw new PlatformForbiddenError();
-  const { history, targets, head, intended, scope, binding, now } = state;
+  const { history, targets, head, intended, intendedValid, scope, binding, now } = state;
   const row = selected ? history.find(r => r.revision === Number(selected)) : history[0];
   if (selected && !row) throw new PlatformValidationError("Unknown revision");
   const preview = row && service(actor, "preview", { revision: row.revision });
@@ -41,7 +41,8 @@ function page(service: Service, actor: DutyPrincipal, selected: string | null) {
     button,select,input{font:inherit;max-width:100%;padding:.55rem;border-radius:6px;border:1px solid #869ba9}
     button{background:#095967;color:white;border:0;cursor:pointer}label,input,select{display:block;margin:.4rem 0}input{width:100%}
     </style><main><header>${escape(scope)} · ${escape(actor.role)}<h1>Coordinator duties</h1>
-    <p>Intended now · ${intended ? "R" + intended : "None"} &nbsp; Latest publication · ${head ? "R" + head : "None"}</p></header>
+    <p>Intended now · ${intended ? "R" + intended : "None"} &nbsp; Latest publication · ${head ? "R" + head : "None"}</p>
+    ${intended && !intendedValid ? "<p>Coordinator binding changed or unresolved. Publication unavailable until a new revision is approved and published.</p>" : ""}</header>
     ${edit ? `<section><h2>Edit responsibility</h2><form action="/duties/draft" method="post">${base}
       <label>Advisory duty<select name="enabled"><option value="true">Triage overdue objectives</option>
       <option value="false">No overdue triage</option></select></label>${time}<button>Create draft and preview</button></form></section>` : ""}
@@ -81,7 +82,7 @@ export function dutyHandler(service: Service, authenticate: (request: Request) =
       }
       const origin = request.headers.get("origin");
       if ((form || origin !== null) && origin !== url.origin) throw new PlatformForbiddenError();
-      const type = request.headers.get("content-type")?.split(";")[0];
+      const type = request.headers.get("content-type")?.split(";")[0]?.trim().toLowerCase();
       if (!form) {
         if (type !== "application/json") return json({ error: "Expected JSON" }, 415);
         return json(service(actor, action, await request.json()));
