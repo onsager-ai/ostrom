@@ -32,7 +32,7 @@ separate from the verified credential ID. Never log the key itself.
 | --- | --- |
 | Identity and routine reads | Return the credential's scope and permitted lane check-in, wait and checkpoint views. Preserve existing approved coordination reads. |
 | Routine progress | Allow an append-only status checkpoint for the bound lane. Treat it as self-reported. It cannot approve, release, wake or trigger another action. Verify downstream consumers before enabling it. |
-| Every other operation | Deny by default. In particular, exclude enrollment, key issuance, owner or lane changes, decisions, impersonated sends, acknowledgments, job execution, retries, deployment and release. Keep privileged actions on their independent operator paths. |
+| Every other operation | Deny by default for routine keys. The first pilot grants no authority over decisions, enrollment, credentials, ownership, sends, acknowledgments, jobs, retries, deployment or release. |
 
 Enforce the allowlist on the server for every transport, including direct
 HTTP. Hiding a CLI or MCP tool only reduces accidental use. Check for other
@@ -54,9 +54,60 @@ actions fail under both keys, including direct API calls. Revoke B and
 verify A still works. This test measures the damage a copied key can do.
 It cannot prove which process used B's key.
 
-### Stronger proof of the calling thread
+### Role permissions and delegation after the routine pilot
 
-### What the code establishes
+Keep role defaults in code. Managers operate in their lanes, workers on
+assigned work, coordinators on routine decisions, fleet operators on
+infrastructure and the chief of staff on organization-wide coordination.
+The owner retains administration. These responsibilities alone never
+confer an unspecified operation. Resolve the current role, tenant and
+target from server records. A caller cannot select a role or a scope.
+
+For each action on a specific resource, apply the same rule in combined
+mode, HTTP and MCP. Require an active enrollment and a key scoped for
+that action and resource. Within that ceiling, allow the action if the
+current role permits it **or** an active grant covers it. Existing route
+restrictions, owner reservations and holds always win. Check again in the
+write transaction. A promotion or grant cannot widen a routine key.
+
+**Example.** The owner authorizes the chief of staff to approve deployments
+for one service for seven days. Preview the named recipient, exact service,
+action, UTC expiry and any blocking hold before confirming. A key already
+eligible for that approval can use the grant immediately. A status-only
+key stays limited. Show that distinction on grant creation and in
+`whoami`. Never pass the owner's key to the recipient. Deny approvals
+for other services, execution, retries and further delegation. If approval
+automatically starts a deployment, exclude that path from this grant.
+
+The first version uses the owner's independent operator path to issue
+and revoke grants. Reject self-grants, nondelegable actions, ambiguous
+targets and missing or past expiry. Show who granted what to whom, when
+it ends, and whether the action is currently available. On revocation,
+explain any access that remains through a role or another grant. Expiry
+uses server time and takes effect at the stated instant, even on open
+connections. Record the actor, key ID, action, resource, outcome and
+authorizing role or grant ID in the audit trail. Never log bearer values.
+
+**Proposed storage.** The current roster describes responsibility. It
+cannot establish who temporarily authorized a specific action or when
+that authority ended. Check existing durable records before adding one
+`permission_grants` table with `id`, `grantor_id`, `grantee_id`,
+`permission`, `scope`, `created_at`, `expires_at` and `revoked_at`.
+Use a stable operator identity for the grantor, the recipient's specific
+enrollment for the grantee and a tenant-qualified resource ID for scope.
+Grant creation and revocation must commit with their audit records.
+Invalidate grants on role loss, reassignment or enrollment replacement
+in the same transaction. A successor or a later return to the role must
+not inherit them. Keep expired and revoked records for attribution.
+
+**Acceptance cases.** Exercise the same synthetic approval before, during
+and after a grant. Check the exact expiry boundary, a concurrent revocation,
+a held target, another tenant, role loss and replacement. Verify the
+recorded authority and that no job starts. Repeat with a routine key and
+a copied eligible key. A copy can use the same active grants. Where
+that exposure is unacceptable, retain the independent operator path.
+
+### What the code establishes about thread identity
 
 | Evidence inspected | Conclusion |
 | --- | --- |
@@ -224,7 +275,7 @@ Changing directory permissions alone cannot revoke open connections.
 If native isolation becomes a separate requirement, first evaluate one
 protected socket with [kernel peer credentials](https://man7.org/linux/man-pages/man7/unix.7.html)
 and an operator-controlled account mapping. Two threads sharing a Unix
-account remain indistinguishable. Exclude delegation until a launcher
+account remain indistinguishable. Exclude worker launches until a launcher
 separates worker credentials, open handles and process access. Test a real
 child and revocation of a running process, not just an unrelated account.
 Defer additional harnesses until one end-to-end workflow passes.
@@ -242,8 +293,8 @@ checkpoint contents out of logs. An unrun case remains open.
    rows and audit against the order of the transactions.
 3. Hold a connection open across revocation. Attempt a request on it and
    from a running child immediately after acknowledgment. Neither may write.
-4. Exercise the actual delegation boundary. A worker is denied manager
-   access or delegation is disabled and the attempted launch is refused.
+4. Exercise the worker boundary. A worker is denied manager access or
+   worker launches are disabled and the attempted launch is refused.
 5. Attempt to access synthetic daemon state, database, operator socket,
    signing key and legacy tokens as each agent. Verify access is denied even
    when the target exists.
