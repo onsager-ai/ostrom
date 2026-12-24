@@ -27,11 +27,11 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           repository: onsager-ai/agent-workbench
-          ref: 6b478345144f25e67478e8e7846cacddb6c23f0d
+          ref: b36ecab0d7551dfe07fd7cee3b21cd33831fefb5
           persist-credentials: false
           path: .awb
       - name: Build standalone CLI and synthetic managed consumer
         working-directory: .awb
-        run: cargo build -p cli --bins --examples
+        run: cargo build --locked -p cli --bins --examples
       - name: Compare both modes and submit the returned target receipt
         run: node --test scripts/managed-duty-integration.test.mjs
