@@ -1,16 +1,60 @@
 # Ostrom client and server implementation plan
 
-**Decision after design review, 24 December 2026.** First prove that Ostrom
-can identify a single long-lived T3 thread. Keep shared T3 sessions
-observation-only on the proposed path until then. No changes to existing
-access, credentials, storage or deployment follow from this design.
+**Owner direction, 24 December 2026.** Minimize impersonation risk while
+allowing threads to share a Unix account. Limit what a stolen credential
+can do. Treat proving which thread used it as a separate question. This
+proposal changes no existing access, credentials, storage or deployment.
 
 The first useful result is a manager asking “Who am I, what lane do I own,
 and can I write?” from two different threads using the same provider.
 Replacing one thread must leave the other working. A successful test with
 two separate Linux users cannot answer that question.
 
-## 1. Identify the caller before choosing the transport
+## 1. Limit the impact of a mistaken or stolen identity
+
+Issue a distinct revocable credential for each enrolled manager thread.
+Reuse the existing token lookup. Bind the credential server-side to the
+tenant, lane and specific enrolled owner (host, environment and thread).
+Reject stale bindings on every request, including after reassignment.
+Revoke the old key on replacement even if the same owner later returns.
+Changing a shell variable or request field must never select another owner.
+
+Prefer a trusted client holding the keys outside agent-readable storage.
+It must select the binding from the authorized session, never from a shell
+argument. If it cannot separate sessions, assume a same-account process may
+use any reachable key. A bearer proves possession. In that case report
+“enrolled key” in `whoami` and audit records, with the claimed thread kept
+separate from the verified credential ID. Never log the key itself.
+
+### Proposed first allowlist
+
+| Agent request | Server behavior |
+| --- | --- |
+| Identity and routine reads | Return the credential's scope and permitted lane check-in, wait and checkpoint views. Preserve existing approved coordination reads. |
+| Routine progress | Allow an append-only status checkpoint for the bound lane. Treat it as self-reported. It cannot approve, release, wake or trigger another action. Verify downstream consumers before enabling it. |
+| Every other operation | Deny by default. In particular, exclude enrollment, key issuance, owner or lane changes, decisions, impersonated sends, acknowledgments, job execution, retries, deployment and release. Keep privileged actions on their independent operator paths. |
+
+Enforce the allowlist on the server for every transport, including direct
+HTTP. Hiding a CLI or MCP tool only reduces accidental use. Check for other
+reachable credentials, operator sockets and database access before claiming
+that this bounds the host's authority. If a shared process can reach a
+privileged path, keep that process read-only until the path is separated.
+
+The [current dispatcher](../src/platform/api.ts) can resolve an owner-host
+credential using caller headers, or resolve a lane credential to the lane's
+current owner. Neither behavior pins a specific enrollment. The existing
+[`lane-write` scope](../src/platform/http-routes.ts) also covers messaging
+and decisions. Do not reuse that whole permission for a status-only key.
+
+**First test with synthetic keys.** Exercise the same request with key A
+and conflicting thread B metadata, then with B's actual fixture key.
+The first cannot act for B. The second can exercise at most B's routine
+permissions and carries B's key ID in its audit record. Verify prohibited
+actions fail under both keys, including direct API calls. Revoke B and
+verify A still works. This test measures the damage a copied key can do.
+It cannot prove which process used B's key.
+
+### Stronger proof of the calling thread
 
 ### What the code establishes
 
@@ -25,7 +69,7 @@ This is a source review of one version and route. No live threads, tokens or
 tool traffic were used. It leaves open whether another supported integration
 can supply the missing evidence.
 
-### Next experiment
+### Optional T3 identity experiment
 
 **Case 0. Establish isolation before sending traffic.** Review the service
 and shell account boundaries, file permissions and listener access rules
@@ -57,11 +101,11 @@ enrollment and revocation of the old binding.
 | Delegate work or start a child shell | Neither can act as the manager via inherited handles, credentials, direct HTTP, the operator socket or database files. A worker must be separately identified or denied. |
 | Remove the trusted channel or present conflicting evidence | Report unverified identity. Do not guess from the latest run, choose a default lane or fall back to SSH, a token or local storage. |
 
-Proceed to section 2 only with recorded evidence that case 0 and every
-case above pass on the tested T3 version. The inspected gateway route
-does not currently demonstrate the candidate mechanism. If T3 lacks the
-interface, document the missing upstream capability and stop. Do not
-substitute a native-only fixture or grant shared T3 sessions writes. Keep
+Claim verified T3 identity only after case 0 and every case above pass
+on the tested T3 version. The inspected gateway route does not currently
+demonstrate the candidate mechanism. If T3 lacks the interface, record
+the gap and stop this experiment. The limited credential workflow below
+can still be evaluated without asserting proof of the calling thread. Keep
 owner-initiated foreground control on the existing verified M4 path. Never
 launch or manipulate foreground T3 sessions from a background loop.
 
@@ -81,7 +125,7 @@ Use readable text by default and structured output with `--json`. Keep
    At startup and in `session list`, show the lane, agent, native reference
    and endpoint together. Name any invalid field and the expected value or
    permissions without exposing secrets.
-2. **Verify.** `ostrom whoami` shows the verified identity, lane, authority,
+2. **Verify.** `ostrom whoami` shows the authenticated credential, lane, authority,
    nonsecret binding ID, source and freshness. Show observation-only or unavailable with a reason
    when proof is absent. Do not expose secrets. A lane is an assignment,
    and a run is one attempt. Neither is a session identifier.
@@ -92,7 +136,7 @@ Use readable text by default and structured output with `--json`. Keep
    this synthetic experiment, deny other lanes' reads even by known ID.
    Preserve existing cross-lane coordination in production. A change to
    those read permissions needs a Coordinator or owner decision before pilot.
-4. **Write.** `checkpoint add` accepts content and an optional
+4. **Write.** `checkpoint add --kind status` accepts content and an optional
    `--idempotency-key`. Generate the key before sending if omitted. Reject
    identity overrides. Revalidate the binding and active owner in
    the write transaction. Preserve checkpoint validation and audit. Return
@@ -177,8 +221,8 @@ the tested revision, harness version, expected and observed outcomes and
 the CI run or private test record for each case. Keep credentials and
 checkpoint contents out of logs. An unrun case remains open.
 
-1. Change the thread environment and socket path. The caller retains its
-   own identity or gets denied. It never gains the other session's identity.
+1. Change the thread environment and socket path. The same key retains its
+   scope or gets denied. Separately record the copied-key test in section 1.
 2. Race a checkpoint with a pause and a reassignment. Verify the committed
    rows and audit against the order of the transactions.
 3. Hold a connection open across revocation. Attempt a request on it and
