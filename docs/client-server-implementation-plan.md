@@ -1,202 +1,185 @@
 # Ostrom client and server implementation plan
 
-Design baseline at `d99b7a6f`. The execution data changes below precede
-the client rollout. Neither plan changes live access or deployment.
+**Decision after design review, 24 December 2026.** First prove that Ostrom
+can identify a single long-lived T3 thread. Keep shared T3 sessions
+observation-only on the proposed path until then. No changes to existing
+access, credentials, storage or deployment follow from this design.
 
-## Execution data ownership
+The first useful result is a manager asking “Who am I, what lane do I own,
+and can I write?” from two different threads using the same provider.
+Replacing one thread must leave the other working. A successful test with
+two separate Linux users cannot answer that question.
 
-An agent performs work in a session. The harness assigns an execution ID
-to each attempt. The attempt can finish while the task is still open. Neither
-a count of attempts nor a completed execution proves that work was delivered.
+## 1. Identify the caller before choosing the transport
 
-| Question | Source |
+### What the code establishes
+
+| Evidence inspected | Conclusion |
 | --- | --- |
-| Who owns the work and what was decided? | Ostrom roster, goals, decisions and checkpoints |
-| Is the session busy or waiting right now? | The client's current harness observation, with freshness |
-| What needs recovery after a restart? | Ostrom's open execution references, waits, cursors, leases and receipts |
-| Which executions happened, what model ran and what did they cost? | Semon history and attributed usage |
+| [Ostrom caller headers](../src/platform/api.ts) and [operator MCP](../src/platform/mcp.ts) at `4d3a0d8f` | `platformCallerHeaders` reads the environment, and the MCP handler captures those headers at creation. They describe a caller. A shell can change them. Existing transport permissions still apply. |
+| [T3 v0.1.17 gateway](https://github.com/pingdotgg/t3code/blob/7d83e0cad934e53da313b1e4e410695d9706669d/apps/server/src/mcp/McpGateway.ts#L221-L253) | T3 selects a route by thread, checks the provider session against the current credential, and tracks revocation. The gateway has useful internal context. |
+| [T3 upstream HTTP request](https://github.com/pingdotgg/t3code/blob/7d83e0cad934e53da313b1e4e410695d9706669d/apps/server/src/mcp/McpGatewayHttp.ts#L148-L204) and [header selection](https://github.com/pingdotgg/t3code/blob/7d83e0cad934e53da313b1e4e410695d9706669d/apps/server/src/mcp/McpGatewayHttp.ts#L30-L40) | The gateway checks upstream session ownership and forwards the body with configured headers, selected protocol headers and an upstream bearer. This path does not give an external Ostrom server a verified thread assertion. |
+| [T3 sender metadata](https://github.com/pingdotgg/t3code/blob/7d83e0cad934e53da313b1e4e410695d9706669d/apps/server/src/mcp/McpInvocationContext.ts#L76-L81) | The sender header names a thread for a linked peer. Accepting that string from an ordinary MCP caller would allow impersonation. |
 
-Semon records [T3 runs](https://github.com/onsager-ai/semon/blob/main/docs/reference/asi-schema.md#L416-L439)
-by source machine and run ID. [Provider turns](https://github.com/onsager-ai/semon/blob/main/docs/reference/asi-schema.md#L101-L133)
-may lack a T3 run link. Never equate a thread with a provider session or
-join a run across machines by its ID alone. A source-local observation is
-useful for control even when historical attribution is missing.
+This is a source review of one version and route. No live threads, tokens or
+tool traffic were used. It leaves open whether another supported integration
+can supply the missing evidence.
 
-### Migration phases
+### Next experiment
 
-1. **Separate current state from history.** Keep the active execution and wait
-   fields in the v1 API. Stop counting stored runs as work items or events.
-   Importing a settled result alone must leave the current revision unchanged
-   in SQLite and PostgreSQL. Settling an open execution must change it.
-2. **Reduce duplicate collection.** Keep the current execution, closure of
-   previously open work, and the evidence needed to detect consecutive
-   failures after downtime. Preserve entries within enabled budget windows,
-   since unlinked attempts affect coverage. Avoid copying unrelated completed
-   history from each T3 detail page. Never delete existing rows during this change.
-3. **Separate cost lookup from execution history.** Resolve outstanding
-   native identities and fetch each linked Semon session once. Keep spend
-   coverage and budget alerts correct when Semon is unavailable. A stale or
-   incomplete response cannot establish zero spend or idle status.
-4. **Move history consumers before retiring storage.** Inventory consumers of
-   `/v1/runs`, failure alerts, budget windows and operator session links.
-   Verify an authorized Semon read covers each historical query by source,
-   lane and time, including missing joins. Compare with retained records
-   before switching callers. Keep the compatibility API and existing rows
-   until recovery, alerting and attribution work without them. No new event
-   history table, destructive migration or dependence on Semon for live reads.
+Use a harness-owned tool invocation with a synthetic roster and no write
+capability. Start at the gateway's existing verified invocation context.
+Determine whether T3 can convey that context to Ostrom over a channel the
+agent cannot call directly or impersonate. If it requires T3 support, record
+the missing interface before implementing a second authentication system.
+Do not turn T3's provider credential into an agent API key.
 
-### What still needs local records
+The trusted side must supply the environment, thread and current session
+binding on each invocation. Resolve the host from the authenticated client
+and the lane and role from the current roster. Treat the PID, caller headers,
+socket path and Semon history as diagnostics only. A provider session can
+change while the thread survives. A replacement thread requires explicit
+enrollment and revocation of the old binding.
 
-| Consumer | Required evidence and retirement condition |
+| Synthetic case | Required observation |
 | --- | --- |
-| Current state, lane detail, health and goal drift | Open executions and wait reasons. Retain the latest observation locally for recovery. |
-| Lane silence | Use source timestamps for settled work. Import time and cost attribution are not activity. |
-| Consecutive failure stop | Retain the most recent reset and failures after it. A restart during a failure streak must preserve the alert. |
-| Spend and budget alerts | Preserve exact session links, earliest in-scope start and missing-link counts until Semon supplies scope and coverage for each budget period. |
-| Run list and operator linking | Keep local lookup by ID for existing callers. Use [Semon for history](platform.md#live-execution-and-history). |
+| Two threads share a provider process | Each sees its own agent, lane, host and thread. Swapping environment variables or supplying the other identity as an argument never changes the result. |
+| Resume a thread under a new provider session | The old channel fails. The new one needs fresh authentication and resolves the same thread only if the roster still agrees. |
+| Delegate work or start a child shell | Neither can act as the manager via inherited handles, credentials, direct HTTP, the operator socket or database files. A worker must be separately identified or denied. |
+| Remove the trusted channel or present conflicting evidence | Report unverified identity. Do not guess from the latest run, choose a default lane or fall back to SSH, a token or local storage. |
 
-A direct swap of the historical endpoint is unsafe today. Semon's T3 fact
-has an origin, thread and run ID but no Ostrom lane ID. The current roster
-alone would assign older work to the wrong owner after a move. Before
-retiring local rows, verify historical ownership intervals, paused lanes,
-cross-machine ID collisions, and incomplete sources on the authorized feed.
+If these cases cannot be demonstrated, stop the T3 write path here. Keep
+owner-initiated foreground control on the existing verified M4 path. Never
+launch or manipulate foreground T3 sessions from a background loop.
 
-## First client deliverable
+## 2. Prove one local manager workflow on disposable SQLite
 
-Two managed sessions on the same machine can run `ostrom whoami` and
-`ostrom checkpoint add`. Each sees its own enrolled identity, even if its
-shell changes `T3CODE_THREAD_ID`. Replacing a session immediately invalidates
-the old one. Run this test first with embedded SQLite and then against a
-remote server backed by disposable PostgreSQL.
+These are proposed behaviors. They are not installed commands. The operator
+uses a separate privileged interface. The agent sees a narrow surface.
 
-## One distribution, three entry points
+1. **Enroll.** The operator selects an observed session and an existing
+   manager. Show the resolved host, harness, thread, lane, current owner and
+   any binding that would be displaced. Reject an ambiguous match, a worker,
+   a privileged lane and a mismatch with the roster. Do not require hand
+   editing identifiers, groups, directory modes or a sessions file.
+2. **Verify.** `ostrom whoami` shows the verified identity, lane, authority,
+   source and freshness. Show observation-only or unavailable with a reason
+   when proof is absent. Do not expose secrets. A lane is an assignment,
+   and a run is one attempt. Neither is a session identifier.
+3. **Read.** Show current lane state and waits. Scope the existing
+   `checkpoint list` and `checkpoint show ID` commands to the verified lane.
+   Permit the current owner to follow a predecessor's lane handoff without
+   impersonating that predecessor. Keep the original author visible. Deny
+   reads for other lanes, including lookup by a known checkpoint ID.
+4. **Write.** `checkpoint add` accepts content and a caller-retained
+   `--idempotency-key`. Reject identity overrides. Revalidate the binding and active owner in
+   the write transaction. Preserve checkpoint validation and audit. Return
+   the committed checkpoint ID and resolved lane. Read it back by ID.
+5. **Reconcile.** A missing response after sending can mean the write
+   committed. Look up the operation key under the authenticated scope.
+   The same key and payload must resolve to the original checkpoint, even
+   after restart. Reject reuse with different content. No automatic resends.
 
-| Proposed command | Starts | Owns |
-| --- | --- | --- |
-| `ostrom start` | Client and server in one process | Local agent socket, embedded application service and SQLite |
-| `ostrom server start` | Server only | Private HTTPS, PostgreSQL, authorization, audit and job claims |
-| `ostrom client start` | Client only | Local agent socket, harness sessions and outbound connection to the paired server |
+Existing checkpoint IDs are generated during insertion. A caller that loses
+the response cannot know the ID, and two legitimate summaries can match.
+The existing [checkpoint schema](../src/platform/migrations.ts) permits
+repeated references, so `ref_id` cannot establish uniqueness.
+Check existing durable receipts for lane, principal, operation key, request
+content and result before proposing schema changes. Commit the receipt,
+checkpoint and success audit together. A failed transaction leaves none.
 
-The CLI and MCP use the same local client. The client calls the application
-service in process or over HTTPS. Both paths use the same authorization
-function. Standalone needs no network listener. Distributed clients keep no
-writable replica. A disconnected client reports unavailable and never silently
-switches to local SQLite or queues an uncertain write.
+| Result | What the caller should see |
+| --- | --- |
+| Invalid input | The field to correct and confirmation that nothing was written |
+| Paused, revoked or reassigned | Access denied, no write, and how to recheck enrollment |
+| Disconnected before sending | Unavailable, request was never sent |
+| Lost reply after sending | Outcome unknown, operation key and how to reconcile it |
+| Committed | Checkpoint ID, lane and readback command |
 
-Keep the existing privileged operator socket separate. Agent processes must
-have no access to that socket, the database files, the client's signing keys
-or legacy manager tokens. Run the daemon and its configuration under a
-separate service identity. Keep existing administrative commands available to
-the operator only. Starting an entry point must not resume held jobs.
+### Replacement and recovery
 
-## Identity and storage
+Revoke the old binding in the same serialized operation that replaces it.
+Reject new requests and close existing connections for that session. A write
+ordered before revocation may have committed and must remain discoverable.
+A write ordered after it must fail. Test both orders, including a pause and
+a move. Keep an unrelated session connected during replacement.
 
-Today `t3AgentId()` includes host, environment and thread. Changing that key
-in place would break existing run, roster and history references. Keep it as
-the existing observation key. Use the lane and its current owner for the
-first manager authorization check. A lane is an assignment, not a permanent
-identity for a person or agent.
+Stop any old managed processes before reusing their isolation boundary.
+Restart the daemon after abrupt termination. Prove there is at most one
+daemon, that stale endpoints cannot be mistaken for live ones, and that
+writes stay disabled until fresh verification. A persistent lock file or an
+old config file alone proves neither liveness nor authorization. Do not
+delete another listener's socket to recover.
 
-Start with the existing roster, agent, run and audit records. Keep live OS
-process references in daemon memory. A run describes one execution. A
-long-lived session may contain many runs. A restart requires a fresh trusted
-binding before writes resume.
+Keep existing observation IDs and historical actor references intact. Use
+the existing roster and in-memory session bindings for the read experiment.
+Introduce durable bindings only if the demonstrated replacement or recovery
+case requires them. Preserve past lane ownership when moving a manager.
 
-When the first session replacement needs continuity across different native
-IDs, add one additive binding table to both stores. Proposed minimum columns
-are `session_id`, `logical_agent_id`, `observed_agent_id`, `bound_at` and
-`revoked_at`. The observed agent supplies host, connector and external
-reference. A new binding receives a fresh session ID. Allow one current
-binding per observed session and one current manager session per logical
-agent initially. Do not infer identities from names or rewrite old runs.
-Revoke the old binding and register its replacement atomically with any
-owner change. Preserve lane history. Keep the agent identifier stable through
-replacement only when the operator explicitly selects the same agent.
+### Why the native experiment is separate
 
-## Implementation order
+The draft Linux experiment used `ostrom start --db PATH --sessions FILE`,
+two isolated native Codex managers, per-session groups and directories, and
+`OSTROM_AGENT_DIR` to locate a socket. It is parked. The daemon and both
+managers had to be provisioned separately. Membership in the socket group
+allowed any member to act for that manager. [Child processes inherit group
+membership](https://man7.org/linux/man-pages/man7/credentials.7.html).
+Changing directory permissions alone cannot revoke open connections.
 
-### 1. Establish where caller identity comes from
+If native isolation becomes a separate requirement, first evaluate one
+protected socket with [kernel peer credentials](https://man7.org/linux/man-pages/man7/unix.7.html)
+and an operator-controlled account mapping. Two threads sharing a Unix
+account remain indistinguishable. Exclude delegation until a launcher
+separates worker credentials, open handles and process access. Test a real
+child and revocation of a running process, not just an unrelated account.
+Defer additional harnesses until one end-to-end workflow passes.
 
-Use two synthetic sessions. On Linux, start with one protected Unix socket per
-isolated session. Only the intended sandbox can reach that endpoint. Test that
-the other sandbox cannot open the socket or read daemon state. Keep inherited
-process IDs for diagnostics. [Linux peer credentials](https://man7.org/linux/man-pages/man7/unix.7.html)
-identify the connecting process, which may be a tool subprocess.
+## 3. Change transport while keeping the same database
 
-For T3, first verify whether the harness can supply an authenticated
-per-thread tool channel that the shell cannot select or forge. Test two
-threads sharing a provider process, a resumed thread, a child shell and a
-delegated worker. A worker must never inherit the manager's authority.
-[Upstream discussion](https://github.com/pingdotgg/t3code/discussions/6715)
-describes the shared Codex process. If T3 cannot supply this channel, keep
-shared T3 sessions observation-only on the new path. Ship the first trusted
-write through an isolated native session instead. A launcher wrapper alone
-does not solve this.
+Keep one distribution and one authorization function. In combined mode
+(`ostrom start`), the client calls the service in process with SQLite and
+needs no network listener. In distributed mode (`ostrom client start` and
+`ostrom server start`), use private HTTPS against the same SQLite service
+first. Keep the operator socket, signing keys and database outside the agent
+sandbox. None of these entry points may start held jobs.
 
-### 2. Complete the local loop
+Evaluate the existing [connector protocol](../src/platform/connector-protocol.ts),
+[daemon](../src/platform/connector-daemon.ts) and [edge](../src/platform/connector-edge.ts).
+Pairing for session control alone grants no agent writes. Bind each request
+to the verified client, current session, method, path and body. Verify
+freshness and reject replay across restarts. A transport replay check and a
+durable checkpoint receipt solve different problems.
 
-Extend `src/platform/ostrom-cli.ts` and `cli-transport.ts` with the combined
-entry point and agent socket. Extract the current checkpoint operation from
-`api.ts` into a small service accepting a verified caller and checkpoint
-content. Implement `whoami` and checkpoint write/readback against
-`PlatformStore`. Reject caller-supplied host, role, lane ownership and thread
-overrides. Recheck active ownership in the write transaction. Preserve
-existing validation, operator-only routes and audit records.
+A compromised client can misrepresent sessions within the authority granted
+to that client. Limit the server's accepted sessions to explicitly enrolled
+principals on the paired tenant and host. Deny another tenant, host,
+unregistered session, expired binding or revoked client. Repeat the same
+local success, denial, revocation, interruption and receipt tests remotely.
+The client has no writable replica and cannot queue uncertain writes.
 
-Acceptance requires correct attribution, denial after pause or reassignment,
-no duplicate process on restart, and no fallback to legacy credentials after
-a denial. Test that direct access to legacy transports is unavailable from
-the pilot sandbox before treating it as isolated.
+## 4. Change storage separately, then consider deployment
 
-### 3. Add the remote path and prove PostgreSQL parity
+Run the same fixtures against disposable PostgreSQL. The existing
+[checkpoint writer](../src/platform/postgres/checkpoints.ts) already locks
+the lane and its owner in `lockOwnedLane`. Retain those locks, check active
+status and include any new binding in the same transaction. Use a consistent
+lock order shared with reassignment and revocation. Demonstrate
+with concurrent transactions that a stale owner cannot commit after the
+move, and that two submissions of one operation produce one receipt.
 
-Reuse the pairing and proof-of-possession code in `connector-daemon.ts`,
-`connector-edge.ts` and `connector-protocol.ts`. Add an explicit narrow
-permission for agent requests. Pairing for session control alone must never
-grant write access. Bind the request to the paired client, session, method,
-path and body with freshness and replay checks. Keep private keys in the
-daemon. The server derives host from the verified client and resolves the
-session against its current roster. A compromised client must not be able to
-assert an agent on another host.
+Before cutover, inventory enabled operations and side effects against the
+deployed collector and main. Prove parity for required reads, inbox, waits,
+goals, decisions, job claims and outbox delivery. Keep the existing writer
+until the replacement can serve them. Use one nonprivileged pilot lane and
+verify the independent operator recovery path before retiring any credential.
 
-Add PostgreSQL coverage for the required pairing, revocation and session
-records. Wire `postgres/checkpoints.ts` into the same operation as SQLite.
-Do not expose a generic database proxy. Run the same success and denial
-fixtures in both modes, including revoked client, mismatched tenant, duplicate
-request, wrong host, expired session and ownership change during a write.
-After a lost response, return an uncertain outcome unless a durable operation
-receipt identifies the result. Do not automatically retry a checkpoint.
+Hosting is a separate decision. Follow the [Fly migration plan](fly-postgres-migration.md)
+for the private shadow reader, equal-revision comparison over 24 hours and
+at least 50 probes, encrypted backups, OAuth restoration and rollback.
+Drain and fence the old writer before switching all writes. Before that
+switch, route reads back if parity fails. After it, fence writes and recover
+the latest acknowledged state. Never resume an outdated SQLite snapshot.
 
-### 4. Expand harness and application coverage
-
-Reuse `t3-orchestrator-adapter.ts` and the owner-verified M4 path for explicit
-T3 control. Preserve the ban on autonomous foreground thread creation.
-Use `src/session/runner.ts` for native Claude and Codex. Expose only verified
-operations per harness, starting with discovery, attach, status and detach.
-Add native launch and resume after isolation tests. Defer other harnesses
-until they demonstrate equivalent session attribution.
-
-Port remaining operations in order of use. Start with roster and current
-state, then inbox and acknowledgments, runs and waits, goals and decisions,
-and finally job claims and outbox delivery. Inventory every enabled route,
-its authority and side effects against the deployed collector branch as well
-as main. Compare behavior using GitHub-hosted CI and synthetic fixtures. A
-missing required operation blocks cutover. Keep one authoritative writer.
-
-### 5. Pilot and cut over
-
-Use one nonprivileged lane and synthetic data first. Verify identity and
-read parity before enabling an isolated write. Retire the shared credential
-for that pilot only after confirming the new path and ruling out bypasses.
-Keep an operator recovery path independent of agent access.
-
-Follow [the Fly migration plan](fly-postgres-migration.md) for the private
-reader, equal-revision comparison over 24 hours and at least 50 probes,
-encrypted backup, OAuth restoration and rollback rehearsal. Drain and fence
-the old writer before enabling PostgreSQL writes. Test one new job and its
-receipt without replaying historical requests.
-
-Before write cutover, route reads back to SQLite if parity fails. After
-cutover, fence writes and recover the latest acknowledged PostgreSQL state
-with a compatible release. Never resume from an outdated SQLite snapshot.
-Fly access is needed for this phase only.
+[Execution history and Semon ownership](execution-data-ownership.md) proceed
+independently. Historical attribution gaps do not require a new client
+protocol or a second store of run events.
