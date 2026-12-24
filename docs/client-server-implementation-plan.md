@@ -99,12 +99,16 @@ checkpoint and success audit together. A failed transaction leaves none.
 ### Replacement and recovery
 
 Revoke the old binding in the same serialized operation that replaces it.
-Reject new requests and close existing connections for that session. A write
+Check the binding on every request, including requests on an open connection.
+Reject new requests and close that session's connections before reporting
+revocation complete. A write
 ordered before revocation may have committed and must remain discoverable.
 A write ordered after it must fail. Test both orders, including a pause and
 a move. Keep an unrelated session connected during replacement.
 
-Stop any old managed processes before reusing their isolation boundary.
+For managed native sessions, the operator stops the old process tree before
+reusing its isolation boundary. Verify denial while the old child is still
+running, so process termination cannot mask a missing authorization check.
 Restart the daemon after abrupt termination. Prove there is at most one
 daemon, that stale endpoints cannot be mistaken for live ones, and that
 writes stay disabled until fresh verification. A persistent lock file or an
@@ -133,6 +137,30 @@ account remain indistinguishable. Exclude delegation until a launcher
 separates worker credentials, open handles and process access. Test a real
 child and revocation of a running process, not just an unrelated account.
 Defer additional harnesses until one end-to-end workflow passes.
+
+### Evidence required before remote transport
+
+Run the following cases with synthetic sessions on embedded SQLite. Record
+the tested revision, harness version, expected and observed outcomes and
+the CI run or private test record for each case. Keep credentials and
+checkpoint contents out of logs. An unrun case remains open.
+
+1. Change the thread environment and socket path. The caller retains its
+   own identity or gets denied. It never gains the other session's identity.
+2. Race a checkpoint with a pause and a reassignment. Verify the committed
+   rows and audit against the order of the transactions.
+3. Hold a connection open across revocation. Attempt a request on it and
+   from a running child immediately after acknowledgment. Neither may write.
+4. Exercise the actual delegation boundary. A worker is denied manager
+   access or delegation is disabled and the attempted launch is refused.
+5. Attempt to access synthetic daemon state, database, operator socket,
+   signing key and legacy tokens as each agent. Verify access is denied even
+   when the target exists.
+6. Crash and restart the daemon. Verify a second instance cannot take over
+   and the old binding cannot write before fresh enrollment.
+
+Repeat the same cases remotely only after the local results pass. Record
+the harness used. A native-only result leaves the T3 cases open.
 
 ## 3. Change transport while keeping the same database
 
