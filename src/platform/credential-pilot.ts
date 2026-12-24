@@ -1,9 +1,9 @@
 // Synthetic, single-tenant pilot. The operator owns this object. Give an agent
 // only its bound call function. Nothing here registers a live route or listener.
 import { randomBytes, randomUUID } from "node:crypto";
-import { mkdtempSync, rmSync } from "node:fs";
+import { lstatSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { basename, join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 
 import { validateCheckpointSenderIdentity } from "./checkpoint-validation.ts";
@@ -82,23 +82,62 @@ function resolveOwner(db: DatabaseSync, lane: string, session: PilotSession) {
     lastSeenAt: String(row.last_seen_at), paused: row.status === "paused" };
 }
 
-export class CredentialPilot {
-  // No path argument. A caller cannot accidentally migrate a real platform DB.
-  readonly #directory = mkdtempSync(join(tmpdir(), "ostrom-credential-pilot-"));
-  readonly #path = join(this.#directory, "synthetic.sqlite");
-  readonly roster = PlatformStore.open(this.#path);
-  readonly #keys = new Map<string, Binding>();
-  #db = new DatabaseSync(this.#path);
+// Only the test operator creates and removes disposable workspaces. A child can
+// reopen one after a crash, but cannot supply a platform database path.
+export function createPilotWorkspace() {
+  const directory = mkdtempSync(join(tmpdir(), "ostrom-credential-pilot-"));
+  const remove = () => rmSync(directory, { recursive: true, force: true });
+  try {
+    const db = new DatabaseSync(join(directory, "synthetic.sqlite"));
+    try { initializePilotReceipts(db); } finally { db.close(); }
+    return { id: basename(directory), remove };
+  } catch (error) {
+    remove();
+    throw error;
+  }
+}
 
-  constructor() {
-    initializePilotReceipts(this.#db);
+export class CredentialPilot {
+  readonly #path: string;
+  readonly roster: PlatformStore;
+  readonly #keys = new Map<string, Binding>();
+  readonly #lease: DatabaseSync;
+  #db: DatabaseSync;
+
+  constructor(workspaceId: string) {
+    if (!/^ostrom-credential-pilot-[a-zA-Z0-9]{6}$/.test(workspaceId)) {
+      throw new PlatformValidationError("Expected a disposable pilot workspace ID");
+    }
+    const directory = join(tmpdir(), workspaceId);
+    this.#path = join(directory, "synthetic.sqlite");
+    if (!lstatSync(directory).isDirectory() || !lstatSync(this.#path).isFile()) {
+      throw new PlatformValidationError("Expected a disposable pilot database");
+    }
+    // A separate SQLite lock dies with the process without blocking roster writes.
+    this.#lease = new DatabaseSync(join(directory, "authority.lock.sqlite"));
+    try {
+      this.#lease.exec("BEGIN EXCLUSIVE");
+      this.#db = new DatabaseSync(this.#path);
+      try {
+        // Check the pilot schema before allowing PlatformStore to migrate anything.
+        this.#db.prepare("SELECT id FROM pilot_status_receipts LIMIT 0").all();
+        this.#db.exec("PRAGMA busy_timeout = 5000");
+        this.roster = PlatformStore.open(this.#path);
+      } catch (error) {
+        this.#db.close();
+        throw error;
+      }
+    } catch (error) {
+      this.#lease.close();
+      throw error;
+    }
   }
 
   close(): void {
     this.#keys.clear();
     this.#db.close();
     this.roster.close();
-    rmSync(this.#directory, { recursive: true, force: true });
+    this.#lease.close();
   }
 
   // The roster stays open. This exercises key invalidation, not process death.
@@ -106,7 +145,7 @@ export class CredentialPilot {
     this.#keys.clear();
     this.#db.close();
     this.#db = new DatabaseSync(this.#path);
-    initializePilotReceipts(this.#db);
+    this.#db.exec("PRAGMA busy_timeout = 5000");
   }
 
   list() {
@@ -149,7 +188,7 @@ export class CredentialPilot {
         result.credential_id = binding.credentialId;
         result.can_write = false;
       }
-      if (name === "checkpoint_add" && result.exitCode !== 0) result.write_state = "not_written";
+      if (name === "checkpoint_add" && result.exitCode !== 0 && result.write_state === undefined) result.write_state = "not_written";
       return result;
     };
     return { session: describe(binding), call };
@@ -212,7 +251,7 @@ export class CredentialPilot {
           latest_status: listPilotStatuses(this.#db, laneId, { limit: 1 })[0] ?? null };
       }
       case "checkpoint_add": {
-        if (typeof args.kind !== "string" || !args.kind.trim()) return invalid("Expected --kind status");
+        if (typeof args.kind !== "string" || !args.kind.trim()) return invalid("Expected kind status");
         if (args.kind !== "status") return { ...denied("scope_insufficient"), allowed_actions };
         if (owner.paused) return denied("lane_paused");
         if (typeof key !== "string" || typeof args.summary !== "string" ||
