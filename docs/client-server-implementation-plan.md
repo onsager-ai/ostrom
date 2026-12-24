@@ -264,11 +264,19 @@ report `SQLITE_BUSY` when submitting synchronously inside the roster's
 pause and move transactions. After commit, explicit resubmission must
 respect the new permissions. The successor still sees just one receipt.
 
-The fixture exchanges test commands and nonsecret IDs only. No bearer
-survives the process boundary for a direct replay test. This leaves open
-the client connection, inherited handles, isolation from privileged state,
-direct HTTP and real harness integration. An empty enrollment list alone
-cannot prove those properties. Keep the remote transport disabled.
+The crash fixture exchanges test commands and nonsecret IDs only. A
+[separate client fixture](../src/platform/credential-pilot-client.fixture.ts)
+passes a disposable bearer through private test IPC. A child without a
+key is denied. An explicit copy allows the same limited calls. Both processes
+must lose access after revocation, and the unreleased key for a second
+lane must stop working when the authority reopens. The test does not
+export any credential into arguments, logs, files or environment variables.
+
+The synthetic processes share a Unix account. A process with direct access
+to SQLite can bypass this handler. The pilot cannot claim protection from
+that process, automatic descriptor isolation or verified T3 identity.
+A remote authority needs separate custody of the database and operator
+state. No live listener or remote transport is enabled by this test.
 
 The following behaviors are the target. These are not installed commands. The operator
 uses a separate privileged interface. The agent sees a narrow surface.
@@ -356,6 +364,7 @@ These are proposed extensions to [the existing tools](../src/platform/capabiliti
 | 2 | `not_written` | `validation_error` | Identify the field to fix |
 | 3 | `not_written` | `access_denied` | Give the specific `denial_reason` and next action below |
 | 4 | `not_written` | `unavailable_not_sent` | Connection or handshake failed before sending began |
+| 4 | `not_written` | `storage_busy` | SQLite refused to begin the transaction. Retry manually with the same key. |
 | 5 | `unknown` | `unconfirmed` | Look up the operation key before taking further action |
 | 6 | `not_written` | `idempotency_conflict` | New content rejected. Look up the original by key |
 

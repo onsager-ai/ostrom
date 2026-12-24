@@ -55,6 +55,7 @@ function guidance(result: PilotResult): string | undefined {
       return "The pilot answered and is reachable. Use whoami on this channel to check enrollment. Give the operator your nonsecret session or last known binding reference and any outstanding operation key. Only the operator can enroll a session.";
   }
   switch (result.error_code) {
+    case "storage_busy": return "No write began. Retry with the same operation key after the current write finishes.";
     case "unavailable_not_sent": return "Check that the pilot service is available before submitting again.";
     case "unconfirmed": return result.write_state === "unknown"
       ? "Look up the operation key before taking further action." : undefined;

@@ -180,23 +180,40 @@ export class CredentialPilot {
     if (displaced) this.revoke(displaced.binding_id);
     this.#keys.set(key, binding);
     const call: PilotCall = (name, args) => {
-      const result = this.#call(key, name, args);
+      const result = this.present(key, name, args);
       if (result.denial_reason === "enrollment_inactive") {
         result.binding_id = binding.bindingId;
         result.credential_id = binding.credentialId;
         result.can_write = false;
       }
-      if (name === "checkpoint_add" && result.exitCode !== 0 && result.write_state === undefined) result.write_state = "not_written";
       return result;
     };
-    return { session: describe(binding), call };
+    // Operator-only copy for the synthetic cross-process test. Serializing
+    // the enrollment or session metadata must never serialize the key.
+    return { session: describe(binding), call, copyFixtureKey: () => key };
+  }
+
+  present(key: string, name: string, args: Record<string, unknown>): PilotResult {
+    const result = this.#call(key, name, args);
+    if (name === "checkpoint_add" && result.exitCode !== 0 && result.write_state === undefined) {
+      result.write_state = "not_written";
+    }
+    return result;
   }
 
   #call(key: string, name: string, args: Record<string, unknown>): PilotResult {
     const b = this.#keys.get(key);
     if (!b) return denied("enrollment_inactive");
     const db = this.#db;
-    db.exec(name === "checkpoint_add" ? "BEGIN IMMEDIATE" : "BEGIN");
+    try {
+      db.exec(name === "checkpoint_add" ? "BEGIN IMMEDIATE" : "BEGIN");
+    } catch (error) {
+      // Only BEGIN can prove contention prevented the write from starting.
+      if (name === "checkpoint_add" && error instanceof Error && "errcode" in error && error.errcode === 5) {
+        return { exitCode: 4, error_code: "storage_busy", write_state: "not_written" };
+      }
+      throw error;
+    }
     try {
       const owner = resolveOwner(db, b.lane, b);
       let result: PilotResult;

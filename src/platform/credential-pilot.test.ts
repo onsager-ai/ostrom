@@ -296,8 +296,11 @@ test("a killed authority releases its lease and queued retries preserve the comm
           if (pending) {
             const idempotency_key = pending;
             pending = undefined;
-            assert.throws(() => old.call("checkpoint_add", { ...status, idempotency_key }),
-              { code: "ERR_SQLITE_ERROR", errcode: 5 });
+            const busy = callPilotTool("checkpoint_add", { ...status, idempotency_key }, old.call);
+            assert.deepEqual(busy.structuredContent, {
+              exitCode: 4, error_code: "storage_busy", write_state: "not_written", idempotency_key,
+            });
+            assert.match(busy.content[0]!.text, /same operation key/);
           }
           return new Date();
         },
@@ -332,6 +335,63 @@ test("a killed authority releases its lease and queued retries preserve the comm
       recovered.close();
     }
   } finally {
+    workspace.remove();
+  }
+});
+
+test("a deliberate key copy crosses processes but cannot extend scope or outlive revocation or restart", async () => {
+  const workspace = createPilotWorkspace();
+  let authority = new CredentialPilot(workspace.id);
+  const client = fork(new URL("./credential-pilot-client.fixture.ts", import.meta.url), {
+    env: { TMPDIR: tmpdir() }, execArgv: [], stdio: ["ignore", "ignore", "inherit", "ipc"],
+  });
+  const exit = once(client, "exit");
+  const requests = on(client, "message", { close: ["exit"] });
+  async function request(target: "client" | "child", name: string, args: Record<string, unknown> = {}, key?: string) {
+    client.send({ target, name, key, args });
+    const message = await requests.next();
+    assert.ok(!message.done, "client exited without sending");
+    const input = message.value[0];
+    assert.equal(input.name, name === "copy" ? "whoami" : name);
+    return authority.present(input.key, input.name, input.args);
+  }
+  try {
+    seedManagers(authority);
+    const initial = authority.enroll(a.threadId, a);
+    const other = authority.enroll(b.threadId, b);
+    const key = initial.copyFixtureKey();
+    assert.ok(!JSON.stringify([initial, authority.list()]).includes(key));
+    assert.equal((await request("client", "whoami", {}, key)).credential_id, initial.session.credential_id);
+    assert.equal((await request("child", "whoami")).denial_reason, "enrollment_inactive");
+    assert.equal((await request("child", "copy")).credential_id, initial.session.credential_id);
+    for (const target of ["client", "child"] as const) {
+      assert.equal((await request(target, "job_claim")).denial_reason, "scope_insufficient");
+      assert.equal((await request(target, "checkpoint_add", { ...status, lane: b.threadId })).denial_reason, "lane_mismatch");
+    }
+    const write = await request("child", "checkpoint_add", status);
+    assert.equal(write.exitCode, 0);
+    assert.equal(write.lane, a.threadId);
+    assert.equal((await request("client", "checkpoint_add", status)).replayed, true);
+    authority.revoke(initial.session.binding_id);
+    for (const target of ["client", "child"] as const) {
+      assert.equal((await request(target, "checkpoint_add", status)).denial_reason, "enrollment_inactive");
+    }
+    assert.equal(other.call("whoami", {}).exitCode, 0);
+    assert.equal((await request("client", "whoami", {}, other.copyFixtureKey())).lane, b.threadId);
+    authority.close();
+    authority = new CredentialPilot(workspace.id);
+    assert.deepEqual(authority.list(), []);
+    assert.equal((await request("client", "whoami")).denial_reason, "enrollment_inactive");
+    const replacement = authority.enroll(a.threadId, a);
+    authority.enroll(b.threadId, b);
+    for (const target of ["client", "child"] as const) {
+      assert.equal((await request(target, "checkpoint_add", status)).denial_reason, "enrollment_inactive");
+    }
+    assert.equal(replacement.call("checkpoint_add", status).checkpoint_id, write.checkpoint_id);
+  } finally {
+    if (client.connected) client.disconnect();
+    await exit;
+    authority.close();
     workspace.remove();
   }
 });
