@@ -231,7 +231,7 @@ test("lost response reconciles through MCP after authority reset without revivin
   assert.equal(fresh.call("checkpoint_add", { ...status, idempotency_key, summary: "Changed" }).exitCode, 6);
 });
 
-test("a killed authority releases its lease and concurrent retries preserve the committed author", async () => {
+test("a killed authority releases its lease and queued retries preserve the committed author", async () => {
   const workspace = createPilotWorkspace();
   const start = () => {
     const child = fork(new URL("./credential-pilot-process.fixture.ts", import.meta.url), [workspace.id], {
@@ -280,15 +280,24 @@ test("a killed authority releases its lease and concurrent retries preserve the 
       assert.equal(one.replayed, true);
       assert.equal(one.author.bindingId, original.binding);
       assert.equal(one.author.credentialId, original.credential);
+    } finally {
+      await stop(restarted);
+    }
 
-      // PlatformStore calls its clock inside each roster write transaction.
-      // Submit from the other process while that transaction owns the writer lock.
+    const recovered = new CredentialPilot(workspace.id);
+    try {
+      assert.deepEqual(recovered.list(), []);
+      const old = recovered.enroll(b.threadId, b);
+      // The clock runs inside the roster transaction. A synchronous write on
+      // the authority connection must hit SQLITE_BUSY, regardless of scheduling.
       let pending: "pause" | "move" | undefined;
       const roster = PlatformStore.open(join(tmpdir(), workspace.id, "synthetic.sqlite"), {
         now: () => {
           if (pending) {
-            restarted.child.send(pending);
+            const idempotency_key = pending;
             pending = undefined;
+            assert.throws(() => old.call("checkpoint_add", { ...status, idempotency_key }),
+              { code: "ERR_SQLITE_ERROR", errcode: 5 });
           }
           return new Date();
         },
@@ -297,23 +306,16 @@ test("a killed authority releases its lease and concurrent retries preserve the 
         pending = "pause";
         roster.updateLane(b.threadId, { status: "paused" });
         assert.equal(pending, undefined);
-        assert.deepEqual(await restarted.next(), { exitCode: 3, reason: "lane_paused", state: "not_written" });
+        assert.equal(old.call("checkpoint_add", { ...status, idempotency_key: "pause" }).denial_reason, "lane_paused");
         roster.updateLane(b.threadId, { status: "active" });
         pending = "move";
         roster.moveLane(b.threadId, { to: "t3:" + [successor.host, successor.environmentId, successor.threadId].join("/") },
           () => ({ thread: b.threadId, environmentId: b.environmentId }));
         assert.equal(pending, undefined);
-        assert.deepEqual(await restarted.next(), { exitCode: 3, reason: "enrollment_inactive", state: "not_written" });
+        assert.equal(old.call("checkpoint_add", { ...status, idempotency_key: "move" }).denial_reason, "enrollment_inactive");
       } finally {
         roster.close();
       }
-    } finally {
-      await stop(restarted);
-    }
-
-    const recovered = new CredentialPilot(workspace.id);
-    try {
-      assert.deepEqual(recovered.list(), []);
       observe(recovered, b.threadId, successor);
       const { call } = recovered.enroll(b.threadId, successor);
       assert.equal((call("checkpoint_list", {}).checkpoints as unknown[]).length, 1);

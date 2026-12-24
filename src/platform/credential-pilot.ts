@@ -121,7 +121,6 @@ export class CredentialPilot {
       try {
         // Check the pilot schema before allowing PlatformStore to migrate anything.
         this.#db.prepare("SELECT id FROM pilot_status_receipts LIMIT 0").all();
-        this.#db.exec("PRAGMA busy_timeout = 5000");
         this.roster = PlatformStore.open(this.#path);
       } catch (error) {
         this.#db.close();
@@ -145,7 +144,6 @@ export class CredentialPilot {
     this.#keys.clear();
     this.#db.close();
     this.#db = new DatabaseSync(this.#path);
-    this.#db.exec("PRAGMA busy_timeout = 5000");
   }
 
   list() {

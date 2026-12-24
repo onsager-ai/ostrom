@@ -259,8 +259,10 @@ itself with `SIGKILL` after the other enrollment commits, before replying.
 An exclusive SQLite transaction on a separate lock file blocks a second
 authority without holding the roster writer lock. The replacement starts
 empty. Two requests submitted before either reply must recover one receipt
-with the first credential's authorship. The operator also submits requests
-during pause and move transactions and checks the successor's readback.
+with the first credential's authorship. A second SQLite connection must
+report `SQLITE_BUSY` when submitting synchronously inside the roster's
+pause and move transactions. After commit, explicit resubmission must
+respect the new permissions. The successor still sees just one receipt.
 
 The fixture exchanges test commands and nonsecret IDs only. No bearer
 survives the process boundary for a direct replay test. This leaves open

@@ -17,13 +17,6 @@ assert.equal(b.call("whoami", {}).can_write, true);
 process.send({ binding: b.session.binding_id, credential: b.session.credential_id });
 process.on("disconnect", () => process.exit(1));
 process.on("message", (command) => {
-  if (command === "pause" || command === "move") {
-    const result = b.call("checkpoint_add", {
-      kind: "status", summary: "Attempt during roster change", idempotency_key: command,
-    });
-    process.send!({ exitCode: result.exitCode, reason: result.denial_reason, state: result.write_state });
-    return;
-  }
   assert.ok(command === "commit" || command === "retry");
   const reply = b.call("checkpoint_add", {
     kind: "status", summary: "Updated the synthetic fixture", idempotency_key: "op_42",
