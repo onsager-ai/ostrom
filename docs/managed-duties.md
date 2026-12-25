@@ -23,6 +23,22 @@ the observations authorized for that target. Changing the service identity
 requires reviewing its enrollment. Never reuse a target ID for a different
 recipient. This integration does not provision identities or change Access.
 
+Access identifies the caller. The host must also supply `currentGrant(actor)`
+from an independent, authoritative local source on each use. Return null
+for unknown, stale, unavailable or ambiguous authority. Each grant binds
+the subject, scope and role to a UTC validity interval and explicit revocation
+status. Human grants include the verified email. The service grant binds
+the Coordinator role to both the enrolled target and current responsible
+party. A partial activity feed cannot establish that role.
+
+After parsing the request and acquiring the journal lock, Ostrom checks
+the grant and assertion expiry. It checks again before commit. A failed
+check rolls back the action and withholds the response data. A delayed
+receipt requires current authority even when the reported application
+predates revocation. A valid late receipt keeps its original application
+time. Before rollout, the operator must demonstrate that revoking access
+blocks a still-unexpired assertion. The CLI has no such source configured.
+
 ## Review and publication
 
 Open `GET /duties` as an editor, choose the advisory duty, and enter a UTC

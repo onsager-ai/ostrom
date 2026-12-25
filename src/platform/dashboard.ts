@@ -21,7 +21,7 @@ import {
 import { dashboardOriginHeader, decisionRequestOrigin, isM4DecisionWritePath, isM4WriteRoute, isOwnerDecisionWrite } from "./m4-control.ts";
 import { createOwnerLogHandler, isOwnerLogPath, ownerLogError } from "./owner-log-api.ts";
 import { dutyHandler } from "./managed-duties-http.ts";
-import type { DutyPrincipal, managedDuties } from "./managed-duties.ts";
+import { permitsDutyUse, type DutyGrant, type DutyPrincipal, type managedDuties } from "./managed-duties.ts";
 import type { SemonOwnerLogOptions } from "./semon-owner-log-client.ts";
 import { recentPath, recentSeenPath } from "./recent.ts";
 import { weeklyPlansPath } from "./weekly-plans.ts";
@@ -70,12 +70,14 @@ export async function startPlatformDashboard({
   ownerLogOptions?: SemonOwnerLogOptions;
   duties?: {
     service: ReturnType<typeof managedDuties>;
+    currentGrant: (actor: string) => DutyGrant | null;
     scope: string;
     reviewers: readonly { sub: string; email: string; role: "reader" | "editor" | "approver" }[];
     target: { access: CloudflareAccessOptions; commonName: string; id: string };
   };
 }) {
   if (duties && (readOnly || !cfAccess || tokenFile !== undefined || !duties.scope.trim() ||
+      typeof duties.currentGrant !== "function" ||
       !duties.target.commonName.trim() || !duties.target.id.trim() ||
       [cfAccess.aud, hayekAccess?.aud].includes(duties.target.access.aud) ||
       new Set(duties.reviewers.map(r => r.sub)).size !== duties.reviewers.length ||
@@ -282,16 +284,19 @@ export async function startPlatformDashboard({
         return send(outgoing, 403, "Forbidden");
       }
       const assertion = incoming.headersDistinct["cf-access-jwt-assertion"];
+      const target = ["/v1/duties/pull", "/v1/duties/context", "/v1/duties/receipt"].includes(pathname);
+      const claims = await (target ? verifyTarget : verifyAccess)(assertion);
+      if (!claims || !claims.exp) return send(outgoing, 403, "Forbidden");
+      const expiresAt = claims.exp * 1000;
+      const clock = (target ? duties.target.access : cfAccess)?.now ?? Date.now;
       let actor: DutyPrincipal;
-      if (["/v1/duties/pull", "/v1/duties/context", "/v1/duties/receipt"].includes(pathname)) {
-        const claims = await verifyTarget(assertion);
-        if (!claims || claims.email || claims.common_name !== duties.target.commonName || origin !== undefined) {
+      if (target) {
+        if (claims.email || claims.common_name !== duties.target.commonName || origin !== undefined) {
           return send(outgoing, 403, "Forbidden");
         }
         actor = { scope: duties.scope, actor: claims.common_name, role: "target", target: duties.target.id };
       } else {
-        const claims = await verifyAccess(assertion);
-        if (!claims || claims.common_name || !claims.email || !claims.sub ||
+        if (claims.common_name || !claims.email || !claims.sub ||
             (incoming.method === "POST" && origin !== publicOrigin.origin)) return send(outgoing, 403, "Forbidden");
         const reviewer = duties.reviewers.find(r => r.sub === claims.sub && r.email === claims.email);
         if (!reviewer) return send(outgoing, 403, "Forbidden");
@@ -312,7 +317,13 @@ export async function startPlatformDashboard({
           headers.set("content-type", incoming.headers["content-type"] ?? "");
           init.body = body;
         }
-        const response = await dutyHandler(duties.service, () => actor)(new Request(publicOrigin.origin + path, init));
+        const handler = dutyHandler((principal, action, input) =>
+          duties.service(principal, action, input, binding => {
+            const grant = duties.currentGrant(principal.actor);
+            const now = clock();
+            return now < expiresAt && permitsDutyUse(grant, principal, claims.email, binding, now);
+          }), () => actor);
+        const response = await handler(new Request(publicOrigin.origin + path, init));
         outgoing.statusCode = response.status;
         response.headers.forEach((value, name) => outgoing.setHeader(name, value));
         outgoing.end(await response.text());

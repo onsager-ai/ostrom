@@ -8,6 +8,22 @@ export type DutyPrincipal =
   | { scope: string; actor: string; role: "editor" | "approver" | "reader" }
   | { scope: string; actor: string; role: "target"; target: string };
 
+// A live lookup by the embedding host, independent of activity telemetry.
+export type DutyGrant = {
+  actor: string; scope: string; validFrom: string; expiresAt: string; revoked: boolean;
+} & ({ role: "reader" | "editor" | "approver"; email: string } |
+  { role: "coordinator"; target: string; binding: string });
+
+export function permitsDutyUse(grant: DutyGrant | null, actor: DutyPrincipal, email: string | undefined,
+  binding: string | null, now: number): boolean {
+  if (!grant || grant.revoked !== false || grant.actor !== actor.actor || grant.scope !== actor.scope ||
+      !isValidUtcIsoTimestamp(grant.validFrom) || !isValidUtcIsoTimestamp(grant.expiresAt) ||
+      !(Date.parse(grant.validFrom) <= now && now < Date.parse(grant.expiresAt))) return false;
+  return actor.role === "target"
+    ? grant.role === "coordinator" && grant.target === actor.target && !!binding && grant.binding === binding
+    : grant.role !== "coordinator" && grant.role === actor.role && !!email && grant.email === email;
+}
+
 export interface ObjectiveFact {
   id: string;
   open: boolean;
@@ -94,7 +110,7 @@ export function managedDuties(db: DatabaseSync, scope: string, context: () => Du
     scope TEXT NOT NULL, target TEXT NOT NULL, revision INTEGER NOT NULL, applied_at TEXT NOT NULL,
     PRIMARY KEY(scope,target,revision)) STRICT;`);
 
-  function execute(actor: DutyPrincipal, action: string, input: unknown = {}) {
+  function checkRole(actor: DutyPrincipal, action: string) {
     if (!scope || actor.scope !== scope || !actor.actor.trim()) denied();
     // Reject requests outside the authenticated role before inspecting input
     // or looking up the proposed revision.
@@ -104,8 +120,10 @@ export function managedDuties(db: DatabaseSync, scope: string, context: () => Du
       approver: ["status", "preview", "approve", "publish"],
     };
     if (!Object.hasOwn(roles, actor.role) || !roles[actor.role].includes(action)) denied();
+  }
+
+  function execute(actor: DutyPrincipal, action: string, current: DutyContext, input: unknown = {}) {
     const now = clock().toISOString().replace(".000Z", "Z");
-    const current = context();
     const binding = coordinator(current);
     const targets = current.targets.map(t => t.id).sort();
     if (!targets.length || targets.some((id, i) => !id.trim() || id === targets[i - 1])) {
@@ -208,10 +226,17 @@ export function managedDuties(db: DatabaseSync, scope: string, context: () => Du
     denied();
   }
 
-  return (actor: DutyPrincipal, action: string, input?: unknown) => {
+  return (actor: DutyPrincipal, action: string, input?: unknown, authorized?: (binding: string | null) => boolean) => {
+    checkRole(actor, action);
     db.exec(["status", "preview", "pull", "context"].includes(action) ? "BEGIN" : "BEGIN IMMEDIATE");
     try {
-      const result = execute(actor, action, input);
+      const current = context();
+      const binding = coordinator(current);
+      // Parsing an HTTP body and waiting for the journal lock can outlive
+      // admission. Recheck after evaluation too, before exposing or committing.
+      if (authorized && !authorized(binding)) denied();
+      const result = execute(actor, action, current, input);
+      if (authorized && !authorized(binding)) denied();
       db.exec("COMMIT");
       return result;
     } catch (error) {
