@@ -72,6 +72,7 @@ export function pilotHttpsHandler(authority: CredentialPilot, tenant: string, pa
 }
 
 export interface PilotClient extends Principal {
+  laneId: string;
   bearer: string;
   privateKeyPem: string;
   ca: string;
@@ -103,6 +104,15 @@ export async function callPilotHttps(client: PilotClient, name: string, args: Re
           res.setEncoding("utf8");
           for await (const part of res) text += part;
           const reply = JSON.parse(text);
+          if (name === "checkpoint_list" && reply?.exitCode === 0) {
+            const rows = reply.checkpoints;
+            if (!Array.isArray(rows) || (key !== undefined && rows.length > 1) ||
+                rows.some(row => !row?.checkpoint_id || typeof row.checkpoint_id !== "string" ||
+                  row.laneId !== client.laneId || row.original_author?.laneId !== client.laneId ||
+                  (key !== undefined && row.idempotency_key !== key))) {
+              throw new Error("Invalid receipt lookup");
+            }
+          }
           if (!res.complete || ![0, 2, 3, 4, 6].includes(reply?.exitCode) ||
               (res.statusCode === 403) !== (reply.exitCode === 3) ||
               (reply.exitCode === 3 && reply.error_code !== "access_denied") ||
@@ -111,7 +121,8 @@ export async function callPilotHttps(client: PilotClient, name: string, args: Re
               (write && reply.exitCode !== 0 && reply.write_state !== undefined && reply.write_state !== "not_written") ||
               (write && reply.exitCode === 0 && (reply.write_state !== "committed" ||
                 !key || reply.idempotency_key !== key || !reply.checkpoint_id || typeof reply.checkpoint_id !== "string" ||
-                typeof reply.replayed !== "boolean" || !reply.original_author?.credentialId))) {
+                typeof reply.replayed !== "boolean" || !reply.original_author?.credentialId ||
+                reply.original_author.laneId !== client.laneId))) {
             throw new Error("Invalid response");
           }
           resolve(reply);

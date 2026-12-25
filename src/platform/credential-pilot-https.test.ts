@@ -28,7 +28,8 @@ async function fixture(t: TestContext) {
   let pilot = new CredentialPilot(workspace.id);
   seedManagers(pilot);
   let handler = pilotHttpsHandler(pilot, tenant, pairs);
-  let fault: "drop" | "wrong-receipt" | undefined;
+  type Fault = "drop" | "wrong-receipt" | "wrong-lane" | "wrong-key";
+  let fault: Fault | undefined;
   let calls = 0;
   const server = createServer({ cert: ca, key: readFileSync(key) }, async (req, res) => {
     calls++;
@@ -39,6 +40,12 @@ async function fixture(t: TestContext) {
     await handler(req, new ServerResponse(req));
     if (mode === "drop") return req.socket.destroy();
     res.writeHead(200, { "Content-Type": "application/json" });
+    if (mode === "wrong-lane" || mode === "wrong-key") {
+      const laneId = pilot.roster.getLaneBySlug(mode === "wrong-lane" ? b.threadId : a.threadId)!.id;
+      res.end(JSON.stringify({ exitCode: 0, checkpoints: [{ laneId, checkpoint_id: "other",
+        original_author: { laneId }, idempotency_key: mode === "wrong-key" ? "other" : status.idempotency_key }] }));
+      return;
+    }
     res.end(JSON.stringify({ exitCode: 0, write_state: "committed", idempotency_key: "other",
       checkpoint_id: "other", replayed: false, original_author: { credentialId: "other" } }));
   });
@@ -58,12 +65,13 @@ async function fixture(t: TestContext) {
     const { privateKeyPem, publicKeySpki } = generateEd25519Keypair();
     const pair = { tenant, host, credentialId, publicKeySpki, expiresAt: Date.now() + 120_000 };
     pairs.set(credentialId, pair);
-    const client: PilotClient = { tenant, host, credentialId, ca, port, privateKeyPem, bearer: enrollment.copyFixtureKey() };
+    const laneId = pilot.roster.getLaneBySlug(session.threadId)!.id;
+    const client: PilotClient = { tenant, host, laneId, credentialId, ca, port, privateKeyPem, bearer: enrollment.copyFixtureKey() };
     return { client, bindingId, pair };
   }
   return {
     enroll, pairs, calls: () => calls, revoke: (id: string) => pilot.revoke(id),
-    fault: (mode: "drop" | "wrong-receipt") => { fault = mode; },
+    fault: (mode: Fault) => { fault = mode; },
     restart() {
       pilot.close();
       pilot = new CredentialPilot(workspace.id);
@@ -152,6 +160,10 @@ test("HTTPS distinguishes failed TLS from lost replies and reconciles across res
   assert.equal((await call(client, "checkpoint_add", status, proof)).denial_reason, "enrollment_inactive");
   const next = f.enroll(a).client;
   assert.equal((await call(client, "checkpoint_list", lookup)).denial_reason, "enrollment_inactive");
+  for (const fault of ["wrong-key", "wrong-lane"] as const) {
+    f.fault(fault);
+    assert.equal((await call(next, "checkpoint_list", lookup)).error_code, "unconfirmed");
+  }
   const recovered = await call(next, "checkpoint_list", lookup);
   const rows = recovered.checkpoints as Array<{ original_author: { credentialId: string }; checkpoint_id: string }>;
   assert.equal(rows.length, 1);
