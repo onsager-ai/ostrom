@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { chmodSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { createHash } from "node:crypto";
+import { chmodSync, mkdtempSync, readFileSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
@@ -133,6 +134,108 @@ test("imports verified rows into a disposable PostgreSQL shadow", { skip: !dsn }
     `));
     await assert.rejects(importPostgresShadow(sql, path), /TEXT contains a NUL byte/);
     assert.equal(await schemaExists(), false);
+  });
+
+  await t.test("binds the imported snapshot to a private format 2 manifest and promotes its SHA-256", async () => {
+    const snapshot = join(directory, "bound.sqlite");
+    const oauth = join(directory, "oauth.sqlite");
+    const tokens = join(directory, "tokens.json");
+    const manifest = join(directory, "manifest.json");
+    const dsnFile = join(directory, "dsn");
+    makeSnapshot(snapshot, () => {});
+    const oauthDb = new DatabaseSync(oauth);
+    oauthDb.exec("CREATE TABLE fixture (id INTEGER)");
+    oauthDb.close();
+    chmodSync(oauth, 0o600);
+    writeFileSync(tokens, "{}", { mode: 0o600 });
+    const created = spawnSync(process.execPath, [
+      fileURLToPath(new URL("./ostrom-state-manifest.mjs", import.meta.url)), "create",
+      "--platform-db", snapshot, "--oauth-db", oauth, "--tokens-file", tokens, "--output", manifest,
+    ], { encoding: "utf8" });
+    assert.equal(created.status, 0, created.stderr);
+    const original = readFileSync(snapshot);
+    const sha256 = createHash("sha256").update(original).digest("hex");
+    const manifestText = readFileSync(manifest, "utf8");
+    const manifestData = JSON.parse(manifestText);
+
+    const assertRejected = async (content, error) => {
+      writeFileSync(manifest, JSON.stringify(content));
+      await assert.rejects(importPostgresShadow(sql, snapshot, { manifest }), error);
+      assert.equal(await schemaExists(), false);
+    };
+    await assertRejected({ ...manifestData, format: 1 }, /invalid Ostrom state manifest/i);
+    await assertRejected({ ...manifestData, platformSchemaVersion: latestPlatformSchemaVersion - 1 }, /schema version mismatch/);
+    for (const [entry, error] of [
+      [{ bytes: original.length + 1 }, /size does not match manifest/],
+      [{ sha256: "0".repeat(64) }, /SHA-256 does not match manifest/],
+    ]) {
+      await assertRejected({
+        ...manifestData,
+        files: { ...manifestData.files, "platform-db": { ...manifestData.files["platform-db"], ...entry } },
+      }, error);
+    }
+    writeFileSync(manifest, manifestText);
+    chmodSync(manifest, 0o644);
+    await assert.rejects(importPostgresShadow(sql, snapshot, { manifest }), /manifest must be a readable private regular file/);
+    chmodSync(manifest, 0o600);
+    const symlink = join(directory, "manifest-link");
+    symlinkSync(manifest, symlink);
+    await assert.rejects(importPostgresShadow(sql, snapshot, { manifest: symlink }), /manifest must be a readable private regular file/);
+    assert.equal(await schemaExists(), false);
+
+    // Swap in identical bytes after verification. The import must still roll back.
+    await assert.rejects(importPostgresShadow({
+      begin(callback) {
+        renameSync(snapshot, join(directory, "bound-original.sqlite"));
+        writeFileSync(snapshot, original, { mode: 0o600 });
+        return sql.begin(callback);
+      },
+    }, snapshot, { manifest }), /SQLite snapshot changed during import/);
+    assert.equal(await schemaExists(), false);
+
+    // Import only needs the platform backup and its manifest.
+    rmSync(oauth);
+    rmSync(tokens);
+    writeFileSync(dsnFile, dsn, { mode: 0o600 });
+    const imported = spawnSync(process.execPath, [
+      fileURLToPath(new URL("./import-postgres-shadow.mjs", import.meta.url)),
+      "--snapshot", snapshot, "--dsn-file", dsnFile, "--manifest", manifest,
+    ], { encoding: "utf8" });
+    ownsShadow = await schemaExists();
+    assert.equal(imported.status, 0, imported.stderr);
+    const [shadowCount] = await sql`
+      SELECT count(*)::int AS tables FROM information_schema.tables
+      WHERE table_schema = 'ostrom_shadow' AND table_name <> 'import_source'
+    `;
+    assert.equal(JSON.parse(imported.stdout).tables, shadowCount.tables);
+    assert.deepEqual(readFileSync(snapshot), original);
+    const position = [{ snapshot_sha256: sha256 }];
+    assert.deepEqual([...(await sql`SELECT snapshot_sha256 FROM ostrom_shadow.import_source`)], position);
+
+    await sql`DELETE FROM ostrom_shadow.import_source`;
+    try {
+      await assert.rejects(migratePostgresCurrentState(sql), /invalid import source position/);
+      assert.equal(await schemaExists("ostrom"), false);
+    } finally {
+      await sql`INSERT INTO ostrom_shadow.import_source (snapshot_sha256) VALUES (${sha256})`;
+    }
+    await sql`UPDATE ostrom_shadow.roster_meta SET generation = 0`;
+    try {
+      await assert.rejects(migratePostgresCurrentState(sql), /copying or verifying roster_meta rows/);
+      assert.equal(await schemaExists("ostrom"), false);
+    } finally {
+      await sql`UPDATE ostrom_shadow.roster_meta SET generation = 1`;
+    }
+
+    const promoted = await migratePostgresCurrentState(sql);
+    ownsInbox = true;
+    assert.equal(promoted.tables, 24);
+    assert.deepEqual([...(await sql`SELECT snapshot_sha256 FROM ostrom.import_source`)], position);
+    await assert.rejects(sql`INSERT INTO ostrom.import_source (snapshot_sha256) VALUES (${"1".repeat(64)})`, { code: "23505" });
+    await sql`DROP SCHEMA ostrom CASCADE`;
+    ownsInbox = false;
+    await sql`DROP SCHEMA ostrom_shadow CASCADE`;
+    ownsShadow = false;
   });
 
   await t.test("preserves exact types, values and dependencies and refuses a re-import", async () => {
@@ -269,6 +372,8 @@ test("imports verified rows into a disposable PostgreSQL shadow", { skip: !dsn }
     assert.equal(result.schemaVersion, latestPlatformSchemaVersion);
     assert.ok(result.tables > 4);
     assert.equal(result.rows, sourceRows);
+    const [position] = await sql`SELECT to_regclass('ostrom_shadow.import_source') AS name`;
+    assert.equal(position.name, null);
     const [advisory] = await sql`SELECT recommendation, deadband_pct FROM ostrom_shadow.control_model_advisories`;
     assert.deepEqual(advisory, { recommendation: "keep", deadband_pct: 10 });
     assert.deepEqual(readFileSync(path), before);
@@ -520,6 +625,8 @@ test("imports verified rows into a disposable PostgreSQL shadow", { skip: !dsn }
       WHERE table_schema = 'ostrom' AND table_type = 'BASE TABLE'
     `;
     assert.equal(tableCount.tables, 24);
+    const [position] = await sql`SELECT to_regclass('ostrom.import_source') AS name`;
+    assert.equal(position.name, null);
     const versions = await sql`SELECT version::text FROM ostrom.platform_schema_version AS history ORDER BY history.version`;
     const shadowVersions = await sql`SELECT version::text FROM ostrom_shadow.platform_schema_version AS history ORDER BY history.version`;
     assert.deepEqual([...versions], [...shadowVersions]);

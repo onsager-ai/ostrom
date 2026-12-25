@@ -1,8 +1,13 @@
 #!/usr/bin/env node
 
 import { createHash } from "node:crypto";
-import { closeSync, lstatSync, openSync, readFileSync, readSync } from "node:fs";
+import {
+  closeSync, constants, fstatSync, lstatSync, mkdtempSync, openSync, readFileSync, readSync, rmSync, writeFileSync,
+} from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
+import { pathToFileURL } from "node:url";
 import { parseArgs } from "node:util";
 import postgres from "postgres";
 
@@ -21,11 +26,88 @@ const postgresTypes = new Map([
 
 class ImportError extends Error {}
 
-function requirePrivateFile(path, description) {
-  const file = lstatSync(path, { throwIfNoEntry: false });
-  if (!file?.isFile() || (file.mode & 0o077) !== 0) {
-    throw new ImportError(`${description} must be a private regular file`);
+function withPrivateFile(path, description, read) {
+  let fd;
+  try {
+    fd = openSync(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
+    const stat = fstatSync(fd, { bigint: true });
+    if (!stat.isFile() || (stat.mode & 0o077n) !== 0n) {
+      throw new ImportError(`${description} must be a readable private regular file`);
+    }
+    const result = read(fd, stat);
+    requireUnchangedFile(path, description, stat);
+    return result;
+  } catch (error) {
+    if (error instanceof ImportError) throw error;
+    throw new ImportError(`${description} must be a readable private regular file`);
+  } finally {
+    if (fd !== undefined) closeSync(fd);
   }
+}
+
+function requireUnchangedFile(path, description, before) {
+  const after = lstatSync(path, { bigint: true, throwIfNoEntry: false });
+  if (!after || after.dev !== before.dev || after.ino !== before.ino || after.size !== before.size ||
+      after.mtimeNs !== before.mtimeNs || after.ctimeNs !== before.ctimeNs) {
+    throw new ImportError(`${description} changed during import`);
+  }
+}
+
+function readManifest(path) {
+  return withPrivateFile(path, "Ostrom state manifest", (fd, stat) => {
+    let manifest;
+    try {
+      if (stat.size > 0n && stat.size <= 16n * 1024n) {
+        const buffer = Buffer.alloc(Number(stat.size));
+        if (readSync(fd, buffer, 0, buffer.length, 0) === buffer.length) {
+          manifest = JSON.parse(buffer.toString("utf8"));
+        }
+      }
+    } catch {
+      throw new ImportError("Invalid Ostrom state manifest");
+    }
+    const validChecksums = ["platform-db", "oauth-db", "tokens-file"].every((role) => {
+      const file = manifest?.files?.[role];
+      return Number.isSafeInteger(file?.bytes) && file.bytes > 0 &&
+        typeof file.sha256 === "string" && /^[a-f0-9]{64}$/.test(file.sha256);
+    });
+    if (manifest?.format !== 2 || !validChecksums ||
+        !Number.isSafeInteger(manifest.platformSchemaVersion) || manifest.platformSchemaVersion <= 0) {
+      throw new ImportError("Invalid Ostrom state manifest");
+    }
+    if (manifest.platformSchemaVersion !== latestPlatformSchemaVersion) {
+      throw new ImportError("Ostrom state manifest platform schema version mismatch");
+    }
+    return manifest.files["platform-db"];
+  });
+}
+
+function stageVerifiedSnapshot(path, destination, expected) {
+  return withPrivateFile(path, "SQLite snapshot", (fd, stat) => {
+    if (stat.size !== BigInt(expected.bytes)) throw new ImportError("SQLite snapshot size does not match manifest");
+    // Give SQLite a private copy of the exact bytes being hashed. SQLite opens by path.
+    const hash = createHash("sha256");
+    const buffer = Buffer.alloc(64 * 1024);
+    let copy;
+    try {
+      copy = openSync(destination, "wx", 0o600);
+      for (let offset = 0; offset < expected.bytes;) {
+        const count = readSync(fd, buffer, 0, Math.min(buffer.length, expected.bytes - offset), offset);
+        if (count === 0) throw new ImportError("SQLite snapshot changed during import");
+        const bytes = buffer.subarray(0, count);
+        hash.update(bytes);
+        writeFileSync(copy, bytes);
+        offset += count;
+      }
+    } catch (error) {
+      if (error instanceof ImportError) throw error;
+      throw new ImportError("Could not stage the SQLite snapshot in a private temporary directory");
+    } finally {
+      if (copy !== undefined) closeSync(copy);
+    }
+    if (hash.digest("hex") !== expected.sha256) throw new ImportError("SQLite snapshot SHA-256 does not match manifest");
+    return stat;
+  });
 }
 
 function rejectSidecars(path) {
@@ -37,11 +119,9 @@ function rejectSidecars(path) {
 }
 
 function checkSnapshotFile(path) {
-  requirePrivateFile(path, "SQLite snapshot");
   rejectSidecars(path);
   // Reading a WAL-mode database can create sidecars even on a read-only connection.
-  const file = openSync(path, "r");
-  try {
+  withPrivateFile(path, "SQLite snapshot", (file) => {
     const header = Buffer.alloc(20);
     if (readSync(file, header, 0, header.length, 0) !== header.length ||
         header.subarray(0, 16).toString("ascii") !== "SQLite format 3\0") {
@@ -50,9 +130,7 @@ function checkSnapshotFile(path) {
     if (header[18] === 2 || header[19] === 2) {
       throw new ImportError("SQLite snapshot requires rollback journal mode");
     }
-  } finally {
-    closeSync(file);
-  }
+  });
 }
 
 function identifier(name) {
@@ -206,14 +284,27 @@ async function copyTable(db, tx, table, decoder) {
  * Import a private, offline platform snapshot using a dedicated postgres.js client.
  * The caller owns the client and configures logging and access to the disposable database.
  */
-export async function importPostgresShadow(sql, path) {
+export async function importPostgresShadow(sql, path, { manifest: manifestPath } = {}) {
   let phase = "validating the SQLite snapshot";
+  let temporaryDirectory;
   try {
-    checkSnapshotFile(path);
-    const db = new DatabaseSync(path, { readOnly: true });
+    const expected = manifestPath === undefined ? undefined : readManifest(manifestPath);
+    let snapshotPath = path;
+    let original;
+    if (expected) {
+      rejectSidecars(path);
+      temporaryDirectory = mkdtempSync(join(tmpdir(), "ostrom-shadow-"));
+      snapshotPath = join(temporaryDirectory, "platform.sqlite");
+      original = stageVerifiedSnapshot(path, snapshotPath, expected);
+    }
+    checkSnapshotFile(snapshotPath);
+    const db = new DatabaseSync(expected ? `${pathToFileURL(snapshotPath).href}?immutable=1` : path, { readOnly: true });
     try {
       db.exec("PRAGMA query_only = ON; PRAGMA trusted_schema = OFF; BEGIN");
       const tables = inspectSnapshot(db);
+      if (tables.some(({ name }) => name === "import_source")) {
+        throw new ImportError("SQLite snapshot contains the reserved import_source table");
+      }
       rejectSidecars(path);
       const encoding = db.prepare("PRAGMA encoding").get().encoding;
       const decoder = new TextDecoder(encoding, { fatal: true, ignoreBOM: true });
@@ -232,6 +323,16 @@ export async function importPostgresShadow(sql, path) {
         phase = "copying or verifying PostgreSQL shadow rows";
         let rows = 0;
         for (const table of tables) rows += await copyTable(db, tx, table, decoder);
+        if (expected) {
+          await tx`
+            CREATE TABLE ostrom_shadow.import_source (
+              snapshot_sha256 text NOT NULL CHECK (snapshot_sha256 ~ '^[a-f0-9]{64}$')
+            )
+          `;
+          await tx`CREATE UNIQUE INDEX import_source_singleton ON ostrom_shadow.import_source ((true))`;
+          await tx`INSERT INTO ostrom_shadow.import_source (snapshot_sha256) VALUES (${expected.sha256})`;
+          requireUnchangedFile(path, "SQLite snapshot", original);
+        }
         rejectSidecars(path);
         phase = "committing the PostgreSQL shadow";
         return { schema, schemaVersion: latestPlatformSchemaVersion, tables: tables.length, rows };
@@ -243,32 +344,34 @@ export async function importPostgresShadow(sql, path) {
   } catch (error) {
     if (error instanceof ImportError) throw error;
     throw new ImportError(`Import failed while ${phase}`);
+  } finally {
+    if (temporaryDirectory !== undefined) rmSync(temporaryDirectory, { recursive: true, force: true });
   }
 }
 
 async function main() {
   let options;
   try {
-    options = parseArgs({ options: { snapshot: { type: "string" }, "dsn-file": { type: "string" } } }).values;
+    options = parseArgs({ options: {
+      snapshot: { type: "string" }, "dsn-file": { type: "string" }, manifest: { type: "string" },
+    } }).values;
   } catch {
     // An invalid argument can contain a credential. Print only the fixed usage text below.
   }
-  if (!options?.snapshot || !options["dsn-file"]) {
-    console.error("Usage: node scripts/import-postgres-shadow.mjs --snapshot PATH --dsn-file PATH");
+  if (!options?.snapshot || !options["dsn-file"] || options.manifest === "") {
+    console.error("Usage: node scripts/import-postgres-shadow.mjs --snapshot PATH --dsn-file PATH [--manifest PATH]");
     return 2;
   }
 
   try {
-    const path = options["dsn-file"];
-    requirePrivateFile(path, "PostgreSQL DSN file");
-    const dsn = readFileSync(path, "utf8").trim();
+    const dsn = withPrivateFile(options["dsn-file"], "PostgreSQL DSN file", (fd) => readFileSync(fd, "utf8").trim());
     if (!/^postgres(?:ql)?:\/\/[^\r\n]+$/.test(dsn)) {
       throw new ImportError("PostgreSQL DSN file requires one PostgreSQL URL");
     }
     const sql = postgres(dsn, { max: 1, debug: false, onnotice: () => {} });
     let result;
     try {
-      result = await importPostgresShadow(sql, options.snapshot);
+      result = await importPostgresShadow(sql, options.snapshot, { manifest: options.manifest });
     } finally {
       await sql.end({ timeout: 5 });
     }
