@@ -7577,9 +7577,15 @@ async function shellUpdateBrowser(hash: string, responseFor: Parameters<typeof p
       installing.state = "redundant";
       for (const listener of stateListeners) listener({ target: installing });
     },
-    deferActivation(manual: boolean) { listeners.get("message")?.({ data: { type: "SKIP_WAITING_DEFERRED", manual } }); },
+    deferActivation(manual: boolean, source = installing) {
+      listeners.get("message")?.({ source, data: { type: "SKIP_WAITING_DEFERRED", manual } });
+    },
     announce() { listeners.get("message")?.({ data: { type: "ostrom-shell-updated" } }); },
-    changeController() { worker.controller = {}; listeners.get("controllerchange")?.(); },
+    notifyController() { listeners.get("controllerchange")?.(); },
+    changeController(next: object | null = registration.waiting ?? {}) {
+      worker.controller = next;
+      listeners.get("controllerchange")?.();
+    },
     foreground() { browser.setVisibility("hidden"); browser.setVisibility("visible"); },
   };
 }
@@ -7618,6 +7624,26 @@ test("a clean foreground requests activation and reloads only once after control
   announce();
   changeController();
   assert.equal(browser.reloads, 1);
+});
+
+test("a pending update only reloads when the requested worker takes control", async () => {
+  for (const manual of [false, true]) {
+    const setup = await shellUpdateBrowser("#home", operationsFixture().responseFor, { alreadyWaiting: true });
+    const { registration, browser, foreground, reload, changeController, deferActivation, messages } = setup;
+    const waiting = registration.waiting!;
+    if (manual) reload.events.get("click")?.();
+    else foreground();
+    setup.notifyController(); // Delayed notification for the original controller.
+    changeController({}); // An unrelated replacement cannot satisfy this request.
+    changeController(null);
+    deferActivation(true, { ...waiting });
+    registration.waiting = null; // Activation started, but controllerchange has not arrived.
+    foreground();
+    assert.equal(messages.length, 1);
+    assert.equal(browser.reloads, 0);
+    changeController(waiting);
+    assert.equal(browser.reloads, 1);
+  }
 });
 
 test("another open tab defers activation, with a reload only for a manual request", async () => {

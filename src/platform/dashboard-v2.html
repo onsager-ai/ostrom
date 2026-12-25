@@ -10304,24 +10304,29 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
         location.reload();
       };
       const resetRedundantWorker = ({ target }) => {
-        if (target.state === "redundant") awaitingController = null;
+        if (target.state === "redundant" && target === awaitingController?.worker) awaitingController = null;
       };
       const reloadShell = (manual = false) => {
         if (reload.hidden || reloading) return;
+        if (awaitingController) {
+          if (manual) awaitingController.manual = true;
+          return;
+        }
         const waiting = registration?.waiting;
         if (!waiting || waiting.state === "activated") performReload();
         else {
-          awaitingController = manual ? "manual" : "automatic";
+          awaitingController = { worker: waiting, manual };
           waiting.addEventListener("statechange", resetRedundantWorker);
           waiting.postMessage({ type: "SKIP_WAITING", manual });
         }
       };
       reload.addEventListener("click", () => reloadShell(true));
-      worker.addEventListener("message", ({ data }) => {
+      worker.addEventListener("message", ({ data, source }) => {
         if (data?.type === "SESSION_ENDED") endSession();
-        else if (data?.type === "SKIP_WAITING_DEFERRED") {
+        else if (data?.type === "SKIP_WAITING_DEFERRED" && awaitingController && awaitingController.worker === source) {
+          const { manual } = awaitingController;
           awaitingController = null;
-          if (data.manual) performReload();
+          if (manual) performReload();
         }
         else if (data?.type === "ostrom-shell-updated" && controlledOnLoad && !awaitingController) promptReload();
       });
@@ -10329,9 +10334,11 @@ html[data-input-modality="keyboard"] .fleet-sheet-panel:focus-visible { outline-
         const previous = controller;
         controller = worker.controller;
         if (awaitingController) {
-          const automatic = awaitingController === "automatic";
+          // A delayed initial claim can arrive after we requested activation.
+          if (controller !== awaitingController.worker) return;
+          const { manual } = awaitingController;
           awaitingController = null;
-          if (!automatic || !isUpdateBusy()) performReload();
+          if (manual || !isUpdateBusy()) performReload();
           else promptReload();
         } else if (previous && controller && controller !== previous) promptReload();
       });

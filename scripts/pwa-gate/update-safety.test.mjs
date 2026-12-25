@@ -120,15 +120,8 @@ async function shellPage(context, url, errors) {
   await page.goto(url);
   await page.waitForFunction(() => navigator.serviceWorker.controller && document.querySelector("#view").dataset.viewReady);
   await page.evaluate(() => {
-    const workers = navigator.serviceWorker;
-    const original = workers.controller;
-    if (!original) throw new Error("Shell lost its initial controller");
-    workers.addEventListener("controllerchange", () => {
-      // The initial claim can notify after controller is already visible.
-      // Keep listening for the replacement, even when both use /sw.js.
-      if (workers.controller === original) return;
-      sessionStorage.setItem("test-controller-changed", workers.controller ? "1" : "lost");
-    }, { capture: true });
+    window.testInitialController = navigator.serviceWorker.controller;
+    if (!window.testInitialController) throw new Error("Shell lost its initial controller");
   });
   return page;
 }
@@ -138,6 +131,13 @@ async function shellContext(browser) {
   await context.clock.setFixedTime(new Date(fixture.capturedAt));
   await context.addInitScript(() => {
     sessionStorage.setItem("test-loads", String(Number(sessionStorage.getItem("test-loads")) + 1));
+    // Observe before the dashboard can request navigation. Arm only after
+    // shellPage sees the original controller, ignoring a delayed first claim.
+    const workers = navigator.serviceWorker;
+    workers.addEventListener("controllerchange", () => {
+      if (!window.testInitialController || workers.controller === window.testInitialController) return;
+      sessionStorage.setItem("test-controller-changed", workers.controller ? "1" : "lost");
+    }, { capture: true });
   });
   return context;
 }
