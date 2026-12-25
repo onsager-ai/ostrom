@@ -12,7 +12,7 @@ import { formatPlatformMetrics, isoTimestamp } from "../store.ts";
 import { addBoundCheckpoint } from "./checkpoints.ts";
 import { isDecisionReadRoute, readDecisionRoute } from "./decision-reads.ts";
 import { dispatchPostgresInbox } from "./inbox-http.ts";
-import { readOperationalRoute } from "./operational-reads.ts";
+import { readOperationalRoute, readRosterSnapshot } from "./operational-reads.ts";
 import { readCurrentState } from "./current-state.ts";
 import { readReadiness } from "./readiness.ts";
 
@@ -74,6 +74,10 @@ async function listen(
       if (access === "socket-only" || !token.scopes.includes(access)) throw denied;
       const query = new URLSearchParams(path.slice(route.length + 1));
       if (profile === "service") {
+        if (method === "GET" && access === "read" && route === "/v1/roster/snapshot") {
+          const result = await readRosterSnapshot(sql, request.headers["if-none-match"]);
+          return reply(response, result.status, result.body, result.headers);
+        }
         if (method === "GET" && access === "read" && (route === "/v1/lanes" || route === "/v1/checkpoints")) {
           return reply(response, 200, await readOperationalRoute(sql, route, query));
         }

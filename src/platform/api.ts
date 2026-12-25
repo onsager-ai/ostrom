@@ -640,14 +640,8 @@ async function dispatch(
   }
   if (get && route === "/v1/roster/snapshot") {
     const { etag, body } = store.readRosterSnapshot();
-    const condition = options.headers?.["if-none-match"];
-    const tags = typeof condition === "string" ? condition : condition?.join(",") ?? "";
-    const unchanged = tags.split(",").some((tag) => {
-      const value = tag.trim();
-      return value === "*" || value === etag || value === `W/${etag}`;
-    });
-    return { status: unchanged ? 304 : 200, body: unchanged ? undefined : body,
-      headers: { etag, "cache-control": "private, no-cache" } };
+    const result = rosterSnapshotStatus(etag, options.headers?.["if-none-match"]);
+    return { ...result, body: result.status === 304 ? undefined : body };
   }
   if (get && route === "/v1/identity/keys") {
     return ok(store.listIdentityKeys(query.get("lane"), query.get("status")));
@@ -1305,6 +1299,15 @@ export async function requestBody(
   const text = bytes.toString("utf8");
   if (allowEmpty && text.trim() === "") return undefined;
   return JSON.parse(text) as unknown;
+}
+
+export function rosterSnapshotStatus(etag: string, condition: RequestHeaders["if-none-match"]) {
+  const tags = typeof condition === "string" ? condition : condition?.join(",") ?? "";
+  const unchanged = tags.split(",").some((tag) => {
+    const value = tag.trim();
+    return value === "*" || value === etag || value === `W/${etag}`;
+  });
+  return { status: unchanged ? 304 : 200, headers: { etag, "cache-control": "private, no-cache" } };
 }
 
 export function reply(response: ServerResponse, status: number, body: unknown, headers?: Record<string, string>): void {
