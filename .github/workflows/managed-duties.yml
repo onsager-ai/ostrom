@@ -31,7 +31,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           repository: onsager-ai/agent-workbench
-          ref: b36ecab0d7551dfe07fd7cee3b21cd33831fefb5
+          ref: 18f81a1f69a7cc9090b745d20884317a621aa559
           persist-credentials: false
           path: .awb
       - name: Build standalone CLI and synthetic managed consumer
