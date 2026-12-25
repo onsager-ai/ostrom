@@ -22,6 +22,12 @@ const probe = `
   import { readFileSync } from "node:fs";
   import { setTimeout } from "node:timers/promises";
 
+  // The shadow command loads its projection dynamically. The default reader
+  // can pass every HTTP assertion even when Docker omitted either module.
+  await import("./scripts/serve-postgres-shadow.mjs");
+  const { readTrackedState } = await import("./scripts/postgres-current-state.mjs");
+  assert.equal(typeof readTrackedState, "function");
+
   const [baseUrl] = process.argv.slice(1);
   const { token, wrongTenant, statePath, inbox, previousId } = JSON.parse(readFileSync(0, "utf8"));
   const request = async (path, bearer, { signal = AbortSignal.timeout(4_000), body } = {}) => {
