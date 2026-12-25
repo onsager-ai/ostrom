@@ -31,6 +31,12 @@ authentication and a matching tenant on every request.
   private `GET /v1/roster/snapshot` bytes and generation ETag as the SQLite
   API. A matching `If-None-Match` returns 304 after authorization. The
   separate reader profile does not expose the roster snapshot.
+- The service also supports `GET /v1/roster/peers` with the same ordering,
+  counts, Markdown, `limit` and optional `includeDisplay` metadata as SQLite.
+  The roster identifies configured owners. The service has no complete live
+  T3 listing, so each peer reports `source.status` as `unknown` and
+  `ownerListed` as `null`. Verify availability separately before contacting
+  a peer. Both the reader and comparison profiles deny this route.
 - Checkpoint creation, message send and acknowledgement require a
   tenant-matched lane-write token bound to a lane. A host token plus a
   caller-supplied thread does not authorize a write. PostgreSQL holds

@@ -154,6 +154,8 @@ function createSnapshot(path) {
   try {
     return {
       roster: snapshot.readRosterSnapshot(),
+      peers: snapshot.renderPeersMarkdown(new Date(asOf)),
+      firstPeer: snapshot.renderPeersMarkdown(new Date(asOf), 1),
       state: readCurrentStateAudit(snapshot, new Date(asOf)),
       ready: snapshot.readReadiness(),
       metrics: snapshot.readMetrics(),
@@ -175,9 +177,9 @@ async function beforeDeadline(promise, operation) {
   }
 }
 
-function startReader(t, args, entry = cli) {
+function startReader(t, args, entry = cli, env = deployment) {
   const child = spawn(process.execPath, ["--no-warnings", entry, ...args], {
-    env: deployment, stdio: ["ignore", "pipe", "pipe"],
+    env, stdio: ["ignore", "pipe", "pipe"],
   });
   const closed = once(child, "close");
   let publish;
@@ -342,6 +344,7 @@ test("standalone hosted PostgreSQL reader matches SQLite and exposes only authen
       await expectJson(statePath, 200, { bearer: readWrite });
       await expectJson("/v1/lanes", 403, { bearer: readWrite });
       await expectJson("/v1/roster/snapshot", 403, { bearer: readWrite });
+      await expectJson("/v1/roster/peers", 403, { bearer: readWrite });
       await expectJson("/v1/dashboard/recent", 403, { bearer: readWrite });
       await expectJson("/v1/no-such-route", 403, { bearer: readWrite });
       await expectJson(statePath, 403, { bearer: readWrite, method: "POST", body: {} });
@@ -384,7 +387,10 @@ test("standalone hosted PostgreSQL reader matches SQLite and exposes only authen
 
     await t.test("service roster matches SQLite bytes and validates the tenant before conditional reads", async (t) => {
       const entry = fileURLToPath(new URL("./serve-postgres-service.mjs", import.meta.url));
-      const service = startReader(t, readerArgs(serviceDsnPath, tokensPath), entry);
+      const display = join(dir, "display.yml");
+      writeFileSync(display, "lanes:\n  setup:\n    canonicalRepo: example/setup\n", { mode: 0o600 });
+      const service = startReader(t, readerArgs(serviceDsnPath, tokensPath), entry,
+        { ...deployment, OSTROM_LANE_DISPLAY_FILE: display });
       const { httpUrl } = JSON.parse(await beforeDeadline(service.started, "roster service startup"));
       const get = async (bearer, condition, status) => {
         const headers = { connection: "close" };
@@ -396,6 +402,27 @@ test("standalone hosted PostgreSQL reader matches SQLite and exposes only authen
         if (status === 200 || status === 304) assert.equal(response.headers.get("cache-control"), "private, no-cache");
         return { etag: response.headers.get("etag"), body };
       };
+      const peers = async (bearer, query, status) => {
+        const response = await fetch(httpUrl + "/v1/roster/peers" + query, {
+          headers: bearer ? { authorization: "Bearer " + bearer } : {}, signal: AbortSignal.timeout(5000),
+        });
+        const body = await response.json();
+        assert.equal(response.status, status);
+        if (status !== 200) return;
+        if (query.includes("includeDisplay=1")) assert.equal(response.headers.get("cache-control"), "private, no-store");
+        assert.equal(new Date(body.generatedAt).toISOString(), body.generatedAt);
+        return { ...body, generatedAt: asOf };
+      };
+      assert.deepEqual(await peers(token, "", 200), expected.peers);
+      assert.deepEqual(await peers(token, "?limit=1&includeDisplay=false", 200), expected.firstPeer);
+      const decorated = await peers(token, "?limit=1&includeDisplay=1", 200);
+      assert.equal(decorated.peers[0].slug, "setup");
+      assert.equal(decorated.peers[0].canonicalRepo, "example/setup");
+      assert.equal(decorated.peers[0].source.status, "unknown");
+      assert.equal(decorated.peers[0].source.ownerListed, null);
+      assert.equal(decorated.truncated, true);
+      assert.equal(decorated.laneCount, 3);
+      for (const query of ["?limit=0", "?limit=201", "?includeDisplay=yes"]) await peers(token, query, 400);
       const { etag } = expected.roster;
       assert.deepEqual(await get(token, null, 200), expected.roster);
       // A conditional hit only needs the import binding and generation. A miss must read history.
@@ -410,11 +437,13 @@ test("standalone hosted PostgreSQL reader matches SQLite and exposes only authen
       await sql`REVOKE SELECT ON ostrom.import_source FROM ${sql(serviceRole)}`;
       try {
         await get(token, etag, 503);
+        await peers(token, "", 503);
       } finally {
         await sql`GRANT SELECT ON ostrom.import_source TO ${sql(serviceRole)}`;
       }
       for (const bearer of [null, unbound, wrongTenant, writeOnly]) {
         assert.equal((await get(bearer, "*", bearer ? 403 : 401)).etag, null);
+        await peers(bearer, "?includeDisplay=1", bearer ? 403 : 401);
       }
       await sql`UPDATE ostrom.roster_meta SET generation = generation + 1 WHERE id = 1`;
       const refreshed = await get(token, etag, 200);
@@ -627,7 +656,7 @@ test("standalone hosted PostgreSQL reader matches SQLite and exposes only authen
       assert.equal(initial.report.attempts[0].contentEqual, true);
       assert.ok(initial.report.attempts[0].httpMs >= 0);
       assert.deepEqual(run(wrongTenant), { status: 1, report: { ok: false, reason: "http_403" } });
-      for (const [method, path] of [["GET", "/v1/metrics"], ["GET", "/v1/lanes"], ["POST", "/v1/checkpoints/self"]]) {
+      for (const [method, path] of [["GET", "/v1/metrics"], ["GET", "/v1/lanes"], ["GET", "/v1/roster/peers"], ["POST", "/v1/checkpoints/self"]]) {
         const response = await fetch(httpUrl + path, { method, headers: { authorization: "Bearer " + readWrite },
           signal: AbortSignal.timeout(5000) });
         assert.equal(response.status, 403);
