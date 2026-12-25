@@ -1,0 +1,41 @@
+name: Managed duties
+on:
+  pull_request:
+    paths:
+      - 'src/platform/managed-duties*.ts'
+      - 'src/platform/group-policy.ts'
+      - 'src/platform/errors.ts'
+      - 'scripts/managed-duty-integration.test.mjs'
+      - '.github/workflows/managed-duties.yml'
+  push:
+    branches: [main]
+    paths:
+      - 'src/platform/managed-duties*.ts'
+      - 'src/platform/group-policy.ts'
+      - 'src/platform/errors.ts'
+      - 'scripts/managed-duty-integration.test.mjs'
+      - '.github/workflows/managed-duties.yml'
+permissions:
+  contents: read
+jobs:
+  advisory-parity:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
+        with:
+          node-version-file: .node-version
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: onsager-ai/agent-workbench
+          ref: 18f81a1f69a7cc9090b745d20884317a621aa559
+          persist-credentials: false
+          path: .awb
+      - name: Build standalone CLI and synthetic managed consumer
+        working-directory: .awb
+        run: cargo build --locked -p cli --bins --examples
+      - name: Compare both modes and submit the returned target receipt
+        run: node --test scripts/managed-duty-integration.test.mjs
