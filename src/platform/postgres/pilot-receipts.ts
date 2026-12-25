@@ -4,7 +4,7 @@ import { randomUUID } from "node:crypto";
 import type { TransactionSql } from "postgres";
 
 import {
-  normalizePilotStatus, PilotConflictError, receiptFromRow,
+  normalizePilotStatus, PilotConflictError, receiptFromRow, validateOperationKey,
   type PilotAuthor, type PilotReceipt, type PilotStatusInput, type PilotStatusRow,
 } from "../credential-pilot-receipts.ts";
 import { PlatformForbiddenError } from "../errors.ts";
@@ -56,8 +56,10 @@ async function lookup(tx: TransactionSql, laneId: string, key: string) {
 }
 
 export async function findPilotReceipt(tx: TransactionSql, enrollment: PilotEnrollment, key: string) {
+  validateOperationKey(key);
+  const { laneId } = enrollment;
   await lockEnrollment(tx, enrollment, false);
-  const row = await lookup(tx, enrollment.laneId, key);
+  const row = await lookup(tx, laneId, key);
   return row ? receiptFromRow(row, false) : null;
 }
 

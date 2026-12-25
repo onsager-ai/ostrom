@@ -61,7 +61,7 @@ function validateIdentifier(value: unknown, field: string): void {
   }
 }
 
-function validateOperationKey(value: string): void {
+export function validateOperationKey(value: string): void {
   validateIdentifier(value, "idempotencyKey");
   if (value.length > 128) throw new PlatformValidationError("idempotencyKey must be at most 128 characters");
 }
