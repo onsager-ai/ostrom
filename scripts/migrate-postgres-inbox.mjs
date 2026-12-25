@@ -1,5 +1,5 @@
 import postgres from "postgres";
-import { readDsn } from "./postgres-dsn.mjs";
+import { readDsn } from "../src/platform/postgres/dsn.ts";
 
 // The PostgreSQL DDL and these projections describe the SQLite platform schema at v60.
 const sourceSchemaVersion = 60;

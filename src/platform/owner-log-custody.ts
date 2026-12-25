@@ -10,12 +10,13 @@ interface CustodyInputs {
   geteuid: (() => number) | undefined;
   statSync: (path: string) => { uid: number; isDirectory(): boolean };
   agentSessionDir: string;
+  requireUnprivileged?: boolean;
 }
 
 export function checkOwnerLogCustody(inputs: CustodyInputs): { ready: boolean } {
   try {
     const euid = inputs.geteuid?.();
-    if (!Number.isInteger(euid)) return { ready: false };
+    if (!Number.isInteger(euid) || (inputs.requireUnprivileged && euid === 0)) return { ready: false };
     const directory = inputs.statSync(inputs.agentSessionDir);
     return { ready: directory.isDirectory() && Number.isInteger(directory.uid) && euid !== directory.uid };
   } catch {
@@ -23,9 +24,9 @@ export function checkOwnerLogCustody(inputs: CustodyInputs): { ready: boolean } 
   }
 }
 
-export function ownerLogCustody(env: NodeJS.ProcessEnv) {
+export function ownerLogCustody(env: NodeJS.ProcessEnv, requireUnprivileged = false) {
   return checkOwnerLogCustody({
-    geteuid: process.geteuid, statSync,
+    geteuid: process.geteuid, statSync, requireUnprivileged,
     agentSessionDir: env["OSTROM_AGENT_SESSION_DIR"] ?? env["T3CODE_HOME"] ?? join(homedir(), ".t3"),
   });
 }

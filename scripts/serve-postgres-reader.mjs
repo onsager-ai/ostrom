@@ -3,7 +3,7 @@ import { parseArgs } from "node:util";
 import postgres from "postgres";
 
 import { startPostgresReader, startPostgresService } from "../src/platform/postgres/reader.ts";
-import { readDsn } from "./postgres-dsn.mjs";
+import { readDsn } from "../src/platform/postgres/dsn.ts";
 
 export async function servePostgres(argv, profile) {
   const service = profile === "service";

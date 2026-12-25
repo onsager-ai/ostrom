@@ -4,7 +4,7 @@ import postgres from "postgres";
 
 import { loadPlatformHosts } from "../src/platform/config.ts";
 import { collectHeldT3Once } from "../src/platform/postgres/t3.ts";
-import { readDsn } from "./postgres-dsn.mjs";
+import { readDsn } from "../src/platform/postgres/dsn.ts";
 
 async function main(argv) {
   const names = ["dsn-file", "hosts-config", "host", "tokens-dir"];

@@ -293,7 +293,7 @@ function stateDirectory(env: NodeJS.ProcessEnv): string {
   return join(isAbsolute(state) ? state : join(homedir(), ".local", "state"), "ostrom");
 }
 
-async function readOwnerSubPin(path: string): Promise<string> {
+export async function readOwnerSubPin(path: string): Promise<string> {
   const sub = (await readPrivateConnectorFile(path)).trim();
   if (!sub) throw new Error("Owner subject pin must be non-empty");
   return sub;
