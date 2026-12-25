@@ -37,12 +37,12 @@ fi
 # Landing commit for onsager-ai/onsager#29.
 shared_ui_sha=429da588c8866b9e3722fc248ea833c9939a08c1
 export PWA_GATE_SHARED_UI="$work/onsager-shared-ui.mjs"
-curl --fail --silent --show-error --location \
+curl --fail --silent --show-error --location --retry 2 --retry-max-time 20 \
   "https://raw.githubusercontent.com/onsager-ai/onsager/$shared_ui_sha/checks/ui/shared.mjs" \
   --output "$PWA_GATE_SHARED_UI"
 bottom_sheet_sha=6a5f797cee9173cbd4c41b4d1f631a07807852e1
 export OSTROM_BOTTOM_SHEET_CHECK="$work/onsager-bottom-sheet.mjs"
-curl -fsSL --retry 2 \
+curl --fail --silent --show-error --location --retry 2 --retry-max-time 20 \
   "https://raw.githubusercontent.com/onsager-ai/onsager/$bottom_sheet_sha/checks/ui/bottom-sheet.mjs" \
   --output "$OSTROM_BOTTOM_SHEET_CHECK"
 printf '%s  %s\n' \
@@ -51,7 +51,7 @@ printf '%s  %s\n' \
 # Landing commit for onsager-ai/onsager#35.
 information_sha=60f4ba75c4787ed4a606447c145d103dc8d5527b
 export PWA_GATE_BLOCK_INFORMATION="$work/block-information.mjs"
-curl --fail --silent --show-error --location \
+curl --fail --silent --show-error --location --retry 2 --retry-max-time 20 \
   "https://raw.githubusercontent.com/onsager-ai/onsager/$information_sha/checks/ui/block-information.mjs" \
   --output "$PWA_GATE_BLOCK_INFORMATION"
 printf '%s  %s\n' \
