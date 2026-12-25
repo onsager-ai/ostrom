@@ -29,13 +29,16 @@ FROM decision_read ORDER BY created_at COLLATE "C" DESC, id COLLATE "C"`;
 export async function readPostgresCurrentState(sql, now = new Date()) {
   return sql.begin("isolation level repeatable read read only", async (tx) => {
     await tx`SET LOCAL search_path = pg_catalog`;
-    const [schema] = await tx`SELECT max(version) = ${latestPlatformSchemaVersion}::bigint AS is_current
-      FROM ostrom_shadow.platform_schema_version`;
-    if (!schema.is_current) throw new Error("PostgreSQL shadow schema is not current");
-
-    const decisionRows = await tx.unsafe(decisions);
-    return projectPostgresCurrentState(tx, "ostrom_shadow", decisionRows, now);
+    return readShadowState(tx, now);
   });
+}
+
+export async function readShadowState(tx, now) {
+  const [schema] = await tx`SELECT max(version) = ${latestPlatformSchemaVersion}::bigint AS is_current
+    FROM ostrom_shadow.platform_schema_version`;
+  if (!schema.is_current) throw new Error("PostgreSQL shadow schema is not current");
+  const decisionRows = await tx.unsafe(decisions);
+  return projectPostgresCurrentState(tx, "ostrom_shadow", decisionRows, now);
 }
 
 export async function comparePostgresCurrentState(sql, sqlitePath, now = new Date(), { application = false } = {}) {
@@ -47,6 +50,10 @@ export async function comparePostgresCurrentState(sql, sqlitePath, now = new Dat
     store.close();
   }
   const state = application ? await readCurrentState(sql, now) : await readPostgresCurrentState(sql, now);
+  return compareStates(sqlite, state);
+}
+
+export function compareStates(sqlite, state) {
   const { revision: sqliteRevision, ...sqliteContent } = sqlite;
   const { revision: postgresRevision, ...postgresContent } = state;
   const revisionEqual = sqliteRevision === postgresRevision;
