@@ -53,8 +53,16 @@ async function compareHttp(db, url, token, baseline) {
   }
   const remote = await response.json();
   const httpMs = Math.ceil(performance.now() - started);
-  const position = JSON.parse(response.headers.get("x-ostrom-shadow-position"));
-  if (position?.snapshot_sha256 !== baseline) throw new CaptureError("baseline_changed", "Unexpected shadow");
+  const header = response.headers.get("x-ostrom-shadow-position");
+  if (!header) throw new CaptureError("not_shadow", "Missing shadow position");
+  let position;
+  try {
+    position = JSON.parse(header);
+  } catch {
+    throw new CaptureError("journal_invalid", "Malformed position");
+  }
+  if (!/^[a-f0-9]{64}$/.test(position?.snapshot_sha256)) throw new CaptureError("journal_invalid", "Invalid baseline");
+  if (position.snapshot_sha256 !== baseline) throw new CaptureError("baseline_changed", "Unexpected shadow");
   if (!/^(0|[1-9][0-9]*)$/.test(position.seq) || !Number.isSafeInteger(Number(position.seq)) ||
       !/^-?[0-9]+$/.test(position.cookie) || !/^[A-F0-9]{32}$/.test(position.epoch) ||
       !/^[A-F0-9]{32}$/.test(position.token)) throw new CaptureError("journal_invalid", "Invalid position");

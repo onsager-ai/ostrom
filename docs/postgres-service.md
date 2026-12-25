@@ -175,7 +175,10 @@ It checks the current-state revision at one instant and runs SQLite quick
 check before discarding the copy. Keep the result private. Compare both
 times with the platform's five-second busy timeout. Neither timing includes
 live contention or proves pruning latency. This command never activates
-capture on the supplied database.
+capture on the supplied database. After a forced termination, check the
+encrypted temporary directory for an abandoned `ostrom-capture-*` copy.
+Confirm the rehearsal has stopped and the directory belongs to that run
+before removing it.
 
 For an already tracked source and its isolated import, run these one-shot
 commands from the source host. Use separate private DSN files for the
@@ -241,6 +244,8 @@ node scripts/postgres-shadow-probe.mjs probe-http --source PATH \
 Record each result with the exact image and endpoint identity. The probe
 checks the baseline, source history, position, timestamp, revision and
 full JSON response. It reports HTTP latency separately from total time.
+`not_shadow` means the response lacked the position header. Check the
+endpoint, service profile and proxy before investigating database drift.
 Only a verified lag gets one immediate retry. Count neither a failed read
 nor a database-only check as a matching HTTP pair. Retain failures when
 evaluating the window. A matching shadow does not prove the constrained

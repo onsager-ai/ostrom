@@ -527,22 +527,15 @@ test("standalone hosted PostgreSQL reader matches SQLite and exposes only authen
       assert.deepEqual(await beforeDeadline(restarted.closed, "restart shutdown"), [0, null]);
     });
 
-    await t.test("authenticated HTTP shadow follows committed changes and refuses lag, drift and wrong tenants", async (t) => {
+    await t.test("shadow-only grants suffice for authenticated comparison and reject lag, drift and wrong tenants", async (t) => {
       const source = new DatabaseSync(snapshotPath);
       t.after(() => source.close());
       installShadowCapture(source, inspectCaptureSource(source));
       await importFixtureSnapshot(sql, snapshotPath);
       shadowCreated = true;
       const manifest = writeFixtureManifest(snapshotPath);
-      await sql`GRANT USAGE ON SCHEMA ostrom_shadow TO ${sql(role)}`;
-      for (const table of [...projectionTables, "platform_schema_version", "shadow_position", "shadow_baseline"]) {
-        await sql`GRANT SELECT ON ostrom_shadow.${sql(table)} TO ${sql(role)}`;
-      }
-      const entry = fileURLToPath(new URL("./serve-postgres-shadow.mjs", import.meta.url));
-      const child = startReader(t, readerArgs(dsnPath, tokensPath), entry);
-      const { httpUrl } = JSON.parse(await beforeDeadline(child.started, "shadow startup"));
       const client = join(dir, "probe.token");
-      const run = (bearer = token) => {
+      const probe = (httpUrl, bearer = token) => {
         writeFileSync(client, bearer, { mode: 0o600 });
         const result = spawnSync(process.execPath, ["--no-warnings",
           fileURLToPath(new URL("./postgres-shadow-probe.mjs", import.meta.url)), "probe-http",
@@ -551,6 +544,23 @@ test("standalone hosted PostgreSQL reader matches SQLite and exposes only authen
         assertRedacted(result.stdout + result.stderr, [...secrets, "private-drift", "fixture-thread"], "HTTP comparison");
         return { status: result.status, report: JSON.parse(result.stdout || result.stderr) };
       };
+      const ordinary = startReader(t, readerArgs(dsnPath, tokensPath));
+      const normalUrl = JSON.parse(await beforeDeadline(ordinary.started, "ordinary reader startup")).httpUrl;
+      assert.deepEqual(probe(normalUrl), { status: 1, report: { ok: false, reason: "not_shadow" } });
+      ordinary.child.kill("SIGTERM");
+      assert.deepEqual(await beforeDeadline(ordinary.closed, "ordinary reader shutdown"), [0, null]);
+
+      // Remove all earlier reader grants before exercising the dedicated shadow profile.
+      await sql`REVOKE SELECT ON ALL TABLES IN SCHEMA ostrom FROM ${sql(role)}`;
+      await sql`REVOKE USAGE ON SCHEMA ostrom FROM ${sql(role)}`;
+      await sql`GRANT USAGE ON SCHEMA ostrom_shadow TO ${sql(role)}`;
+      for (const table of [...projectionTables, "platform_schema_version", "shadow_position", "shadow_baseline"]) {
+        await sql`GRANT SELECT ON ostrom_shadow.${sql(table)} TO ${sql(role)}`;
+      }
+      const entry = fileURLToPath(new URL("./serve-postgres-shadow.mjs", import.meta.url));
+      const child = startReader(t, readerArgs(dsnPath, tokensPath), entry);
+      const { httpUrl } = JSON.parse(await beforeDeadline(child.started, "shadow startup"));
+      const run = (bearer) => probe(httpUrl, bearer);
       const initial = run();
       assert.equal(initial.status, 0);
       assert.equal(initial.report.attempts[0].source, 0);
