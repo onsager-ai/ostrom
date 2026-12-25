@@ -118,7 +118,7 @@ async function migratePostgres(sql, scope, projections, schemaFiles) {
       const [source] = await tx`SELECT to_regclass('ostrom_shadow.import_source') IS NOT NULL AS present`;
       if (!source.present) throw new MigrationError("PostgreSQL promotion requires a manifest-bound shadow");
       shadowTables.add("import_source");
-      if (projections.operator_audit_log) shadowTables.add("sqlite_sequence");
+      if (projections.operator_audit_log || projections.capability_write_audit) shadowTables.add("sqlite_sequence");
       // Block shadow writes from the first check through the final comparison.
       await tx.unsafe(`LOCK TABLE ${[...shadowTables].map((table) => `ostrom_shadow.${table}`).join(", ")} IN SHARE MODE`);
       const positions = await tx`SELECT snapshot_sha256 FROM ostrom_shadow.import_source LIMIT 2`;

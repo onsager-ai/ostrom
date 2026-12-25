@@ -6,6 +6,7 @@ import {
 } from "./import-postgres-shadow.mjs";
 
 export const projectionTables = [...projectionKeys.keys()];
+export const syncByteLimit = 4 * 1024 * 1024;
 
 export class CaptureError extends Error {
   constructor(reason, message) {
@@ -175,7 +176,7 @@ function readChanges(db, previous, now, expired) {
         if (raw === null) continue;
         const id = decoder.decode(raw);
         bytes += raw.length;
-        if (id.includes("\0") || bytes > 4 * 1024 * 1024) throw new Error("Invalid or oversized shadow keys");
+        if (id.includes("\0") || bytes > syncByteLimit) throw new Error("Invalid or oversized shadow keys");
         keys.get(change.relation).add(id);
       }
     }
@@ -189,18 +190,29 @@ function readChanges(db, previous, now, expired) {
       for (const table of decisionTables) keys.set(table, null);
     }
 
+    // Count replacement rows first. If these alone cannot fit, draining the
+    // change journal cannot make this projection fit the same budget.
     const batches = [];
-    for (const [table, ids] of keys) {
+    let replacementBytes = 0;
+    const ordered = [...keys].sort(([, a], [, b]) => Number(a !== null) - Number(b !== null));
+    for (const [table, ids] of ordered) {
       const key = projectionKeys.get(table);
       const columns = trackedColumns(db, table);
       const rows = [];
       for (const row of snapshotRows(db, table, columns, decoder, { tracked: true, ids, decisions })) {
-        bytes += rowBytes(row);
-        if (bytes > 4 * 1024 * 1024) throw new CaptureError("backlog", "Shadow batch exceeds rehearsal limit");
+        if (ids === null) replacementBytes += rowBytes(row);
+        else bytes += rowBytes(row);
+        if (replacementBytes > syncByteLimit) {
+          throw new CaptureError("projection_too_large", "Current projection exceeds the sync limit");
+        }
+        if (ids !== null && bytes + replacementBytes > syncByteLimit) {
+          throw new CaptureError("backlog", "Shadow batch exceeds rehearsal limit");
+        }
         rows.push(row);
       }
       batches.push({ table, key, ids: ids && [...ids], columns, rows });
     }
+    if (bytes + replacementBytes > syncByteLimit) throw new CaptureError("backlog", "Shadow batch exceeds rehearsal limit");
     return { tip, batches, count: changes.length };
   } finally {
     db.exec("ROLLBACK");

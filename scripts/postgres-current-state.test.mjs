@@ -89,6 +89,8 @@ test("offline capture timing uses a verified copy, leaves the original intact an
   assert.equal(report.ok, true);
   assert.equal(report.snapshotSha256, JSON.parse(readFileSync(manifest)).files["platform-db"].sha256);
   assert.ok(report.installMs >= 0 && report.retireMs >= 0);
+  assert.equal(report.syncByteLimit, 4 * 1024 * 1024);
+  assert.ok(report.replacementBytes > 0 && report.replacementBytes < report.syncByteLimit);
   assert.equal(good.stdout.includes("fixture-active"), false);
   assert.ok(before.equals(readFileSync(path)));
   before[before.length - 1] ^= 1;
@@ -481,6 +483,28 @@ test("tracked visibility follows expiry, lane changes, checkpoint fallback and a
       decision_sha256, confirmed_at, client_origin, audit_id FROM decision_audit WHERE action = 'approved'`);
   await sync();
   await assertNoLinkedRows();
+
+  // A retraction is applied by decision_read before the malformed-expiry
+  // marker is built. Neither the marker nor either audit may survive sync.
+  db.exec(`INSERT INTO decision_challenge (id, token_digest, decision_id, action, actor_sub, event_id, expires_at)
+    SELECT 'gap-' || id, 'gap-' || token_digest, 'malformed', action, actor_sub, event_id, expires_at
+    FROM decision_challenge WHERE action IN ('approve', 'retract');
+    INSERT INTO decision_audit (audit_id, decision_id, actor_sub, actor_email, action, challenge_id,
+      decision_sha256, confirmed_at, client_origin, retracts_audit_id)
+    SELECT 'gap-' || audit_id, 'malformed', actor_sub, actor_email, action, 'gap-' || challenge_id,
+      decision_sha256, confirmed_at, client_origin, 'gap-' || retracts_audit_id
+    FROM decision_audit WHERE action IN ('approved', 'retracted') ORDER BY action`);
+  await sync();
+  assert.equal((await sql`SELECT id FROM ostrom_shadow.decision WHERE id = 'malformed'`).length, 0);
+  await assertNoLinkedRows();
+
+  const [prior] = await sql`SELECT seq FROM ostrom_shadow.shadow_position`;
+  db.exec(`INSERT INTO lane_checkpoints (id, lane_id, kind, summary, actor_thread, created_at)
+    SELECT 'oversized', lane_id, kind, hex(zeroblob(2097152)), actor_thread, '2099-01-01T00:00:00Z'
+    FROM lane_checkpoints WHERE summary = 'Earlier status'`);
+  await assert.rejects(syncShadowProjection(db, sql, expiry), { reason: "projection_too_large" });
+  const [unchanged] = await sql`SELECT seq FROM ostrom_shadow.shadow_position`;
+  assert.deepEqual(unchanged, prior);
 });
 
 test("tracked probes see committed WAL state, retry only verified lag and never repair drift", {

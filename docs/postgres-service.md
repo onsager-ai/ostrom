@@ -199,6 +199,11 @@ node scripts/rehearse-postgres-capture.mjs --snapshot PATH --manifest PATH
 ```
 
 The command times installation and retirement on a disposable WAL copy.
+Outside those locks it reports `replacementBytes` for current checkpoints,
+decisions and links using the same row encoding as sync. Leave room below
+`syncByteLimit` for changed keys and other rows. A rehearsal with no room
+exits nonzero. A sync reporting `projection_too_large` cannot be fixed by
+retrying the same snapshot. Stop and review the working set.
 It checks the current-state revision at one instant and runs SQLite quick
 check before discarding the copy. Keep the result private. Compare both
 times with the platform's five-second busy timeout. Neither timing includes
@@ -218,7 +223,9 @@ node scripts/postgres-shadow-probe.mjs sync --source PATH --dsn-file SHADOW_WRIT
 node scripts/postgres-shadow-probe.mjs probe --source PATH --dsn-file SHADOW_READER_PATH
 ```
 
-Run `probe` immediately after `sync`. Both open SQLite read-only. Only `sync` writes to PostgreSQL.
+Run `probe` immediately after `sync`. Choose the sync interval to bound how
+long the prior snapshot remains readable. Use a comparison time at or after
+the latest import or sync. Both commands open SQLite read-only. Only `sync` writes to PostgreSQL.
 The probe pins each position and its rows in the same database transaction
 and compares the full projections at one observation time. It retries once
 only if PostgreSQL trails a verified source history. A separate sync must
