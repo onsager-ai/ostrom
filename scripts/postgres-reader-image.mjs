@@ -25,7 +25,7 @@ const probe = `
 
   const [baseUrl] = process.argv.slice(1);
   const { token, wrongTenant, statePath, inbox, previousId, position } = JSON.parse(readFileSync(0, "utf8"));
-  for (const name of ["postgres-shadow-probe", "postgres-shadow-changes", "rehearse-postgres-capture"]) {
+  for (const name of ["postgres-shadow-probe", "postgres-shadow-changes", "rehearse-postgres-capture", "postgres-capture"]) {
     assert(!existsSync("/app/scripts/" + name + ".mjs"), "Source tooling must stay outside the image");
   }
   const request = async (path, bearer, { signal = AbortSignal.timeout(4_000), body } = {}) => {

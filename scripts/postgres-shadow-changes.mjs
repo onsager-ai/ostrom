@@ -1,4 +1,4 @@
-// Isolated rehearsal only. The service and migrations never install these triggers.
+// Only the explicit operator command and disposable rehearsals install capture.
 import { PlatformStore } from "../src/platform/store.ts";
 import { latestPlatformSchemaVersion } from "../src/platform/migrations.ts";
 import {
@@ -117,11 +117,14 @@ export function verifiedSourcePosition(db, previous) {
 
 // Acknowledge only a committed PostgreSQL position, retaining its fork
 // detection marker and any later changes. Never wait on PG under a SQLite lock.
-export async function pruneShadowChanges(db, sql) {
-  const positions = await sql`SELECT p.* FROM ostrom_shadow.shadow_position p
+export async function pruneShadowChanges(db, sql, expected) {
+  const positions = await sql`SELECT p.*, b.snapshot_sha256 FROM ostrom_shadow.shadow_position p
     CROSS JOIN ostrom_shadow.shadow_baseline b WHERE b.snapshot_sha256 IS NOT NULL`;
   if (positions.length !== 1) throw new Error("Missing unique shadow baseline");
   const [position] = positions;
+  if (expected && (position.epoch !== expected.epoch || position.snapshot_sha256 !== expected.snapshotSha256)) {
+    throw new CaptureError("baseline_changed", "Unexpected pruning target");
+  }
   db.exec("BEGIN IMMEDIATE");
   try {
     verifiedSourcePosition(db, position);

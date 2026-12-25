@@ -112,8 +112,9 @@ position of a running writer or prove a live shadow window.
 
 The hosted current-state test uses a disposable SQLite writer and
 `ostrom_shadow` on PostgreSQL. The test and the offline timing command call
-[`installShadowCapture`](../scripts/postgres-shadow-changes.mjs). No platform
-migration, CLI or service starts capture. Discard both fixtures after the run.
+[`installShadowCapture`](../scripts/postgres-shadow-changes.mjs). Only an explicit source
+operator command installs capture outside a fixture. Neither migrations nor
+service startup install it. Discard disposable fixtures after the run.
 
 The test records the source schema and current-state revision. Installation
 checks both again under the SQLite writer lock at the same observation time.
@@ -167,10 +168,10 @@ sending the rows. PostgreSQL replaces the affected keys and updates its
 position together under a row lock. A failed transaction leaves the previous
 position available for the next attempt.
 
-The rehearsal prunes at most 4,096 journal entries per transaction after
+The pruning command removes at most 4,096 journal entries per transaction after
 verifying a committed PostgreSQL position. The entry at that position and
 all later entries remain available. A fork cannot authorize pruning. To
-stop capture the rehearsal checks the installation epoch and schema, then
+stop capture the retirement command checks the installation epoch and schema, then
 removes only the capture triggers and journal tables in one transaction.
 All application writes survive, including changes still awaiting sync.
 A subsequent migration needs a new consistent backup after capture ends.
@@ -212,6 +213,73 @@ capture on the supplied database. After a forced termination, check the
 encrypted temporary directory for an abandoned `ostrom-capture-*` copy.
 Confirm the rehearsal has stopped and the directory belongs to that run
 before removing it.
+
+## Operating capture on the SQLite writer
+
+Keep SQLite authoritative throughout the comparison. First verify recovery
+from an untracked backup, the rehearsal timings and size above, and the
+exact writer release. Arrange a maintenance window to drain and close
+all writer connections. Use the file owner on the source host, a private
+WAL database in a trusted directory and fresh private paths for receipts.
+Keep the receipts out of logs. Run each step separately and stop on error.
+
+```sh
+umask 077
+node scripts/postgres-capture.mjs inspect --source PATH > INSPECTION_PATH
+node scripts/postgres-capture.mjs install --source PATH --inspection INSPECTION_PATH
+node scripts/postgres-capture.mjs status --source PATH
+```
+
+Inspect reads the source without migrating it. Install binds the inspection
+to the same device and inode and rechecks the schema and projection under
+the writer lock. Save the returned epoch. Before reopening writes, check
+that status reports that epoch, sequence zero and the epoch as the initial
+token. If the install result was lost, inspect the existing installation
+with `status` before taking any further action. Never reinstall on restart.
+
+Restart the pinned writer with the same job holds. Each `PlatformStore.open`
+on a tracked database enables `recursive_triggers` so a row displaced by
+`INSERT OR REPLACE` emits a deletion. Existing connections cannot pick up
+this setting. Any additional writer must enable it on its own connection
+before writing. Exclude unverified writers. Recheck `status` after restart.
+It verifies the schema cookie, trigger definitions and marker at the tip.
+Require the same epoch and cookie, a nondecreasing sequence and the same
+token at equal sequence. Stop comparison on divergence. Status alone
+cannot prove continuity with PostgreSQL.
+
+Use the SQLite backup API to produce a fresh standalone tracked backup
+with its matching format 2 manifest. Never copy a running database file.
+Keep all other backup components on the recovery host. Import the platform
+snapshot into the empty, isolated comparison target from a trusted host.
+
+```sh
+node scripts/import-postgres-shadow.mjs --tracked --snapshot SNAPSHOT_PATH \
+  --manifest MANIFEST_PATH --dsn-file IMPORTER_PATH
+```
+
+After successful sync and comparison, prune during quiet periods. Use the
+saved epoch, tracked manifest and a reader with SELECT on the position
+and baseline. The command reads PostgreSQL before locking SQLite and
+rejects a different baseline, epoch or marker. Retain the returned count.
+
+```sh
+node scripts/postgres-capture.mjs prune --source PATH --epoch EPOCH \
+  --manifest MANIFEST_PATH --dsn-file SHADOW_READER_PATH
+```
+
+To end comparison, stop probes, sync and pruning. Save the last verified
+position, drain writers and check `status` before retiring that epoch.
+
+```sh
+node scripts/postgres-capture.mjs retire --source PATH --epoch EPOCH
+```
+
+Require `retired: true` and a successful untracked `inspect` before
+reopening the writer. Verify normal health and retain a new untracked
+backup. Retirement leaves current application data in place. Never restore
+the pre-capture backup over subsequent writes.
+
+## Sync and compare the databases
 
 For an already tracked source and its isolated import, run these one-shot
 commands from the source host. Use separate private DSN files for the

@@ -73,6 +73,79 @@ function createSnapshot(path) {
   return audit;
 }
 
+function captureCommand(path, command, ...args) {
+  return spawnSync(process.execPath, ["--no-warnings",
+    fileURLToPath(new URL("./postgres-capture.mjs", import.meta.url)), command, "--source", path, ...args],
+    { encoding: "utf8", timeout: 15000 });
+}
+
+function captureResult(result) {
+  assert.equal(result.status, 0, result.stderr);
+  return JSON.parse(result.stdout);
+}
+
+test("operator binds capture to the inspected writer and observes replacements across restarts", t => {
+  const directory = mkdtempSync(join(tmpdir(), "ostrom-operator-"));
+  t.after(() => rmSync(directory, { recursive: true, force: true }));
+  const path = join(directory, "private.sqlite");
+  const inspection = join(directory, "inspection.json");
+  const run = (...args) => captureCommand(path, ...args);
+  const inspect = () => writeFileSync(inspection, JSON.stringify(captureResult(run("inspect"))), { mode: 0o600 });
+  const install = () => run("install", "--inspection", inspection);
+  assert.equal(run("inspect").status, 1);
+  assert.deepEqual(readdirSync(directory), []);
+  createSnapshot(path);
+  assert.equal(run("inspect").status, 1); // No journal mode conversion.
+  const db = new DatabaseSync(path);
+  db.exec("PRAGMA journal_mode = WAL");
+  db.close();
+  chmodSync(path, 0o644);
+  assert.equal(run("inspect").status, 1);
+  chmodSync(path, 0o600);
+  assert.equal(run("inspect", "--source", path).status, 2);
+  inspect();
+  const copy = join(directory, "copy.sqlite");
+  copyFileSync(path, copy);
+  assert.equal(JSON.parse(captureCommand(copy, "install", "--inspection", inspection).stderr).reason, "source_changed");
+  const writer = new DatabaseSync(path);
+  writer.exec("UPDATE run SET failure_count = 6 WHERE id = 'active-run'");
+  writer.close();
+  assert.equal(JSON.parse(install().stderr).reason, "source_changed");
+  inspect();
+  const { epoch } = captureResult(install());
+  assert.match(epoch, /^[A-F0-9]{32}$/);
+  assert.equal(install().status, 1);
+  const start = captureResult(run("status"));
+  assert.equal(start.epoch, epoch);
+  assert.equal(start.seq, 0);
+  for (const id of ["first", "second"]) {
+    const store = PlatformStore.open(path);
+    try {
+      assert.equal(store.db.prepare("PRAGMA recursive_triggers").get().recursive_triggers, 1);
+      store.db.prepare(`INSERT OR REPLACE INTO lane
+        (id, slug, name, status, priority_rank, created_at, updated_at)
+        VALUES (?, 'replacement', 'Synthetic', 'active', 1, ?, ?)`).run(id, asOf.toISOString(), asOf.toISOString());
+    } finally {
+      store.close();
+    }
+  }
+  const tip = captureResult(run("status"));
+  assert.equal(tip.epoch, epoch);
+  assert.equal(tip.cookie, start.cookie);
+  assert.equal(tip.seq, 3); // Insert, displaced row deletion, insert.
+  assert.equal(run("retire", "--epoch", "other").status, 1);
+  assert.deepEqual(captureResult(run("status")), tip);
+  assert.deepEqual(captureResult(run("retire", "--epoch", epoch)), { ok: true, retired: true });
+  assert.equal(run("status").status, 1);
+  const retired = new DatabaseSync(path, { readOnly: true });
+  try {
+    assert.equal(retired.prepare("SELECT id FROM lane WHERE slug = 'replacement'").get().id, "second");
+    assert.equal(retired.prepare("SELECT count(*) AS n FROM sqlite_schema WHERE name GLOB 'shadow_*'").get().n, 0);
+  } finally {
+    retired.close();
+  }
+});
+
 test("offline capture timing uses a verified copy, leaves the original intact and rejects drift", t => {
   const directory = mkdtempSync(join(tmpdir(), "ostrom-timing-"));
   t.after(() => rmSync(directory, { recursive: true, force: true }));
@@ -617,17 +690,32 @@ test("capture rechecks the source, retains the acknowledged anchor and retires w
   const { epoch } = installShadowCapture(db, baseline);
   db.close();
   db = undefined;
-  await importFixtureSnapshot(sql, path);
+  const snapshot = join(directory, "baseline.sqlite");
+  copyFileSync(path, snapshot);
+  await importFixtureSnapshot(sql, snapshot);
   imported = true;
 
+  const manifest = writeFixtureManifest(snapshot);
+  const dsn = join(directory, "reader.url");
+  writeFileSync(dsn, testDsn, { mode: 0o600 });
+  const prune = (target, receipt) => captureCommand(path, "prune", "--epoch", target,
+    "--manifest", receipt, "--dsn-file", dsn);
   db = new DatabaseSync(path);
+  db.exec("PRAGMA journal_mode = WAL");
   update(5);
   await syncShadowProjection(db, sql);
   const [prior] = await sql`SELECT seq, token FROM ostrom_shadow.shadow_position`;
   update(6);
   await syncShadowProjection(db, sql);
   update(7);
-  assert.equal(await pruneShadowChanges(db, sql), 1);
+  const other = JSON.parse(readFileSync(manifest, "utf8"));
+  other.files["platform-db"].sha256 = "0".repeat(64);
+  const wrong = join(directory, "wrong.json");
+  writeFileSync(wrong, JSON.stringify(other), { mode: 0o600 });
+  assert.equal(JSON.parse(prune("other", manifest).stderr).reason, "baseline_changed");
+  assert.equal(JSON.parse(prune(epoch, wrong).stderr).reason, "baseline_changed");
+  assert.deepEqual(journal(), [1, 2, 3]);
+  assert.deepEqual(captureResult(prune(epoch, manifest)), { ok: true, pruned: 1 });
   assert.deepEqual(journal(), [2, 3]);
   assert.deepEqual(await syncShadowProjection(db, sql), { applied: 1, sequence: 3 });
   // A restored shadow can have a valid marker that the source no longer retains.
@@ -637,6 +725,7 @@ test("capture rechecks the source, retains the acknowledged anchor and retires w
   assert.deepEqual(journal(), [2, 3]);
   await sql`DROP SCHEMA ostrom_shadow CASCADE`;
   imported = false;
+  db.exec("PRAGMA journal_mode = DELETE");
   db.close();
   db = undefined;
   await importFixtureSnapshot(sql, path);
