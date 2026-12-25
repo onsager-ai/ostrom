@@ -537,7 +537,24 @@ test("standalone hosted PostgreSQL reader matches SQLite and exposes only authen
         INSERT INTO private_fixture VALUES ('local-only');
         ALTER TABLE run ADD COLUMN private_fixture TEXT;
         UPDATE run SET private_fixture = 'private-initial' WHERE id = 'fixture-active';
+        INSERT INTO decision (id, lane_id, authority, category, urgency, title, evidence_json,
+          recommendation, options_json, status, requested_by, decided_by, answer_json, rationale,
+          created_at, decided_at, expires_at)
+        SELECT 'rejected-history', lane_id, authority, category, urgency, 'Historical request',
+          '["history-only-evidence"]', recommendation, options_json, 'rejected', requested_by,
+          'owner', '"history-only-answer"', 'history-only-rationale', created_at, created_at, NULL
+        FROM decision WHERE title = 'Synthetic decision';
+        INSERT INTO decision (id, lane_id, authority, category, urgency, title, evidence_json,
+          recommendation, options_json, status, requested_by, answer_json, created_at, expires_at)
+        SELECT 'expired-history', lane_id, authority, category, urgency, 'history-only-expired',
+          evidence_json, recommendation, options_json, 'pending', requested_by, 'null',
+          created_at, '2000-01-01T00:00:00.000Z' FROM decision WHERE title = 'Synthetic decision';
+        INSERT INTO lane_checkpoints (id, lane_id, kind, summary, actor_thread, created_at)
+        SELECT 'older-status', lane_id, kind, 'history-only-checkpoint', actor_thread, '2000-01-01T00:00:00.000Z'
+        FROM lane_checkpoints WHERE summary = 'Synthetic checkpoint';
       `);
+      assert.equal(source.prepare("SELECT count(*) AS n FROM decision WHERE id IN ('rejected-history', 'expired-history')").get().n, 2);
+      assert.ok(source.prepare("SELECT id FROM lane_checkpoints WHERE id = 'older-status'").get());
       installShadowCapture(source, inspectCaptureSource(source));
       await importFixtureSnapshot(sql, snapshotPath);
       shadowCreated = true;
@@ -557,6 +574,14 @@ test("standalone hosted PostgreSQL reader matches SQLite and exposes only authen
         assert.deepEqual(fields("decision_follow_up_goal"), ["decision_id", "goal_id"]);
       };
       await checkStorage();
+      // HTTP parity alone cannot detect retained content visible to a database-wide reader.
+      const checkHistory = async () => {
+        const [row] = await sql`SELECT
+          EXISTS (SELECT FROM ostrom_shadow.decision d WHERE to_jsonb(d)::text LIKE '%history-only-%') AS decisions,
+          EXISTS (SELECT FROM ostrom_shadow.lane_checkpoints c WHERE to_jsonb(c)::text LIKE '%history-only-%') AS checkpoints`;
+        assert.deepEqual({ ...row }, { decisions: false, checkpoints: false });
+      };
+      await checkHistory();
       const runIds = async () => (await sql`SELECT id FROM ostrom_shadow.run ORDER BY id`).map(row => row.id);
       assert.deepEqual(await runIds(), ["fixture-active"]);
       const manifest = writeFixtureManifest(snapshotPath);
@@ -627,6 +652,21 @@ test("standalone hosted PostgreSQL reader matches SQLite and exposes only authen
       source.exec(`UPDATE run SET status = 'running', completed_at = NULL WHERE id = 'fixture-completed'`);
       await syncShadowProjection(source, sql);
       assert.deepEqual(await runIds(), ["fixture-completed"]);
+      assert.equal(run().status, 0);
+      source.exec(`
+        UPDATE decision SET status = 'rejected', decided_by = 'owner', decided_at = created_at,
+          answer_json = '"history-only-sync"', rationale = 'history-only-sync'
+          WHERE title = 'Synthetic decision';
+        INSERT INTO lane_checkpoints (id, lane_id, kind, summary, actor_thread, created_at)
+        SELECT 'newer-status', lane_id, kind, 'Replacement checkpoint', actor_thread, '2026-12-21T09:00:00.000Z'
+        FROM lane_checkpoints WHERE summary = 'Synthetic checkpoint';
+      `);
+      await syncShadowProjection(source, sql);
+      await checkHistory();
+      const [stale] = await sql`SELECT
+        EXISTS (SELECT FROM ostrom_shadow.decision WHERE title = 'Synthetic decision') AS decision,
+        EXISTS (SELECT FROM ostrom_shadow.lane_checkpoints WHERE summary = 'Synthetic checkpoint') AS checkpoint`;
+      assert.deepEqual({ ...stale }, { decision: false, checkpoint: false });
       assert.equal(run().status, 0);
       await sql`UPDATE ostrom_shadow.lane SET name = 'private-drift' WHERE slug = 'fixture-lane'`;
       const drift = run();
