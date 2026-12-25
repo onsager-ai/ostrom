@@ -56,6 +56,26 @@ OAuth service. Retain the original writer until all enabled operations,
 session recovery and the [migration gates](fly-postgres-migration.md#migration-sequence)
 have been verified. Never route only a subset of production writes to it.
 
+## Verify restored service credentials offline
+
+After verifying the encrypted archive and its independent receipt, compare
+the restored HTTP registry with the separately retained, approved hosted
+registry. Use private mode 0600 copies on the isolated recovery host.
+
+```sh
+node scripts/ostrom-state-manifest.mjs verify-registry --tenant TENANT \
+  --approved-tokens-file APPROVED_PATH --tokens-file RESTORED_PATH
+```
+
+The service loader checks the files. The command requires one tenant,
+matching token IDs, digests and scopes, and unchanged lane bindings for
+writers. The current service supports read and lane-write only. An unbound
+or host-only writer needs operator review. The check never assigns a lane,
+edits tokens or prints registry contents. It does not establish current
+lane ownership or prove the service accepts a request. Test authenticated
+readiness and the restored client's expected access on the isolated service
+before routing traffic.
+
 ## Collector during an automation hold
 
 Run a single observation from an authorized collector host with

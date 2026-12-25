@@ -175,3 +175,48 @@ test("rejects the old path-based format and malformed manifest content", (t) => 
   writeFileSync(f.manifest, f.dir);
   assertFailure(f.verify(), /invalid Ostrom state manifest/, f.dir);
 });
+
+test("restored service registry must match the approved tenant, identities, scopes and lanes", t => {
+  const dir = mkdtempSync(join(tmpdir(), "ostrom-registry-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const approved = join(dir, "approved.json");
+  const restored = join(dir, "restored.json");
+  const tenant = "synthetic-tenant";
+  const reader = { id: "fixture-reader", sha256: "a".repeat(64), scopes: ["read"], tenant };
+  const writer = { id: "fixture-writer", sha256: "b".repeat(64), scopes: ["lane-write", "read"], lane: "fixture-lane", tenant };
+  const save = (path, tokens) => writeFileSync(path, JSON.stringify({ tokens }), { mode: 0o600 });
+  const verify = () => run("verify-registry", "--approved-tokens-file", approved, "--tokens-file", restored, "--tenant", tenant);
+  save(approved, [reader, writer]);
+  save(restored, [{ ...writer, scopes: ["read", "lane-write"] }, reader]);
+  const match = verify();
+  assert.equal(match.status, 0, match.stderr);
+  assert.deepEqual(JSON.parse(match.stdout), { ok: true, entries: 2 });
+  assert.equal(match.stderr, "");
+  assertFailure(run("verify-registry", "--approved-tokens-file", restored, "--tokens-file", restored,
+    "--tenant", tenant), /independent registry files/, dir);
+
+  for (const [tokens, reason] of [
+    [[], /single-tenant/],
+    [[reader, { ...writer, tenant: undefined }], /single-tenant/],
+    [[reader, { ...writer, tenant: "elsewhere" }], /single-tenant/],
+    [[reader, { ...writer, lane: undefined, ownerHost: "fixture-host" }], /lane binding/],
+    [[reader, { ...writer, lane: undefined }], /lane binding/],
+    [[{ ...reader, scopes: ["reminder-sync"], reminderSources: ["fixture"] }, writer], /unsupported/],
+    [[reader, { ...writer, lane: "other-lane" }], /differs/],
+    [[reader, { ...writer, sha256: "c".repeat(64) }], /differs/],
+    [[reader, { ...writer, scopes: ["lane-write"] }], /differs/],
+    [[reader], /differs/],
+    [[reader, writer, { ...reader, id: "extra", sha256: "c".repeat(64) }], /differs/],
+    [[reader, writer, writer], /invalid private/],
+  ]) {
+    save(restored, tokens);
+    const result = verify();
+    assertFailure(result, reason, dir);
+    for (const secret of [tenant, writer.id, writer.lane, reader.sha256, writer.sha256]) {
+      assert.equal(result.stderr.includes(secret), false);
+    }
+  }
+  save(restored, [reader, writer]);
+  chmodSync(restored, 0o644);
+  assertFailure(verify(), /invalid private/, dir);
+});

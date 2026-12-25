@@ -5,6 +5,7 @@ import { createHash } from "node:crypto";
 import { closeSync, constants, fstatSync, lstatSync, openSync, readSync, writeFileSync } from "node:fs";
 import { DatabaseSync } from "node:sqlite";
 import { pathToFileURL } from "node:url";
+import { isDeepStrictEqual } from "node:util";
 
 const roles = ["platform-db", "oauth-db", "tokens-file"];
 const format = 2;
@@ -15,12 +16,15 @@ function usage() {
   const inputs = "--platform-db PATH --oauth-db PATH --tokens-file PATH";
   console.error(`usage: ostrom-state-manifest.mjs create ${inputs} --output PATH`);
   console.error(`       ostrom-state-manifest.mjs verify ${inputs} --manifest PATH`);
+  console.error("       ostrom-state-manifest.mjs verify-registry --approved-tokens-file PATH --tokens-file PATH --tenant TENANT");
   process.exitCode = 2;
 }
 
 function args([command, ...options]) {
-  if (command !== "create" && command !== "verify") return undefined;
-  const required = [...roles, command === "create" ? "output" : "manifest"];
+  if (!["create", "verify", "verify-registry"].includes(command)) return undefined;
+  const required = command === "verify-registry"
+    ? ["approved-tokens-file", "tokens-file", "tenant"]
+    : [...roles, command === "create" ? "output" : "manifest"];
   const values = new Map();
   for (let i = 0; i < options.length; i += 2) {
     const flag = options[i];
@@ -139,10 +143,46 @@ function readManifest(path) {
   });
 }
 
+// A matching archive digest alone cannot prove the service can load or use
+// the restored credentials. Compare to an independently approved hosted set.
+async function verifyRegistry(values) {
+  const { loadHttpTokens } = await import("../src/platform/http-tokens.ts");
+  const tenant = values.get("tenant");
+  function registry(path) {
+    let tokens;
+    try {
+      tokens = loadHttpTokens(path);
+    } catch {
+      throw new ManifestError("invalid private HTTP token registry");
+    }
+    if (!tokens.length || tokens.some(token => token.tenant !== tenant)) {
+      throw new ManifestError("expected a nonempty single-tenant registry");
+    }
+    if (tokens.some(token => token.scopes.some(scope => scope !== "read" && scope !== "lane-write") ||
+        (token.scopes.includes("lane-write") && !token.lane))) {
+      throw new ManifestError("unsupported PostgreSQL service scope or missing lane binding");
+    }
+    return new Map(tokens.map(token => [token.id, { ...token, scopes: [...token.scopes].sort() }]));
+  }
+  const approvedPath = values.get("approved-tokens-file");
+  const restoredPath = values.get("tokens-file");
+  const before = lstatSync(approvedPath);
+  const after = lstatSync(restoredPath);
+  if (before.dev === after.dev && before.ino === after.ino) {
+    throw new ManifestError("expected independent registry files");
+  }
+  const approved = registry(approvedPath);
+  const restored = registry(restoredPath);
+  if (!isDeepStrictEqual(approved, restored)) throw new ManifestError("restored registry differs from approved registry");
+  return { ok: true, entries: restored.size };
+}
+
 try {
   const parsed = args(process.argv.slice(2));
   if (!parsed) {
     usage();
+  } else if (parsed.command === "verify-registry") {
+    console.log(JSON.stringify(await verifyRegistry(parsed.values)));
   } else {
     const { command, values } = parsed;
     const expected = command === "verify" ? readManifest(values.get("manifest")) : undefined;
