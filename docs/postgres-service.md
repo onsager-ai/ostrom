@@ -111,7 +111,7 @@ position of a running writer or prove a live shadow window.
 ## Rehearsing changes after a snapshot
 
 The hosted current-state test uses a disposable SQLite writer and
-`ostrom_shadow` on PostgreSQL. Only the test calls
+`ostrom_shadow` on PostgreSQL. The test and the offline timing command call
 [`installShadowCapture`](../scripts/postgres-shadow-changes.mjs). No platform
 migration, CLI or service starts capture. Discard both fixtures after the run.
 
@@ -161,6 +161,21 @@ against the writer's busy timeout and check for delayed acknowledgements.
 Choose a pruning interval from the observed write rate and lock timings.
 Prune only after successful sync, outside busy periods. A disposable
 fixture does not establish that production can tolerate these locks.
+
+On a permitted recovery host, set `TMPDIR` to private encrypted storage
+with room for a full copy and WAL. Use a verified standalone platform backup
+and the matching private format 2 manifest.
+
+```sh
+node scripts/rehearse-postgres-capture.mjs --snapshot PATH --manifest PATH
+```
+
+The command times installation and retirement on a disposable WAL copy.
+It checks the current-state revision at one instant and runs SQLite quick
+check before discarding the copy. Keep the result private. Compare both
+times with the platform's five-second busy timeout. Neither timing includes
+live contention or proves pruning latency. This command never activates
+capture on the supplied database.
 
 For an already tracked source and its isolated import, run these one-shot
 commands from the source host. Use separate private DSN files for the
