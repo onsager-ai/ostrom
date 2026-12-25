@@ -19,37 +19,45 @@ function run(command, args, { input, timeout = 8_000 } = {}) {
 // Run inside the reader container so the private IPv6 listener needs no published port.
 const probe = `
   import assert from "node:assert/strict";
-  import { readFileSync } from "node:fs";
+  import { existsSync, readFileSync } from "node:fs";
+  import { isDeepStrictEqual } from "node:util";
   import { setTimeout } from "node:timers/promises";
 
-  // The shadow command loads its projection dynamically. The default reader
-  // can pass every HTTP assertion even when Docker omitted either module.
-  await import("./scripts/serve-postgres-shadow.mjs");
-  const { readTrackedState } = await import("./scripts/postgres-current-state.mjs");
-  assert.equal(typeof readTrackedState, "function");
-
   const [baseUrl] = process.argv.slice(1);
-  const { token, wrongTenant, statePath, inbox, previousId } = JSON.parse(readFileSync(0, "utf8"));
+  const { token, wrongTenant, statePath, inbox, previousId, position } = JSON.parse(readFileSync(0, "utf8"));
+  for (const name of ["postgres-shadow-probe", "postgres-shadow-changes", "rehearse-postgres-capture"]) {
+    assert(!existsSync("/app/scripts/" + name + ".mjs"), "Source tooling must stay outside the image");
+  }
   const request = async (path, bearer, { signal = AbortSignal.timeout(4_000), body } = {}) => {
     const headers = { connection: "close" };
     if (bearer !== undefined) headers.authorization = "Bearer " + bearer;
     if (body !== undefined) headers["content-type"] = "application/json";
     const response = await fetch(new URL(path, baseUrl), { headers, redirect: "error", signal,
       method: body === undefined ? "GET" : "POST", body: JSON.stringify(body) });
+    if (path === statePath && response.status === 200) {
+      const header = response.headers.get("x-ostrom-shadow-position");
+      if (position) {
+        assert(isDeepStrictEqual(JSON.parse(header), position), "Wrong shadow position");
+        assert.equal(response.headers.get("cache-control"), "private, no-store");
+      } else {
+        assert.equal(header, null);
+      }
+    }
     return { status: response.status, body: await response.json() };
   };
 
+  const authPath = position ? statePath : "/v1/ready";
   const startup = AbortSignal.timeout(10_000);
   let unauthenticated;
   while (!unauthenticated) {
     try {
-      unauthenticated = await request("/v1/ready", undefined, { signal: startup });
+      unauthenticated = await request(authPath, undefined, { signal: startup });
     } catch (error) {
       if (error.cause?.code !== "ECONNREFUSED") throw error;
       await setTimeout(200, undefined, { signal: startup });
     }
   }
-  const forbidden = await request("/v1/ready", wrongTenant);
+  const forbidden = await request(authPath, wrongTenant);
   const ready = await request("/v1/ready", token);
   const state = await request(statePath, token);
   const lanes = await request("/v1/lanes", token);
@@ -83,7 +91,8 @@ const probe = `
 export async function checkReaderImage({ dsnPath, tokensPath, token, wrongTenant, tenant, expected, asOf, profile = "reader", inbox }) {
   const postgresId = process.env.READER_IMAGE_POSTGRES_ID;
   assert(postgresId, "Expected the disposable CI PostgreSQL service ID");
-  assert(["reader", "service"].includes(profile));
+  assert(["reader", "service", "shadow"].includes(profile));
+  const shadow = profile === "shadow";
   const [dsnGuestPath, tokensGuestPath, command] = JSON.parse(run("python3", ["-c", `
 import json, shlex, sys, tomllib
 profile = sys.argv[1]
@@ -94,7 +103,12 @@ paths = {file["secret_name"]: file["guest_path"] for file in details["files"]}
 prefix = "OSTROM_" + profile.upper()
 command = shlex.split(details["processes"]["app"]) if profile == "service" else []
 print(json.dumps([paths[prefix + "_DSN_B64"], paths[prefix + "_TOKENS_B64"], command]))
-`, profile]));
+`, shadow ? "reader" : profile]));
+  if (shadow) {
+    assert(expected.position, "Expected a tracked snapshot");
+    command.push("node", "scripts/serve-postgres-shadow.mjs", "--http-listen", "fly-local-6pn:8080",
+      "--dsn-file", "/run/ostrom/reader.url", "--http-tokens-file", "/run/ostrom/reader-tokens.json");
+  }
   const dir = mkdtempSync(join(tmpdir(), "ostrom-reader-image-"));
   const network = basename(dir);
   const container = `${network}-reader`;
@@ -125,7 +139,7 @@ print(json.dumps([paths[prefix + "_DSN_B64"], paths[prefix + "_TOKENS_B64"], com
     const check = (previousId) => {
       const output = run("docker", ["exec", "--interactive", container, "node", "--input-type=module",
         "--eval", probe, `http://[${readerIp}]:8080`], {
-        input: JSON.stringify({ token, wrongTenant, statePath, inbox, previousId }), timeout: 25_000,
+        input: JSON.stringify({ token, wrongTenant, statePath, inbox, previousId, position: expected.position }), timeout: 25_000,
       });
       try {
         return JSON.parse(output);
@@ -139,8 +153,12 @@ print(json.dumps([paths[prefix + "_DSN_B64"], paths[prefix + "_TOKENS_B64"], com
     assert.equal(unauthenticated.status, 401, "Reader image must require a bearer token");
     assert.equal(forbidden.status, 403, "Reader image must reject the wrong tenant");
     assert(forbidden.body.code === "tenant_forbidden", "Expected a tenant binding denial");
-    assert.equal(ready.status, 200, "Reader image /v1/ready");
-    assert(isDeepStrictEqual(ready.body, { ok: true, ...expected.ready }), "Image readiness must match SQLite");
+    if (shadow) {
+      assert.equal(ready.status, 403, "A shadow cannot report application readiness");
+    } else {
+      assert.equal(ready.status, 200, "Reader image /v1/ready");
+      assert(isDeepStrictEqual(ready.body, { ok: true, ...expected.ready }), "Image readiness must match SQLite");
+    }
     assert.equal(state.status, 200, "Reader image /v1/current-state");
     assert(isDeepStrictEqual(state.body, expected.state), "Image current state must match SQLite");
 

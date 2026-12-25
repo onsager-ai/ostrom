@@ -557,6 +557,15 @@ test("standalone hosted PostgreSQL reader matches SQLite and exposes only authen
       for (const table of [...projectionTables, "platform_schema_version", "shadow_position", "shadow_baseline"]) {
         await sql`GRANT SELECT ON ostrom_shadow.${sql(table)} TO ${sql(role)}`;
       }
+      if (process.env.READER_IMAGE_POSTGRES_ID) {
+        await t.test("packaged shadow serves the tracked state with only reader mounts", async () => {
+          const { checkReaderImage } = await import("./postgres-reader-image.mjs");
+          const [position] = await sql`SELECT p.epoch, p.cookie, p.seq, p.token, b.snapshot_sha256
+            FROM ostrom_shadow.shadow_position p CROSS JOIN ostrom_shadow.shadow_baseline b`;
+          await checkReaderImage({ dsnPath, tokensPath, token, wrongTenant, tenant, asOf, profile: "shadow",
+            expected: { state: expected.state, position } });
+        });
+      }
       const entry = fileURLToPath(new URL("./serve-postgres-shadow.mjs", import.meta.url));
       const child = startReader(t, readerArgs(dsnPath, tokensPath), entry);
       const { httpUrl } = JSON.parse(await beforeDeadline(child.started, "shadow startup"));
