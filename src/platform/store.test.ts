@@ -1853,7 +1853,8 @@ test("goal metric sources validate, round-trip, and read existing local snapshot
   for (const metricSource of ["github:merged_prs:onsager-ai/ostrom", "adoption:npm_7d:pkg", "adoption:npm_7d:@scope/pkg", "ostrom:uptime_24h"]) {
     assert.equal(store.setGoal({ ...base, metricSource }).metricSource, metricSource);
   }
-  for (const metricSource of ["github:merged_prs:bad", "adoption:npm_7d:@/pkg", "adoption:npm_7d:Bad", "other:value"]) {
+  for (const metricSource of ["github:merged_prs:bad", "adoption:npm_7d:@/pkg", "adoption:npm_7d:Bad", "other:value",
+    "", "  ", " padded", "line\nbreak", "mid\u0000label"]) {
     assert.throws(() => store.setGoal({ ...base, metricSource }), PlatformValidationError);
   }
   const goal = store.setGoal({ ...base, metricSource: "github:merged_prs:onsager-ai/ostrom" });
