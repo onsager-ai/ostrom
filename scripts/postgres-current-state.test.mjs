@@ -494,12 +494,28 @@ test("capture rechecks the source, retains the acknowledged anchor and retires w
 
   db = new DatabaseSync(path);
   update(5);
+  await syncShadowProjection(db, sql);
+  const [prior] = await sql`SELECT seq, token FROM ostrom_shadow.shadow_position`;
   update(6);
   await syncShadowProjection(db, sql);
   update(7);
   assert.equal(await pruneShadowChanges(db, sql), 1);
   assert.deepEqual(journal(), [2, 3]);
   assert.deepEqual(await syncShadowProjection(db, sql), { applied: 1, sequence: 3 });
+  // A restored shadow can have a valid marker that the source no longer retains.
+  await sql`UPDATE ostrom_shadow.shadow_position SET seq = ${prior.seq}, token = ${prior.token}`;
+  await assert.rejects(syncShadowProjection(db, sql), { reason: "divergent" });
+  await assert.rejects(pruneShadowChanges(db, sql), { reason: "divergent" });
+  assert.deepEqual(journal(), [2, 3]);
+  await sql`DROP SCHEMA ostrom_shadow CASCADE`;
+  imported = false;
+  db.close();
+  db = undefined;
+  await importFixtureSnapshot(sql, path);
+  imported = true;
+  db = new DatabaseSync(path);
+  assert.deepEqual(await syncShadowProjection(db, sql), { applied: 0, sequence: 3 });
+  assert.equal((await comparePostgresCurrentState(sql, path, asOf)).ok, true);
   await sql`UPDATE ostrom_shadow.shadow_position SET token = 'wrong-fork'`;
   await assert.rejects(pruneShadowChanges(db, sql), /Divergent/);
   assert.deepEqual(journal(), [2, 3]);
@@ -512,4 +528,12 @@ test("capture rechecks the source, retains the acknowledged anchor and retires w
   update(9);
   assert.equal(db.prepare("PRAGMA integrity_check").get().integrity_check, "ok");
   assert.deepEqual(db.prepare("PRAGMA foreign_key_check").all(), []);
+
+  const next = installShadowCapture(db, inspectCaptureSource(db));
+  assert.notEqual(next.epoch, epoch);
+  db.exec("DROP TRIGGER shadow_run_insert");
+  const remaining = installed();
+  assert.throws(() => retireShadowCapture(db, next.epoch), { reason: "schema_changed" });
+  assert.equal(installed(), remaining);
+  assert.equal(db.prepare("SELECT failure_count AS n FROM run WHERE id = 'active-run'").get().n, 9);
 });

@@ -124,6 +124,21 @@ removes only the capture triggers and journal tables in one transaction.
 All application writes survive, including changes still awaiting sync.
 A subsequent migration needs a new consistent backup after capture ends.
 
+If a restored shadow references a pruned marker, stop sync and pruning.
+Take a new verified snapshot of the authoritative source, import it into
+a fresh isolated shadow and start the comparison window again. Never
+advance the restored position by hand. If a trigger is missing or altered,
+stop the rehearsal and preserve the source and journal for operator review.
+Normal retirement refuses a damaged installation. Review the actual schema
+and the last known trigger definitions before authorizing any repair.
+
+Installation, pruning and retirement each take an immediate SQLite writer
+lock. Before enabling capture, measure lock time on a representative copy
+against the writer's busy timeout and check for delayed acknowledgements.
+Choose a pruning interval from the observed write rate and lock timings.
+Prune only after successful sync, outside busy periods. A disposable
+fixture does not establish that production can tolerate these locks.
+
 For an already tracked source and its isolated import, run these one-shot
 commands from the source host. Use separate private DSN files for the
 shadow writer and the read-only comparison role. Neither needs access to
