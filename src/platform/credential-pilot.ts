@@ -8,7 +8,7 @@ import { DatabaseSync } from "node:sqlite";
 
 import { validateCheckpointSenderIdentity } from "./checkpoint-validation.ts";
 import {
-  appendPilotStatus, initializePilotReceipts, listPilotStatuses, PilotConflictError,
+  appendPilotStatus, initializePilotReceipts, listPilotStatuses, PilotConflictError, type PilotReceipt, type PilotStatusInput,
 } from "./credential-pilot-receipts.ts";
 import { PlatformForbiddenError, PlatformValidationError } from "./errors.ts";
 import { isPrivilegedLane, PlatformStore, t3AgentId } from "./store.ts";
@@ -22,7 +22,7 @@ export interface PilotSession {
   threadId: string;
 }
 
-interface Binding extends PilotSession {
+export interface Binding extends PilotSession {
   lane: string;
   laneId: string;
   agentId: string;
@@ -46,7 +46,7 @@ const identityFields = new Set([
   "agent", "agentid", "actor", "actorthread", "owner", "role", "tenant", "tenantid", "credentialid", "bindingid", "token",
 ]);
 
-function denied(denial_reason: string): PilotResult {
+export function denied(denial_reason: string): PilotResult {
   return { exitCode: 3, error_code: "access_denied", denial_reason };
 }
 
@@ -54,7 +54,7 @@ function invalid(message: string): PilotResult {
   return { exitCode: 2, error_code: "validation_error", message };
 }
 
-function describe(b: Binding) {
+export function describe(b: Binding) {
   return {
     binding_id: b.bindingId, credential_id: b.credentialId, key_scope: "routine-status",
     lane: b.lane, agent_id: b.agentId, host: b.host, environment_id: b.environmentId,
@@ -244,27 +244,10 @@ export class CredentialPilot {
   #dispatch(b: Binding, owner: { paused: boolean; lastSeenAt: string },
     name: string, args: Record<string, unknown>): PilotResult {
     const { laneId, lane, environmentId, threadId, credentialId, bindingId } = b;
-    const allowed_actions = owner.paused ? [] : ["checkpoint.status.add"];
-    const fields = allowed.get(name);
-    if (!fields) return { ...denied("scope_insufficient"), allowed_actions };
-    if (!args || typeof args !== "object" || Array.isArray(args)) return invalid("Expected named arguments");
-    for (const field of Object.keys(args)) {
-      if (fields.includes(field)) continue;
-      if (identityFields.has(field.replaceAll("_", "").toLowerCase())) return denied("identity_override_denied");
-      return invalid("Unknown argument " + JSON.stringify(field));
-    }
-    if (args.lane !== undefined && args.lane !== lane) return { ...denied("lane_mismatch"), lane };
-    const key = args.idempotency_key;
-    if (key !== undefined && (typeof key !== "string" || !/^[a-zA-Z0-9_.-]{1,128}$/.test(key))) {
-      return invalid("Invalid idempotency_key");
-    }
-    switch (name) {
-      case "whoami":
-        return { exitCode: 0, ...describe(b), identity_assurance: "enrolled_key_only",
-          source: "in-process-enrollment", freshness: { last_seen_at: owner.lastSeenAt },
-          can_write: !owner.paused, reason: owner.paused ? "lane_paused" : "routine-status",
-          allowed_actions, allowed_reads: ["whoami", "lane_checkin", "checkpoint_list", "checkpoint_show"] };
-      case "lane_checkin": {
+    const operation = planPilotCall(b, owner, name, args);
+    if ("exitCode" in operation) return operation;
+    switch (operation.action) {
+      case "checkin": {
         const waits = this.#db.prepare(`SELECT w.kind, w.occurred_at FROM t3_pending_wait w
           JOIN t3_host_state h ON h.host_id = w.host_id WHERE w.host_id = ? AND h.environment_id = ?
           AND w.thread_id = ? AND w.resolved_at IS NULL ORDER BY w.occurred_at DESC LIMIT 50`)
@@ -272,34 +255,78 @@ export class CredentialPilot {
         return { exitCode: 0, lane, status: owner.paused ? "paused" : "active", waits,
           latest_status: listPilotStatuses(this.#db, laneId, { limit: 1 })[0] ?? null };
       }
-      case "checkpoint_add": {
-        if (typeof args.kind !== "string" || !args.kind.trim()) return invalid("Expected kind status");
-        if (args.kind !== "status") return { ...denied("scope_insufficient"), allowed_actions };
-        if (owner.paused) return denied("lane_paused");
-        if (typeof key !== "string" || typeof args.summary !== "string" ||
-          (args.owner_line !== undefined && typeof args.owner_line !== "string")) {
-          return invalid("Expected idempotency_key, summary and optional owner_line");
-        }
-        const receipt = appendPilotStatus(this.#db, { laneId, environmentId, threadId, credentialId, bindingId },
-          { summary: args.summary, idempotencyKey: key,
-            ...(args.owner_line === undefined ? {} : { ownerLine: args.owner_line }) });
-        return { exitCode: 0, lane, write_state: "committed", checkpoint_id: receipt.checkpoint_id,
-          original_author: receipt.original_author, replayed: receipt.replayed, idempotency_key: key };
-      }
-      case "checkpoint_list": {
-        const limit = args.limit === undefined ? 20 : args.limit;
-        if (typeof limit !== "number" || !Number.isSafeInteger(limit) || limit < 1 || limit > 50) {
-          return invalid("Expected limit from 1 to 50");
-        }
-        return { exitCode: 0, lane, checkpoints: listPilotStatuses(this.#db, laneId,
-          { limit, ...(key === undefined ? {} : { idempotencyKey: key }) }) };
-      }
-      case "checkpoint_show": {
-        if (typeof args.id !== "string" || !args.id) return invalid("Expected checkpoint ID");
-        const [checkpoint] = listPilotStatuses(this.#db, laneId, { id: args.id, limit: 1 });
-        return checkpoint ? { exitCode: 0, lane, checkpoint } : denied("checkpoint_unavailable");
-      }
-      default: return denied("scope_insufficient");
+      case "write":
+        return pilotWritten(lane, appendPilotStatus(this.#db,
+          { laneId, environmentId, threadId, credentialId, bindingId }, operation.input));
+      case "list":
+      case "show":
+        return pilotRead(lane, operation.action, listPilotStatuses(this.#db, laneId, operation.filter));
     }
   }
+}
+
+type PilotOperation = { action: "checkin" } | { action: "write"; input: PilotStatusInput }
+  | { action: "list" | "show"; filter: { limit: number; id?: string; idempotencyKey?: string } };
+
+// Both stores run this policy after checking the enrolled owner under lock.
+export function planPilotCall(b: Binding, owner: { paused: boolean; lastSeenAt: string },
+  name: string, args: Record<string, unknown>): PilotResult | PilotOperation {
+  const { lane } = b;
+  const allowed_actions = owner.paused ? [] : ["checkpoint.status.add"];
+  const fields = allowed.get(name);
+  if (!fields) return { ...denied("scope_insufficient"), allowed_actions };
+  if (!args || typeof args !== "object" || Array.isArray(args)) return invalid("Expected named arguments");
+  for (const field of Object.keys(args)) {
+    if (fields.includes(field)) continue;
+    if (identityFields.has(field.replaceAll("_", "").toLowerCase())) return denied("identity_override_denied");
+    return invalid("Unknown argument " + JSON.stringify(field));
+  }
+  if (args.lane !== undefined && args.lane !== lane) return { ...denied("lane_mismatch"), lane };
+  const key = args.idempotency_key;
+  if (key !== undefined && (typeof key !== "string" || !/^[a-zA-Z0-9_.-]{1,128}$/.test(key))) {
+    return invalid("Invalid idempotency_key");
+  }
+  switch (name) {
+    case "whoami":
+      return { exitCode: 0, ...describe(b), identity_assurance: "enrolled_key_only",
+        source: "in-process-enrollment", freshness: { last_seen_at: owner.lastSeenAt },
+        can_write: !owner.paused, reason: owner.paused ? "lane_paused" : "routine-status",
+        allowed_actions, allowed_reads: ["whoami", "lane_checkin", "checkpoint_list", "checkpoint_show"] };
+    case "lane_checkin": {
+      return { action: "checkin" };
+    }
+    case "checkpoint_add": {
+      if (typeof args.kind !== "string" || !args.kind.trim()) return invalid("Expected kind status");
+      if (args.kind !== "status") return { ...denied("scope_insufficient"), allowed_actions };
+      if (owner.paused) return denied("lane_paused");
+      if (typeof key !== "string" || typeof args.summary !== "string" ||
+        (args.owner_line !== undefined && typeof args.owner_line !== "string")) {
+        return invalid("Expected idempotency_key, summary and optional owner_line");
+      }
+      return { action: "write", input: { summary: args.summary, idempotencyKey: key,
+        ...(args.owner_line === undefined ? {} : { ownerLine: args.owner_line }) } };
+    }
+    case "checkpoint_list": {
+      const limit = args.limit === undefined ? 20 : args.limit;
+      if (typeof limit !== "number" || !Number.isSafeInteger(limit) || limit < 1 || limit > 50) {
+        return invalid("Expected limit from 1 to 50");
+      }
+      return { action: "list", filter: { limit, ...(key === undefined ? {} : { idempotencyKey: key }) } };
+    }
+    case "checkpoint_show": {
+      if (typeof args.id !== "string" || !args.id) return invalid("Expected checkpoint ID");
+      return { action: "show", filter: { id: args.id, limit: 1 } };
+    }
+    default: return denied("scope_insufficient");
+  }
+}
+
+export function pilotWritten(lane: string, receipt: PilotReceipt): PilotResult {
+  return { exitCode: 0, lane, write_state: "committed", checkpoint_id: receipt.checkpoint_id,
+    original_author: receipt.original_author, replayed: receipt.replayed, idempotency_key: receipt.idempotency_key };
+}
+
+export function pilotRead(lane: string, action: "list" | "show", checkpoints: PilotReceipt[]): PilotResult {
+  if (action === "list") return { exitCode: 0, lane, checkpoints };
+  return checkpoints[0] ? { exitCode: 0, lane, checkpoint: checkpoints[0] } : denied("checkpoint_unavailable");
 }

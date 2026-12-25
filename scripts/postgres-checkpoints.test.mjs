@@ -1,4 +1,7 @@
 import assert from "node:assert/strict";
+import { once } from "node:events";
+import { ServerResponse } from "node:http";
+import { createServer } from "node:https";
 import { chmodSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -10,7 +13,10 @@ import { PlatformForbiddenError, PlatformNotFoundError, PlatformValidationError 
 import { recordCapabilityWriteAudit } from "../src/platform/postgres/capability-audit.ts";
 import { addCheckpointAsOwner } from "../src/platform/postgres/checkpoints.ts";
 import { PilotConflictError } from "../src/platform/credential-pilot-receipts.ts";
-import { appendPilotReceipt, findPilotReceipt } from "../src/platform/postgres/pilot-receipts.ts";
+import { generateEd25519Keypair } from "../src/platform/connector-protocol.ts";
+import { callPilotHttps, pilotHttpsHandler } from "../src/platform/credential-pilot-https.ts";
+import { pilotCertificate } from "../src/platform/credential-pilot-tls.fixture.ts";
+import { appendPilotReceipt, findPilotReceipt, PostgresCredentialPilot } from "../src/platform/postgres/pilot-receipts.ts";
 import { readCurrentState } from "../src/platform/postgres/current-state.ts";
 import { PlatformStore } from "../src/platform/store.ts";
 import { importPostgresShadow } from "./import-postgres-shadow.mjs";
@@ -297,6 +303,101 @@ test("PostgreSQL checkpoint writes match SQLite ownership and project current st
     assert.equal(original.original_author.credentialId, "first");
     const [count] = await sql`SELECT count(*)::int AS n FROM ostrom.pilot_status_receipts`;
     assert.equal(count.n, 1);
+    await t.test("HTTPS preserves scope and recovered receipts with a PostgreSQL authority", async t => {
+      await exerciseHttps(t, sql, other);
+    });
     assert.deepEqual(await history(), previous);
   });
 });
+
+async function exerciseHttps(t, sql, other) {
+  const tls = pilotCertificate(t);
+  const pairs = new Map();
+  const tenant = "fixture";
+  const session = { host, environmentId: rosterEnv, threadId: thread };
+  let pilot = new PostgresCredentialPilot(sql);
+  let handler = pilotHttpsHandler(pilot, tenant, pairs);
+  let drop = false;
+  const server = createServer(tls, async (req, res) => {
+    if (!drop) return handler(req, res);
+    drop = false;
+    await handler(req, new ServerResponse(req));
+    req.socket.destroy();
+  });
+  server.listen(0, "127.0.0.1");
+  await once(server, "listening");
+  t.after(async () => {
+    await new Promise(resolve => server.close(resolve));
+    pilot.close();
+  });
+
+  async function enroll() {
+    const enrollment = await pilot.enroll("active", session);
+    const { privateKeyPem, publicKeySpki } = generateEd25519Keypair();
+    const credentialId = enrollment.session.credential_id;
+    pairs.set(credentialId, { tenant, host, credentialId, publicKeySpki, expiresAt: Date.now() + 120_000 });
+    return { tenant, host, credentialId, privateKeyPem, laneId: enrollment.laneId, ca: tls.cert,
+      port: server.address().port, bearer: enrollment.copyFixtureKey() };
+  }
+
+  await assert.rejects(pilot.enroll("active", { ...session, threadId: "unknown" }), PlatformForbiddenError);
+  const client = await enroll();
+  const initial = await callPilotHttps(client, "whoami", {});
+  assert.equal(initial.endpoint, "https");
+  assert.equal(initial.identity_assurance, "enrolled_key_only");
+  assert.equal(initial.can_write, true);
+  assert.equal((await callPilotHttps(client, "decision_create", {})).denial_reason, "scope_insufficient");
+  const input = { ...status, idempotency_key: "https_operation" };
+  const write = (client, overrides = {}) => callPilotHttps(client, "checkpoint_add", { ...input, ...overrides });
+  assert.equal((await write(client, { lane: "unowned" })).denial_reason, "lane_mismatch");
+  assert.equal((await write(client, { kind: "shipped" })).denial_reason, "scope_insufficient");
+  assert.equal((await write(client, { actor_thread: "other" })).denial_reason, "identity_override_denied");
+  assert.equal((await write({ ...client, tenant: "elsewhere" })).exitCode, 3);
+
+  drop = true;
+  const lost = await write(client);
+  assert.equal(lost.write_state, "unknown");
+  pilot.close();
+  pilot = new PostgresCredentialPilot(sql);
+  handler = pilotHttpsHandler(pilot, tenant, pairs);
+  const next = await enroll();
+  assert.equal((await write(client)).denial_reason, "enrollment_inactive");
+  const lookup = lost.reconcile_action;
+  const recovered = await callPilotHttps(next, lookup.tool, lookup.args);
+  assert.equal(recovered.checkpoints.length, 1);
+  const [receipt] = recovered.checkpoints;
+  assert.equal(receipt.original_author.credentialId, initial.credential_id);
+  assert.equal((await write(next)).replayed, true);
+  assert.equal((await write(next, { summary: "Changed" })).exitCode, 6);
+  assert.deepEqual((await callPilotHttps(next, "checkpoint_show", { id: receipt.checkpoint_id })).checkpoint, receipt);
+  assert.deepEqual((await callPilotHttps(next, "lane_checkin", {})).latest_status, receipt);
+  await sql`UPDATE ostrom.lane SET status = 'paused' WHERE id = 'active'`;
+  assert.equal((await write(next)).denial_reason, "lane_paused");
+  assert.equal((await callPilotHttps(next, "whoami", {})).can_write, false);
+  await sql`UPDATE ostrom.lane SET status = 'active' WHERE id = 'active'`;
+
+  const [{ pid }] = await sql`SELECT pg_backend_pid() AS pid`;
+  const binding = (await callPilotHttps(next, "whoami", {})).binding_id;
+  let pending;
+  await other.begin(async tx => {
+    await tx`SELECT id FROM ostrom.lane WHERE id = 'active' FOR UPDATE`;
+    const busy = await write(next, { idempotency_key: "busy" });
+    assert.equal(busy.error_code, "storage_busy");
+    assert.equal(busy.write_state, "not_written");
+    pending = write(next, { idempotency_key: "revoked" });
+    // The fixture owns both single-connection pools. Revoke only after this
+    // transaction is observed blocking the actual HTTPS request.
+    const deadline = Date.now() + 2000;
+    for (;;) {
+      const [row] = await tx`SELECT pg_backend_pid() = ANY(pg_blocking_pids(${pid}::int)) AS blocked`;
+      if (row.blocked) break;
+      assert.ok(Date.now() < deadline, "HTTPS writer did not wait for the lane lock");
+      await new Promise(resolve => setTimeout(resolve, 10));
+    }
+    pilot.revoke(binding);
+  });
+  assert.equal((await pending).denial_reason, "enrollment_inactive");
+  const [row] = await sql`SELECT count(*)::int AS n FROM ostrom.pilot_status_receipts
+    WHERE idempotency_key IN ('busy', 'revoked')`;
+  assert.equal(row.n, 0);
+}
