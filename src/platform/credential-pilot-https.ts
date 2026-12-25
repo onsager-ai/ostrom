@@ -31,9 +31,9 @@ export function pilotHttpsHandler(authority: CredentialPilot, tenant: string, pa
       res.end(JSON.stringify(result));
     };
     const reject = () => answer(403, { exitCode: 3, error_code: "access_denied", denial_reason: "invalid_request" });
-    if (!(req.socket instanceof TLSSocket) || req.method !== "POST" || req.url !== path ||
-        req.headers["content-type"] !== "application/json") return reject();
     const header = (key: string) => req.headersDistinct[key]?.length === 1 ? req.headersDistinct[key]![0]! : "";
+    if (!(req.socket instanceof TLSSocket) || req.method !== "POST" || req.url !== path ||
+        header("content-type") !== "application/json") return reject();
     const bearer = /^Bearer ([A-Za-z0-9_-]{43})$/.exec(header("authorization"))?.[1];
     if (!bearer) return reject();
     const chunks: Buffer[] = [];
@@ -54,7 +54,8 @@ export function pilotHttpsHandler(authority: CredentialPilot, tenant: string, pa
     const pair = pairs.get(call.credentialId);
     const nowMs = now();
     if (!pair || !tenant || pair.tenant !== tenant || call.tenant !== tenant || call.host !== pair.host ||
-        pair.credentialId !== call.credentialId || !Number.isFinite(pair.expiresAt) || nowMs >= pair.expiresAt) return reject();
+        pair.credentialId !== call.credentialId || !Number.isFinite(nowMs) ||
+        !Number.isFinite(pair.expiresAt) || nowMs >= pair.expiresAt) return reject();
     const nonce = header("x-ostrom-nonce");
     if (!verifyPopRequest({ method: "POST", path, body, timestamp: header("x-ostrom-timestamp"), nonce,
       signatureB64: header("x-ostrom-signature"), publicKeySpki: pair.publicKeySpki, nowMs }) ||
@@ -79,16 +80,16 @@ export interface PilotClient extends Principal {
 
 // No retries, redirects, proxy, agent-provided address or fallback credentials.
 export async function callPilotHttps(client: PilotClient, name: string, args: Record<string, unknown>,
-  proof = { timestamp: String(Date.now()), nonce: randomUUID() }): Promise<PilotResult> {
+  proof: { timestamp: string; nonce: string } = { timestamp: String(Date.now()), nonce: randomUUID() }): Promise<PilotResult> {
   const { tenant, host, credentialId, bearer, privateKeyPem, ca, port } = client;
-  const body = JSON.stringify({ tenant, host, credentialId, name, args });
-  const { timestamp, nonce } = proof;
-  const signature = signPopRequest({ method: "POST", path, body, timestamp, nonce, privateKeyPem });
   const write = name === "checkpoint_add";
-  const key = args.idempotency_key;
+  const key = typeof args.idempotency_key === "string" ? args.idempotency_key : undefined;
   let sent = false;
   let result: PilotResult;
   try {
+    const body = JSON.stringify({ tenant, host, credentialId, name, args });
+    const { timestamp, nonce } = proof;
+    const signature = signPopRequest({ method: "POST", path, body, timestamp, nonce, privateKeyPem });
     result = await new Promise<PilotResult>((resolve, reject) => {
       const req = request({ host: "127.0.0.1", port, path, method: "POST", ca, rejectUnauthorized: true,
         agent: false, signal: AbortSignal.timeout(5000), headers: {
@@ -96,15 +97,21 @@ export async function callPilotHttps(client: PilotClient, name: string, args: Re
           "X-Ostrom-Timestamp": timestamp, "X-Ostrom-Nonce": nonce, "X-Ostrom-Signature": signature,
         } }, async res => {
         try {
-          if (res.statusCode !== 200 && res.statusCode !== 403) throw new Error("Unconfirmed response");
+          if ((res.statusCode !== 200 && res.statusCode !== 403) ||
+              res.headers["content-type"] !== "application/json") throw new Error("Unconfirmed response");
           let text = "";
           res.setEncoding("utf8");
           for await (const part of res) text += part;
           const reply = JSON.parse(text);
           if (!res.complete || ![0, 2, 3, 4, 6].includes(reply?.exitCode) ||
-              (res.statusCode === 403 && reply.exitCode !== 3) ||
+              (res.statusCode === 403) !== (reply.exitCode === 3) ||
+              (reply.exitCode === 3 && reply.error_code !== "access_denied") ||
+              (reply.exitCode === 4 && reply.error_code !== "storage_busy") ||
+              (reply.exitCode === 6 && (!write || reply.idempotency_key !== key || reply.error_code !== "idempotency_conflict")) ||
+              (write && reply.exitCode !== 0 && reply.write_state !== undefined && reply.write_state !== "not_written") ||
               (write && reply.exitCode === 0 && (reply.write_state !== "committed" ||
-                reply.idempotency_key !== key || typeof reply.checkpoint_id !== "string"))) {
+                !key || reply.idempotency_key !== key || !reply.checkpoint_id || typeof reply.checkpoint_id !== "string" ||
+                typeof reply.replayed !== "boolean" || !reply.original_author?.credentialId))) {
             throw new Error("Invalid response");
           }
           resolve(reply);
@@ -119,8 +126,10 @@ export async function callPilotHttps(client: PilotClient, name: string, args: Re
   } catch {
     result = sent ? { exitCode: 5, error_code: "unconfirmed" } : { exitCode: 4, error_code: "unavailable_not_sent" };
   }
-  if (!write) return result;
-  return { ...result, idempotency_key: key, write_state: result.write_state ?? (result.exitCode === 5 ? "unknown" : "not_written"),
+  if (!write) return name === "checkpoint_list" && key && result.denial_reason === "enrollment_inactive"
+    ? { ...result, idempotency_key: key } : result;
+  return { ...result, ...(key !== undefined && { idempotency_key: key }),
+    write_state: result.write_state ?? (result.exitCode === 5 ? "unknown" : "not_written"),
     ...((result.exitCode === 5 || result.exitCode === 6) && typeof key === "string" && {
       reconcile_action: { tool: "checkpoint_list", args: { idempotency_key: key, limit: 1 } },
     }) };
