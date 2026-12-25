@@ -1,4 +1,5 @@
 // Isolated rehearsal only. The service and migrations never install these triggers.
+import { PlatformStore } from "../src/platform/store.ts";
 import { latestPlatformSchemaVersion } from "../src/platform/migrations.ts";
 import { insertRows, rowBytes, snapshotColumns, snapshotRows } from "./import-postgres-shadow.mjs";
 
@@ -29,19 +30,47 @@ function* captureTriggers() {
     for (const op of ["insert", "update", "delete"]) {
       const before = op === "insert" ? "NULL" : `OLD.${key}`;
       const after = op === "delete" ? "NULL" : `NEW.${key}`;
-      yield `CREATE TRIGGER shadow_${table}_${op} AFTER ${op} ON ${table}
+      const name = `shadow_${table}_${op}`;
+      const sql = `CREATE TRIGGER ${name} AFTER ${op} ON ${table}
         BEGIN
           UPDATE shadow_position SET seq = seq + 1, token = hex(randomblob(16));
           INSERT INTO shadow_changes SELECT seq, token, '${table}', ${before}, ${after} FROM shadow_position;
         END`;
+      yield { name, sql };
     }
   }
 }
 
-export function installShadowCapture(db) {
+// Compare the current projection at a single clock value even when the
+// operator's review and the writer lock fall on opposite sides of an expiry.
+function sourceBaseline(db, asOf) {
+  checkVersion(db);
+  const queryOnly = db.prepare("PRAGMA query_only").get().query_only;
+  if (!queryOnly) db.exec("PRAGMA query_only = ON");
+  try {
+    const { revision } = PlatformStore.readCurrentStateInTransaction(db, new Date(asOf));
+    return { schemaVersion: latestPlatformSchemaVersion, asOf, revision };
+  } finally {
+    if (!queryOnly) db.exec("PRAGMA query_only = OFF");
+  }
+}
+
+export function inspectCaptureSource(db) {
+  db.exec("BEGIN");
+  try {
+    return sourceBaseline(db, new Date().toISOString());
+  } finally {
+    db.exec("ROLLBACK");
+  }
+}
+
+export function installShadowCapture(db, expected) {
   db.exec("BEGIN IMMEDIATE");
   try {
-    checkVersion(db);
+    const baseline = sourceBaseline(db, expected.asOf);
+    if (baseline.schemaVersion !== expected.schemaVersion || baseline.revision !== expected.revision) {
+      throw new CaptureError("source_changed", "Source changed before capture");
+    }
     for (const [table, key] of projectionKeys) {
       const pk = db.prepare("SELECT name FROM pragma_table_info(?) WHERE pk > 0").all(table);
       if (pk.length !== 1 || pk[0].name !== key) throw new Error("Unexpected projection primary key");
@@ -56,11 +85,12 @@ export function installShadowCapture(db) {
         old_key TEXT, new_key TEXT, CHECK (old_key IS NOT NULL OR new_key IS NOT NULL)
       ) STRICT;
     `);
-    for (const trigger of captureTriggers()) db.exec(trigger);
+    for (const { sql } of captureTriggers()) db.exec(sql);
     const { epoch } = db.prepare("SELECT hex(randomblob(16)) AS epoch").get();
     db.prepare("INSERT INTO shadow_position VALUES (1, ?, 0, ?, ?)")
       .run(epoch, epoch, db.prepare("PRAGMA schema_version").get().schema_version);
     db.exec("COMMIT");
+    return { ...baseline, epoch };
   } catch (error) {
     db.exec("ROLLBACK");
     throw error;
@@ -74,7 +104,7 @@ export function verifiedSourcePosition(db, previous) {
   const tip = db.prepare("SELECT * FROM shadow_position WHERE singleton = 1").get();
   const triggers = new Set(db.prepare("SELECT sql FROM sqlite_schema WHERE type = 'trigger'").all().map(r => r.sql));
   if (tip.cookie !== db.prepare("PRAGMA schema_version").get().schema_version ||
-      tip.cookie !== Number(previous.cookie) || [...captureTriggers()].some(sql => !triggers.has(sql))) {
+      tip.cookie !== Number(previous.cookie) || [...captureTriggers()].some(({ sql }) => !triggers.has(sql))) {
     throw new CaptureError("schema_changed", "Capture schema changed");
   }
   const start = Number(previous.seq);
@@ -86,6 +116,44 @@ export function verifiedSourcePosition(db, previous) {
   if (anchor !== previous.token) throw new CaptureError("divergent", "Divergent source history");
   if (tip.seq === start && tip.token !== previous.token) throw new CaptureError("journal_invalid", "Incomplete change journal");
   return tip;
+}
+
+// Acknowledge only a committed PostgreSQL position, retaining its fork
+// detection marker and any later changes. Never wait on PG under a SQLite lock.
+export async function pruneShadowChanges(db, sql) {
+  const positions = await sql`SELECT p.* FROM ostrom_shadow.shadow_position p
+    CROSS JOIN ostrom_shadow.shadow_baseline b WHERE b.snapshot_sha256 IS NOT NULL`;
+  if (positions.length !== 1) throw new Error("Missing unique shadow baseline");
+  const [position] = positions;
+  db.exec("BEGIN IMMEDIATE");
+  try {
+    verifiedSourcePosition(db, position);
+    const { changes } = db.prepare(`DELETE FROM shadow_changes WHERE seq IN
+      (SELECT seq FROM shadow_changes WHERE seq < ? ORDER BY seq LIMIT 4096)`).run(Number(position.seq));
+    db.exec("COMMIT");
+    return changes;
+  } catch (error) {
+    db.exec("ROLLBACK");
+    throw error;
+  }
+}
+
+// Retire only this installation. Keep every application row, including
+// writes committed after capture began. A restored pre-capture DB is unsafe.
+export function retireShadowCapture(db, epoch) {
+  db.exec("BEGIN IMMEDIATE");
+  try {
+    const position = db.prepare("SELECT * FROM shadow_position WHERE singleton = 1").get();
+    if (!epoch || position?.epoch !== epoch) throw new Error("Unexpected capture epoch");
+    verifiedSourcePosition(db, position);
+    for (const { name } of captureTriggers()) {
+      db.exec(`DROP TRIGGER main.${name}`);
+    }
+    db.exec("DROP TABLE main.shadow_changes; DROP TABLE main.shadow_position; COMMIT");
+  } catch (error) {
+    db.exec("ROLLBACK");
+    throw error;
+  }
 }
 
 // Take everything through the committed tip, or nothing. Never use LIMIT to
