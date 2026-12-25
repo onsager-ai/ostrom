@@ -96,17 +96,25 @@ with private connection files and the verified platform SHA-256.
 
 ```sh
 node scripts/migrate-postgres-owner-log.mjs --owner-log \
-  --verified-shadow-sha256 "$PLATFORM_SHA256" --dsn-file private/import.url
+  --verified-shadow-sha256 "$PLATFORM_SHA256" --dsn-file private/import.url \
+  --runtime-role "$DASHBOARD_ROLE"
 node scripts/import-postgres-oauth.mjs --snapshot restored/oauth.sqlite \
   --manifest backup/manifest.json --dsn-file private/import.url --runtime-role "$OAUTH_ROLE"
 ```
 
-The dashboard role needs schema usage on `ostrom_owner_log`, SELECT,
-INSERT and DELETE on its links table, and INSERT on its audit table.
-The OAuth importer requires a separate unprivileged login with no role
-memberships. Review inherited and default grants first. Keep the signing
-key, backups and approval codes out of logs and the application role.
-Use separate private files for each login.
+The importers require distinct unprivileged logins with no role memberships
+in either direction. Neither runtime owns the tables. The dashboard receives
+schema usage, SELECT, INSERT and DELETE on links, and INSERT alone on the
+audit. Deleting a decision removes its links and retains prior audit events.
+Review default grants and use separate private files for each login.
+
+The OAuth signing key is readable in the database by its runtime, the table
+owner and privileged database administrators. It is also in database backups.
+Keep it out of logs and the API role. Encrypt backups and restrict decryption
+to recovery operators. Rotating the key invalidates signed client IDs. It
+does not revoke existing bearer tokens. If exposed, fence issuance, replace
+the key, invalidate approvals, pending codes and bearer sessions, then require
+client registration and authorization again.
 
 - Pass `--oauth-dsn-file PATH` to both `daemon status-mcp` and
   `daemon status-mcp-approve`. Omit `--state-dir`. Keep the same origin
@@ -125,3 +133,28 @@ These options select storage for the two processes. The status reader and
 the remaining dashboard routes still use the platform socket. Keep all
 production processes on the original writer until that dependency is
 covered and the rollback drill includes both new schemas and the registry.
+
+## OAuth rollback after PostgreSQL writes
+
+Fence the Status MCP listener and approval CLI on both hosts, including
+automatic restarts. Drain requests and wait for outstanding authorization
+codes to be redeemed or expire before taking the recovery snapshot. Keep
+the writer fence through the entire handover. A pre-switch SQLite backup
+can revive revoked sessions and lose newly issued ones.
+
+Use a new empty directory owned by the recovery user with mode `0700`.
+Run the export against the last authoritative PostgreSQL state with a private
+connection that can read the OAuth schema.
+
+```sh
+node scripts/export-postgres-oauth.mjs --dsn-file private/oauth-recovery.url --state-dir recovery/status
+```
+
+The exporter reads the signing key, current approval and token hashes from
+one repeatable-read transaction. It refuses active codes or an existing
+destination, checks SQLite integrity and publishes a private file. Verify
+a new session works, a revoked session fails, and the original registered
+client is recognized on an isolated copy. Keep the origin unchanged.
+Only after the platform and owner-log rollback is also verified through
+the last acknowledged write may the operator select the recovered directory
+with `--state-dir` on both status commands and resume one writer.

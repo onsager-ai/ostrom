@@ -23,7 +23,7 @@ export function statusPublicOrigin(raw: string): string {
   return url.origin;
 }
 
-function openState(stateDir: string): DatabaseSync {
+export function openStatusOAuthState(stateDir: string): DatabaseSync {
   mkdirSync(stateDir, { mode: 0o700, recursive: true });
   const directory = lstatSync(stateDir);
   if (!directory.isDirectory() || directory.uid !== process.getuid?.() || (directory.mode & 0o777) !== 0o700) {
@@ -61,7 +61,7 @@ function openState(stateDir: string): DatabaseSync {
 export function mintStatusApproval(stateDir: string, ttlSec = 600): string {
   checkApprovalTtl(ttlSec);
   const code = secret();
-  const db = openState(stateDir);
+  const db = openStatusOAuthState(stateDir);
   try {
     db.prepare("INSERT OR REPLACE INTO approval VALUES (1, ?, ?)").run(hash(code), Date.now() + ttlSec * 1000);
   } finally {
@@ -71,7 +71,7 @@ export function mintStatusApproval(stateDir: string, ttlSec = 600): string {
 }
 
 export function createStatusOAuth(origin: string, stateDir: string, redirectAllowlist?: readonly string[]) {
-  const db = openState(stateDir);
+  const db = openStatusOAuthState(stateDir);
   db.prepare("INSERT OR IGNORE INTO signing_key VALUES (1, ?)").run(secret());
   const key = db.prepare("SELECT key FROM signing_key WHERE id = 1").get()?.["key"];
   if (!isSigningKey(key)) {

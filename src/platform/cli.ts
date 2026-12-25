@@ -1196,7 +1196,7 @@ async function runCli(argv: readonly string[], program: "ostrom" | "ostrom-platf
     const dsn = readDsn(path);
     if (new URL(dsn).pathname.length <= 1) throw new UsageError("Expected an explicit PostgreSQL database");
     database = postgres(dsn, { max: 2, connect_timeout: 5, debug: false, onnotice: () => {},
-      connection: { statement_timeout: "5000", lock_timeout: "1000" } });
+      connection: { statement_timeout: 5000, lock_timeout: 1000 } });
     return database;
   }
   let json = argv.includes("--json");

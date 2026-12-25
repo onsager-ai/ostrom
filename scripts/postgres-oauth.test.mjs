@@ -11,6 +11,7 @@ import { createPostgresStatusOAuth, mintPostgresStatusApproval } from "../src/pl
 import { latestPlatformSchemaVersion } from "../src/platform/migrations.ts";
 import { startStatusMcp } from "../src/platform/status-mcp.ts";
 import { createStatusOAuth, mintStatusApproval } from "../src/platform/status-mcp-oauth.ts";
+import { exportPostgresOAuth } from "./export-postgres-oauth.mjs";
 import { importPostgresOAuth } from "./import-postgres-oauth.mjs";
 
 const dsn = process.env.TEST_DATABASE_URL;
@@ -127,6 +128,12 @@ test("private offline import and PostgreSQL Status MCP OAuth parity", { skip: !d
     writeFileSync(f.path + "-wal", "", { mode: 0o600 });
     await assert.rejects(importPostgresOAuth(owner, f.path, options), /sidecar/);
     rmSync(f.path + "-wal");
+    await owner`GRANT ${owner(role)} TO ${owner(unrelatedRole)}`;
+    try {
+      await assert.rejects(importPostgresOAuth(owner, f.path, options), /without role memberships/);
+    } finally {
+      await owner`REVOKE ${owner(role)} FROM ${owner(unrelatedRole)}`;
+    }
     await assert.rejects(importPostgresOAuth(owner, f.path, { ...options, runtimeRole: unrelatedRole }),
       /separate, unprivileged login/);
     assert.equal((await owner`SELECT to_regnamespace('ostrom_status_oauth') AS schema`)[0].schema, null);
@@ -256,6 +263,30 @@ test("private offline import and PostgreSQL Status MCP OAuth parity", { skip: !d
       assert.equal(await ping(second.url), 401);
     } finally {
       await second.close();
+    }
+  });
+
+  await t.test("a fenced rollback keeps new sessions and never revives a revoked SQLite token", async () => {
+    const recovery = mkdtempSync(join(directory, "rollback-"));
+    const approval = await mintPostgresStatusApproval(runtime);
+    const redirect = await oauth.authorize(authorization(f.clientId, approval));
+    assert(redirect);
+    await assert.rejects(exportPostgresOAuth(runtime, recovery), /Drain active/);
+    const issued = await oauth.exchange(exchange(f.clientId, redirect));
+    assert.equal(issued.status, 200);
+    const token = issued.body.access_token;
+    const latest = await mintPostgresStatusApproval(runtime);
+    const result = await exportPostgresOAuth(runtime, recovery);
+    assert.equal(result.tokens, (await runtime`SELECT count(*)::int AS n FROM ostrom_status_oauth.token`)[0].n);
+    await assert.rejects(exportPostgresOAuth(runtime, recovery), /already exists/);
+    const restored = createStatusOAuth(origin, recovery, [uri]);
+    try {
+      assert.equal(restored.authenticate("Bearer " + f.token), undefined);
+      assert.equal(restored.authenticate("Bearer " + token), digest(token));
+      assert.equal(restored.authorize(authorization(f.clientId, approval)), undefined);
+      assert(restored.authorize(authorization(f.clientId, latest)));
+    } finally {
+      restored.close();
     }
   });
 });

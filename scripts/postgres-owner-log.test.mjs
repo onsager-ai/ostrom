@@ -1,12 +1,15 @@
 import assert from "node:assert/strict";
 import { createHash, randomUUID } from "node:crypto";
 import { chmodSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { request } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import test from "node:test";
 import postgres from "postgres";
 
+import { startPlatformDashboard } from "../src/platform/dashboard.ts";
+import { fixtureAccess } from "../src/platform/m4-adapter.fixture.ts";
 import { createServerWritePolicyConfig, verifyDecisionOwner } from "../src/platform/m4-write-policy.ts";
 import { latestPlatformSchemaVersion } from "../src/platform/migrations.ts";
 import { createOwnerLogHandler } from "../src/platform/owner-log-api.ts";
@@ -88,27 +91,28 @@ test("owner-log PostgreSQL migration and verified dashboard custody", {
   imported = true;
   await migratePostgresCurrentState(sql);
   migrated = true;
-  await assert.rejects(migratePostgresOwnerLog(sql, "0".repeat(64)), /same verified snapshot/);
+  await assert.rejects(migratePostgresOwnerLog(sql, "0".repeat(64), role), /same verified snapshot/);
   await sql`UPDATE ostrom_shadow.owner_log_decision_links SET decision_id = 'orphaned-fixture'`;
-  await assert.rejects(migratePostgresOwnerLog(sql, sha256), /copying and verifying decision links/);
+  await assert.rejects(migratePostgresOwnerLog(sql, sha256, role), /copying and verifying decision links/);
   const [rollback] = await sql`SELECT to_regnamespace('ostrom_owner_log') IS NULL AS clean`;
   assert.equal(rollback.clean, true);
   await sql`UPDATE ostrom_shadow.owner_log_decision_links SET decision_id = ${decisionId}`;
-  assert.deepEqual(await migratePostgresOwnerLog(sql, sha256), { links: 1 });
-  ownerLogMigrated = true;
-  await assert.rejects(migratePostgresOwnerLog(sql, sha256), /already exist/);
-
-  await sql`CREATE ROLE ${sql(role)}`;
+  await sql`CREATE ROLE ${sql(role)} NOLOGIN`;
   roleCreated = true;
+  await assert.rejects(migratePostgresOwnerLog(sql, sha256, role), /separate, unprivileged login/);
+  await sql`ALTER ROLE ${sql(role)} LOGIN`;
   await sql`GRANT USAGE ON SCHEMA ostrom TO ${sql(role)}`;
+  await assert.rejects(migratePostgresOwnerLog(sql, sha256, role), /dedicated to one service/);
+  await sql`REVOKE USAGE ON SCHEMA ostrom FROM ${sql(role)}`;
+  assert.deepEqual(await migratePostgresOwnerLog(sql, sha256, role), { links: 1 });
+  ownerLogMigrated = true;
+  await assert.rejects(migratePostgresOwnerLog(sql, sha256, role), /already exist/);
+
   await dashboardSql`SET ROLE ${dashboardSql(role)}`;
   await concurrentSql`SET ROLE ${concurrentSql(role)}`;
-  await assert.rejects(dashboardSql`SELECT * FROM ostrom_owner_log.owner_log_decision_links`, { code: "42501" });
-  await assert.rejects(dashboardSql`SELECT * FROM ostrom_owner_log.owner_log_audit`, { code: "42501" });
-  await sql`REVOKE USAGE ON SCHEMA ostrom FROM ${sql(role)}`;
-  await sql`GRANT USAGE ON SCHEMA ostrom_owner_log TO ${sql(role)}`;
-  await sql`GRANT SELECT, INSERT, DELETE ON ostrom_owner_log.owner_log_decision_links TO ${sql(role)}`;
-  await sql`GRANT INSERT ON ostrom_owner_log.owner_log_audit TO ${sql(role)}`;
+  await assert.rejects(dashboardSql`ALTER TABLE ostrom_owner_log.owner_log_audit DISABLE TRIGGER USER`, { code: "42501" });
+  await assert.rejects(dashboardSql`DELETE FROM ostrom_owner_log.owner_log_audit`, { code: "42501" });
+  await assert.rejects(dashboardSql`SELECT * FROM ostrom.decision`, { code: "42501" });
 
   const identity = { email: "owner@example.test", sub: "fixture-access-subject" };
   const policy = createServerWritePolicyConfig({ ownerEmails: [identity.email], ownerSub: identity.sub });
@@ -139,7 +143,7 @@ test("owner-log PostgreSQL migration and verified dashboard custody", {
   let missing = false;
   let upstreamPrivacyFailure = false;
   const confidential = "synthetic private entry text";
-  const handler = createOwnerLogHandler({ ownerLogBaseUrl: "https://semon.example.test",
+  const ownerLogOptions = { ownerLogBaseUrl: "https://semon.example.test",
     env: { OSTROM_AGENT_SESSION_DIR: directory, OSTROM_SEMON_OWNER_LOG_TOKEN_FILE: file },
     fetcher: async (input, init) => {
       calls += 1;
@@ -158,7 +162,8 @@ test("owner-log PostgreSQL migration and verified dashboard custody", {
       if (missing) return new Response(null, { status: 404 });
       return Response.json({ schema, entry });
     },
-  }, { postgres: dashboardSql });
+  };
+  const handler = createOwnerLogHandler(ownerLogOptions, { postgres: dashboardSql });
   const dashboard = { surface: "dashboard", verifiedOwner: owner, sameOrigin: true,
     readOnly: false, readBody: async () => ({ private: false }) };
   async function call(method, path, status, context = dashboard) {
@@ -185,6 +190,39 @@ test("owner-log PostgreSQL migration and verified dashboard custody", {
   assert.equal(calls, 0);
   effectiveUid = directoryUid === 42 ? 43 : 42;
 
+  await t.test("dashboard verifies signed Access email and subject before PostgreSQL owner-log access", async () => {
+    const access = fixtureAccess();
+    const publicUrl = "https://dashboard.example.test";
+    const options = { publicUrl, socketPath: join(directory, "unused.sock"), readOnly: true,
+      ownerLogOptions, ownerLogPostgres: { postgres: dashboardSql, policy } };
+    await assert.rejects(startPlatformDashboard(options), /requires Access/);
+    const server = await startPlatformDashboard({ ...options, cfAccess: access.options });
+    const target = new URL(server.url);
+    const web = (jwt, method = "GET") => new Promise((resolve, reject) => {
+      const req = request({ hostname: target.hostname, port: target.port, method, path: method === "GET" ? detail : privacy,
+        headers: { host: new URL(publicUrl).host, origin: publicUrl, "cf-access-jwt-assertion": jwt },
+      }, (response) => {
+        response.on("error", reject);
+        response.on("end", () => resolve(response.statusCode));
+        response.resume();
+      });
+      req.on("error", reject);
+      req.end();
+    });
+    try {
+      for (const jwt of [access.assertion(identity.email), access.assertion(identity.email, { sub: "other" }),
+        access.assertion("other@example.test", { sub: identity.sub })]) {
+        assert.equal(await web(jwt), 403);
+      }
+      const good = access.assertion(identity.email, { sub: identity.sub });
+      assert.equal(await web(good, "PUT"), 403);
+      assert.equal(calls, 0);
+      assert.equal(await web(good), 200);
+    } finally {
+      await server.close();
+    }
+  });
+
   assert.deepEqual((await call("GET", entries, 200)).entries, []);
   await call("GET", `${detail}?includePrivate=false`, 404);
   assert.deepEqual((await call("GET", `${entries}?includePrivate=true`, 200)).entries[0].linkedDecisionIds, [decisionId]);
@@ -198,7 +236,7 @@ test("owner-log PostgreSQL migration and verified dashboard custody", {
   await call("POST", link, 404);
   assert.deepEqual(await call("DELETE", link, 200), { linkedDecisionIds: [] });
   assert.deepEqual(await call("DELETE", link, 200), { linkedDecisionIds: [] });
-  await assert.rejects(migratePostgresOwnerLog(sql, sha256), /already exist/);
+  await assert.rejects(migratePostgresOwnerLog(sql, sha256, role), /already exist/);
   assert.deepEqual(Array.from(await store.listOwnerLogLinksForEntries([entryId])), []);
   missing = false;
 
