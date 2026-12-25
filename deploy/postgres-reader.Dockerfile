@@ -15,7 +15,7 @@ COPY src/ ./src/
 COPY --chmod=0755 deploy/reader-entrypoint.sh /usr/local/bin/ostrom-reader-entrypoint
 
 # Fly writes secret files here before the entrypoint runs.
-RUN install -d -o root -g root -m 0700 /root/ostrom-reader
+RUN install -d -o root -g root -m 0700 /root/ostrom-reader /root/ostrom-service
 
 ENTRYPOINT ["/usr/local/bin/ostrom-reader-entrypoint"]
 CMD ["node", "scripts/serve-postgres-reader.mjs", "--http-listen", "fly-local-6pn:8080", "--dsn-file", "/run/ostrom/reader.url", "--http-tokens-file", "/run/ostrom/reader-tokens.json"]

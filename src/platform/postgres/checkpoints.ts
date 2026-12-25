@@ -6,6 +6,7 @@ import { validateCheckpointWriteInput } from "../checkpoint-validation.ts";
 import { PlatformForbiddenError, PlatformNotFoundError, PlatformValidationError } from "../errors.ts";
 import { checkpointColumns, checkpointFromRow, isoTimestamp, pathIdentifier } from "../store.ts";
 import type { AddCheckpointInput, LaneCheckpoint } from "../types.ts";
+import { lockBoundOwner } from "./lane-owner.ts";
 import { recordCapabilityWriteAudit } from "./capability-audit.ts";
 
 const { capabilityId, capabilityName } = matchCapabilityWrite("POST", "/v1/checkpoints/self")!;
@@ -47,20 +48,46 @@ export async function addCheckpointAsOwner(
   sql: Sql, callerThread: string, input: AddCheckpointInput & { laneSlug?: string; callerEnvironment?: string | undefined },
   caller: { tokenId: string }, nowIso: string,
 ): Promise<LaneCheckpoint> {
-  const tokenId = caller?.tokenId;
-  if (typeof tokenId !== "string" || tokenId.length === 0) throw new PlatformValidationError("token ID is required");
-  const audit = { capabilityId, capabilityName, interface: "http" as const, actor: tokenId };
-
-  try {
+  return writeCheckpoint(sql, caller?.tokenId, nowIso, async (tx) => {
     const { callerEnvironment, laneSlug } = input;
-    const { kind, summary, ownerLine, refId, evidenceJson } = validateCheckpointWriteInput(callerThread, input, callerEnvironment);
+    const fields = validateCheckpointWriteInput(callerThread, input, callerEnvironment);
     const qualified = callerThread.includes("/");
     const exact = callerEnvironment !== undefined || qualified;
     const ownerRef = callerEnvironment !== undefined && !qualified ? `${callerEnvironment}/${callerThread}` : callerThread;
     if (ownerRef !== ownerRef.trim()) throw new PlatformValidationError("callerThread must be trimmed");
+    return { laneId: await lockOwnedLane(tx, ownerRef, exact, laneSlug), callerThread, fields };
+  });
+}
 
+// A hosted HTTP request derives its actor from the locked roster, never a caller header.
+export function addBoundCheckpoint(
+  sql: Sql, tokenId: string, slug: string,
+  input: AddCheckpointInput & { callerThread?: string; laneSlug?: string }, nowIso: string,
+): Promise<LaneCheckpoint> {
+  return writeCheckpoint(sql, tokenId, nowIso, async (tx) => {
+    if (Object.hasOwn(input, "callerEnvironment") || (input.laneSlug !== undefined && input.laneSlug !== slug)) {
+      throw new PlatformForbiddenError("Caller identity and lane are bound to the authenticated session");
+    }
+    const { id, callerThread, callerEnvironment } = await lockBoundOwner(tx, slug);
+    if (input.callerThread !== undefined && input.callerThread !== callerThread) {
+      throw new PlatformForbiddenError("Bound lane does not match an active registered owner");
+    }
+    return { laneId: id, callerThread, fields: validateCheckpointWriteInput(callerThread, input, callerEnvironment) };
+  });
+}
+
+async function writeCheckpoint(
+  sql: Sql, tokenId: string, nowIso: string,
+  prepare: (tx: TransactionSql) => Promise<{
+    laneId: string; callerThread: string; fields: ReturnType<typeof validateCheckpointWriteInput>;
+  }>,
+): Promise<LaneCheckpoint> {
+  if (typeof tokenId !== "string" || tokenId.length === 0) throw new PlatformValidationError("token ID is required");
+  const audit = { capabilityId, capabilityName, interface: "http" as const, actor: tokenId };
+
+  try {
     return await sql.begin("ISOLATION LEVEL READ COMMITTED", async (tx) => {
-      const laneId = await lockOwnedLane(tx, ownerRef, exact, laneSlug);
+      const { laneId, callerThread, fields: { kind, summary, ownerLine, refId, evidenceJson } } = await prepare(tx);
       const id = `chk_${randomBytes(6).toString("hex")}`;
       const now = isoTimestamp(nowIso, "nowIso");
       const [row] = await tx<Parameters<typeof checkpointFromRow>[0][]>`

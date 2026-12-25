@@ -308,7 +308,7 @@ export function defaultPlatformSocketPath(env: NodeJS.ProcessEnv = process.env):
   return join(isAbsolute(runtime) ? join(runtime, "ostrom") : stateDirectory(env), "platform.sock");
 }
 
-function objectBody<T extends object>(body: unknown): T {
+export function objectBody<T extends object>(body: unknown): T {
   if (typeof body !== "object" || body === null || Array.isArray(body)) {
     throw new PlatformValidationError("expected a JSON object");
   }
@@ -1288,7 +1288,7 @@ async function dispatch(
   throw new PlatformNotFoundError("route not found");
 }
 
-async function requestBody(
+export async function requestBody(
   request: IncomingMessage, allowEmpty = false, limit = bodyLimit, observe?: (body: Buffer) => void,
 ): Promise<unknown> {
   const tooLarge = () => new PlatformApiError(413, `request body exceeds ${limit === bodyLimit ? "1 MiB" : "16 KiB"}`);

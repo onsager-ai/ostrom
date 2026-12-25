@@ -147,6 +147,10 @@ jobs:
           scripts/postgres-import.test.mjs
           scripts/postgres-current-state.test.mjs
           scripts/postgres-reader.test.mjs
+          scripts/postgres-operational-reads.test.mjs
+          scripts/postgres-decision-reads.test.mjs
+          scripts/postgres-inbox-http.test.mjs
+          scripts/postgres-t3.test.mjs
           scripts/postgres-restore.test.mjs
           scripts/postgres-runs.test.mjs
           scripts/postgres-checkpoints.test.mjs

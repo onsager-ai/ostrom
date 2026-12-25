@@ -1,19 +1,61 @@
 import type { Sql, TransactionSql } from "postgres";
 
+import { getTokenExpiryStatus, loadToken, T3AuthError, T3McpClient } from "../../connectors/t3/index.ts";
+import type { PlatformT3Host } from "../config.ts";
 import { PlatformValidationError } from "../errors.ts";
 import { parseT3OwnerParts } from "../migrations.ts";
 import { encode, isoTimestamp, liveRunStatuses, t3AgentId, type T3ThreadSnapshot } from "../store.ts";
+import { HeldT3EnvironmentMismatch, readHeldT3Snapshot } from "../t3-supervisor.ts";
 import { upsertRun } from "./runs.ts";
 
-type Host = { hostId: string; environmentId: string };
+type Host = { hostId: string; environmentId: string; mcpUrl?: string };
 type HeldThread = Omit<T3ThreadSnapshot, "prs"> & { retainedRunId?: string };
+
+const heldHostErrors = {
+  connecting: null,
+  stale: "T3 connection or reconciliation failed",
+  auth_expired: "T3 authorization unavailable or expired",
+  disconnected: null,
+} as const;
+
+export type HeldT3HostStatus = {
+  connectionState: keyof typeof heldHostErrors;
+  tokenExpiresAt?: string | null;
+  consecutiveFailures?: number;
+};
+
+/** Record lifecycle telemetry for a prebound host using only safe status metadata. */
+export async function recordHeldT3HostStatus(
+  sql: Sql, host: Host, status: HeldT3HostStatus, observedAt: string,
+): Promise<void> {
+  const at = isoTimestamp(observedAt, "observedAt");
+  const { connectionState, tokenExpiresAt, consecutiveFailures } = status;
+  if (!Object.hasOwn(heldHostErrors, connectionState)) throw new PlatformValidationError("Invalid held T3 host status");
+  if (consecutiveFailures !== undefined && (!Number.isSafeInteger(consecutiveFailures) || consecutiveFailures < 0)) {
+    throw new PlatformValidationError("Invalid T3 failure count");
+  }
+  const expiry = tokenExpiresAt == null ? null : isoTimestamp(tokenExpiresAt, "tokenExpiresAt");
+
+  // PostgreSQL rechecks the timestamp after acquiring the same row lock used by snapshots.
+  const [accepted] = await sql`UPDATE ostrom.t3_host_state SET connection_state = ${connectionState},
+    token_expires_at = CASE WHEN ${tokenExpiresAt !== undefined} THEN ${expiry} ELSE token_expires_at END,
+    consecutive_failures = coalesce(${consecutiveFailures ?? null}, consecutive_failures),
+    last_error = CASE WHEN ${connectionState} = 'disconnected' THEN last_error ELSE ${heldHostErrors[connectionState]} END,
+    updated_at = ${at}
+    WHERE host_id = ${host.hostId} AND environment_id = ${host.environmentId}
+      AND mcp_url = coalesce(${host.mcpUrl ?? null}, mcp_url)
+      AND greatest(updated_at::timestamptz, last_reconciled_at::timestamptz) < ${at}::timestamptz
+    RETURNING host_id`;
+  if (!accepted) throw new PlatformValidationError("Stale T3 host status or unknown host binding");
+}
 
 // Reconstruct the two inputs to a held snapshot without reading any message,
 // question, cursor or watch contents. A thread can be active without a visible run.
-export async function readHeldT3Work(sql: Sql, { hostId, environmentId }: Host) {
+export async function readHeldT3Work(sql: Sql, { hostId, environmentId, mcpUrl }: Host) {
   return sql.begin("isolation level repeatable read read only", async (tx) => {
     const [host] = await tx`SELECT 1 FROM ostrom.t3_host_state
-      WHERE host_id = ${hostId} AND environment_id = ${environmentId}`;
+      WHERE host_id = ${hostId} AND environment_id = ${environmentId}
+        AND mcp_url = coalesce(${mcpUrl ?? null}, mcp_url)`;
     if (!host) throw new PlatformValidationError("Unknown T3 host or environment");
     const roster = new Set<string>();
     const owners = await tx<{ id: string; thread: string }[]>`
@@ -112,7 +154,8 @@ export async function applyHeldT3Snapshot(
     const [accepted] = await tx`UPDATE ostrom.t3_host_state SET connection_state = 'connected', partial_coverage = 1,
       last_reconciled_at = ${at}, updated_at = ${at}, consecutive_failures = 0, last_error = NULL
       WHERE host_id = ${host.hostId} AND environment_id = ${host.environmentId}
-        AND (last_reconciled_at IS NULL OR last_reconciled_at::timestamptz < ${at}::timestamptz)
+        AND mcp_url = coalesce(${host.mcpUrl ?? null}, mcp_url)
+        AND greatest(updated_at::timestamptz, last_reconciled_at::timestamptz) < ${at}::timestamptz
       RETURNING host_id`;
     if (!accepted) throw new PlatformValidationError("Stale T3 snapshot or unknown host binding");
     for (const snapshot of snapshots) await applyThread(tx, host, snapshot, at);
@@ -130,4 +173,76 @@ export async function applyHeldT3Snapshot(
         WHERE host_id = ${host.hostId} AND thread_id = ${threadId} AND resolved_at IS NULL`;
     }
   });
+}
+
+type CollectionResult =
+  | { status: "collected"; threads: number; missingThreads: number }
+  | { status: "blocked"; reason: "binding" | "authorization" | "environment" }
+  | { status: "failed"; reason: "observation" | "storage" }
+  | { status: "cancelled" };
+
+/** Perform one explicitly requested collection. The caller owns the SQL pool. */
+export async function collectHeldT3Once(sql: Sql, target: PlatformT3Host,
+  { tokensDir, signal, now = Date.now }: { tokensDir: string; signal?: AbortSignal; now?: () => number },
+): Promise<CollectionResult> {
+  if (signal?.aborted) return { status: "cancelled" };
+  const [binding] = await sql<{ environment_id: string; consecutive_failures: string }[]>`
+    SELECT environment_id, consecutive_failures FROM ostrom.t3_host_state
+    WHERE host_id = ${target.id} AND mcp_url = ${target.mcpUrl} AND environment_id <> ''`;
+  if (!binding) return { status: "blocked", reason: "binding" };
+  if (signal?.aborted) return { status: "cancelled" };
+  const host = { hostId: target.id, environmentId: binding.environment_id, mcpUrl: target.mcpUrl };
+  let tokenExpiresAt: string | null = null;
+  let observedAt: string | undefined;
+  let failureReason: "observation" | "storage" = "storage";
+  try {
+    const token = await loadToken(target.id, tokensDir).catch(() => {
+      throw new T3AuthError("Cannot read T3 authorization");
+    });
+    signal?.throwIfAborted();
+    if (token !== null) tokenExpiresAt = new Date(token.expiresAt).toJSON();
+    if (token === null || tokenExpiresAt === null || getTokenExpiryStatus(token, now()).expired) {
+      throw new T3AuthError("T3 authorization unavailable or expired");
+    }
+    const connectingAt = now();
+    await recordHeldT3HostStatus(sql, host, { connectionState: "connecting", tokenExpiresAt },
+      new Date(connectingAt).toISOString());
+    // Timestamp the attempt so a slower collection cannot beat newer evidence.
+    observedAt = new Date(connectingAt + 1).toISOString();
+    signal?.throwIfAborted();
+    const work = await readHeldT3Work(sql, host);
+    signal?.throwIfAborted();
+    failureReason = "observation";
+    const { snapshots, missingThreads } = await readHeldT3Snapshot(
+      new T3McpClient(target, token.accessToken), target, host.environmentId, work, async (threadId) => {
+        const approvals = await sql<{ request_id: string; occurred_at: string }[]>`
+          SELECT request_id, occurred_at FROM ostrom.t3_pending_wait
+          WHERE host_id = ${host.hostId} AND thread_id = ${threadId} AND kind = 'approval' AND resolved_at IS NULL`;
+        return new Map(approvals.map(({ request_id, occurred_at }) => [request_id, occurred_at]));
+      }, signal,
+    );
+    signal?.throwIfAborted();
+    failureReason = "storage";
+    await applyHeldT3Snapshot(sql, host, snapshots, observedAt, missingThreads);
+    return { status: "collected", threads: snapshots.length, missingThreads: missingThreads.length };
+  } catch (error) {
+    const auth = error instanceof T3AuthError;
+    // If connecting failed, no observation started and there is no lifecycle state to replace.
+    if (observedAt === undefined && !auth) {
+      return signal?.aborted ? { status: "cancelled" } : { status: "failed", reason: "storage" };
+    }
+    const cancelled = signal?.aborted === true;
+    try {
+      await recordHeldT3HostStatus(sql, host, cancelled ? { connectionState: "disconnected" } : {
+        connectionState: auth ? "auth_expired" : "stale",
+        tokenExpiresAt, consecutiveFailures: Number(binding.consecutive_failures) + 1,
+      }, observedAt ?? new Date(now()).toISOString());
+    } catch {
+      return { status: "failed", reason: "storage" };
+    }
+    if (cancelled) return { status: "cancelled" };
+    if (auth) return { status: "blocked", reason: "authorization" };
+    if (error instanceof HeldT3EnvironmentMismatch) return { status: "blocked", reason: "environment" };
+    return { status: "failed", reason: failureReason };
+  }
 }

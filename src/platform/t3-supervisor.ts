@@ -17,6 +17,7 @@ const runLimit = 10;
 const detailPageLimit = 10;
 const activeRefreshMs = 5 * 60_000;
 const yieldToEventLoop = () => new Promise<void>((resolve) => setImmediate(resolve));
+const activeStatuses = ["preparing", "queued", "starting", "running", "waiting"] as const;
 
 interface ReconcileOptions {
   signal?: AbortSignal;
@@ -76,14 +77,16 @@ async function readPrs(client: T3McpClient, context: ThreadContext, threadId: st
 
 const approvalPlaceholder = "platform:approval:";
 
-async function readWaits(client: T3McpClient, store: PlatformStore, context: ThreadContext, threadId: string,
-  occurredAt: string, pendingCount: number, event?: T3MilestoneEvent, signal?: AbortSignal): Promise<T3WaitInput[]> {
-  const result = await client.pendingRequest({ threadId, action: "list" }, rpcSignal(signal));
+async function readWaits(client: T3McpClient, context: ThreadContext, threadId: string,
+  occurredAt: string, pendingCount: number, knownApprovals: () => Promise<ReadonlyMap<string, string>>,
+  event?: T3MilestoneEvent, signal?: AbortSignal, bindEnvironment = false): Promise<T3WaitInput[]> {
+  const scope = bindEnvironment ? { threadId, environmentId: context.environmentId } : { threadId };
+  const result = await client.pendingRequest({ ...scope, action: "list" }, rpcSignal(signal));
   if (!("requestIds" in result)) throw new Error("T3 pending request list is invalid");
   if (result.requestIds.length > 50) throw new Error("T3 pending request limit exceeded");
   const waits: T3WaitInput[] = [];
   for (const requestId of result.requestIds) {
-    const pending = await client.pendingRequest({ threadId, action: "read", requestId }, rpcSignal(signal));
+    const pending = await client.pendingRequest({ ...scope, action: "read", requestId }, rpcSignal(signal));
     if (!("requestId" in pending)) throw new Error("T3 pending request detail is invalid");
     const questions = pending.questions as unknown as JsonValue;
     const at = event?.type === "thread.needs_input" && event.requestId === requestId ? event.occurredAt : occurredAt;
@@ -93,9 +96,10 @@ async function readWaits(client: T3McpClient, store: PlatformStore, context: Thr
   const approvalCount = pendingCount - waits.length;
   if (approvalCount <= 0) return waits;
   if (approvalCount > 50) throw new Error("T3 pending approval limit exceeded");
-  const known = new Map(store.listOpenT3Waits(context.host.id, threadId)
-    .filter((wait) => wait.kind === "approval" && !wait.requestId.startsWith(approvalPlaceholder))
-    .map((wait) => [wait.requestId, wait.occurredAt]));
+  const known = new Map(await knownApprovals());
+  for (const id of known.keys()) {
+    if (id.startsWith(approvalPlaceholder)) known.delete(id);
+  }
   if (event?.type === "thread.input_resolved") known.delete(event.requestId);
   // If a gap made it ambiguous which requests survived, keep the count and use placeholders.
   if (known.size > approvalCount) known.clear();
@@ -146,22 +150,37 @@ function operationalRuns(runs: Observation[], openRuns: ReturnType<PlatformStore
     || evidence.has(run) || (run.startedAt != null && Date.parse(run.startedAt) >= budgetSince));
 }
 
-async function readSnapshot(client: T3McpClient, store: PlatformStore, context: ThreadContext, threadId: string,
-  budgets: ReturnType<typeof budgetWindows>,
-  { details, signal, event }: { details: boolean; signal?: AbortSignal | undefined; event?: T3MilestoneEvent }): Promise<T3ThreadSnapshot | null> {
-  const result = await client.readThread({ threadId, view: "messages", limit: 5, runLimit, maxCharsPerItem: 256 }, rpcSignal(signal))
+function readThreadDetail(client: T3McpClient, threadId: string, signal?: AbortSignal, environmentId?: string) {
+  const timeline = environmentId === undefined ? { limit: 5, maxCharsPerItem: 256 }
+    : { limit: 1, maxCharsPerItem: 1 };
+  return client.readThread({ threadId, view: "messages", runLimit, ...timeline,
+    ...(environmentId === undefined ? {} : { environmentId }) }, rpcSignal(signal))
     .catch((error: unknown) => {
       if (isThreadNotFound(error)) return null;
       throw error;
     });
-  if (result === null) return null;
+}
+
+type ThreadDetail = NonNullable<Awaited<ReturnType<typeof readThreadDetail>>>;
+
+function finishedThread(thread: ThreadDetail["thread"]) {
+  return ["completed", "cancelled", "failed", "interrupted", "rolled_back"].includes(thread.status);
+}
+
+async function snapshotWaits(client: T3McpClient, context: ThreadContext, detail: ThreadDetail,
+  threadId: string, knownApprovals: () => Promise<ReadonlyMap<string, string>>, event?: T3MilestoneEvent,
+  signal?: AbortSignal, bindEnvironment = false) {
+  const { thread } = detail;
+  return !thread.archived && !finishedThread(thread) && thread.pendingRequestCount > 0
+    ? readWaits(client, context, threadId, thread.updatedAt, thread.pendingRequestCount,
+      knownApprovals, event, signal, bindEnvironment) : [];
+}
+
+function projectSnapshot(context: ThreadContext, threadId: string, result: ThreadDetail, waits: T3WaitInput[],
+  prs?: T3PrInput[], event?: T3MilestoneEvent): T3ThreadSnapshot {
   const { thread, recentRuns } = result;
-  const finished = ["completed", "cancelled", "failed", "interrupted", "rolled_back"].includes(thread.status);
+  const finished = finishedThread(thread);
   const waitingForInput = !thread.archived && !finished && thread.pendingRequestCount > 0;
-  const waits = waitingForInput
-    ? await readWaits(client, store, context, threadId, thread.updatedAt, thread.pendingRequestCount, event, signal) : [];
-  const prs = details || event?.type === "pr.watch_wake"
-    ? await readPrs(client, context, threadId, signal) : undefined;
 
   const backgroundTasks = thread.archived || finished ? [] : thread.pendingBackgroundTasks ?? [];
   const pendingWaits = thread.status === "waiting" ? backgroundTasks : [];
@@ -176,7 +195,7 @@ async function readSnapshot(client: T3McpClient, store: PlatformStore, context: 
     : isRunning(thread.status) ? "active" : "idle";
   const id = t3AgentId(context.host.id, context.environmentId, threadId);
   const settlement = event?.type === "thread.run_settled" ? event : undefined;
-  const projected: T3ThreadSnapshot["runs"] = recentRuns.map((run) => {
+  const runs: T3ThreadSnapshot["runs"] = recentRuns.map((run) => {
     // A milestone can arrive while the read still reports a live run.
     const outcome = settlement?.runId === run.runId && (run.completedAt == null || run.status === "waiting")
       ? settlement : undefined;
@@ -193,25 +212,6 @@ async function readSnapshot(client: T3McpClient, store: PlatformStore, context: 
       failureCount: runStatus === "failed" ? 1 : 0,
     };
   });
-
-  const ids = projected.map((run) => run.id);
-  if (settlement) ids.push(runId(id, settlement.runId));
-  const openRuns = store.openT3RunsById(id, ids);
-  const budgetSince = budgets.reduce((since, budget) => {
-    const applies = budget.scopeKind === "team" || budget.scopeId === (budget.scopeKind === "lane" ? context.laneId : id);
-    return applies ? Math.min(since, budget.since) : since;
-  }, Infinity);
-  const runs = operationalRuns(projected, openRuns, new Set([thread.activeRunId, thread.latestRunId, settlement?.runId]), budgetSince);
-  if (settlement !== undefined && !runs.some((run) => run.externalRunRef === settlement.runId)) {
-    const eventRunId = runId(id, settlement.runId);
-    const previous = openRuns.get(eventRunId);
-    runs.push({
-      id: eventRunId, agentId: id, laneId: context.laneId, connectorKind: "t3", hostId: context.host.id,
-      startedAt: previous?.startedAt ?? null, model: previous?.model ?? null,
-      externalRunRef: settlement.runId, status: settlement.outcome, completedAt: settlement.occurredAt,
-      failureCount: settlement.outcome === "failed" ? 1 : 0,
-    });
-  }
 
   const parent = thread.delegatedFrom ?? (thread.relationshipToParent === "subagent" && thread.parentThreadId
     ? { environmentId: context.environmentId, threadId: thread.parentThreadId } : null);
@@ -230,9 +230,124 @@ async function readSnapshot(client: T3McpClient, store: PlatformStore, context: 
   };
 }
 
+async function readSnapshot(client: T3McpClient, store: PlatformStore, context: ThreadContext, threadId: string,
+  budgets: ReturnType<typeof budgetWindows>,
+  { details, signal, event }: { details: boolean; signal?: AbortSignal | undefined; event?: T3MilestoneEvent }): Promise<T3ThreadSnapshot | null> {
+  const result = await readThreadDetail(client, threadId, signal);
+  if (result === null) return null;
+  const waits = await snapshotWaits(client, context, result, threadId, async () => new Map(store.listOpenT3Waits(context.host.id, threadId)
+    .filter((wait) => wait.kind === "approval").map((wait) => [wait.requestId, wait.occurredAt])), event, signal);
+  const prs = details || event?.type === "pr.watch_wake"
+    ? await readPrs(client, context, threadId, signal) : undefined;
+  const snapshot = projectSnapshot(context, threadId, result, waits, prs, event);
+  const { thread } = result;
+  const { id } = snapshot.agent;
+  const settlement = event?.type === "thread.run_settled" ? event : undefined;
+  const ids = snapshot.runs.map((run) => run.id);
+  if (settlement) ids.push(runId(id, settlement.runId));
+  const openRuns = store.openT3RunsById(id, ids);
+  const budgetSince = budgets.reduce((since, budget) => {
+    const applies = budget.scopeKind === "team" || budget.scopeId === (budget.scopeKind === "lane" ? context.laneId : id);
+    return applies ? Math.min(since, budget.since) : since;
+  }, Infinity);
+  snapshot.runs = operationalRuns(snapshot.runs, openRuns,
+    new Set([thread.activeRunId, thread.latestRunId, settlement?.runId]), budgetSince);
+  if (settlement !== undefined && !snapshot.runs.some((run) => run.externalRunRef === settlement.runId)) {
+    const eventRunId = runId(id, settlement.runId);
+    const previous = openRuns.get(eventRunId);
+    snapshot.runs.push({
+      id: eventRunId, agentId: id, laneId: context.laneId, connectorKind: "t3", hostId: context.host.id,
+      startedAt: previous?.startedAt ?? null, model: previous?.model ?? null,
+      externalRunRef: settlement.runId, status: settlement.outcome, completedAt: settlement.occurredAt,
+      failureCount: settlement.outcome === "failed" ? 1 : 0,
+    });
+  }
+  return snapshot;
+}
+
 function contextFor(store: PlatformStore, host: PlatformT3Host, environmentId: string): ThreadContext {
   const laneId = host.laneSlug === undefined ? null : store.getLaneBySlug(host.laneSlug)?.id ?? null;
   return { host, environmentId, laneId };
+}
+
+type ThreadListing = Map<string, T3ThreadListItem & { archived?: boolean }>;
+
+async function listThreads(client: T3McpClient, listed: ThreadListing,
+  filters: Pick<T3ReadToolArgs["t3_thread_list"], "settled" | "statuses" | "environmentId">,
+  listPageLimit: number, signal?: AbortSignal) {
+  let cursor: number | null = null;
+  for (let page = 0; page < listPageLimit; page++) {
+    signal?.throwIfAborted();
+    const result = await client.listThreads({
+      allProjects: true, includeSubagents: true, limit: pageSize, ...filters,
+      ...(cursor === null ? {} : { cursor }),
+    }, rpcSignal(signal));
+    for (const thread of result.threads) {
+      const previous = listed.get(thread.threadId);
+      if (previous === undefined || thread.updatedAt >= previous.updatedAt) listed.set(thread.threadId, thread);
+    }
+    cursor = result.nextCursor;
+    if (cursor === null) break;
+  }
+  return cursor;
+}
+
+async function readThreadBatch<T>(threadIds: readonly string[], read: (threadId: string) => Promise<T | null>,
+  signal?: AbortSignal) {
+  const snapshots: T[] = [];
+  const missingThreads: string[] = [];
+  // Wait for outstanding requests before surfacing a failure.
+  for (let index = 0; index < threadIds.length; index += concurrency) {
+    signal?.throwIfAborted();
+    const batch = await Promise.allSettled(threadIds.slice(index, index + concurrency).map(async (threadId) => ({
+      threadId, snapshot: await read(threadId),
+    })));
+    const failure = batch.find((result) => result.status === "rejected" && result.reason instanceof T3AuthError)
+      ?? batch.find((result) => result.status === "rejected");
+    if (failure?.status === "rejected") throw failure.reason;
+    for (const result of batch) {
+      if (result.status !== "fulfilled") continue;
+      const { threadId, snapshot } = result.value;
+      if (snapshot === null) missingThreads.push(threadId);
+      else snapshots.push(snapshot);
+    }
+  }
+  signal?.throwIfAborted();
+  return { snapshots, missingThreads };
+}
+
+export class HeldT3EnvironmentMismatch extends Error {}
+
+export async function readHeldT3Snapshot(client: T3McpClient, host: PlatformT3Host, environmentId: string,
+  work: { open: ReadonlyMap<string, ReadonlySet<string>>; roster: ReadonlySet<string> },
+  knownApprovals: (threadId: string) => Promise<ReadonlyMap<string, string>>, signal?: AbortSignal) {
+  const environment = await client.readEnvironment({}, rpcSignal(signal));
+  if (environment.environmentId !== environmentId) {
+    throw new HeldT3EnvironmentMismatch("T3 environment does not match the stored binding");
+  }
+  const context = { host, environmentId, laneId: null };
+  const required = new Set([...work.open.keys(), ...work.roster]);
+  const threadLimit = 500;
+  if (required.size > threadLimit) throw new Error("Held T3 thread limit exceeded for known work");
+  const listed: ThreadListing = new Map();
+  await listThreads(client, listed, { statuses: [...activeStatuses], environmentId }, 40, signal);
+  const selected = [...new Set([...required, ...listed.keys()])].slice(0, threadLimit);
+  return readThreadBatch(selected, async (threadId) => {
+    const detail = await readThreadDetail(client, threadId, signal, environmentId);
+    if (detail === null) return null;
+    if (detail.thread.threadId !== threadId) throw new Error("Unexpected T3 thread identity");
+    const waits = await snapshotWaits(client, context, detail, threadId, () => knownApprovals(threadId),
+      undefined, signal, true);
+    const snapshot = projectSnapshot(context, threadId, detail, waits);
+    const prior = work.open.get(threadId);
+    const runs = snapshot.runs.filter((run) => run.status === "running" || run.status === "waiting_input"
+      || run.status === "waiting_approval" || (run.externalRunRef != null && prior?.has(run.externalRunRef)));
+    const active = detail.thread.activeRunId;
+    const retained = !detail.thread.archived && !finishedThread(detail.thread) && active != null && prior?.has(active)
+      && !runs.some((run) => run.externalRunRef === active);
+    return { threadId, agent: snapshot.agent, runs, waits,
+      ...(retained ? { retainedRunId: runId(snapshot.agent.id, active) } : {}) };
+  }, signal);
 }
 
 export async function reconcileT3HostOnce(client: T3McpClient, store: PlatformStore,
@@ -240,29 +355,11 @@ export async function reconcileT3HostOnce(client: T3McpClient, store: PlatformSt
   const { signal, threadLimit = 500, listPageLimit = 40 } = opts;
   const environment = await client.readEnvironment({}, rpcSignal(signal));
   const context = contextFor(store, host, environment.environmentId);
-  const listed = new Map<string, T3ThreadListItem & { archived?: boolean }>();
-  async function listThreads(filters: Pick<T3ReadToolArgs["t3_thread_list"], "settled" | "statuses">) {
-    let cursor: number | null = null;
-    for (let page = 0; page < listPageLimit; page++) {
-      const result = await client.listThreads({
-        allProjects: true, includeSubagents: true, limit: pageSize, ...filters,
-        ...(cursor === null ? {} : { cursor }),
-      }, rpcSignal(signal));
-      for (const thread of result.threads) {
-        const previous = listed.get(thread.threadId);
-        if (previous === undefined || thread.updatedAt >= previous.updatedAt) listed.set(thread.threadId, thread);
-      }
-      cursor = result.nextCursor;
-      if (cursor === null) break;
-    }
-    return cursor;
-  }
-
-  const coverageCursor = opts.activeOnly
-    ? await listThreads({ statuses: ["preparing", "queued", "starting", "running", "waiting"] })
-    : await listThreads({ settled: false });
+  const listed: ThreadListing = new Map();
+  const coverageCursor = await listThreads(client, listed, opts.activeOnly
+    ? { statuses: [...activeStatuses] } : { settled: false }, listPageLimit, signal);
   // The unfiltered scan catches recent settling transitions and can prove a thread is missing.
-  const fullCursor = opts.activeOnly ? null : await listThreads({});
+  const fullCursor = opts.activeOnly ? null : await listThreads(client, listed, {}, listPageLimit, signal);
 
   const knownAgents = new Map(store.listAgents(host.id).map((agent) => [agent.id, agent]));
   const previousWaits = new Set(store.listOpenT3Waits(host.id).map((wait) => wait.threadId));
@@ -289,27 +386,9 @@ export async function reconcileT3HostOnce(client: T3McpClient, store: PlatformSt
   const selected = candidates.slice(0, threadLimit);
   const budgets = budgetWindows(store, opts.now?.() ?? new Date());
   const partialCoverage = coverageCursor !== null || selected.length < candidates.length;
-  const snapshots: T3ThreadSnapshot[] = [];
-  const removedThreadIds: string[] = [];
-  // Small batches keep in-flight calls bounded and wait for outstanding requests on failure.
-  for (let index = 0; index < selected.length; index += concurrency) {
-    const batch = await Promise.allSettled(selected.slice(index, index + concurrency).map(async ({ threadId }) => ({
-      threadId, snapshot: await readSnapshot(client, store, context, threadId, budgets, { details: true, signal }),
-    })));
-    const failure = batch.find((result) => result.status === "rejected" && result.reason instanceof T3AuthError)
-      ?? batch.find((result) => result.status === "rejected");
-    if (failure?.status === "rejected") throw failure.reason;
-    for (const result of batch) {
-      if (result.status !== "fulfilled") continue;
-      const { threadId, snapshot } = result.value;
-      if (snapshot === null) {
-        listed.delete(threadId);
-        removedThreadIds.push(threadId);
-      }
-      else snapshots.push(snapshot);
-    }
-  }
-  signal?.throwIfAborted();
+  const { snapshots, missingThreads: removedThreadIds } = await readThreadBatch(selected.map(({ threadId }) => threadId),
+    (threadId) => readSnapshot(client, store, context, threadId, budgets, { details: true, signal }), signal);
+  for (const id of removedThreadIds) listed.delete(id);
   const observedAt = (opts.now?.() ?? new Date()).toISOString();
   // A first reconciliation can write pending waits and PRs before the host is finalized.
   // Those rows reference the host, so register it first when called outside the supervisor.

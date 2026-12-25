@@ -160,8 +160,8 @@ async function beforeDeadline(promise, operation) {
   }
 }
 
-function startReader(t, args) {
-  const child = spawn(process.execPath, ["--no-warnings", cli, ...args], {
+function startReader(t, args, entry = cli) {
+  const child = spawn(process.execPath, ["--no-warnings", entry, ...args], {
     env: deployment, stdio: ["ignore", "pipe", "pipe"],
   });
   const closed = once(child, "close");
@@ -262,6 +262,7 @@ test("standalone hosted PostgreSQL reader matches SQLite and exposes only authen
       await t.test("private reader image serves the restricted PostgreSQL fixture", async () => {
         const { checkReaderImage } = await import("./postgres-reader-image.mjs");
         await checkReaderImage({ dsnPath, tokensPath, token, wrongTenant, tenant, expected, asOf });
+        await checkReaderImage({ dsnPath: importPath, tokensPath, token, wrongTenant, tenant, expected, asOf, profile: "service" });
       });
     }
 
@@ -328,12 +329,77 @@ test("standalone hosted PostgreSQL reader matches SQLite and exposes only authen
         assert.equal((await expectJson(path, 503)).code, "platform_unavailable");
       }
       assert.deepEqual(await expectJson("/v1/health", 200), { ok: true });
+      await sql`INSERT INTO ostrom.platform_schema_version (version) VALUES (2)`;
 
       assert.equal(reader.child.kill("SIGTERM"), true);
       assert.deepEqual(await beforeDeadline(reader.closed, "SIGTERM shutdown"), [0, null]);
       const { stdout, stderr } = reader.output();
       assertRedacted(stdout + stderr, secrets, "Reader process output");
       assert.equal(stdout, line + "\n");
+    });
+
+    await t.test("the service authenticates writes against a locked lane and persists across process restart", async (t) => {
+      const entry = fileURLToPath(new URL("./serve-postgres-service.mjs", import.meta.url));
+      const writer = createHttpToken(tokensPath, "fixture-writer", "lane-write", { tenant, lane: "fixture-lane" }).token;
+      const foreign = createHttpToken(tokensPath, "fixture-foreign", "lane-write", { tenant: "other", lane: "fixture-lane" }).token;
+      const host = createHttpToken(tokensPath, "fixture-host-write", "lane-write", { tenant, ownerHost: "fixture-host" }).token;
+      const wrongRole = startReader(t, readerArgs(dsnPath, tokensPath), entry);
+      const wrongBase = JSON.parse(await beforeDeadline(wrongRole.started, "restricted role startup")).httpUrl;
+      const unavailable = await fetch(wrongBase + "/v1/ready", {
+        headers: { authorization: "Bearer " + token, connection: "close" }, signal: AbortSignal.timeout(5000),
+      });
+      assert.equal(unavailable.status, 503);
+      await unavailable.text();
+      wrongRole.child.kill("SIGTERM");
+      assert.deepEqual(await beforeDeadline(wrongRole.closed, "restricted role shutdown"), [0, null]);
+      const args = readerArgs(importPath, tokensPath);
+      const service = startReader(t, args, entry);
+      const { httpUrl } = JSON.parse(await beforeDeadline(service.started, "service startup"));
+      const payload = { kind: "status", summary: "Hosted checkpoint", ownerLine: "Example service accepted the update." };
+      const post = async (bearer, body, status, route = "/v1/checkpoints/self") => {
+        const response = await fetch(httpUrl + route, {
+          method: "POST", headers: { authorization: "Bearer " + bearer, "content-type": "application/json",
+            "x-ostrom-caller-thread": "untrusted", connection: "close" },
+          body: typeof body === "string" ? body : JSON.stringify(body), signal: AbortSignal.timeout(5000),
+        });
+        const text = await response.text();
+        assertRedacted(text, [...secrets, writer, foreign, host], "write");
+        assert.equal(response.status, status, route);
+        return JSON.parse(text);
+      };
+      for (const bearer of [token, foreign, readWrite, host]) await post(bearer, payload, 403);
+      await post(writer, payload, 403, "/v1/lanes");
+      await post(writer, payload, 403, "/v1/decisions/example/decide");
+      await post(writer, "{", 400);
+      await post(writer, [], 400);
+      await post(writer, { ...payload, laneSlug: "other" }, 403);
+      await post(writer, { ...payload, callerThread: "untrusted" }, 403);
+      await post(writer, { ...payload, callerEnvironment: "fixture-env" }, 403);
+      await sql`UPDATE ostrom.lane SET status = 'paused' WHERE slug = 'fixture-lane'`;
+      await post(writer, payload, 403);
+      await sql`UPDATE ostrom.lane SET status = 'active' WHERE slug = 'fixture-lane'`;
+      const saved = await post(writer, payload, 201);
+      assert.equal(saved.actorThread, "fixture-thread");
+      assert.equal(saved.laneSlug, "fixture-lane");
+      assert.equal((await sql`SELECT id FROM ostrom.lane_checkpoints WHERE summary = ${payload.summary}`).length, 1);
+      const [audit] = await sql`SELECT actor, outcome FROM ostrom.capability_write_audit WHERE target_id = ${saved.id}`;
+      assert.deepEqual(audit, { actor: "fixture-writer", outcome: "succeeded" });
+      service.child.kill("SIGTERM");
+      assert.deepEqual(await beforeDeadline(service.closed, "service shutdown"), [0, null]);
+      const restarted = startReader(t, args, entry);
+      const base = JSON.parse(await beforeDeadline(restarted.started, "restart")).httpUrl;
+      const get = async (path) => {
+        const response = await fetch(base + path, {
+          headers: { authorization: "Bearer " + token, connection: "close" }, signal: AbortSignal.timeout(5000),
+        });
+        assert.equal(response.status, 200);
+        return response.json();
+      };
+      assert.deepEqual(await get("/v1/checkpoints?id=" + saved.id), { ...saved, pullRequestUrl: null });
+      assert.equal((await get("/v1/lanes"))[0].slug, "fixture-lane");
+      assert.equal((await get("/v1/current-state")).lanes[0].checkpoints[0].id, saved.id);
+      restarted.child.kill("SIGTERM");
+      assert.deepEqual(await beforeDeadline(restarted.closed, "restart shutdown"), [0, null]);
     });
   } finally {
     try {

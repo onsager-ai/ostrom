@@ -43,20 +43,25 @@ const probe = `
   const forbidden = await request("/v1/ready", wrongTenant);
   const ready = await request("/v1/ready", token);
   const state = await request(statePath, token);
-  console.log(JSON.stringify({ unauthenticated, forbidden, ready, state }));
+  const lanes = await request("/v1/lanes", token);
+  console.log(JSON.stringify({ unauthenticated, forbidden, ready, state, lanesStatus: lanes.status }));
 `;
 
-export async function checkReaderImage({ dsnPath, tokensPath, token, wrongTenant, tenant, expected, asOf }) {
+export async function checkReaderImage({ dsnPath, tokensPath, token, wrongTenant, tenant, expected, asOf, profile = "reader" }) {
   const postgresId = process.env.READER_IMAGE_POSTGRES_ID;
   assert(postgresId, "Expected the disposable CI PostgreSQL service ID");
-  const [dsnGuestPath, tokensGuestPath] = JSON.parse(run("python3", ["-c", `
-import json
-import tomllib
-
-with open("deploy/fly.reader.toml", "rb") as config:
-    paths = {file["secret_name"]: file["guest_path"] for file in tomllib.load(config)["files"]}
-print(json.dumps([paths["OSTROM_READER_DSN_B64"], paths["OSTROM_READER_TOKENS_B64"]]))
-`]));
+  assert(["reader", "service"].includes(profile));
+  const [dsnGuestPath, tokensGuestPath, command] = JSON.parse(run("python3", ["-c", `
+import json, shlex, sys, tomllib
+profile = sys.argv[1]
+with open("deploy/fly." + profile + ".toml", "rb") as config:
+    details = tomllib.load(config)
+assert not details.get("services") and not details.get("http_service")
+paths = {file["secret_name"]: file["guest_path"] for file in details["files"]}
+prefix = "OSTROM_" + profile.upper()
+command = shlex.split(details["processes"]["app"]) if profile == "service" else []
+print(json.dumps([paths[prefix + "_DSN_B64"], paths[prefix + "_TOKENS_B64"], command]))
+`, profile]));
   const dir = mkdtempSync(join(tmpdir(), "ostrom-reader-image-"));
   const network = basename(dir);
   const container = `${network}-reader`;
@@ -81,7 +86,7 @@ print(json.dumps([paths["OSTROM_READER_DSN_B64"], paths["OSTROM_READER_TOKENS_B6
       "--env", "OSTROM_DEPLOYMENT_MODE=fly", "--env", `OSTROM_TENANT_ID=${tenant}`,
       "--mount", `type=bind,src=${imageDsnPath},dst=${dsnGuestPath},readonly`,
       "--mount", `type=bind,src=${tokensPath},dst=${tokensGuestPath},readonly`,
-      "ostrom-reader:ci"]);
+      "ostrom-reader:ci", ...command]);
 
     const statePath = "/v1/current-state?asOf=" + encodeURIComponent(asOf);
     const output = run("docker", ["exec", "--interactive", container, "node", "--input-type=module",
@@ -95,6 +100,7 @@ print(json.dumps([paths["OSTROM_READER_DSN_B64"], paths["OSTROM_READER_TOKENS_B6
       throw new Error("Reader image probe did not return a JSON report");
     }
     const { unauthenticated, forbidden, ready, state } = responses;
+    assert.equal(responses.lanesStatus, profile === "service" ? 200 : 403, "Only the service exposes lane reads");
     assert.equal(unauthenticated.status, 401, "Reader image must require a bearer token");
     assert.equal(forbidden.status, 403, "Reader image must reject the wrong tenant");
     assert(forbidden.body.code === "tenant_forbidden", "Expected a tenant binding denial");
