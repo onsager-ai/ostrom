@@ -92,6 +92,12 @@ The hosted current-state test uses a disposable SQLite writer and
 [`installShadowCapture`](../scripts/postgres-shadow-changes.mjs). No platform
 migration, CLI or service starts capture. Discard both fixtures after the run.
 
+The test records the source schema and current-state revision. Installation
+checks both again under the SQLite writer lock at the same observation time.
+If they changed, the transaction rolls back before installing any triggers.
+The revision covers the current projection. The verified backup manifest
+still identifies the complete database.
+
 The snapshot checksum identifies the starting bytes. Each subsequent
 SQLite transaction records the old and new keys it touched across the nine
 tables behind current state. The position includes an epoch, sequence and
@@ -109,6 +115,14 @@ gaps, changed schemas or triggers, incompatible history, and batches over
 sending the rows. PostgreSQL replaces the affected keys and updates its
 position together under a row lock. A failed transaction leaves the previous
 position available for the next attempt.
+
+The rehearsal prunes at most 4,096 journal entries per transaction after
+verifying a committed PostgreSQL position. The entry at that position and
+all later entries remain available. A fork cannot authorize pruning. To
+stop capture the rehearsal checks the installation epoch and schema, then
+removes only the capture triggers and journal tables in one transaction.
+All application writes survive, including changes still awaiting sync.
+A subsequent migration needs a new consistent backup after capture ends.
 
 For an already tracked source and its isolated import, run these one-shot
 commands from the source host. Use separate private DSN files for the

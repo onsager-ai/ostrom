@@ -13,7 +13,9 @@ import { createServerWritePolicyConfig, verifyDecisionOwner } from "../src/platf
 import { readCurrentState } from "../src/platform/postgres/current-state.ts";
 import { PlatformStore } from "../src/platform/store.ts";
 import { importFixtureSnapshot } from "./postgres-snapshot-fixture.mjs";
-import { installShadowCapture, projectionTables, syncShadowProjection } from "./postgres-shadow-changes.mjs";
+import {
+  inspectCaptureSource, installShadowCapture, projectionTables, pruneShadowChanges, retireShadowCapture, syncShadowProjection,
+} from "./postgres-shadow-changes.mjs";
 import { migratePostgresCurrentState } from "./migrate-postgres-inbox.mjs";
 import { comparePostgresCurrentState, readPostgresCurrentState } from "./postgres-current-state.mjs";
 
@@ -296,7 +298,7 @@ test("tracked shadow applies whole committed prefixes and refuses forks, gaps an
   t.after(() => source.close());
   const sync = () => syncShadowProjection(source, sql);
   const parity = () => comparePostgresCurrentState(sql, path, asOf);
-  installShadowCapture(source);
+  installShadowCapture(source, inspectCaptureSource(source));
   source.exec("UPDATE run SET failure_count = 4 WHERE id = 'active-run'");
   copyFileSync(path, fork);
   await importFixtureSnapshot(sql, path);
@@ -401,7 +403,7 @@ test("tracked probes see committed WAL state, retry only verified lag and never 
   createSnapshot(path);
   writeFileSync(dsn, testDsn + "\n", { mode: 0o600 });
   writer = new DatabaseSync(path);
-  installShadowCapture(writer);
+  installShadowCapture(writer, inspectCaptureSource(writer));
   writer.close();
   writer = undefined;
   await importFixtureSnapshot(sql, path);
@@ -454,4 +456,60 @@ test("tracked probes see committed WAL state, retry only verified lag and never 
   assert.equal(unavailable.status, 1);
   assert.deepEqual(JSON.parse(unavailable.stderr), { ok: false, reason: "unavailable" });
   assert.equal(writer.prepare("SELECT seq FROM shadow_position").get().seq, 1);
+});
+
+test("capture rechecks the source, retains the acknowledged anchor and retires without rewinding writes", {
+  skip: !testDsn && "TEST_DATABASE_URL is required for the disposable PostgreSQL fixture",
+}, async t => {
+  const sql = openTestPostgres();
+  const directory = mkdtempSync(join(tmpdir(), "ostrom-capture-"));
+  const path = join(directory, "writer.sqlite");
+  let imported = false;
+  let db;
+  t.after(async () => {
+    db?.close();
+    try {
+      if (imported) await sql`DROP SCHEMA ostrom_shadow CASCADE`;
+    } finally {
+      await sql.end({ timeout: 5 });
+      rmSync(directory, { recursive: true, force: true });
+    }
+  });
+  createSnapshot(path);
+  db = new DatabaseSync(path);
+  const stale = inspectCaptureSource(db);
+  const update = count => db.prepare("UPDATE run SET failure_count = ? WHERE id = 'active-run'").run(count);
+  const journal = () => db.prepare("SELECT seq FROM shadow_changes ORDER BY seq").all().map(row => row.seq);
+  const installed = () => db.prepare("SELECT count(*) AS n FROM sqlite_schema WHERE name GLOB 'shadow_*'").get().n;
+  update(4);
+  assert.throws(() => installShadowCapture(db, stale), /Source changed/);
+  assert.equal(installed(), 0);
+  const baseline = inspectCaptureSource(db);
+  assert.throws(() => installShadowCapture(db, { ...baseline, schemaVersion: 0 }), /Source changed/);
+  const { epoch } = installShadowCapture(db, baseline);
+  db.close();
+  db = undefined;
+  await importFixtureSnapshot(sql, path);
+  imported = true;
+
+  db = new DatabaseSync(path);
+  update(5);
+  update(6);
+  await syncShadowProjection(db, sql);
+  update(7);
+  assert.equal(await pruneShadowChanges(db, sql), 1);
+  assert.deepEqual(journal(), [2, 3]);
+  assert.deepEqual(await syncShadowProjection(db, sql), { applied: 1, sequence: 3 });
+  await sql`UPDATE ostrom_shadow.shadow_position SET token = 'wrong-fork'`;
+  await assert.rejects(pruneShadowChanges(db, sql), /Divergent/);
+  assert.deepEqual(journal(), [2, 3]);
+  assert.throws(() => retireShadowCapture(db, "other"), /Unexpected capture epoch/);
+  update(8);
+  assert.deepEqual(journal(), [2, 3, 4]);
+  retireShadowCapture(db, epoch);
+  assert.equal(installed(), 0);
+  assert.equal(db.prepare("SELECT failure_count AS n FROM run WHERE id = 'active-run'").get().n, 8);
+  update(9);
+  assert.equal(db.prepare("PRAGMA integrity_check").get().integrity_check, "ok");
+  assert.deepEqual(db.prepare("PRAGMA foreign_key_check").all(), []);
 });
