@@ -147,7 +147,15 @@ function readManifest(path) {
 // the restored credentials. Compare to an independently approved hosted set.
 async function verifyRegistry(values) {
   const { loadHttpTokens } = await import("../src/platform/http-tokens.ts");
-  const tenant = values.get("tenant");
+  const { platformDeployment } = await import("../src/platform/config.ts");
+  let tenant;
+  try {
+    tenant = platformDeployment({
+      OSTROM_DEPLOYMENT_MODE: "fly", OSTROM_TENANT_ID: values.get("tenant"),
+    }).tenantId;
+  } catch {
+    throw new ManifestError("invalid Fly tenant ID");
+  }
   function registry(path) {
     let tokens;
     try {

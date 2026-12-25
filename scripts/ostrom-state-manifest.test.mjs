@@ -185,7 +185,13 @@ test("restored service registry must match the approved tenant, identities, scop
   const reader = { id: "fixture-reader", sha256: "a".repeat(64), scopes: ["read"], tenant };
   const writer = { id: "fixture-writer", sha256: "b".repeat(64), scopes: ["lane-write", "read"], lane: "fixture-lane", tenant };
   const save = (path, tokens) => writeFileSync(path, JSON.stringify({ tokens }), { mode: 0o600 });
-  const verify = () => run("verify-registry", "--approved-tokens-file", approved, "--tokens-file", restored, "--tenant", tenant);
+  const verify = (id = tenant) => run("verify-registry", "--approved-tokens-file", approved, "--tokens-file", restored, "--tenant", id);
+  const invalidTenant = "synthetic/bad";
+  for (const path of [approved, restored]) save(path, [{ ...reader, tenant: invalidTenant }]);
+  const invalid = verify(invalidTenant);
+  assertFailure(invalid, /invalid Fly tenant ID/, dir);
+  assert.equal(invalid.stderr, "invalid Fly tenant ID\n");
+
   save(approved, [reader, writer]);
   save(restored, [{ ...writer, scopes: ["read", "lane-write"] }, reader]);
   const match = verify();
