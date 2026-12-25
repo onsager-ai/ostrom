@@ -18,15 +18,18 @@ function run(command, args, { input, timeout = 8_000 } = {}) {
 
 // Run inside the reader container so the private IPv6 listener needs no published port.
 const probe = `
+  import assert from "node:assert/strict";
   import { readFileSync } from "node:fs";
   import { setTimeout } from "node:timers/promises";
 
   const [baseUrl] = process.argv.slice(1);
-  const { token, wrongTenant, statePath } = JSON.parse(readFileSync(0, "utf8"));
-  const request = async (path, bearer, signal = AbortSignal.timeout(4_000)) => {
+  const { token, wrongTenant, statePath, inbox, previousId } = JSON.parse(readFileSync(0, "utf8"));
+  const request = async (path, bearer, { signal = AbortSignal.timeout(4_000), body } = {}) => {
     const headers = { connection: "close" };
     if (bearer !== undefined) headers.authorization = "Bearer " + bearer;
-    const response = await fetch(new URL(path, baseUrl), { headers, redirect: "error", signal });
+    if (body !== undefined) headers["content-type"] = "application/json";
+    const response = await fetch(new URL(path, baseUrl), { headers, redirect: "error", signal,
+      method: body === undefined ? "GET" : "POST", body: JSON.stringify(body) });
     return { status: response.status, body: await response.json() };
   };
 
@@ -34,7 +37,7 @@ const probe = `
   let unauthenticated;
   while (!unauthenticated) {
     try {
-      unauthenticated = await request("/v1/ready", undefined, startup);
+      unauthenticated = await request("/v1/ready", undefined, { signal: startup });
     } catch (error) {
       if (error.cause?.code !== "ECONNREFUSED") throw error;
       await setTimeout(200, undefined, { signal: startup });
@@ -44,10 +47,34 @@ const probe = `
   const ready = await request("/v1/ready", token);
   const state = await request(statePath, token);
   const lanes = await request("/v1/lanes", token);
-  console.log(JSON.stringify({ unauthenticated, forbidden, ready, state, lanesStatus: lanes.status }));
+  let messageId;
+  if (inbox) {
+    const body = { to: "recipient", kind: "work_request", body: "Synthetic review", clientRequestId: "image-restart" };
+    const sent = await request("/v1/messages/send", inbox.sender, { body });
+    assert.equal(sent.status, 201);
+    assert.equal(sent.body.deduplicated, previousId !== undefined);
+    const message = sent.body.message;
+    messageId = message.id;
+    assert.ok(messageId);
+    assert.equal(message.senderLaneSlug, "fixture-lane");
+    assert.equal(message.targetLaneSlug, "recipient");
+    const unread = "/v1/messages?inbox=true&unread=1";
+    assert.deepEqual(await request(unread, inbox.recipient), { status: 200, body: [message] });
+    if (previousId !== undefined) {
+      assert.equal(messageId, previousId);
+      const ack = "/v1/messages/" + encodeURIComponent(messageId) + "/ack";
+      assert.equal((await request(ack, inbox.sender, { body: {} })).status, 403);
+      const result = await request(ack, inbox.recipient, { body: {} });
+      assert.equal(result.status, 200);
+      assert.equal(result.body.status, "acked");
+      assert.deepEqual(await request(ack, inbox.recipient, { body: {} }), result);
+      assert.deepEqual(await request(unread, inbox.recipient), { status: 200, body: [] });
+    }
+  }
+  console.log(JSON.stringify({ unauthenticated, forbidden, ready, state, lanesStatus: lanes.status, messageId }));
 `;
 
-export async function checkReaderImage({ dsnPath, tokensPath, token, wrongTenant, tenant, expected, asOf, profile = "reader" }) {
+export async function checkReaderImage({ dsnPath, tokensPath, token, wrongTenant, tenant, expected, asOf, profile = "reader", inbox }) {
   const postgresId = process.env.READER_IMAGE_POSTGRES_ID;
   assert(postgresId, "Expected the disposable CI PostgreSQL service ID");
   assert(["reader", "service"].includes(profile));
@@ -89,16 +116,18 @@ print(json.dumps([paths[prefix + "_DSN_B64"], paths[prefix + "_TOKENS_B64"], com
       "ostrom-reader:ci", ...command]);
 
     const statePath = "/v1/current-state?asOf=" + encodeURIComponent(asOf);
-    const output = run("docker", ["exec", "--interactive", container, "node", "--input-type=module",
-      "--eval", probe, `http://[${readerIp}]:8080`], {
-      input: JSON.stringify({ token, wrongTenant, statePath }), timeout: 25_000,
-    });
-    let responses;
-    try {
-      responses = JSON.parse(output);
-    } catch {
-      throw new Error("Reader image probe did not return a JSON report");
-    }
+    const check = (previousId) => {
+      const output = run("docker", ["exec", "--interactive", container, "node", "--input-type=module",
+        "--eval", probe, `http://[${readerIp}]:8080`], {
+        input: JSON.stringify({ token, wrongTenant, statePath, inbox, previousId }), timeout: 25_000,
+      });
+      try {
+        return JSON.parse(output);
+      } catch {
+        throw new Error("Reader image probe did not return a JSON report");
+      }
+    };
+    const responses = check();
     const { unauthenticated, forbidden, ready, state } = responses;
     assert.equal(responses.lanesStatus, profile === "service" ? 200 : 403, "Only the service exposes lane reads");
     assert.equal(unauthenticated.status, 401, "Reader image must require a bearer token");
@@ -109,8 +138,17 @@ print(json.dumps([paths[prefix + "_DSN_B64"], paths[prefix + "_TOKENS_B64"], com
     assert.equal(state.status, 200, "Reader image /v1/current-state");
     assert(isDeepStrictEqual(state.body, expected.state), "Image current state must match SQLite");
 
-    run("docker", ["kill", "--signal", "SIGTERM", container]);
-    assert.equal(run("docker", ["wait", container], { timeout: 15_000 }), "0", "Reader image SIGTERM exit code");
+    const stop = () => {
+      run("docker", ["kill", "--signal", "SIGTERM", container]);
+      assert.equal(run("docker", ["wait", container], { timeout: 15_000 }), "0", "Reader image SIGTERM exit code");
+    };
+    stop();
+    if (inbox) {
+      assert.ok(responses.messageId);
+      run("docker", ["start", container]);
+      assert.equal(check(responses.messageId).messageId, responses.messageId);
+      stop();
+    }
   } catch (error) {
     failure = error;
     throw error;
