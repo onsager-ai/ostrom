@@ -193,7 +193,14 @@ export class CredentialPilot {
     return { session: describe(binding), call, copyFixtureKey: () => key };
   }
 
-  present(key: string, name: string, args: Record<string, unknown>): PilotResult {
+  present(key: string, name: string, args: Record<string, unknown>,
+    paired?: { host: string; credentialId: string }): PilotResult {
+    if (paired) {
+      const bound = this.#keys.get(key);
+      if (!bound || paired.credentialId !== bound.credentialId || paired.host !== bound.host) {
+        return denied("enrollment_inactive");
+      }
+    }
     const result = this.#call(key, name, args);
     if (name === "checkpoint_add" && result.exitCode !== 0 && result.write_state === undefined) {
       result.write_state = "not_written";
