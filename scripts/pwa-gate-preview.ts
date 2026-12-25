@@ -67,7 +67,9 @@ async function startApi() {
     seedPreview(store, now);
     const auditsPath = join(directory, "quality-audits.json");
     await writeFile(auditsPath, JSON.stringify([datedAuditFixture]));
-    const api = await startPlatformApiServer({ store, socketPath, env: {
+    // A run can cross midnight UTC. The API must select the same daily
+    // spend digest that seedPreview wrote, even on a later browser visit.
+    const api = await startPlatformApiServer({ store, socketPath, now: () => now.getTime(), env: {
       XDG_STATE_HOME: directory, OSTROM_QUALITY_AUDITS_PATH: auditsPath,
     } });
     return async () => {
