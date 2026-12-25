@@ -136,6 +136,14 @@ function createSnapshot(path) {
 
   const db = new DatabaseSync(path);
   try {
+    // Tied move times exercise the ID tie-breaker and the five-owner history bound.
+    const move = db.prepare(`INSERT INTO lane_owner_history
+      (id, lane_id, env_id, thread_id, moved_at, moved_by, generation)
+      SELECT ?, id, ?, ?, ?, 'test', ? FROM lane WHERE slug = 'setup'`);
+    for (let i = 1; i <= 7; ++i) {
+      move.run("move-" + i, i === 7 ? null : "old-env", "old-thread-" + i, fixtureTime, i);
+    }
+    db.exec("UPDATE roster_meta SET generation = 8 WHERE id = 1");
     db.exec("PRAGMA journal_mode = DELETE");
   } finally {
     db.close();
@@ -144,6 +152,7 @@ function createSnapshot(path) {
   const snapshot = PlatformStore.openReadOnlySnapshot(path);
   try {
     return {
+      roster: snapshot.readRosterSnapshot(),
       state: readCurrentStateAudit(snapshot, new Date(asOf)),
       ready: snapshot.readReadiness(),
       metrics: snapshot.readMetrics(),
@@ -331,6 +340,7 @@ test("standalone hosted PostgreSQL reader matches SQLite and exposes only authen
       }
       await expectJson(statePath, 200, { bearer: readWrite });
       await expectJson("/v1/lanes", 403, { bearer: readWrite });
+      await expectJson("/v1/roster/snapshot", 403, { bearer: readWrite });
       await expectJson("/v1/dashboard/recent", 403, { bearer: readWrite });
       await expectJson("/v1/no-such-route", 403, { bearer: readWrite });
       await expectJson(statePath, 403, { bearer: readWrite, method: "POST", body: {} });
@@ -370,6 +380,34 @@ test("standalone hosted PostgreSQL reader matches SQLite and exposes only authen
         assert.deepEqual(row, { status: "acked", attempts: 0, t3_receipt_id: null });
       });
     }
+
+    await t.test("service roster matches SQLite bytes and validates the tenant before conditional reads", async (t) => {
+      const entry = fileURLToPath(new URL("./serve-postgres-service.mjs", import.meta.url));
+      const service = startReader(t, readerArgs(serviceDsnPath, tokensPath), entry);
+      const { httpUrl } = JSON.parse(await beforeDeadline(service.started, "roster service startup"));
+      const get = async (bearer, condition, status) => {
+        const headers = { connection: "close" };
+        if (bearer) headers.authorization = "Bearer " + bearer;
+        if (condition) headers["if-none-match"] = condition;
+        const response = await fetch(httpUrl + "/v1/roster/snapshot", { headers, signal: AbortSignal.timeout(5000) });
+        const body = Buffer.from(await response.arrayBuffer());
+        assert.equal(response.status, status);
+        if (status === 200 || status === 304) assert.equal(response.headers.get("cache-control"), "private, no-cache");
+        return { etag: response.headers.get("etag"), body };
+      };
+      const { etag } = expected.roster;
+      assert.deepEqual(await get(token, null, 200), expected.roster);
+      assert.deepEqual(await get(token, '"old", W/' + etag, 304), { etag, body: Buffer.alloc(0) });
+      for (const bearer of [null, unbound, wrongTenant, writeOnly]) {
+        assert.equal((await get(bearer, "*", bearer ? 403 : 401)).etag, null);
+      }
+      await sql`UPDATE ostrom.roster_meta SET generation = generation + 1 WHERE id = 1`;
+      const refreshed = await get(token, etag, 200);
+      assert.equal(refreshed.etag, '"ostrom-roster-v1-9"');
+      assert.equal(JSON.parse(refreshed.body).generation, 9);
+      service.child.kill("SIGTERM");
+      assert.deepEqual(await beforeDeadline(service.closed, "roster service shutdown"), [0, null]);
+    });
 
     await t.test("the service authenticates writes against a locked lane and persists across process restart", async (t) => {
       const entry = fileURLToPath(new URL("./serve-postgres-service.mjs", import.meta.url));

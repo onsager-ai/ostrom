@@ -27,7 +27,10 @@ authentication and a matching tenant on every request.
   `lane.updated_at` and `agent.updated_at` permits row locks.
 - A tenant-matched read token can list lanes, read checkpoints, decisions,
   decision audits and open waits, and list messages. Personal inbox reads
-  additionally require a lane binding.
+  additionally require a lane binding. The service also returns the same
+  private `GET /v1/roster/snapshot` bytes and generation ETag as the SQLite
+  API. A matching `If-None-Match` returns 304 after authorization. The
+  separate reader profile does not expose the roster snapshot.
 - Checkpoint creation, message send and acknowledgement require a
   tenant-matched lane-write token bound to a lane. A host token plus a
   caller-supplied thread does not authorize a write. PostgreSQL holds
