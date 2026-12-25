@@ -530,9 +530,33 @@ test("standalone hosted PostgreSQL reader matches SQLite and exposes only authen
     await t.test("shadow-only grants suffice for authenticated comparison and reject lag, drift and wrong tenants", async (t) => {
       const source = new DatabaseSync(snapshotPath);
       t.after(() => source.close());
+      // A database-wide reader can see omitted-from-HTTP data too. Model a new
+      // private table and column without teaching the importer their names.
+      source.exec(`
+        CREATE TABLE private_fixture (value TEXT NOT NULL) STRICT;
+        INSERT INTO private_fixture VALUES ('local-only');
+        ALTER TABLE run ADD COLUMN private_fixture TEXT;
+        UPDATE run SET private_fixture = 'private-initial' WHERE id = 'fixture-active';
+      `);
       installShadowCapture(source, inspectCaptureSource(source));
       await importFixtureSnapshot(sql, snapshotPath);
       shadowCreated = true;
+      // Inspect as the schema owner. The restricted HTTP login could hide a leak.
+      const checkStorage = async () => {
+        const columns = await sql`SELECT table_name, column_name FROM information_schema.columns
+          WHERE table_schema = 'ostrom_shadow'`;
+        assert.deepEqual([...new Set(columns.map(row => row.table_name))].sort(), [
+          "agent", "decision", "decision_audit", "decision_follow_up_goal", "decision_outbox",
+          "goal", "lane", "lane_checkpoints", "platform_schema_version", "run", "shadow_baseline", "shadow_position",
+        ]);
+        assert.equal(columns.some(row => row.column_name === "private_fixture"), false);
+        const fields = name => columns.filter(row => row.table_name === name).map(row => row.column_name).sort();
+        assert.deepEqual(fields("decision_audit"), ["action", "audit_id", "decision_id", "retracts_audit_id"]);
+        assert.deepEqual(fields("decision_outbox"), ["audit_id", "delivery_status"]);
+        assert.deepEqual(fields("goal"), ["completed_at", "id"]);
+        assert.deepEqual(fields("decision_follow_up_goal"), ["decision_id", "goal_id"]);
+      };
+      await checkStorage();
       const manifest = writeFixtureManifest(snapshotPath);
       const client = join(dir, "probe.token");
       const probe = (httpUrl, bearer = token) => {
@@ -582,11 +606,15 @@ test("standalone hosted PostgreSQL reader matches SQLite and exposes only authen
         assert.equal(response.status, 403);
         await response.text();
       }
-      source.exec("PRAGMA journal_mode = WAL; UPDATE run SET failure_count = 56 WHERE id = 'fixture-active'");
+      // Excluded text must never enter the sync decoder, which rejects embedded NULs.
+      source.exec(`PRAGMA journal_mode = WAL;
+        UPDATE run SET failure_count = 56, private_fixture = 'private-sync' || char(0)
+        WHERE id = 'fixture-active'`);
       const lag = run();
       assert.equal(lag.status, 3);
       assert.equal(lag.report.attempts.length, 2);
       await syncShadowProjection(source, sql);
+      await checkStorage();
       const after = run();
       assert.equal(after.status, 0);
       assert.equal(after.report.attempts[0].shadow, 1);
