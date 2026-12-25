@@ -74,8 +74,10 @@ test("configured spend endpoints share live Semon reports and leave stale SQLite
   const ready = new Promise<void>((resolve) => { publish = resolve; });
   let allRequested!: () => void;
   const allRequestsStarted = new Promise<void>((resolve) => { allRequested = resolve; });
+  // The blocked response forces the cold timeout. Keep the normal deadline
+  // for the later Shanghai window, which queues behind three fresh reports.
   const api = await startPlatformApiServer({ store, socketPath, env: {
-    OSTROM_SEMON_BASE_URL: semonFixtureUrl, OSTROM_SEMON_TOKEN_FILE: tokenFile, OSTROM_SEMON_SPEND_TIMEOUT_MS: "30",
+    OSTROM_SEMON_BASE_URL: semonFixtureUrl, OSTROM_SEMON_TOKEN_FILE: tokenFile,
   }, semonFetch: async (url) => {
     const params = new URL(String(url)).searchParams;
     const key = params.toString();
