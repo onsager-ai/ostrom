@@ -376,3 +376,72 @@ test("tracked shadow applies whole committed prefixes and refuses forks, gaps an
   source.exec("DROP TRIGGER shadow_run_update");
   await assert.rejects(sync(), /Capture schema changed/);
 });
+
+test("tracked probes see committed WAL state, retry only verified lag and never repair drift", {
+  skip: !testDsn && "TEST_DATABASE_URL is required for the disposable PostgreSQL fixture",
+}, async t => {
+  const sql = openTestPostgres();
+  const directory = mkdtempSync(join(tmpdir(), "ostrom-probe-"));
+  const path = join(directory, "tracked.sqlite");
+  const dsn = join(directory, "dsn");
+  const script = fileURLToPath(new URL("./postgres-shadow-probe.mjs", import.meta.url));
+  const cli = (command = "probe") => spawnSync(process.execPath,
+    ["--no-warnings", script, command, "--source", path, "--dsn-file", dsn], { encoding: "utf8", timeout: 15000 });
+  let imported = false;
+  let writer;
+  t.after(async () => {
+    writer?.close();
+    try {
+      if (imported) await sql`DROP SCHEMA ostrom_shadow CASCADE`;
+    } finally {
+      await sql.end({ timeout: 5 });
+      rmSync(directory, { recursive: true, force: true });
+    }
+  });
+  createSnapshot(path);
+  writeFileSync(dsn, testDsn + "\n", { mode: 0o600 });
+  writer = new DatabaseSync(path);
+  installShadowCapture(writer);
+  writer.close();
+  writer = undefined;
+  await importFixtureSnapshot(sql, path);
+  imported = true;
+
+  writer = new DatabaseSync(path);
+  writer.exec("PRAGMA journal_mode = WAL; BEGIN IMMEDIATE; UPDATE run SET failure_count = 42 WHERE id = 'active-run'");
+  const before = cli();
+  assert.equal(before.status, 0, before.stderr);
+  const [initial] = JSON.parse(before.stdout).attempts;
+  assert.equal(initial.source, 0);
+  assert.equal(initial.shadow, 0);
+  assert.equal(initial.contentEqual, true);
+  writer.exec("COMMIT");
+  const lag = cli();
+  assert.equal(lag.status, 1);
+  assert.deepEqual(JSON.parse(lag.stdout).attempts.map(a => [a.source, a.shadow, a.skew, a.ok]),
+    [[1, 0, true, false], [1, 0, true, false]]);
+  const sync = cli("sync");
+  assert.equal(sync.status, 0, sync.stderr);
+  assert.deepEqual(JSON.parse(sync.stdout), { ok: true, applied: 1, sequence: 1 });
+  const after = cli();
+  assert.equal(after.status, 0, after.stderr);
+  const [matched] = JSON.parse(after.stdout).attempts;
+  assert.equal(matched.baseline, initial.baseline);
+  assert.equal(matched.source, 1);
+  assert.equal(matched.shadow, 1);
+  assert.equal(matched.revisionEqual && matched.contentEqual, true);
+
+  await sql`UPDATE ostrom_shadow.lane_checkpoints SET evidence_json = '{"generatedAt":"private-drift"}'
+    WHERE summary = 'Latest status'`;
+  const drift = cli();
+  assert.equal(drift.status, 1);
+  assert.equal(drift.stdout.includes("private-drift"), false);
+  assert.deepEqual(JSON.parse(drift.stdout).attempts.map(a => [a.skew, a.revisionEqual, a.contentEqual]),
+    [[false, true, false]]);
+  await sql`UPDATE ostrom_shadow.shadow_position SET token = 'divergent'`;
+  const fork = cli();
+  assert.equal(fork.status, 1);
+  assert.equal(fork.stdout, "");
+  assert.equal(fork.stderr, "PostgreSQL shadow operation failed\n");
+  assert.equal(writer.prepare("SELECT seq FROM shadow_position").get().seq, 1);
+});

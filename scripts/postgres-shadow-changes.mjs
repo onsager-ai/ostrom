@@ -60,29 +60,38 @@ export function installShadowCapture(db) {
   }
 }
 
+// Check the exact history in the caller's read snapshot before treating lag as skew.
+export function verifiedSourcePosition(db, previous) {
+  if (!db.isTransaction) throw new Error("Expected a source transaction");
+  checkVersion(db);
+  const tip = db.prepare("SELECT * FROM shadow_position WHERE singleton = 1").get();
+  const triggers = new Set(db.prepare("SELECT sql FROM sqlite_schema WHERE type = 'trigger'").all().map(r => r.sql));
+  if (tip.cookie !== db.prepare("PRAGMA schema_version").get().schema_version ||
+      tip.cookie !== Number(previous.cookie) || [...captureTriggers()].some(sql => !triggers.has(sql))) {
+    throw new Error("Capture schema changed");
+  }
+  const start = Number(previous.seq);
+  if (tip.epoch !== previous.epoch || !Number.isSafeInteger(start) || start < 0 || tip.seq < start) {
+    throw new Error("Incompatible source position");
+  }
+  // A restored copy can reach the same sequence again on a different history.
+  const anchor = start === 0 ? tip.epoch : db.prepare("SELECT token FROM shadow_changes WHERE seq = ?").get(start)?.token;
+  if (anchor !== previous.token) throw new Error("Divergent source history");
+  if (tip.seq === start && tip.token !== previous.token) throw new Error("Incomplete change journal");
+  return tip;
+}
+
 // Take everything through the committed tip, or nothing. Never use LIMIT to
 // advance through part of a transaction. Release SQLite before any network I/O.
 function readChanges(db, previous) {
   db.exec("BEGIN");
   try {
-    checkVersion(db);
-    const tip = db.prepare("SELECT * FROM shadow_position WHERE singleton = 1").get();
-    const triggers = new Set(db.prepare("SELECT sql FROM sqlite_schema WHERE type = 'trigger'").all().map(r => r.sql));
-    if (tip.cookie !== db.prepare("PRAGMA schema_version").get().schema_version ||
-        tip.cookie !== Number(previous.cookie) || [...captureTriggers()].some(sql => !triggers.has(sql))) {
-      throw new Error("Capture schema changed");
-    }
+    const tip = verifiedSourcePosition(db, previous);
     const start = Number(previous.seq);
-    if (tip.epoch !== previous.epoch || !Number.isSafeInteger(start) || start < 0 || tip.seq < start) {
-      throw new Error("Incompatible source position");
-    }
-    // A restored copy can reach the same sequence again on a different history.
-    const anchor = start === 0 ? tip.epoch : db.prepare("SELECT token FROM shadow_changes WHERE seq = ?").get(start)?.token;
-    if (anchor !== previous.token) throw new Error("Divergent source history");
     if (tip.seq - start > 4096) throw new Error("Shadow backlog exceeds rehearsal limit");
     const changes = db.prepare(`SELECT seq, token, relation, CAST(old_key AS BLOB) AS old_key,
       CAST(new_key AS BLOB) AS new_key FROM shadow_changes WHERE seq > ? ORDER BY seq LIMIT 4097`).all(start);
-    if (changes.length !== tip.seq - start || (changes.at(-1)?.token ?? anchor) !== tip.token) {
+    if (changes.length !== tip.seq - start || (changes.at(-1)?.token ?? previous.token) !== tip.token) {
       throw new Error("Incomplete change journal");
     }
     const decoder = new TextDecoder(db.prepare("PRAGMA encoding").get().encoding, { fatal: true, ignoreBOM: true });

@@ -5,6 +5,7 @@ import { dirname } from "node:path";
 import { DatabaseSync, type SQLInputValue } from "node:sqlite";
 import { pathToFileURL } from "node:url";
 import { isDeepStrictEqual } from "node:util";
+import { readCurrentStateAudit } from "./current-state.ts";
 
 import type { T3ThreadListItem } from "../connectors/t3/index.ts";
 import type { DispatchFields, FailureReason, HandbackFields } from "../pilot/wire.ts";
@@ -1588,6 +1589,15 @@ export class PlatformStore {
       db.close();
       throw error;
     }
+  }
+
+  // The caller owns the read transaction so the projection and its source
+  // position see the same committed rows, including any uncheckpointed WAL.
+  static readCurrentStateInTransaction(db: DatabaseSync, now: Date) {
+    if (!db.isTransaction || db.prepare("PRAGMA query_only").get()?.query_only !== 1) {
+      throw new Error("Expected a query-only SQLite transaction");
+    }
+    return readCurrentStateAudit(new PlatformStore(db, () => now), now);
   }
 
   static openReadOnlySnapshot(path: string): PlatformStore {

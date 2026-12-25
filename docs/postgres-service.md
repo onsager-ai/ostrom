@@ -110,6 +110,26 @@ sending the rows. PostgreSQL replaces the affected keys and updates its
 position together under a row lock. A failed transaction leaves the previous
 position available for the next attempt.
 
+For an already tracked source and its isolated import, run these one-shot
+commands from the source host. Use separate private DSN files for the
+shadow writer and the read-only comparison role. Neither needs access to
+the application schema. Keep the source file private and its WAL alongside it.
+
+```sh
+node scripts/postgres-shadow-probe.mjs sync --source PATH --dsn-file SHADOW_WRITER_PATH
+node scripts/postgres-shadow-probe.mjs probe --source PATH --dsn-file SHADOW_READER_PATH
+```
+
+Both commands open SQLite read-only. Only `sync` writes to PostgreSQL.
+The probe pins each position and its rows in the same database transaction
+and compares the full projections at one observation time. It retries once
+only if PostgreSQL trails a verified source history. A separate sync must
+catch up for that retry to succeed. A mismatch at equal positions fails
+immediately. Keep the private JSON results, including both attempts, with
+the release digest. Check the baseline against the verified manifest and
+restart the window after a reimport. Count a nonzero exit as a failed probe.
+These database checks do not measure the HTTP service or prove authorization.
+
 Equal positions still require a full content comparison. In particular,
 SQLite can omit the delete trigger for a secondary unique-key replacement
 when recursive triggers are disabled. The test demonstrates that mismatch.
