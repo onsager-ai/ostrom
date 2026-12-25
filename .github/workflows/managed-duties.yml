@@ -3,12 +3,16 @@ on:
   pull_request:
     paths:
       - 'src/platform/managed-duties*.ts'
+      - 'src/platform/group-policy.ts'
+      - 'src/platform/errors.ts'
       - 'scripts/managed-duty-integration.test.mjs'
       - '.github/workflows/managed-duties.yml'
   push:
     branches: [main]
     paths:
       - 'src/platform/managed-duties*.ts'
+      - 'src/platform/group-policy.ts'
+      - 'src/platform/errors.ts'
       - 'scripts/managed-duty-integration.test.mjs'
       - '.github/workflows/managed-duties.yml'
 permissions:
