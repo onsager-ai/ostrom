@@ -2,7 +2,7 @@ import postgres from "postgres";
 import { readDsn } from "../src/platform/postgres/dsn.ts";
 
 // The PostgreSQL DDL and these projections describe the SQLite platform schema at v61.
-const sourceSchemaVersion = 61;
+export const sourceSchemaVersion = 61;
 const inboxSchemaFile = new URL("../src/platform/postgres/001-inbox.sql", import.meta.url);
 const decisionsSchemaFile = new URL("../src/platform/postgres/002-decisions.sql", import.meta.url);
 const currentStateSchemaFile = new URL("../src/platform/postgres/003-current-state.sql", import.meta.url);
