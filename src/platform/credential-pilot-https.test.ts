@@ -1,27 +1,19 @@
 import assert from "node:assert/strict";
-import { execFileSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { once } from "node:events";
-import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { ServerResponse } from "node:http";
 import { createServer, request } from "node:https";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
 import { test, type TestContext } from "node:test";
 
+import { pilotCertificate } from "./credential-pilot-tls.fixture.ts";
 import { generateEd25519Keypair, signPopRequest } from "./connector-protocol.ts";
 import { createPilotWorkspace, CredentialPilot, type PilotSession } from "./credential-pilot.ts";
 import { callPilotHttps as call, pilotHttpsHandler, type PilotClient, type PilotPair } from "./credential-pilot-https.ts";
 import { a, b, seedManagers, status } from "./credential-pilot-roster.fixture.ts";
 
 async function fixture(t: TestContext) {
-  const directory = mkdtempSync(join(tmpdir(), "pilot-tls-"));
-  t.after(() => rmSync(directory, { recursive: true, force: true }));
-  const key = join(directory, "key.pem"), cert = join(directory, "cert.pem");
-  execFileSync("openssl", ["req", "-x509", "-newkey", "rsa:2048", "-nodes", "-days", "1",
-    "-subj", "/CN=localhost", "-addext", "subjectAltName=IP:127.0.0.1", "-keyout", key, "-out", cert],
-    { stdio: "ignore" });
-  const ca = readFileSync(cert, "utf8");
+  const tls = pilotCertificate(t);
+  const ca = tls.cert;
   const workspace = createPilotWorkspace();
   const tenant = "fixture";
   const pairs = new Map<string, PilotPair>();
@@ -31,7 +23,7 @@ async function fixture(t: TestContext) {
   type Fault = "drop" | "wrong-receipt" | "wrong-lane" | "wrong-key";
   let fault: Fault | undefined;
   let calls = 0;
-  const server = createServer({ cert: ca, key: readFileSync(key) }, async (req, res) => {
+  const server = createServer(tls, async (req, res) => {
     calls++;
     const mode = fault;
     fault = undefined;

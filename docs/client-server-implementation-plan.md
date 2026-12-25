@@ -517,6 +517,35 @@ The client has no writable replica and cannot queue uncertain writes.
 
 ## 4. Change storage separately, then consider deployment
 
+The [disposable PostgreSQL test](../scripts/postgres-checkpoints.test.mjs)
+uses the same HTTPS handler, request policy and receipt format as SQLite.
+The operator chooses a lane and session. The authority reads the lane ID
+and ownership generation from PostgreSQL at enrollment. It holds the lane
+and agent locks through each transaction and checks the in-memory key and
+pair after waiting. Recheck both after the insert, immediately before
+returning from the transaction callback. A revocation before that check
+rolls the write back. A later revocation can leave a committed receipt,
+which the next enrollment can recover by operation key.
+
+Use read committed isolation. Allow one second to acquire a connection,
+one second per lock wait and two seconds per statement. Refuse a late
+transaction before it does any work. Check the four-second write deadline
+before requesting commit to leave time for the five-second HTTPS client.
+If the callback fails before returning, no commit was requested. If the
+commit reply or HTTPS response goes missing, report an unknown outcome
+and reconcile.
+
+If the authority observes an ineligible manager, even temporarily offline,
+it discards the enrollment. Restoring the manager to idle cannot revive
+the old key. The operator must verify the session and enroll it again.
+A paused lane keeps read access. Use a single authority process. Restart
+discards all keys, and independent processes cannot share revocations.
+
+Only the guarded test creates the receipt table. The deployed schema,
+writer and activity history stay unchanged. An operator deployment would
+still require a reviewed migration and rollback for these receipts, a
+trusted way to register and revoke host keys, and independent custody.
+
 Run the same fixtures against disposable PostgreSQL. The existing
 [checkpoint writer](../src/platform/postgres/checkpoints.ts) already locks
 the lane and its owner in `lockOwnedLane`. Retain those locks, check active

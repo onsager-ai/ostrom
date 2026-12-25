@@ -7,7 +7,7 @@ import { TLSSocket } from "node:tls";
 import {
   CONNECTOR_MAX_BODY_BYTES, NonceReplayCache, signPopRequest, verifyPopRequest,
 } from "./connector-protocol.ts";
-import type { CredentialPilot, PilotResult } from "./credential-pilot.ts";
+import type { PilotResult } from "./credential-pilot.ts";
 
 const path = "/v1/pilot/call";
 
@@ -22,7 +22,12 @@ export interface PilotPair extends Principal {
   expiresAt: number;
 }
 
-export function pilotHttpsHandler(authority: CredentialPilot, tenant: string, pairs: ReadonlyMap<string, PilotPair>,
+export interface PilotAuthority {
+  present(key: string, name: string, args: Record<string, unknown>, pair: PilotPair,
+    stillPaired: () => boolean): PilotResult | Promise<PilotResult>;
+}
+
+export function pilotHttpsHandler(authority: PilotAuthority, tenant: string, pairs: ReadonlyMap<string, PilotPair>,
   now = Date.now) {
   const nonces = new NonceReplayCache({ maxPerScope: 1024, maxEntries: 4096 });
   return async (req: IncomingMessage, res: ServerResponse) => {
@@ -61,7 +66,8 @@ export function pilotHttpsHandler(authority: CredentialPilot, tenant: string, pa
       signatureB64: header("x-ostrom-signature"), publicKeySpki: pair.publicKeySpki, nowMs }) ||
         !nonces.accept(pair.credentialId, nonce, nowMs)) return reject();
     try {
-      const result = authority.present(bearer, call.name, call.args, pair);
+      const result = await authority.present(bearer, call.name, call.args, pair,
+        () => pairs.get(pair.credentialId) === pair && now() < pair.expiresAt);
       if (call.name === "whoami" && result.exitCode === 0) result.endpoint = "https";
       answer(result.exitCode === 3 ? 403 : 200, result);
     } catch {
@@ -116,7 +122,7 @@ export async function callPilotHttps(client: PilotClient, name: string, args: Re
           if (!res.complete || ![0, 2, 3, 4, 6].includes(reply?.exitCode) ||
               (res.statusCode === 403) !== (reply.exitCode === 3) ||
               (reply.exitCode === 3 && reply.error_code !== "access_denied") ||
-              (reply.exitCode === 4 && reply.error_code !== "storage_busy") ||
+              (reply.exitCode === 4 && !["storage_busy", "storage_unavailable"].includes(reply.error_code)) ||
               (reply.exitCode === 6 && (!write || reply.idempotency_key !== key || reply.error_code !== "idempotency_conflict")) ||
               (write && reply.exitCode !== 0 && reply.write_state !== undefined && reply.write_state !== "not_written") ||
               (write && reply.exitCode === 0 && (reply.write_state !== "committed" ||
