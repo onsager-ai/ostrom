@@ -85,6 +85,38 @@ binding is missing. Limit the service role to SELECT on the binding.
 The checksum identifies the frozen backup only. It cannot establish the
 position of a running writer or prove a live shadow window.
 
+## Rehearsing changes after a snapshot
+
+The hosted current-state test uses a disposable SQLite writer and
+`ostrom_shadow` on PostgreSQL. Only the test calls
+[`installShadowCapture`](../scripts/postgres-shadow-changes.mjs). No platform
+migration, CLI or service starts capture. Discard both fixtures after the run.
+
+The snapshot checksum identifies the starting bytes. Each subsequent
+SQLite transaction records the old and new keys it touched across the nine
+tables behind current state. The position includes an epoch, sequence and
+random marker. Comparing the marker at the last applied sequence catches a
+restored writer that reused sequence numbers on a different history.
+
+The import keeps the checksum in `ostrom_shadow.shadow_baseline` for tracked
+snapshots. These shadows lack the frozen `import_source` required for promotion.
+Only the nine projection inputs advance. All other imported tables stay at
+the baseline. Use a fresh, verified, untracked backup for a full migration.
+
+Each sync reads through the committed tip in one SQLite snapshot. It refuses
+gaps, changed schemas or triggers, incompatible history, and batches over
+4,096 changes or 4 MiB of keys and row data. It releases SQLite before
+sending the rows. PostgreSQL replaces the affected keys and updates its
+position together under a row lock. A failed transaction leaves the previous
+position available for the next attempt.
+
+Equal positions still require a full content comparison. In particular,
+SQLite can omit the delete trigger for a secondary unique-key replacement
+when recursive triggers are disabled. The test demonstrates that mismatch.
+Before live use, verify every writer's replacement behavior, review capture
+overhead and retention, and rehearse installation, restart and rollback.
+The disposable test does not establish live parity or authorize a cutover.
+
 ## OAuth and dashboard storage
 
 For a disposable rehearsal, use one verified format 2 backup containing

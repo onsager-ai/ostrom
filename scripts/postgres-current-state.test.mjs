@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { chmodSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, copyFileSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
@@ -13,6 +13,7 @@ import { createServerWritePolicyConfig, verifyDecisionOwner } from "../src/platf
 import { readCurrentState } from "../src/platform/postgres/current-state.ts";
 import { PlatformStore } from "../src/platform/store.ts";
 import { importFixtureSnapshot } from "./postgres-snapshot-fixture.mjs";
+import { installShadowCapture, projectionTables, syncShadowProjection } from "./postgres-shadow-changes.mjs";
 import { migratePostgresCurrentState } from "./migrate-postgres-inbox.mjs";
 import { comparePostgresCurrentState, readPostgresCurrentState } from "./postgres-current-state.mjs";
 
@@ -222,4 +223,138 @@ test("PostgreSQL application current state matches SQLite and reads independentl
   assert.equal(drift.status, 1);
   assert.equal(drift.stderr, "");
   assert.deepEqual(JSON.parse(drift.stdout), { ok: false, revisionEqual: false, contentEqual: false });
+});
+
+test("every table read by the SQLite current-state projection participates in capture", t => {
+  const directory = mkdtempSync(join(tmpdir(), "ostrom-inputs-"));
+  t.after(() => rmSync(directory, { recursive: true, force: true }));
+  const path = join(directory, "inputs.sqlite");
+  createSnapshot(path);
+  const store = PlatformStore.openReadOnlySnapshot(path);
+  try {
+    // Include tables behind views, correlated subqueries and covering indexes.
+    const prepare = t.mock.method(DatabaseSync.prototype, "prepare");
+    readCurrentStateAudit(store, asOf);
+    const statements = prepare.mock.calls.map(call => call.arguments[0]);
+    prepare.mock.restore();
+    const db = new DatabaseSync(path, { readOnly: true });
+    try {
+      const roots = new Map(db.prepare("SELECT rootpage, tbl_name FROM sqlite_schema WHERE rootpage > 0")
+        .all().map(row => [row.rootpage, row.tbl_name]));
+      const inputs = new Set();
+      for (const statement of statements) {
+        for (const op of db.prepare("EXPLAIN " + statement).all()) {
+          if (op.opcode === "OpenRead" && op.p3 === 0) inputs.add(roots.get(op.p2));
+        }
+      }
+      assert.deepEqual(inputs, new Set(projectionTables));
+    } finally {
+      db.close();
+    }
+  } finally {
+    store.close();
+  }
+});
+
+test("tracked shadow applies whole committed prefixes and refuses forks, gaps and promotion", {
+  skip: !testDsn && "TEST_DATABASE_URL is required for the disposable PostgreSQL fixture",
+}, async t => {
+  const sql = openTestPostgres();
+  const directory = mkdtempSync(join(tmpdir(), "ostrom-changes-"));
+  const path = join(directory, "source.sqlite");
+  const fork = join(directory, "restore.sqlite");
+  let imported = false;
+  t.after(async () => {
+    try {
+      if (imported) await sql`DROP SCHEMA ostrom_shadow CASCADE`;
+    } finally {
+      await sql.end({ timeout: 5 });
+      rmSync(directory, { recursive: true, force: true });
+    }
+  });
+
+  createSnapshot(path);
+  const source = new DatabaseSync(path);
+  t.after(() => source.close());
+  const sync = () => syncShadowProjection(source, sql);
+  const parity = () => comparePostgresCurrentState(sql, path, asOf);
+  installShadowCapture(source);
+  source.exec("UPDATE run SET failure_count = 4 WHERE id = 'active-run'");
+  copyFileSync(path, fork);
+  await importFixtureSnapshot(sql, path);
+  imported = true;
+  await assert.rejects(migratePostgresCurrentState(sql), /manifest-bound shadow/);
+  assert.deepEqual(await sync(), { applied: 0, sequence: 1 });
+
+  source.exec(`BEGIN;
+    UPDATE run SET failure_count = 99;
+    DELETE FROM run;
+    ROLLBACK;`);
+  assert.deepEqual(await sync(), { applied: 0, sequence: 1 });
+  // Commit a new parent and its dependent run together under SQLite's FK checks.
+  source.exec(`PRAGMA foreign_keys = ON;
+    BEGIN;
+    INSERT INTO agent (id, role, lane_id, connector_kind, host_id, external_ref, label, status, updated_at)
+      SELECT 'next-worker', 'worker', id, 't3', 'fixture-host', 'fixture-env/next', 'Next', 'active', updated_at
+      FROM lane WHERE slug = 'fixture-active';
+    UPDATE run SET id = 'renamed', agent_id = 'next-worker', failure_count = 7 WHERE id = 'active-run';
+    DELETE FROM run WHERE id = 'completed-run';
+    UPDATE lane SET name = 'Changed' WHERE slug = 'fixture-active';
+    UPDATE lane SET name = 'Final' WHERE slug = 'fixture-active';
+    UPDATE decision_outbox SET delivery_status = 'inbox_retry';
+    COMMIT;`);
+  assert.equal((await parity()).ok, false);
+  // Reject a late table insert and verify the earlier key replacements rolled back too.
+  await sql`ALTER TABLE ostrom_shadow.lane ADD CONSTRAINT fail_batch CHECK (name <> 'Final')`;
+  await assert.rejects(sync(), { code: "23514" });
+  const [before] = await sql`SELECT seq::int, (SELECT count(*)::int FROM ostrom_shadow.run) AS runs,
+    EXISTS (SELECT 1 FROM ostrom_shadow.agent WHERE id = 'next-worker') AS parent
+    FROM ostrom_shadow.shadow_position`;
+  assert.deepEqual({ ...before }, { seq: 1, runs: 2, parent: false });
+  await sql`ALTER TABLE ostrom_shadow.lane DROP CONSTRAINT fail_batch`;
+  assert.deepEqual(await sync(), { applied: 6, sequence: 7 });
+  assert.deepEqual(await sync(), { applied: 0, sequence: 7 });
+  const linked = await sql`SELECT r.id FROM ostrom_shadow.run r
+    JOIN ostrom_shadow.agent a ON a.id = r.agent_id WHERE a.id = 'next-worker'`;
+  assert.deepEqual(linked.map(row => row.id), ["renamed"]);
+  assert.equal((await parity()).ok, true);
+  const [outbox] = await sql`SELECT __sqlite_rowid::int AS id FROM ostrom_shadow.decision_outbox`;
+  assert.equal(outbox.id, source.prepare("SELECT rowid FROM decision_outbox").get().rowid);
+
+  const restored = new DatabaseSync(fork);
+  try {
+    await assert.rejects(syncShadowProjection(restored, sql), /Incompatible source/);
+    for (let i = 0; i < 7; i++) restored.exec("UPDATE run SET failure_count = failure_count + 1 WHERE id = 'active-run'");
+    await assert.rejects(syncShadowProjection(restored, sql), /Divergent source/);
+    restored.exec("UPDATE shadow_position SET epoch = hex(randomblob(16))");
+    await assert.rejects(syncShadowProjection(restored, sql), /Incompatible source/);
+  } finally {
+    restored.close();
+  }
+
+  // A secondary unique-key replacement can silently delete a row when a
+  // writer omits recursive_triggers. Matching positions alone cannot pass.
+  const replace = id => source.prepare(`INSERT OR REPLACE INTO lane
+    (id, slug, name, status, priority_rank, created_at, updated_at)
+    VALUES (?, 'extra', 'Extra', 'active', 1, ?, ?)`).run(id, asOf.toISOString(), asOf.toISOString());
+  source.exec("PRAGMA recursive_triggers = ON");
+  replace("first");
+  await sync();
+  replace("second");
+  assert.equal((await sync()).applied, 2);
+  assert.equal((await parity()).ok, true);
+  source.exec("PRAGMA recursive_triggers = OFF");
+  replace("third");
+  assert.equal((await sync()).applied, 1);
+  assert.equal((await parity()).ok, false);
+
+  source.exec("UPDATE run SET waiting_detail_json = json_quote(hex(zeroblob(2097152)))");
+  await assert.rejects(sync(), /batch exceeds rehearsal limit/);
+  source.exec("UPDATE run SET waiting_detail_json = 'null'");
+  assert.equal((await sync()).applied, 2);
+
+  source.exec("UPDATE run SET failure_count = 8; DELETE FROM shadow_changes WHERE seq = (SELECT max(seq) FROM shadow_changes)");
+  await assert.rejects(sync(), /Incomplete change journal/);
+  source.exec("DROP TRIGGER shadow_run_update");
+  await assert.rejects(sync(), /Capture schema changed/);
 });
