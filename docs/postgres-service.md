@@ -208,6 +208,45 @@ Before live use, verify every writer's replacement behavior, review capture
 overhead and retention, and rehearse installation, restart and rollback.
 The disposable test does not establish live parity or authorize a cutover.
 
+## Compare the private HTTP response
+
+The application service reads the constrained `ostrom` schema. Sync advances
+only `ostrom_shadow`. For the live read comparison, run the same image with
+the explicit shadow command on an isolated private target. Use the reader
+file mounts with a dedicated tenant-bound read registry and a read-only
+connection limited to the nine projection inputs, platform schema version,
+shadow position and baseline. Keep normal clients on the original service.
+
+```sh
+node scripts/serve-postgres-shadow.mjs --http-listen fly-local-6pn:8080 \
+  --dsn-file /run/ostrom/reader.url --http-tokens-file /run/ostrom/reader-tokens.json
+```
+
+Only authenticated health and current-state reads are available. The latter
+uses the hosted HTTP handler and shared current-state projection. The
+tracked schema reconstructs the decision view from its source tables.
+The private `X-Ostrom-Shadow-Position` header describes the same PostgreSQL
+transaction as the body. Keep this header and response out of logs.
+
+After sync, run one comparison on the approved source host. Use the trusted
+format 2 manifest for the tracked import, a separate private client token
+file and a verified private HTTPS endpoint or operator-controlled loopback
+proxy. This probe needs no database credentials for PostgreSQL.
+
+```sh
+node scripts/postgres-shadow-probe.mjs probe-http --source PATH \
+  --api-url URL --token-file PATH --manifest PATH
+```
+
+Record each result with the exact image and endpoint identity. The probe
+checks the baseline, source history, position, timestamp, revision and
+full JSON response. It reports HTTP latency separately from total time.
+Only a verified lag gets one immediate retry. Count neither a failed read
+nor a database-only check as a matching HTTP pair. Retain failures when
+evaluating the window. A matching shadow does not prove the constrained
+import, other client routes, write permissions or recovery. Verify those
+separately before switching traffic.
+
 ## OAuth and dashboard storage
 
 For a disposable rehearsal, use one verified format 2 backup containing
