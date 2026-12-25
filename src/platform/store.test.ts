@@ -1887,6 +1887,42 @@ test("metric source updates preserve omitted bindings and require approval for c
   assert.equal(store.setGoal({ ...base, metricCurrent: 1, approvedDecisionId: decision.id }).metricSource, approved.metricSource);
 });
 
+test("lane PR reads resolve host/thread pairs once before stable pagination", (t) => {
+  const { store, db } = disk(t);
+  const at = "2026-12-01T12:00:00.000Z";
+  const lane = store.createLane({ slug: "example", name: "Example",
+    ownerHost: "east", ownerEnvId: "env", ownerThreadId: "owner" });
+  const other = store.createLane({ slug: "other", name: "Other" });
+  reconcileFactoryPr(store, "east", "owner", 1, at, { state: "open" });
+  reconcileFactoryPr(store, "east", "historical", 2, at, { state: "closed" });
+  reconcileFactoryPr(store, "west", "historical", 3, at);
+  reconcileFactoryPr(store, "west", "bare", 4, at);
+  reconcileFactoryPr(store, "east", "other", 5, at);
+  db.prepare("UPDATE agent SET lane_id = ?, external_ref = 'env/historical' WHERE id = 'east-historical'").run(lane.id);
+  db.prepare("UPDATE agent SET lane_id = ? WHERE id = 'west-bare'").run(lane.id);
+  db.prepare("UPDATE agent SET lane_id = ? WHERE id IN ('east-other','west-historical')").run(other.id);
+  for (let number = 1; number <= 5; number++) {
+    store.recordGitHubPrCheck("example/project", number, { headSha: null, isDraft: false,
+      rollupState: "pending", totalChecks: 0, failedChecks: 0 });
+  }
+  const prepare = t.mock.method(DatabaseSync.prototype, "prepare");
+  const rows = store.listT3ThreadPrs(undefined, undefined, { lane, limit: 2 });
+  const sql = prepare.mock.calls[0]!.arguments[0];
+  prepare.mock.restore();
+  const plan = db.prepare("EXPLAIN QUERY PLAN " + sql).all(...Array(sql.split("?").length - 1).fill(null))
+    .map(row => row.detail).join("\n");
+  assert.doesNotMatch(plan, /CORRELATED/i);
+  assert.match(plan, /SEARCH pr .*host_id=\? AND thread_id=\?/i);
+  assert.deepEqual(rows.map(r => r.number), [2, 1]);
+  assert.deepEqual(store.listT3ThreadPrs(undefined, undefined, { lane, limit: 2, offset: 2 }).map(r => r.number), [4]);
+  assert.deepEqual(store.listT3ThreadPrs("east", undefined, { lane, state: "closed" }).map(r => r.number), [2]);
+  assert.deepEqual(store.listT3ThreadPrs(undefined, "historical", { lane: other }).map(r => r.number), [3]);
+  assert.deepEqual(store.listT3ThreadPrs(undefined, undefined, { lane, openOrSince: at }).map(r => r.number), [1]);
+  assert.deepEqual(store.listGitHubPrChecks({ lane }).map(r => r.number), [1, 2, 4]);
+  assert.deepEqual(store.listGitHubPrChecks({ lane: other }).map(r => r.number), [3, 5]);
+  assert.equal(store.listT3ThreadPrs().length, 5);
+});
+
 test("linked PR reads resolve stale state beyond the health checks limit", (t) => {
   const { store, db } = disk(t);
   const repository = "example/project";

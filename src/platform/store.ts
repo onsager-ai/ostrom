@@ -644,12 +644,13 @@ type T3PrRow = Omit<T3ThreadPr, "watching" | "isDraft"> & { watching: number; is
 function t3PrFromRow(row: T3PrRow): T3ThreadPr {
   return { ...row, watching: row.watching === 1, isDraft: row.isDraft === null ? null : row.isDraft === 1 };
 }
-const lanePrThreadSql = `(
-  (pr.host_id = ? AND pr.thread_id = ?) OR EXISTS (
-    SELECT 1 FROM agent WHERE connector_kind = 't3' AND agent.host_id = pr.host_id
-      AND substr(agent.external_ref, instr(agent.external_ref, '/') + 1) = pr.thread_id
-      AND (agent.lane_id = ? OR agent.id = ?)
-  )
+// Build membership once per statement. Correlating agent to each PR scans
+// the host's agents repeatedly before ORDER BY and LIMIT can run.
+const lanePrThreadSql = `(pr.host_id, pr.thread_id) IN (
+  SELECT ?, ?
+  UNION ALL
+  SELECT host_id, substr(external_ref, instr(external_ref, '/') + 1)
+    FROM agent WHERE connector_kind = 't3' AND (lane_id = ? OR id = ?)
 )`;
 const lanePrThreadParams = (lane?: Lane) =>
   [lane?.ownerHost ?? null, lane?.ownerThreadId ?? null, lane?.id ?? null, lane?.ownerAgentId ?? null] as const;
@@ -5979,12 +5980,12 @@ export class PlatformStore {
       WHERE pr.host_id = coalesce(?, pr.host_id) AND pr.thread_id = coalesce(?, pr.thread_id)
         AND (? IS NULL OR ${effectiveState} = ?)
         AND (? IS NULL OR ${effectiveState} = 'open' OR pr.last_wake_at >= ? OR pr.merged_at >= ? OR ci.merged_checked_at >= ?)
-        AND (? IS NULL OR ${lanePrThreadSql})
+        ${lane ? `AND ${lanePrThreadSql}` : ""}
       ORDER BY ${since === null ? "" : `(${effectiveState} = 'open') IS TRUE DESC,
         coalesce(max(pr.last_wake_at, pr.merged_at), pr.last_wake_at, pr.merged_at) DESC, `}
         ${t3PrOrder} LIMIT ? OFFSET ?`,
     hostId ?? null, threadId ?? null, state ?? null, state ?? null, since, since, since, since,
-    lane?.id ?? null, ...lanePrThreadParams(lane), limit ?? -1, offset)
+    ...(lane ? lanePrThreadParams(lane) : []), limit ?? -1, offset)
       .map(t3PrFromRow);
   }
 
