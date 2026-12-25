@@ -1,5 +1,4 @@
-// Hosted integration with the pinned AWB binaries. Only synthetic input ever
-// reaches the example executable. No service, live credentials or checkout edits.
+// Hosted integration with the pinned AWB CLI and synthetic inputs only.
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
@@ -9,30 +8,59 @@ import test from "node:test";
 import { at, exampleDuties, exampleScope } from "../src/platform/managed-duties.fixture.ts";
 
 const cli = resolve(process.argv[2] ?? ".awb/target/debug/awb");
-const consumer = resolve(process.argv[3] ?? ".awb/target/debug/examples/managed");
 const sources = { objectives: ["open", "overdue"] };
 
+function policy(args, input) {
+  return JSON.parse(execFileSync(cli, ["policy", ...args], {
+    input: JSON.stringify(input), encoding: "utf8", env: {}, stdio: "pipe",
+  }));
+}
+
+function evaluate(agents, observations) {
+  return policy(["evaluate"], { role: "coordinator", sources, agents, observations }).findings;
+}
+
+function managedConsumer(t) {
+  const dir = mkdtempSync(join(tmpdir(), "managed-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  // These arguments come from the enrolled fixture, independently of stdin.
+  return input => policy(["managed", "north", exampleScope, "coordinator", dir], input);
+}
+
 test("one enrolled consumer receives an atomic policy and observation set with missing facts marked unknown", async t => {
-  const app = exampleDuties(() => []);
+  const app = exampleDuties(evaluate);
+  const managed = managedConsumer(t);
   t.after(app.close);
   app.context.targets = app.context.targets.slice(0, 1);
   app.clock.now = at("12:00");
   assert.equal((await app.api("edit", "draft", { base: 0, enabled: true, effectiveAt: app.clock.now })).status, 200);
   for (const action of ["approve", "publish"]) assert.equal((await app.api("approve", action, { revision: 1 })).status, 200);
   assert.equal((await app.api("south", "context")).status, 403);
+  const context = await (await app.api("north", "context")).json();
+  assert.throws(() => managed({ ...context, role: "other" }), { status: 1 });
+  assert.throws(() => managed({ ...context, scope: "other" }), { status: 1 });
   const consume = async () => {
     const response = await app.api("north", "context");
     assert.equal(response.status, 200);
     const input = await response.json();
     assert.deepEqual(input, app.input(await (await app.api("north", "pull")).json()));
-    return JSON.parse(execFileSync(consumer, [], { input: JSON.stringify(input), encoding: "utf8", env: {} }));
+    const result = managed(input);
+    assert.deepEqual(result.findings, evaluate(input.publication.agents, input.observations));
+    return result;
   };
   const result = await consume();
   assert.deepEqual(result.findings.map(f => f.outcome), ["matched", "held", "clear", "clear", "unknown", "unknown", "unknown"]);
+  assert.equal(result.receipt.appliedAt, app.clock.now);
+  assert.equal((await app.api("north", "receipt", result.receipt)).status, 200);
+  app.clock.now = at("12:15");
   delete app.context.objectives[0].held;
   delete app.context.objectives[1].assignmentCurrent;
-  assert.deepEqual((await consume()).findings.slice(0, 2).map(f => f.outcome), ["unknown", "unknown"]);
-  assert.equal((await app.api("north", "receipt", result.receipt)).status, 200);
+  const restarted = await consume();
+  assert.deepEqual(restarted.findings.slice(0, 2).map(f => f.outcome), ["unknown", "unknown"]);
+  assert.deepEqual(restarted.receipt, result.receipt);
+  assert.equal((await app.api("north", "receipt", restarted.receipt)).status, 200);
+  const state = await (await app.api("read", "status")).json();
+  assert.deepEqual(state.targets[0].receipts, [{ revision: 1, appliedAt: at("12:00") }]);
 });
 
 function local(home, ...args) {
@@ -50,21 +78,15 @@ function preview(home, agents, observations) {
 test("standalone and managed advisory findings agree and the actual application receipt updates just its target", async t => {
   const home = mkdtempSync(join(tmpdir(), "advisory-"));
   t.after(() => rmSync(home, { recursive: true, force: true }));
-  const app = exampleDuties((agents, observations) => {
-    // A managed preview must never edit the standalone journal.
-    const scratch = mkdtempSync(join(home, "preview-"));
-    try { return preview(scratch, agents, observations).findings; }
-    finally { rmSync(scratch, { recursive: true, force: true }); }
-  });
+  const app = exampleDuties(evaluate);
   t.after(app.close);
   const request = async (...args) => {
     const response = await app.api(...args);
     assert.equal(response.status, 200, args[1]);
     return response.json();
   };
-  const consume = publication => JSON.parse(execFileSync(consumer, [], {
-    input: JSON.stringify(app.input(publication)), encoding: "utf8", env: {},
-  }));
+  const managed = managedConsumer(t);
+  const consume = publication => managed(app.input(publication));
   const original = structuredClone(app.context.objectives);
   let retained;
   for (const revision of [1, 2, 3]) {
@@ -87,15 +109,15 @@ test("standalone and managed advisory findings agree and the actual application 
       assert.equal(view.intended, 2);
       assert.equal(view.targets[0].applied, 1);
       assert.equal(view.targets[0].stale, true);
-      // Re-evaluate only the local copy. Do not pull or submit a new receipt offline.
+      // Offline, only show the stale revision. No fresh authority or receipt.
       assert.equal(retained.revision, 1);
-      assert.deepEqual(consume(retained).findings, []);
       app.clock.now = at("12:05");
       app.context.targets[0].online = true;
     }
     const publication = await request("north", "pull");
     const input = app.input(publication);
     const result = consume(publication);
+    if (retained) assert.throws(() => consume(retained), { status: 1 });
     retained = publication;
     const view = await request("read", "preview", { revision });
     assert.deepEqual(view.outcomes, result.findings);

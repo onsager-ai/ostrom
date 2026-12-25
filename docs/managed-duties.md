@@ -96,10 +96,14 @@ synthetic inputs. It cannot establish live adoption.
 
 ## Integration evidence
 
-The [cross-product case](../scripts/managed-duty-integration.test.mjs) exercises
-the managed request handler, AWB's synthetic consumer and the standalone CLI
-against the same facts. It compares findings, submits the consumer's returned
-receipt and checks that only its own target changes. Standalone history and
-preview scratch data use separate temporary directories. Git, Markdown,
-a hosted service and a particular agent harness are unnecessary for the
-workflow itself.
+The [cross-product case](../scripts/managed-duty-integration.test.mjs) runs
+the pinned AWB CLI with synthetic data. Ostrom previews use the stateless
+`awb policy evaluate` command. The test passes the single-target context on
+stdin to `awb policy managed TARGET SCOPE ROLE STATE_DIR`. The fixture supplies
+the enrolled identity, scope and role separately from the input.
+
+A second process opens the same private state directory with fresh facts.
+Its findings change while the first application time stays fixed. Submitting
+the returned receipt again leaves one entry in Ostrom. A separate standalone
+history verifies that preview, application and rollback produce the same
+findings. These checks do not grant access or establish live adoption.
