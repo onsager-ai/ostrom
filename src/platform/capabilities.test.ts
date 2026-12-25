@@ -442,10 +442,12 @@ test("stdio, direct database, CLI audit, and remote operator transport", async (
   assert.equal(disabledReply.result?.isError, true);
   assert.equal(JSON.parse(disabledReply.result!.content[0]!.text).code, "mcp_writes_disabled");
   assert.equal(await runPlatformCli(["mcp", "--db", ":memory:"], {
-    env: { ...env, OSTROM_MCP_WRITES: "1" }, stdin: Readable.from([JSON.stringify(toolRpc("lane_create", { slug: "fixture", name: "Fixture" })) + "\n"]),
+    env: { ...env, OSTROM_MCP_WRITES: "1" }, stdin: Readable.from([JSON.stringify(toolRpc("lane_create", { slug: "fixture", name: "Fixture", role: "memory" })) + "\n"]),
     stdout: { write: (text) => { dbOutput += text; } },
   }), 0);
-  assert.equal(JSON.parse(JSON.parse(dbOutput).result.content[0].text).slug, "fixture");
+  const created = JSON.parse(JSON.parse(dbOutput).result.content[0].text);
+  assert.equal(created.slug, "fixture");
+  assert.equal(created.role, "memory");
 
   const remoteConfig = join(env.XDG_STATE_HOME, "remote.json");
   writeFileSync(remoteConfig, JSON.stringify({ sshTarget: "fixture-ssh" }));
