@@ -644,12 +644,15 @@ type T3PrRow = Omit<T3ThreadPr, "watching" | "isDraft"> & { watching: number; is
 function t3PrFromRow(row: T3PrRow): T3ThreadPr {
   return { ...row, watching: row.watching === 1, isDraft: row.isDraft === null ? null : row.isDraft === 1 };
 }
-const lanePrThreadSql = `(
-  (pr.host_id = ? AND pr.thread_id = ?) OR EXISTS (
-    SELECT 1 FROM agent WHERE connector_kind = 't3' AND agent.host_id = pr.host_id
-      AND substr(agent.external_ref, instr(agent.external_ref, '/') + 1) = pr.thread_id
-      AND (agent.lane_id = ? OR agent.id = ?)
-  )
+// Build membership once per statement. Correlating agent to each PR scans
+// the host's agents repeatedly before ORDER BY and LIMIT can run.
+// UNION keeps an owner or historical thread matched by multiple agents
+// from consuming multiple slots on a page.
+const lanePrThreadsSql = `(
+  SELECT ? AS host_id, ? AS thread_id
+  UNION
+  SELECT host_id, substr(external_ref, instr(external_ref, '/') + 1)
+    FROM agent WHERE connector_kind = 't3' AND (lane_id = ? OR id = ?)
 )`;
 const lanePrThreadParams = (lane?: Lane) =>
   [lane?.ownerHost ?? null, lane?.ownerThreadId ?? null, lane?.id ?? null, lane?.ownerAgentId ?? null] as const;
@@ -5872,7 +5875,7 @@ export class PlatformStore {
           SELECT 1 FROM json_each(?) AS repo
           WHERE repo.value = ci.repository OR repo.value = substr(ci.repository, instr(ci.repository, '/') + 1)
         )
-          OR EXISTS (${links} AND ${lanePrThreadSql}))
+          OR EXISTS (${links} AND (pr.host_id, pr.thread_id) IN ${lanePrThreadsSql}))
         ${numbers === undefined ? "" : "AND number IN (SELECT value FROM json_each(?))"}
       ORDER BY ${limit === undefined ? "" : "updated_at DESC, "}repository, number LIMIT ?`,
     state ?? null, state ?? null, lane?.id ?? null, JSON.stringify(lane?.repositories.map((repo) => repo.toLowerCase()) ?? []),
@@ -5973,18 +5976,21 @@ export class PlatformStore {
       WHEN ci.merged_checked_at IS NOT NULL THEN 'merged'
       WHEN ci.rollup_state = 'closed' THEN 'closed'
       ELSE pr.state END`;
-    return this.all<T3PrRow>(`SELECT ${t3PrColumns(effectiveState)} FROM t3_thread_pr AS pr
+    // Keep the small lane set outside the indexed PR lookup. SQLite can
+    // otherwise choose a scan of all PRs for a tuple IN filter.
+    const from = lane ? `${lanePrThreadsSql} AS member CROSS JOIN t3_thread_pr AS pr
+      ON pr.host_id = member.host_id AND pr.thread_id = member.thread_id` : "t3_thread_pr AS pr";
+    return this.all<T3PrRow>(`SELECT ${t3PrColumns(effectiveState)} FROM ${from}
       LEFT JOIN github_pr_check AS ci ON lower(pr.pr_host) = 'github.com'
         AND ci.repository = lower(pr.repository) AND ci.number = pr.number
       WHERE pr.host_id = coalesce(?, pr.host_id) AND pr.thread_id = coalesce(?, pr.thread_id)
         AND (? IS NULL OR ${effectiveState} = ?)
         AND (? IS NULL OR ${effectiveState} = 'open' OR pr.last_wake_at >= ? OR pr.merged_at >= ? OR ci.merged_checked_at >= ?)
-        AND (? IS NULL OR ${lanePrThreadSql})
       ORDER BY ${since === null ? "" : `(${effectiveState} = 'open') IS TRUE DESC,
         coalesce(max(pr.last_wake_at, pr.merged_at), pr.last_wake_at, pr.merged_at) DESC, `}
         ${t3PrOrder} LIMIT ? OFFSET ?`,
-    hostId ?? null, threadId ?? null, state ?? null, state ?? null, since, since, since, since,
-    lane?.id ?? null, ...lanePrThreadParams(lane), limit ?? -1, offset)
+    ...(lane ? lanePrThreadParams(lane) : []), hostId ?? null, threadId ?? null,
+    state ?? null, state ?? null, since, since, since, since, limit ?? -1, offset)
       .map(t3PrFromRow);
   }
 
