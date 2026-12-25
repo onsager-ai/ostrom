@@ -120,9 +120,15 @@ async function shellPage(context, url, errors) {
   await page.goto(url);
   await page.waitForFunction(() => navigator.serviceWorker.controller && document.querySelector("#view").dataset.viewReady);
   await page.evaluate(() => {
-    navigator.serviceWorker.addEventListener("controllerchange", () => {
-      sessionStorage.setItem("test-controller-changed", "1");
-    }, { once: true });
+    const workers = navigator.serviceWorker;
+    const original = workers.controller;
+    if (!original) throw new Error("Shell lost its initial controller");
+    workers.addEventListener("controllerchange", () => {
+      // The initial claim can notify after controller is already visible.
+      // Keep listening for the replacement, even when both use /sw.js.
+      if (workers.controller === original) return;
+      sessionStorage.setItem("test-controller-changed", workers.controller ? "1" : "lost");
+    }, { capture: true });
   });
   return page;
 }
