@@ -5,6 +5,7 @@ import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { test, type TestContext } from "node:test";
 import type { AlertConditionObservation } from "./alert-conditions.ts";
+import { latestPlatformSchemaVersion } from "./migrations.ts";
 import { PlatformStore } from "./store.ts";
 
 const source = "example-source";
@@ -153,7 +154,7 @@ test("marker-only rollback and schema 60 reapply preserve alert and weekly-plan 
     db.close();
     rmSync(directory, { recursive: true, force: true });
   });
-  db.exec("DELETE FROM platform_schema_version WHERE version = 60");
+  db.exec("DELETE FROM platform_schema_version WHERE version >= 60");
   assert.equal(db.prepare("SELECT max(version) AS version FROM platform_schema_version").get()?.["version"], 59);
   assert.equal(db.prepare("SELECT count(*) AS count FROM weekly_plan_revision").get()?.["count"], 1);
   assert.equal(db.prepare("SELECT count(*) AS count FROM alert_condition").get()?.["count"], 1);
@@ -164,7 +165,7 @@ test("marker-only rollback and schema 60 reapply preserve alert and weekly-plan 
 
   const reapplied = PlatformStore.open(path);
   t.after(() => reapplied.close());
-  assert.equal(db.prepare("SELECT max(version) AS version FROM platform_schema_version").get()?.["version"], 60);
+  assert.equal(db.prepare("SELECT max(version) AS version FROM platform_schema_version").get()?.["version"], latestPlatformSchemaVersion);
   assert.equal(reapplied.getAlertCondition(source, labels)?.count, 2);
   assert.equal(reapplied.listWeeklyPlans("2026-12-07", lane.slug, 10, null).plans.length, 1);
 });

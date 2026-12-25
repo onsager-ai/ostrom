@@ -301,7 +301,7 @@ test("migration 53 rebuilds a v52 lane while preserving indexes, owner data and 
     ALTER TABLE lane DROP COLUMN lane_group;
     DELETE FROM platform_schema_version WHERE version >= 53;`);
   const laneSql = String(db.prepare("SELECT sql FROM sqlite_schema WHERE name = 'lane'").get()?.["sql"]);
-  db.exec(`${laneSql.replace(/^CREATE TABLE (?:"lane"|lane)/, "CREATE TABLE lane_v52").replace("'coordinator', ", "")};
+  db.exec(`${laneSql.replace(/^CREATE TABLE (?:"lane"|lane)/, "CREATE TABLE lane_v52").replace("'coordinator', ", "").replace(", 'memory'", "")};
     INSERT INTO lane_v52 SELECT * FROM lane;
     DROP TABLE lane;
     ALTER TABLE lane_v52 RENAME TO lane;
@@ -498,4 +498,49 @@ test(`migration ${productSchemaVersion} adds product cards and preserves the pre
   assert.equal(restoredLane?.["id"], lane.id);
   assert.equal(restoredLane?.["slug"], lane.slug);
   restored.close();
+});
+
+test("migration 61 widens the v60 lane role check and preserves roster data and constraints", (t) => {
+  const directory = mkdtempSync(join(tmpdir(), "ostrom-migration-"));
+  const path = join(directory, "platform.sqlite");
+  const initial = PlatformStore.open(path);
+  const lane = initial.createLane({
+    slug: "fixture-lane", name: "Fixture lane", role: "observer", priorityRank: 7,
+    ownerHost: "fixture-host", ownerEnvId: "fixture-env", ownerThreadId: "fixture-thread", ownerHarness: "codex",
+    projectPaths: ["/work/fixture"], repositories: ["example/repo"], silentThresholdHours: 25,
+  });
+  const goal = initial.setGoal({ laneId: lane.id, statement: "Keep the reference", metricName: "checks", metricTarget: 1 });
+  initial.close();
+
+  const db = new DatabaseSync(path);
+  t.after(() => { db.close(); rmSync(directory, { recursive: true, force: true }); });
+  const { sql } = db.prepare("SELECT sql FROM sqlite_schema WHERE name = 'lane'").get() as { sql: string };
+  db.exec(`PRAGMA foreign_keys = OFF;
+    ${sql.replace(/^CREATE TABLE "lane"/, "CREATE TABLE lane_v60").replace(", 'memory'", "")};
+    INSERT INTO lane_v60 SELECT * FROM lane;
+    UPDATE lane_v60 SET rowid = 17;
+    DROP TABLE lane;
+    ALTER TABLE lane_v60 RENAME TO lane;
+    CREATE UNIQUE INDEX lane_active_owner_unique ON lane(owner_env_id, owner_thread_id)
+      WHERE status = 'active' AND owner_env_id IS NOT NULL AND owner_thread_id IS NOT NULL;
+    DELETE FROM platform_schema_version WHERE version >= 61;
+    PRAGMA foreign_keys = ON;`);
+  assert.throws(() => db.exec("UPDATE lane SET role = 'memory'"), /CHECK constraint failed/);
+
+  const migrated = PlatformStore.open(path);
+  t.after(() => migrated.close());
+  assert.equal(db.prepare("SELECT max(version) AS version FROM platform_schema_version").get()?.["version"], latestPlatformSchemaVersion);
+  assert.deepEqual(migrated.getLaneBySlug(lane.slug), lane);
+  assert.deepEqual(migrated.getLatestGoal(lane.id), goal);
+  assert.equal(db.prepare("SELECT rowid FROM lane WHERE id = ?").get(lane.id)?.["rowid"], 17);
+  assert.deepEqual(db.prepare("PRAGMA foreign_key_check").all(), []);
+  assert.throws(() => db.exec("UPDATE lane SET owner_agent_id = 'missing'"), /FOREIGN KEY constraint failed/);
+  assert.throws(() => db.exec("UPDATE lane SET role = 'worker'"), /CHECK constraint failed/);
+  assert.throws(() => db.exec(`INSERT INTO lane (id, slug, name, status, priority_rank, created_at, updated_at, owner_env_id, owner_thread_id)
+    SELECT 'duplicate', 'duplicate', name, status, priority_rank, created_at, updated_at, owner_env_id, owner_thread_id FROM lane`),
+    /UNIQUE constraint failed/);
+  db.exec(`INSERT INTO lane (id, slug, name, status, priority_rank, created_at, updated_at)
+    VALUES ('defaults', 'defaults', 'Defaults', 'active', 0, 'fixture', 'fixture')`);
+  assert.equal(migrated.getLaneBySlug("defaults")?.role, "lane");
+  assert.equal(migrated.createLane({ slug: "fixture-memory", name: "Fixture memory", role: "memory" }).role, "memory");
 });

@@ -807,7 +807,14 @@ function optionalText(value: unknown, field: string): void {
   }
 }
 
+// A plain label describes the manually reported current value. Reserve colons
+// for automatic sources so a malformed binding cannot silently become manual.
+function manualMetricSource(source: string): boolean {
+  return source.length > 0 && source === source.trim() && !/[:\p{Cc}\p{Zl}\p{Zp}]/u.test(source);
+}
+
 function validMetricSource(source: string): boolean {
+  if (manualMetricSource(source)) return true;
   const github = /^github:merged_prs:([A-Za-z0-9](?:[A-Za-z0-9-]{0,37}[A-Za-z0-9])?)\/([A-Za-z0-9._-]+)$/.exec(source);
   if (github !== null) return !github[2]!.endsWith(".git") && github[2] !== "." && github[2] !== "..";
   const npm = /^adoption:npm_7d:(@[a-z0-9][a-z0-9._~-]*\/[a-z0-9][a-z0-9._~-]*|[a-z0-9][a-z0-9._~-]*)$/.exec(source);
@@ -3469,7 +3476,7 @@ export class PlatformStore {
     optionalText(input.metricUnit, "metricUnit");
     optionalText(input.metricSource, "metricSource");
     if (input.metricSource != null && !validMetricSource(input.metricSource)) {
-      throw new PlatformValidationError("metricSource must be github:merged_prs:<owner>/<repo>, adoption:npm_7d:<package>, or ostrom:uptime_24h");
+      throw new PlatformValidationError("metricSource must be a plain single-line label without a colon, github:merged_prs:<owner>/<repo>, adoption:npm_7d:<package>, or ostrom:uptime_24h");
     }
     const id = input.id === undefined ? newId("goal") : input.id;
     nonEmpty(id, "id");
@@ -4041,7 +4048,7 @@ export class PlatformStore {
 
   evaluateGoalMetricSource(goal: Goal, options?: { availabilityUptime24h?: number | null; availabilityObservedAt?: string | null }): GoalMetricInput {
     const source = goal.metricSource;
-    if (!source) return { metricInputStatus: "unconfigured", measuredMetric: null };
+    if (!source || manualMetricSource(source)) return { metricInputStatus: "unconfigured", measuredMetric: null };
     function measurement(value: number | null, observedAt: string | null, missingReason: string): GoalMetricInput {
       const measuredMetric = { source: source!, value, observedAt };
       return value === null ? { metricInputStatus: "unavailable", metricInputReason: missingReason, measuredMetric }

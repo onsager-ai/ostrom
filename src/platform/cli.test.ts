@@ -838,6 +838,22 @@ for (const transport of ["db", "socket"]) {
     assert.deepEqual(await call("reminder", "list"), synced.reminders);
     assert.deepEqual(await call("reminder", "list", "--source", "check-in"), synced.reminders);
     assert.deepEqual(await call("reminder", "list", "--source", "other"), []);
+
+    const memory = await call<Lane>("lane", "create", "--slug", "fixture-memory", "--name", "Fixture memory", "--role", "memory");
+    assert.equal(memory.role, "memory");
+    assert.deepEqual(await call("lane", "show", memory.slug), { ...memory, goal: null });
+    const manual = await call<Goal>("goal", "set", memory.slug, "--statement", "Evaluate task episodes",
+      "--metric", "episodes_evaluated", "--target", "100", "--current", "0", "--unit", "episodes",
+      "--week", "2026-12-21", "--metric-source", "Phase 1 benchmark");
+    assert.equal(manual.metricSource, "Phase 1 benchmark");
+    assert.equal(manual.metricCurrent, 0);
+    assert.deepEqual(await call("goal", "get", memory.slug), {
+      ...manual, metricInputStatus: "unconfigured", measuredMetric: null,
+    });
+    const invalidRole = await run("lane", "create", "--slug", "fixture-worker", "--name", "Fixture worker", "--role", "worker");
+    assert.equal(invalidRole.code, 1);
+    assert.match(invalidRole.stderr, /role must be one of/);
+    assert.equal(store.getLaneBySlug("fixture-worker"), null);
   });
 }
 
