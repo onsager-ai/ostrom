@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
-import { chmodSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, lstatSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
@@ -276,7 +276,16 @@ test("private offline import and PostgreSQL Status MCP OAuth parity", { skip: !d
     assert.equal(issued.status, 200);
     const token = issued.body.access_token;
     const latest = await mintPostgresStatusApproval(runtime);
+    // Simulate the operator's fence in the disposable database. An already
+    // connected second client must not change the exported session set.
+    await owner`REVOKE INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA ostrom_status_oauth FROM ${owner(role)}`;
+    await assert.rejects(peer.revoke(new URLSearchParams({ token })), { code: "42501" });
+    await assert.rejects(mintPostgresStatusApproval(otherRuntime), { code: "42501" });
     const result = await exportPostgresOAuth(runtime, recovery);
+    const file = lstatSync(join(recovery, "oauth.sqlite"));
+    assert(file.isFile());
+    assert.equal(file.mode & 0o777, 0o600);
+    assert.equal(file.uid, process.getuid());
     assert.equal(result.tokens, (await runtime`SELECT count(*)::int AS n FROM ostrom_status_oauth.token`)[0].n);
     await assert.rejects(exportPostgresOAuth(runtime, recovery), /already exists/);
     const restored = createStatusOAuth(origin, recovery, [uri]);

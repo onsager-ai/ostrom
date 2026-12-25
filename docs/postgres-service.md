@@ -136,11 +136,21 @@ covered and the rollback drill includes both new schemas and the registry.
 
 ## OAuth rollback after PostgreSQL writes
 
-Fence the Status MCP listener and approval CLI on both hosts, including
-automatic restarts. Drain requests and wait for outstanding authorization
-codes to be redeemed or expire before taking the recovery snapshot. Keep
-the writer fence through the entire handover. A pre-switch SQLite backup
-can revive revoked sessions and lose newly issued ones.
+Once PostgreSQL accepts writes, retire the pre-import SQLite OAuth database.
+Remove it from service startup and fallback configuration. Never restart
+against that file. It can revive revoked sessions and lose newly issued ones.
+
+Before export, block new requests to both Status MCP listeners, including
+`/oauth/revoke`, and stop approval issuance on both hosts. Disable automatic
+restarts. Drain in-flight requests and let outstanding authorization codes
+expire. Keep all writers fenced through the handover. The exporter cannot
+stop other processes from changing sessions after it takes its snapshot.
+
+In the isolated rehearsal, deny database writes to the OAuth runtime role
+and verify that an already connected client can neither revoke a synthetic
+session nor mint an approval. Record both denials and confirm the final
+acknowledged revocation and approval are reflected in the restored copy.
+Stop if any write succeeds after the fence.
 
 Use a new empty directory owned by the recovery user with mode `0700`.
 Run the export against the last authoritative PostgreSQL state with a private
@@ -152,7 +162,8 @@ node scripts/export-postgres-oauth.mjs --dsn-file private/oauth-recovery.url --s
 
 The exporter reads the signing key, current approval and token hashes from
 one repeatable-read transaction. It refuses active codes or an existing
-destination, checks SQLite integrity and publishes a private file. Verify
+destination, checks SQLite integrity and publishes `oauth.sqlite` with mode
+`0600`. Verify its owner and mode before opening it. Confirm that
 a new session works, a revoked session fails, and the original registered
 client is recognized on an isolated copy. Keep the origin unchanged.
 Only after the platform and owner-log rollback is also verified through
