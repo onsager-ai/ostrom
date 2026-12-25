@@ -136,7 +136,7 @@ jobs:
           cache: npm
       - run: npm ci
       - name: Build the PostgreSQL reader image
-        run: docker build -f deploy/postgres-reader.Dockerfile --tag ostrom-reader:ci --label "org.opencontainers.image.revision=$GITHUB_SHA" .
+        run: docker build -f deploy/postgres-reader.Dockerfile --tag ostrom-reader:ci --build-arg "REVISION=$GITHUB_SHA" .
       - name: Verify PostgreSQL import, current state, writes and restore
         env:
           READER_IMAGE_POSTGRES_ID: ${{ job.services.postgres.id }}

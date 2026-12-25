@@ -1,9 +1,13 @@
 import { lookup } from "node:dns/promises";
+import { existsSync, readFileSync } from "node:fs";
 import { createServer } from "node:http";
 import { isIPv6 } from "node:net";
 import type { Sql } from "postgres";
 
-import { apiError, laneActivityResponse, optionalLaneDisplayMetadata, PlatformApiError, reply, requestBody, requireLoopbackHttpToken, rosterPeersResponse } from "../api.ts";
+import { apiError, laneActivityResponse, optionalLaneDisplayMetadata, PlatformApiError, reply, requestBody, requireLoopbackHttpToken, rosterPeersResponse, querySwitch, viewerZone } from "../api.ts";
+import { availabilityReader } from "../availability.ts";
+import { readPlatformBuild } from "../build.ts";
+import { createSemonSpendClient } from "../semon-spend-client.ts";
 import { hostMetricsReader } from "../host-metrics.ts";
 import { loadPlatformDisplayConfig, platformDeployment } from "../config.ts";
 import { PlatformValidationError } from "../errors.ts";
@@ -16,7 +20,16 @@ import { isDecisionReadRoute, readDecisionRoute } from "./decision-reads.ts";
 import { dispatchPostgresInbox } from "./inbox-http.ts";
 import { readLaneActivity, readOperationalRoute, readRosterPeers, readRosterSnapshot } from "./operational-reads.ts";
 import { readCurrentState } from "./current-state.ts";
-import { readReadiness } from "./readiness.ts";
+import { readCompactStatus, readReadiness } from "./readiness.ts";
+
+// The packaged service has no .git directory. CI embeds the same commit used for the OCI label.
+function serviceBuild() {
+  const path = new URL("../../../build-revision", import.meta.url);
+  if (!existsSync(path)) return readPlatformBuild();
+  const sha = readFileSync(path, "utf8").trim();
+  if (!/^[a-f0-9]{40}$/.test(sha)) throw new Error("Invalid service build revision");
+  return { sha, shortSha: sha.slice(0, 7), committedAt: null };
+}
 
 const readRoutes = new Set(["/v1/health", "/v1/ready", "/v1/metrics", "/v1/current-state"]);
 
@@ -71,8 +84,9 @@ async function listen(
   const tokens = loadHttpTokens(httpTokensFile);
   const httpAddress = await resolvePostgresReaderListen(httpListen);
 
-  const metadata = profile === "service" ? await optionalLaneDisplayMetadata(env) : undefined;
-  const activity = profile === "service" ? {
+  const service = profile === "service" ? {
+    metadata: await optionalLaneDisplayMetadata(env),
+    build: serviceBuild(), availability: availabilityReader(env), spend: createSemonSpendClient({ env, now }),
     defaultHours: loadPlatformDisplayConfig(env).silentLaneHours, metrics: hostMetricsReader(env),
   } : undefined;
   const server = createServer(async (request, response) => {
@@ -85,18 +99,31 @@ async function listen(
       const denied = new PlatformApiError(403, "This token cannot access the route over loopback HTTP");
       if (access === "socket-only" || !token.scopes.includes(access)) throw denied;
       const query = new URLSearchParams(path.slice(route.length + 1));
-      if (profile === "service") {
+      if (service) {
+        if (method === "GET" && access === "read" && route === "/v1/health/summary") {
+          const zone = viewerZone(query);
+          if (!querySwitch(query, "compact")) throw denied;
+          const at = new Date(now());
+          const [status, availability, spend] = await Promise.all([
+            readCompactStatus(sql), service.availability(at),
+            service.spend.configured ? service.spend.readBundle(undefined, zone.timeZone, ["30d"]) : undefined,
+          ]);
+          return reply(response, 200, {
+            generatedAt: at.toISOString(), build: service.build, ...status,
+            availability24h: availability.window24h, spendAvailable: spend?.["30d"]?.totals["30d"].exact_usd != null,
+          }, { "cache-control": "private, no-store" });
+        }
         if (method === "GET" && access === "read" && route === rosterPeersPath) {
-          const result = await rosterPeersResponse(query, metadata, limit => readRosterPeers(sql, new Date(now()), limit));
+          const result = await rosterPeersResponse(query, service.metadata, limit => readRosterPeers(sql, new Date(now()), limit));
           return reply(response, result.status, result.body, result.headers);
         }
         if (method === "GET" && access === "read" && route === "/v1/roster/snapshot") {
           const result = await readRosterSnapshot(sql, request.headers["if-none-match"]);
           return reply(response, result.status, result.body, result.headers);
         }
-        if (method === "GET" && access === "read" && activity &&
+        if (method === "GET" && access === "read" &&
             (route === "/v1/lanes/checkin" || route === "/v1/lanes/nudges")) {
-          const result = await laneActivityResponse(route, query, activity.defaultHours, activity.metrics,
+          const result = await laneActivityResponse(route, query, service.defaultHours, service.metrics,
             new Date(now()), input => readLaneActivity(sql, input));
           return reply(response, 200, result, { "cache-control": "private, no-store" });
         }

@@ -61,6 +61,7 @@ const probe = `
   const ready = await request("/v1/ready", token);
   const state = await request(statePath, token);
   const lanes = await request("/v1/lanes", token);
+  const summary = await request("/v1/health/summary?compact=true", token);
   let messageId;
   if (inbox) {
     const body = { to: "recipient", kind: "work_request", body: "Synthetic review", clientRequestId: "image-restart" };
@@ -85,7 +86,7 @@ const probe = `
       assert.deepEqual(await request(unread, inbox.recipient), { status: 200, body: [] });
     }
   }
-  console.log(JSON.stringify({ unauthenticated, forbidden, ready, state, lanesStatus: lanes.status, messageId }));
+  console.log(JSON.stringify({ unauthenticated, forbidden, ready, state, summary, lanesStatus: lanes.status, messageId }));
 `;
 
 export async function checkReaderImage({ dsnPath, tokensPath, token, wrongTenant, tenant, expected, asOf, profile = "reader", inbox }) {
@@ -149,6 +150,15 @@ print(json.dumps([paths[prefix + "_DSN_B64"], paths[prefix + "_TOKENS_B64"], com
     };
     const responses = check();
     const { unauthenticated, forbidden, ready, state } = responses;
+    assert.equal(responses.summary.status, profile === "service" ? 200 : 403);
+    if (profile === "service") {
+      const revision = run("docker", ["image", "inspect", "--format",
+        '{{index .Config.Labels "org.opencontainers.image.revision"}}', "ostrom-reader:ci"]);
+      assert.match(revision, /^[a-f0-9]{40}$/);
+      if (process.env.GITHUB_SHA) assert.equal(revision, process.env.GITHUB_SHA);
+      assert.equal(responses.summary.body.build.sha, revision);
+      assert.equal(responses.summary.body.activeRuns, expected.ready.activeRuns);
+    }
     assert.equal(responses.lanesStatus, profile === "service" ? 200 : 403, "Only the service exposes lane reads");
     assert.equal(unauthenticated.status, 401, "Reader image must require a bearer token");
     assert.equal(forbidden.status, 403, "Reader image must reject the wrong tenant");

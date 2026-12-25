@@ -1,5 +1,6 @@
 import type { Sql, TransactionSql } from "postgres";
 
+import { compactHostStatus } from "../api.ts";
 import { liveRunStatuses, type PlatformReadiness } from "../store.ts";
 import { checkCurrentStateDependencies, readPlatformSchemaVersion } from "./current-state.ts";
 
@@ -26,6 +27,9 @@ export function readReadiness(sql: Sql, profile: "reader" | "service" = "reader"
           AND has_table_privilege('ostrom.decision_audit', 'SELECT')
           AND has_table_privilege('ostrom.decision_outbox', 'SELECT')
           AND has_table_privilege('ostrom.t3_pending_wait', 'SELECT')
+          AND has_column_privilege('ostrom.t3_host_state', 'host_id', 'SELECT')
+          AND has_column_privilege('ostrom.t3_host_state', 'connection_state', 'SELECT')
+          AND has_column_privilege('ostrom.t3_host_state', 'last_reconciled_at', 'SELECT')
           AND has_table_privilege('ostrom.goal', 'SELECT')
           AND has_table_privilege('ostrom.lane_checkpoints', 'INSERT')
           AND has_table_privilege('ostrom.capability_write_audit', 'INSERT')
@@ -37,21 +41,36 @@ export function readReadiness(sql: Sql, profile: "reader" | "service" = "reader"
           AND has_any_column_privilege('ostrom.agent', 'UPDATE') AS ready`;
       if (!writer?.ready) throw new Error("Service requires a writable PostgreSQL role");
     }
-    const [counts] = await tx<{ activeRuns: string; pendingDecisions: string; openAlerts: string }[]>`
-      SELECT
-        (SELECT count(*) FROM ostrom.run
-          WHERE status IN (${tx.unsafe(liveRunStatuses)}) AND completed_at IS NULL)::text AS "activeRuns",
-        (SELECT count(*) FROM ostrom.decision_read WHERE status = 'pending')::text AS "pendingDecisions",
-        (SELECT count(*) FROM ostrom.policy_event WHERE resolved_at IS NULL)::text AS "openAlerts"`;
-    const readiness = {
-      schemaVersion,
-      activeRuns: Number(counts?.activeRuns),
-      pendingDecisions: Number(counts?.pendingDecisions),
-      openAlerts: Number(counts?.openAlerts),
-    };
-    if (!Object.values(readiness).every(Number.isSafeInteger)) {
-      throw new Error("PostgreSQL readiness counts cannot be read as safe numbers");
-    }
-    return readiness;
+    return { schemaVersion, ...await healthCounts(tx) };
+  });
+}
+
+async function healthCounts(tx: TransactionSql) {
+  const [counts] = await tx<{ activeRuns: string; pendingDecisions: string; openAlerts: string }[]>`
+    SELECT
+      (SELECT count(*) FROM ostrom.run
+        WHERE status IN (${tx.unsafe(liveRunStatuses)}) AND completed_at IS NULL)::text AS "activeRuns",
+      (SELECT count(*) FROM ostrom.decision_read WHERE status = 'pending')::text AS "pendingDecisions",
+      (SELECT count(*) FROM ostrom.policy_event WHERE resolved_at IS NULL)::text AS "openAlerts"`;
+  const totals = {
+    activeRuns: Number(counts?.activeRuns),
+    pendingDecisions: Number(counts?.pendingDecisions),
+    openAlerts: Number(counts?.openAlerts),
+  };
+  if (!Object.values(totals).every(Number.isSafeInteger)) {
+    throw new Error("PostgreSQL readiness counts cannot be read as safe numbers");
+  }
+  return totals;
+}
+
+export function readCompactStatus(sql: Sql) {
+  return sql.begin("isolation level repeatable read read only", async (tx) => {
+    await tx`SET LOCAL search_path = pg_catalog`;
+    await requireSnapshotBinding(tx);
+    await readPlatformSchemaVersion(tx);
+    const hosts = await tx<Parameters<typeof compactHostStatus>[0]>`
+      SELECT host_id AS "hostId", connection_state AS "connectionState", last_reconciled_at AS "lastReconciledAt"
+      FROM ostrom.t3_host_state ORDER BY host_id COLLATE "C"`;
+    return { ...compactHostStatus(hosts), ...await healthCounts(tx) };
   });
 }
