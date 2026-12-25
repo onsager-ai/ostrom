@@ -1,10 +1,15 @@
 import assert from "node:assert/strict";
+import { fork } from "node:child_process";
+import { on, once } from "node:events";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { test, type TestContext } from "node:test";
 
 import { callPilotTool, runPilotCli } from "./credential-pilot-client.ts";
-import { CredentialPilot, type PilotSession } from "./credential-pilot.ts";
+import { createPilotWorkspace, CredentialPilot, type PilotSession } from "./credential-pilot.ts";
+import { readCurrentStateAudit } from "./current-state.ts";
 import { PlatformForbiddenError, PlatformValidationError } from "./errors.ts";
-import { t3AgentId } from "./store.ts";
+import { PlatformStore, t3AgentId } from "./store.ts";
 
 const session = (threadId: string): PilotSession => ({ host: "fixture-host", environmentId: "fixture-env", threadId });
 const a = session("fixture-a"), b = session("fixture-b");
@@ -20,14 +25,19 @@ function observe(pilot: CredentialPilot, slug: string, s: PilotSession, role: "m
 }
 
 function fixture(t: TestContext) {
-  const pilot = new CredentialPilot();
-  t.after(() => pilot.close());
+  const workspace = createPilotWorkspace();
+  const pilot = new CredentialPilot(workspace.id);
+  t.after(() => { pilot.close(); workspace.remove(); });
+  seedManagers(pilot);
+  return pilot;
+}
+
+function seedManagers(pilot: CredentialPilot) {
   for (const s of [a, b]) {
     pilot.roster.setLaneRoster(s.threadId, { name: s.threadId, ownerHost: s.host,
       ownerEnvId: s.environmentId, ownerThreadId: s.threadId });
     observe(pilot, s.threadId, s);
   }
-  return pilot;
 }
 
 test("pilot enrolls only observed managers and does not trust a supplied identity", (t) => {
@@ -130,6 +140,8 @@ test("a copied capability can write only for its enrolled lane and cannot silenc
   const options = { now: new Date("2026-01-01T00:00:00.000Z"), silentHours: 1 };
   const before = pilot.roster.readLaneNudgeCandidates(options);
   assert.ok(before.candidates.some(candidate => candidate.slug === b.threadId));
+  const checkin = pilot.roster.readLaneCheckin(options);
+  const current = readCurrentStateAudit(pilot.roster, options.now);
   const copy = second.call;
   const write = copy("checkpoint_add", status);
   assert.equal(write.exitCode, 0);
@@ -146,6 +158,9 @@ test("a copied capability can write only for its enrolled lane and cannot silenc
   assert.deepEqual(pilot.roster.listCheckpoints({}), []);
   assert.deepEqual(pilot.roster.listCurrentCheckpoints(), []);
   assert.deepEqual(pilot.roster.readLaneNudgeCandidates(options), before);
+  assert.deepEqual(pilot.roster.readLaneCheckin(options), checkin);
+  assert.deepEqual(readCurrentStateAudit(pilot.roster, options.now), current);
+  assert.deepEqual(pilot.roster.listHomeShipments("2000-01-01T00:00:00.000Z", "2100-01-01T00:00:00.000Z", 10), []);
   pilot.revoke(second.session.binding_id);
   assert.equal(copy("checkpoint_add", status).denial_reason, "enrollment_inactive");
   assert.equal(copy("whoami", {}).binding_id, second.session.binding_id);
@@ -214,4 +229,109 @@ test("lost response reconciles through MCP after authority reset without revivin
   assert.equal(replay.structuredContent.replayed, true);
   assert.equal(replay.structuredContent.checkpoint_id, committed);
   assert.equal(fresh.call("checkpoint_add", { ...status, idempotency_key, summary: "Changed" }).exitCode, 6);
+});
+
+test("a killed authority releases its lease and queued retries preserve the committed author", async () => {
+  const workspace = createPilotWorkspace();
+  const start = () => {
+    const child = fork(new URL("./credential-pilot-process.fixture.ts", import.meta.url), [workspace.id], {
+      env: { TMPDIR: tmpdir() }, execArgv: [], stdio: ["ignore", "ignore", "inherit", "ipc"],
+    });
+    const exit = once(child, "exit");
+    const messages = on(child, "message", { close: ["exit"] });
+    const next = async () => {
+      const message = await messages.next();
+      assert.ok(!message.done, "pilot process exited before replying");
+      return message.value[0];
+    };
+    return { child, exit, next };
+  };
+  const stop = async ({ child, exit }: ReturnType<typeof start>) => {
+    if (child.exitCode === null && child.signalCode === null) child.kill("SIGKILL");
+    await exit;
+  };
+  try {
+    assert.throws(() => new CredentialPilot("../synthetic.sqlite"), PlatformValidationError);
+    const seed = new CredentialPilot(workspace.id);
+    try { seedManagers(seed); } finally { seed.close(); }
+    const first = start();
+    let original;
+    try {
+      original = await first.next();
+      assert.throws(() => new CredentialPilot(workspace.id), /database is locked/);
+      first.child.send("commit");
+      assert.deepEqual(await first.exit, [null, "SIGKILL"]);
+    } finally {
+      await stop(first);
+    }
+
+    const successor = session("fixture-successor");
+    const restarted = start();
+    try {
+      const fresh = await restarted.next();
+      assert.notEqual(fresh.binding, original.binding);
+      assert.notEqual(fresh.credential, original.credential);
+      // Submit both before reading either reply. The one writer serializes them.
+      restarted.child.send("retry");
+      restarted.child.send("retry");
+      const one = await restarted.next();
+      const two = await restarted.next();
+      assert.deepEqual(two, one);
+      assert.equal(one.replayed, true);
+      assert.equal(one.author.bindingId, original.binding);
+      assert.equal(one.author.credentialId, original.credential);
+    } finally {
+      await stop(restarted);
+    }
+
+    const recovered = new CredentialPilot(workspace.id);
+    try {
+      assert.deepEqual(recovered.list(), []);
+      const old = recovered.enroll(b.threadId, b);
+      // The clock runs inside the roster transaction. A synchronous write on
+      // the authority connection must hit SQLITE_BUSY, regardless of scheduling.
+      let pending: "pause" | "move" | undefined;
+      const roster = PlatformStore.open(join(tmpdir(), workspace.id, "synthetic.sqlite"), {
+        now: () => {
+          if (pending) {
+            const idempotency_key = pending;
+            pending = undefined;
+            assert.throws(() => old.call("checkpoint_add", { ...status, idempotency_key }),
+              { code: "ERR_SQLITE_ERROR", errcode: 5 });
+          }
+          return new Date();
+        },
+      });
+      try {
+        pending = "pause";
+        roster.updateLane(b.threadId, { status: "paused" });
+        assert.equal(pending, undefined);
+        assert.equal(old.call("checkpoint_add", { ...status, idempotency_key: "pause" }).denial_reason, "lane_paused");
+        roster.updateLane(b.threadId, { status: "active" });
+        pending = "move";
+        roster.moveLane(b.threadId, { to: "t3:" + [successor.host, successor.environmentId, successor.threadId].join("/") },
+          () => ({ thread: b.threadId, environmentId: b.environmentId }));
+        assert.equal(pending, undefined);
+        assert.equal(old.call("checkpoint_add", { ...status, idempotency_key: "move" }).denial_reason, "enrollment_inactive");
+      } finally {
+        roster.close();
+      }
+      observe(recovered, b.threadId, successor);
+      const { call } = recovered.enroll(b.threadId, successor);
+      assert.equal((call("checkpoint_list", {}).checkpoints as unknown[]).length, 1);
+      const rows = callPilotTool("checkpoint_list", { idempotency_key: status.idempotency_key }, call)
+        .structuredContent.checkpoints as { checkpoint_id: string; original_author: { credentialId: string } }[];
+      assert.equal(rows.length, 1);
+      assert.equal(rows[0]!.original_author.credentialId, original.credential);
+      const replay = runPilotCli(["--json", "checkpoint", "add", "--kind", "status",
+        "--summary", status.summary, "--idempotency-key", status.idempotency_key], call);
+      assert.equal(replay.exitCode, 0);
+      assert.equal(JSON.parse(replay.output).checkpoint_id, rows[0]!.checkpoint_id);
+      assert.equal(call("checkpoint_add", { ...status, summary: "Different" }).exitCode, 6);
+    } finally {
+      recovered.close();
+    }
+  } finally {
+    workspace.remove();
+  }
 });

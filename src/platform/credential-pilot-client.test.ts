@@ -57,6 +57,8 @@ test("pilot clients explicitly deny unknown operations and preserve authorizatio
   assert.doesNotMatch(unknown.output, /write state/);
   const unknownTool = callPilotTool("checkpoint.add", {}, neverCall);
   assert.equal(unknownTool.isError, true);
+  assert.match(unknownTool.content[0]!.text, /checkpoint_add/);
+  assert.doesNotMatch(unknownTool.content[0]!.text, /checkpoint add/);
   assert.equal(unknownTool.structuredContent.exitCode, 3);
   assert.equal(Object.hasOwn(unknownTool.structuredContent, "write_state"), false);
   assert.equal(runPilotCli(["session", "enroll"], neverCall).exitCode, 3);

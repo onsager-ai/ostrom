@@ -237,8 +237,10 @@ launch or manipulate foreground T3 sessions from a background loop.
 ## 2. Prove one local manager workflow on disposable SQLite
 
 **Implementation so far.** The [in-process pilot](../src/platform/credential-pilot.ts)
-creates a fresh temporary SQLite database with the platform roster. It
-accepts no existing database path. The test operator supplies synthetic
+uses a disposable SQLite workspace with the platform roster. Only the test
+operator creates and removes workspaces. A replacement process reopens the
+same workspace by its generated ID, never by a caller-supplied database
+path. The ID is a locator and grants no security isolation. The test operator supplies synthetic
 observations, previews an enrollment and hands each simulated client only
 its bound call function. Possession of a copy gives the same limited access.
 The CLI and MCP adapters exercise that interface without registering tools
@@ -249,9 +251,24 @@ The pilot stores a single row per successful operation as the status,
 receipt and pilot audit. Production must commit the success audit with
 the receipt. Keeping pilot rows outside `lane_checkpoints` prevents
 self-reports from changing the inactivity calculation. The `resetAuthority()`
-case clears the in-memory keys and reopens the receipt connection. It
-does not exercise process death, socket isolation, a real T3 session or
-live credentials. Those checks remain open.
+case clears the in-memory keys and reopens the receipt connection.
+
+The [process fixture](../src/platform/credential-pilot-process.fixture.ts)
+runs a separate synthetic authority. It revokes one enrollment and kills
+itself with `SIGKILL` after the other enrollment commits, before replying.
+An exclusive SQLite transaction on a separate lock file blocks a second
+authority without holding the roster writer lock. The replacement starts
+empty. Two requests submitted before either reply must recover one receipt
+with the first credential's authorship. A second SQLite connection must
+report `SQLITE_BUSY` when submitting synchronously inside the roster's
+pause and move transactions. After commit, explicit resubmission must
+respect the new permissions. The successor still sees just one receipt.
+
+The fixture exchanges test commands and nonsecret IDs only. No bearer
+survives the process boundary for a direct replay test. This leaves open
+the client connection, inherited handles, isolation from privileged state,
+direct HTTP and real harness integration. An empty enrollment list alone
+cannot prove those properties. Keep the remote transport disabled.
 
 The following behaviors are the target. These are not installed commands. The operator
 uses a separate privileged interface. The agent sees a narrow surface.

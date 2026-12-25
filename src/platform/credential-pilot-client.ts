@@ -11,10 +11,10 @@ const commands = [
   ["checkpoint show", "checkpoint_show"],
 ] as const;
 
-function denied(): PilotResult {
+function denied(channel: "cli" | "mcp"): PilotResult {
   return {
     exitCode: 3, error_code: "access_denied", denial_reason: "scope_insufficient",
-    message: "Unknown pilot request. Use whoami, lane checkin, checkpoint add, checkpoint list, or checkpoint show.",
+    message: "Unknown pilot request. Use " + commands.map(([cli, tool]) => channel === "cli" ? cli : tool).join(", ") + ".",
   };
 }
 
@@ -130,7 +130,7 @@ export function runPilotCli(argv: string[], call: PilotCall): { exitCode: number
     const display = version.sha === null ? "unknown" : `${version.shortSha} (${version.sha})${version.dirty ? " dirty" : ""}`;
     return { exitCode: 0, output: (json ? JSON.stringify(version) : display) + "\n" };
   }
-  if (name === undefined) return finish(denied());
+  if (name === undefined) return finish(denied("cli"));
   const positionals = words.slice(first === "whoami" ? 1 : 2);
   if (name === "checkpoint_show" && positionals.length === 1 && !fields.has("id")) {
     fields.set("id", positionals[0]);
@@ -144,7 +144,7 @@ export function runPilotCli(argv: string[], call: PilotCall): { exitCode: number
 export function callPilotTool(name: string, args: Record<string, unknown>, call: PilotCall) {
   let result: PilotResult;
   if (!commands.some(([, tool]) => tool === name)) {
-    result = denied();
+    result = denied("mcp");
   } else if (name === "checkpoint_add" && (typeof args.idempotency_key !== "string" || args.idempotency_key.trim() === "")) {
     result = validation("Supply a nonempty idempotency_key before submitting checkpoint_add.", true);
   } else {
