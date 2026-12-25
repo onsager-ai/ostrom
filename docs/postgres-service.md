@@ -127,10 +127,38 @@ tables behind current state. The position includes an epoch, sequence and
 random marker. Comparing the marker at the last applied sequence catches a
 restored writer that reused sequence numbers on a different history.
 
-The import keeps the checksum in `ostrom_shadow.shadow_baseline` for tracked
-snapshots. These shadows lack the frozen `import_source` required for promotion.
-Only the nine projection inputs advance. All other imported tables stay at
-the baseline. Use a fresh, verified, untracked backup for a full migration.
+For comparison, pass `--tracked` with `--manifest` to the importer. This
+refuses an untracked backup before connecting to PostgreSQL. A partial
+capture with only a journal or only a position also fails. A tracked snapshot
+always uses the limited projection, even if the flag is omitted.
+
+The initial copy and each sync use the same explicit columns for nine
+application tables. Only live runs are copied. Completing a run removes it
+on the next sync. Agent data contains only the ID, lane and parent reference.
+Audit rows contain just the decision and audit IDs, action and retraction
+link. Outbox rows carry only the audit ID and delivery status. The three
+other tables hold the schema version, capture position and baseline checksum.
+The change journal stays in SQLite.
+
+Only effective decisions and their links, and the latest checkpoint per
+active lane and kind, enter the comparison. A malformed expiry leaves a
+redacted row so the reader can report the gap. Changes to a lane, checkpoint
+or decision dependency refresh the affected set in the same transaction.
+Sync also removes expired decisions when the journal is idle. A clock change
+alone does not advance the capture sequence. Run sync before each comparison
+and keep access private. Until sync succeeds, SQL readers can still see the
+previous snapshot, including decisions that expired since the last sync.
+The shadow cannot reproduce historical payloads for an earlier clock.
+Keep it isolated from full imports and other workloads.
+
+A tracked shadow has `shadow_baseline` and lacks the `import_source` required
+for promotion. For recovery, use a fresh, verified, untracked backup in a
+separate database. A frozen import stages the exact SQLite allocation
+positions for both audit tables in `ostrom_shadow.sqlite_sequence`. These
+metadata rows are excluded from the reported application row count.
+Promotion preserves deleted audit positions, including empty tables, and
+refuses missing counters. Inbox and outbox order still comes from source
+rowids. Reimport older frozen snapshots before promoting audit data.
 
 Each sync reads through the committed tip in one SQLite snapshot. It refuses
 gaps, changed schemas or triggers, incompatible history, and batches over
@@ -171,6 +199,11 @@ node scripts/rehearse-postgres-capture.mjs --snapshot PATH --manifest PATH
 ```
 
 The command times installation and retirement on a disposable WAL copy.
+Outside those locks it reports `replacementBytes` for current checkpoints,
+decisions and links using the same row encoding as sync. Leave room below
+`syncByteLimit` for changed keys and other rows. A rehearsal with no room
+exits nonzero. A sync reporting `projection_too_large` cannot be fixed by
+retrying the same snapshot. Stop and review the working set.
 It checks the current-state revision at one instant and runs SQLite quick
 check before discarding the copy. Keep the result private. Compare both
 times with the platform's five-second busy timeout. Neither timing includes
@@ -190,7 +223,9 @@ node scripts/postgres-shadow-probe.mjs sync --source PATH --dsn-file SHADOW_WRIT
 node scripts/postgres-shadow-probe.mjs probe --source PATH --dsn-file SHADOW_READER_PATH
 ```
 
-Run `probe` immediately after `sync`. Both open SQLite read-only. Only `sync` writes to PostgreSQL.
+Run `probe` immediately after `sync`. Choose the sync interval to bound how
+long the prior snapshot remains readable. Use a comparison time at or after
+the latest import or sync. Both commands open SQLite read-only. Only `sync` writes to PostgreSQL.
 The probe pins each position and its rows in the same database transaction
 and compares the full projections at one observation time. It retries once
 only if PostgreSQL trails a verified source history. A separate sync must

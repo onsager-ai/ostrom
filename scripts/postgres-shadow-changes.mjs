@@ -1,15 +1,12 @@
 // Isolated rehearsal only. The service and migrations never install these triggers.
 import { PlatformStore } from "../src/platform/store.ts";
 import { latestPlatformSchemaVersion } from "../src/platform/migrations.ts";
-import { insertRows, rowBytes, snapshotColumns, snapshotRows } from "./import-postgres-shadow.mjs";
-
-const projectionKeys = new Map([
-  ["lane", "id"], ["agent", "id"], ["run", "id"], ["lane_checkpoints", "id"], ["goal", "id"],
-  ["decision", "id"], ["decision_audit", "audit_id"], ["decision_outbox", "audit_id"],
-  ["decision_follow_up_goal", "decision_id"],
-]);
+import {
+  currentDecisions, decisionTables, insertRows, projectionKeys, rowBytes, snapshotRows, trackedColumns,
+} from "./import-postgres-shadow.mjs";
 
 export const projectionTables = [...projectionKeys.keys()];
+export const syncByteLimit = 4 * 1024 * 1024;
 
 export class CaptureError extends Error {
   constructor(reason, message) {
@@ -158,7 +155,7 @@ export function retireShadowCapture(db, epoch) {
 
 // Take everything through the committed tip, or nothing. Never use LIMIT to
 // advance through part of a transaction. Release SQLite before any network I/O.
-function readChanges(db, previous) {
+function readChanges(db, previous, now, expired) {
   db.exec("BEGIN");
   try {
     const tip = verifiedSourcePosition(db, previous);
@@ -179,41 +176,65 @@ function readChanges(db, previous) {
         if (raw === null) continue;
         const id = decoder.decode(raw);
         bytes += raw.length;
-        if (id.includes("\0") || bytes > 4 * 1024 * 1024) throw new Error("Invalid or oversized shadow keys");
+        if (id.includes("\0") || bytes > syncByteLimit) throw new Error("Invalid or oversized shadow keys");
         keys.get(change.relation).add(id);
       }
     }
 
+    // One key can change visibility of other rows. Replace the affected
+    // projection as a unit, under the same snapshot and byte limit.
+    if (keys.has("lane") || keys.has("lane_checkpoints")) keys.set("lane_checkpoints", null);
+    let decisions;
+    if (expired || keys.has("lane") || decisionTables.some(table => keys.has(table))) {
+      decisions = currentDecisions(db, now);
+      for (const table of decisionTables) keys.set(table, null);
+    }
+
+    // Count replacement rows first. If these alone cannot fit, draining the
+    // change journal cannot make this projection fit the same budget.
     const batches = [];
-    for (const [table, ids] of keys) {
+    let replacementBytes = 0;
+    const ordered = [...keys].sort(([, a], [, b]) => Number(a !== null) - Number(b !== null));
+    for (const [table, ids] of ordered) {
       const key = projectionKeys.get(table);
-      const columns = snapshotColumns(db, table);
-      const where = ` WHERE ${key} IN (SELECT value FROM json_each(?))`;
+      const columns = trackedColumns(db, table);
       const rows = [];
-      for (const row of snapshotRows(db, table, columns, decoder, where, [JSON.stringify([...ids])])) {
-        bytes += rowBytes(row);
-        if (bytes > 4 * 1024 * 1024) throw new CaptureError("backlog", "Shadow batch exceeds rehearsal limit");
+      for (const row of snapshotRows(db, table, columns, decoder, { tracked: true, ids, decisions })) {
+        if (ids === null) replacementBytes += rowBytes(row);
+        else bytes += rowBytes(row);
+        if (replacementBytes > syncByteLimit) {
+          throw new CaptureError("projection_too_large", "Current projection exceeds the sync limit");
+        }
+        if (ids !== null && bytes + replacementBytes > syncByteLimit) {
+          throw new CaptureError("backlog", "Shadow batch exceeds rehearsal limit");
+        }
         rows.push(row);
       }
-      batches.push({ table, key, ids: [...ids], columns, rows });
+      batches.push({ table, key, ids: ids && [...ids], columns, rows });
     }
+    if (bytes + replacementBytes > syncByteLimit) throw new CaptureError("backlog", "Shadow batch exceeds rehearsal limit");
     return { tip, batches, count: changes.length };
   } finally {
     db.exec("ROLLBACK");
   }
 }
 
-export async function syncShadowProjection(db, sql) {
+export async function syncShadowProjection(db, sql, now = new Date()) {
   return sql.begin(async tx => {
     await tx`SET LOCAL search_path = pg_catalog`;
     const positions = await tx`SELECT p.* FROM ostrom_shadow.shadow_position p
       CROSS JOIN ostrom_shadow.shadow_baseline b WHERE b.snapshot_sha256 IS NOT NULL FOR UPDATE OF p`;
     if (positions.length !== 1) throw new Error("Missing unique shadow baseline");
-    const { tip, batches, count } = readChanges(db, positions[0]);
+    // Wall-clock expiry has no journal entry. Keep Date.parse semantics in
+    // sync with current state, including a malformed expiry that stays a gap.
+    const deadlines = await tx`SELECT expires_at FROM ostrom_shadow.decision WHERE expires_at IS NOT NULL`;
+    const expired = deadlines.some(row => Date.parse(row.expires_at) <= now.getTime());
+    const { tip, batches, count } = readChanges(db, positions[0], now, expired);
     // The import schema has no foreign keys. Replacing a key with no final
     // row applies a delete. This must never target the constrained app schema.
     for (const { table, key, ids, columns, rows } of batches) {
-      await tx`DELETE FROM ostrom_shadow.${tx(table)} WHERE ${tx(key)} IN ${tx(ids)}`;
+      if (ids === null) await tx`DELETE FROM ostrom_shadow.${tx(table)}`;
+      else await tx`DELETE FROM ostrom_shadow.${tx(table)} WHERE ${tx(key)} IN ${tx(ids)}`;
       for (let i = 0; i < rows.length; i += 128) {
         await insertRows(tx, `ostrom_shadow.${table}`, columns, rows.slice(i, i + 128));
       }

@@ -89,6 +89,8 @@ test("offline capture timing uses a verified copy, leaves the original intact an
   assert.equal(report.ok, true);
   assert.equal(report.snapshotSha256, JSON.parse(readFileSync(manifest)).files["platform-db"].sha256);
   assert.ok(report.installMs >= 0 && report.retireMs >= 0);
+  assert.equal(report.syncByteLimit, 4 * 1024 * 1024);
+  assert.ok(report.replacementBytes > 0 && report.replacementBytes < report.syncByteLimit);
   assert.equal(good.stdout.includes("fixture-active"), false);
   assert.ok(before.equals(readFileSync(path)));
   before[before.length - 1] ^= 1;
@@ -332,6 +334,10 @@ test("tracked shadow applies whole committed prefixes and refuses forks, gaps an
   imported = true;
   await assert.rejects(migratePostgresCurrentState(sql), /manifest-bound shadow/);
   assert.deepEqual(await sync(), { applied: 0, sequence: 1 });
+  const [worker] = await sql`SELECT * FROM ostrom_shadow.agent WHERE id = 'fixture-worker'`;
+  assert.deepEqual(worker, { id: "fixture-worker", lane_id: null,
+    delegation_json: JSON.stringify({ parentRef: "fixture-env/fixture-thread" }) });
+  assert.equal((await parity()).ok, true);
 
   source.exec(`BEGIN;
     UPDATE run SET failure_count = 99;
@@ -357,7 +363,7 @@ test("tracked shadow applies whole committed prefixes and refuses forks, gaps an
   const [before] = await sql`SELECT seq::int, (SELECT count(*)::int FROM ostrom_shadow.run) AS runs,
     EXISTS (SELECT 1 FROM ostrom_shadow.agent WHERE id = 'next-worker') AS parent
     FROM ostrom_shadow.shadow_position`;
-  assert.deepEqual({ ...before }, { seq: 1, runs: 2, parent: false });
+  assert.deepEqual({ ...before }, { seq: 1, runs: 1, parent: false });
   await sql`ALTER TABLE ostrom_shadow.lane DROP CONSTRAINT fail_batch`;
   assert.deepEqual(await sync(), { applied: 6, sequence: 7 });
   assert.deepEqual(await sync(), { applied: 0, sequence: 7 });
@@ -365,8 +371,8 @@ test("tracked shadow applies whole committed prefixes and refuses forks, gaps an
     JOIN ostrom_shadow.agent a ON a.id = r.agent_id WHERE a.id = 'next-worker'`;
   assert.deepEqual(linked.map(row => row.id), ["renamed"]);
   assert.equal((await parity()).ok, true);
-  const [outbox] = await sql`SELECT __sqlite_rowid::int AS id FROM ostrom_shadow.decision_outbox`;
-  assert.equal(outbox.id, source.prepare("SELECT rowid FROM decision_outbox").get().rowid);
+  const [outbox] = await sql`SELECT * FROM ostrom_shadow.decision_outbox`;
+  assert.deepEqual(outbox, { ...source.prepare("SELECT audit_id, delivery_status FROM decision_outbox").get() });
 
   const restored = new DatabaseSync(fork);
   try {
@@ -404,6 +410,101 @@ test("tracked shadow applies whole committed prefixes and refuses forks, gaps an
   await assert.rejects(sync(), /Incomplete change journal/);
   source.exec("DROP TRIGGER shadow_run_update");
   await assert.rejects(sync(), /Capture schema changed/);
+});
+
+test("tracked visibility follows expiry, lane changes, checkpoint fallback and audit-only retraction", {
+  skip: !testDsn && "TEST_DATABASE_URL is required for the disposable PostgreSQL fixture",
+}, async t => {
+  const sql = openTestPostgres();
+  const directory = mkdtempSync(join(tmpdir(), "ostrom-visibility-"));
+  const path = join(directory, "source.sqlite");
+  let imported = false;
+  t.after(async () => {
+    try {
+      if (imported) await sql`DROP SCHEMA ostrom_shadow CASCADE`;
+    } finally {
+      await sql.end({ timeout: 5 });
+      rmSync(directory, { recursive: true, force: true });
+    }
+  });
+  createSnapshot(path);
+  const db = new DatabaseSync(path);
+  t.after(() => db.close());
+  const insert = db.prepare(`INSERT INTO decision
+    (id, authority, category, urgency, title, evidence_json, recommendation, options_json,
+     status, requested_by, answer_json, created_at, expires_at)
+    VALUES (?, 'owner', 'direction', 'digest', ?, '[]', 'fixture', '[]',
+      'pending', 'fixture', 'null', ?, ?)`);
+  const expiry = new Date("2099-01-01T00:00:00Z");
+  insert.run("deadline", "Temporary", asOf.toISOString(), expiry.toISOString());
+  insert.run("malformed", "Private detail", asOf.toISOString(), "private bad timestamp");
+  // Permit synthetic retention only in this disposable fixture before capture.
+  db.exec("DROP TRIGGER lane_checkpoints_no_delete");
+  installShadowCapture(db, inspectCaptureSource(db));
+  await importFixtureSnapshot(sql, path);
+  imported = true;
+  const parity = async now => assert.equal((await comparePostgresCurrentState(sql, path, now)).ok, true);
+  await parity(new Date(expiry.getTime() - 1));
+  const [gap] = await sql`SELECT title, expires_at FROM ostrom_shadow.decision WHERE id = 'malformed'`;
+  assert.deepEqual(gap, { title: "", expires_at: "invalid" });
+  assert.deepEqual(await syncShadowProjection(db, sql, expiry), { applied: 0, sequence: 0 });
+  assert.equal((await sql`SELECT id FROM ostrom_shadow.decision WHERE id = 'deadline'`).length, 0);
+  await parity(expiry);
+
+  const sync = async () => {
+    await syncShadowProjection(db, sql, expiry);
+    await parity(expiry);
+  };
+  const assertNoLinkedRows = async () => {
+    for (const table of ["decision_audit", "decision_outbox", "decision_follow_up_goal", "goal"]) {
+      assert.equal((await sql`SELECT 1 FROM ostrom_shadow.${sql(table)} LIMIT 1`).length, 0, table);
+    }
+    assert.equal((await sql`SELECT id FROM ostrom_shadow.decision WHERE lane_id IS NOT NULL`).length, 0);
+  };
+  db.exec("UPDATE lane SET status = 'paused' WHERE slug = 'fixture-active'");
+  await sync();
+  await assertNoLinkedRows();
+  assert.equal((await sql`SELECT id FROM ostrom_shadow.lane_checkpoints`).length, 0);
+  db.exec("UPDATE lane SET status = 'active' WHERE slug = 'fixture-active'");
+  await sync();
+  const latest = await sql`SELECT summary FROM ostrom_shadow.lane_checkpoints`;
+  assert.deepEqual([...latest], [{ summary: "Latest status" }]);
+  db.exec("DELETE FROM lane_checkpoints WHERE summary = 'Latest status'");
+  await sync();
+  const fallback = await sql`SELECT summary FROM ostrom_shadow.lane_checkpoints`;
+  assert.deepEqual([...fallback], [{ summary: "Earlier status" }]);
+
+  db.exec(`INSERT INTO decision_challenge (id, token_digest, decision_id, action, actor_sub, event_id, expires_at)
+    SELECT 'undo', 'undo-token', decision_id, 'retract', actor_sub, event_id, expires_at
+      FROM decision_challenge WHERE action = 'approve';
+    INSERT INTO decision_audit (audit_id, decision_id, actor_sub, actor_email, action, challenge_id,
+      decision_sha256, confirmed_at, client_origin, retracts_audit_id)
+    SELECT 'undo-audit', decision_id, actor_sub, actor_email, 'retracted', 'undo',
+      decision_sha256, confirmed_at, client_origin, audit_id FROM decision_audit WHERE action = 'approved'`);
+  await sync();
+  await assertNoLinkedRows();
+
+  // A retraction is applied by decision_read before the malformed-expiry
+  // marker is built. Neither the marker nor either audit may survive sync.
+  db.exec(`INSERT INTO decision_challenge (id, token_digest, decision_id, action, actor_sub, event_id, expires_at)
+    SELECT 'gap-' || id, 'gap-' || token_digest, 'malformed', action, actor_sub, event_id, expires_at
+    FROM decision_challenge WHERE action IN ('approve', 'retract');
+    INSERT INTO decision_audit (audit_id, decision_id, actor_sub, actor_email, action, challenge_id,
+      decision_sha256, confirmed_at, client_origin, retracts_audit_id)
+    SELECT 'gap-' || audit_id, 'malformed', actor_sub, actor_email, action, 'gap-' || challenge_id,
+      decision_sha256, confirmed_at, client_origin, 'gap-' || retracts_audit_id
+    FROM decision_audit WHERE action IN ('approved', 'retracted') ORDER BY action`);
+  await sync();
+  assert.equal((await sql`SELECT id FROM ostrom_shadow.decision WHERE id = 'malformed'`).length, 0);
+  await assertNoLinkedRows();
+
+  const [prior] = await sql`SELECT seq FROM ostrom_shadow.shadow_position`;
+  db.exec(`INSERT INTO lane_checkpoints (id, lane_id, kind, summary, actor_thread, created_at)
+    SELECT 'oversized', lane_id, kind, hex(zeroblob(2097152)), actor_thread, '2099-01-01T00:00:00Z'
+    FROM lane_checkpoints WHERE summary = 'Earlier status'`);
+  await assert.rejects(syncShadowProjection(db, sql, expiry), { reason: "projection_too_large" });
+  const [unchanged] = await sql`SELECT seq FROM ostrom_shadow.shadow_position`;
+  assert.deepEqual(unchanged, prior);
 });
 
 test("tracked probes see committed WAL state, retry only verified lag and never repair drift", {

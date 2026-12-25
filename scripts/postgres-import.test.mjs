@@ -137,13 +137,38 @@ test("imports verified rows into a disposable PostgreSQL shadow", { skip: !dsn }
     assert.equal(await schemaExists(), false);
   });
 
+  await t.test("refuses ambiguous capture mode or invalid audit counters before committing", async () => {
+    const untracked = join(directory, "untracked.sqlite");
+    makeSnapshot(untracked, () => {});
+    await assert.rejects(importPostgresShadow(sql, untracked, { tracked: true }), /capture position and journal/);
+    for (const name of ["shadow_position", "shadow_changes"]) {
+      const partial = join(directory, name + ".sqlite");
+      makeSnapshot(partial, db => db.exec(`CREATE TABLE ${name} (seq INTEGER) STRICT`));
+      await assert.rejects(importFixtureSnapshot(sql, partial), /capture position and journal/);
+    }
+    for (const [index, counters] of [[-1], ["bad"], [null], [1, 2]].entries()) {
+      const path = join(directory, `invalid-counter-${index}.sqlite`);
+      makeSnapshot(path, db => {
+        db.exec("DELETE FROM sqlite_sequence WHERE name = 'operator_audit_log'");
+        const insert = db.prepare("INSERT INTO sqlite_sequence (name, seq) VALUES ('operator_audit_log', ?)");
+        for (const counter of counters) insert.run(counter);
+      });
+      await assert.rejects(importFixtureSnapshot(sql, path), /Invalid SQLite sequence for operator_audit_log/);
+      assert.equal(await schemaExists(), false);
+    }
+  });
+
   await t.test("binds the imported snapshot to a private format 2 manifest and promotes its SHA-256", async () => {
     const snapshot = join(directory, "bound.sqlite");
     const oauth = join(directory, "oauth.sqlite");
     const tokens = join(directory, "tokens.json");
     const manifest = join(directory, "manifest.json");
     const dsnFile = join(directory, "dsn");
-    makeSnapshot(snapshot, () => {});
+    makeSnapshot(snapshot, db => {
+      // Empty after prior use versus never allocated. Preserve even an exhausted position.
+      db.exec(`DELETE FROM sqlite_sequence WHERE name IN ('operator_audit_log', 'capability_write_audit');
+        INSERT INTO sqlite_sequence (name, seq) VALUES ('operator_audit_log', 9223372036854775807)`);
+    });
     const oauthDb = new DatabaseSync(oauth);
     oauthDb.exec("CREATE TABLE fixture (id INTEGER)");
     oauthDb.close();
@@ -206,7 +231,7 @@ test("imports verified rows into a disposable PostgreSQL shadow", { skip: !dsn }
     assert.equal(imported.status, 0, imported.stderr);
     const [shadowCount] = await sql`
       SELECT count(*)::int AS tables FROM information_schema.tables
-      WHERE table_schema = 'ostrom_shadow' AND table_name <> 'import_source'
+      WHERE table_schema = 'ostrom_shadow' AND table_name NOT IN ('import_source', 'sqlite_sequence')
     `;
     assert.equal(JSON.parse(imported.stdout).tables, shadowCount.tables);
     assert.deepEqual(readFileSync(snapshot), original);
@@ -220,6 +245,10 @@ test("imports verified rows into a disposable PostgreSQL shadow", { skip: !dsn }
     } finally {
       await sql`INSERT INTO ostrom_shadow.import_source (snapshot_sha256) VALUES (${sha256})`;
     }
+    await sql`DELETE FROM ostrom_shadow.sqlite_sequence WHERE name = 'capability_write_audit'`;
+    await assert.rejects(migratePostgresCurrentState(sql), /invalid SQLite sequence for capability_write_audit/);
+    assert.equal(await schemaExists("ostrom"), false);
+    await sql`INSERT INTO ostrom_shadow.sqlite_sequence VALUES ('capability_write_audit', 0)`;
     await sql`UPDATE ostrom_shadow.roster_meta SET generation = 0`;
     try {
       await assert.rejects(migratePostgresCurrentState(sql), /copying or verifying roster_meta rows/);
@@ -231,6 +260,10 @@ test("imports verified rows into a disposable PostgreSQL shadow", { skip: !dsn }
     const promoted = await migratePostgresCurrentState(sql);
     ownsInbox = true;
     assert.equal(promoted.tables, 24);
+    const [exhausted] = await sql`SELECT last_value::text, is_called FROM ostrom.operator_audit_log_id_seq`;
+    const [unused] = await sql`SELECT last_value::text, is_called FROM ostrom.capability_write_audit_id_seq`;
+    assert.deepEqual(exhausted, { last_value: "9223372036854775807", is_called: true });
+    assert.deepEqual(unused, { last_value: "1", is_called: false });
     assert.deepEqual([...(await sql`SELECT snapshot_sha256 FROM ostrom.import_source`)], position);
     await assert.rejects(sql`INSERT INTO ostrom.import_source (snapshot_sha256) VALUES (${"1".repeat(64)})`, { code: "23505" });
     await sql`DROP SCHEMA ostrom CASCADE`;
@@ -355,6 +388,10 @@ test("imports verified rows into a disposable PostgreSQL shadow", { skip: !dsn }
         INSERT INTO capability_write_audit (id, occurred_at, capability_id, capability_name, interface, actor, outcome)
         VALUES (17, ?, 'CAP-23', 'checkpoint_add', 'cli', 'owner', 'succeeded')
       `).run(sqliteTime);
+      // Reproduce retained AUTOINCREMENT positions above the surviving audit rows.
+      const advance = db.prepare("UPDATE sqlite_sequence SET seq = ? WHERE name = ?");
+      advance.run(bigId + 7n, "operator_audit_log");
+      advance.run(bigId + 11n, "capability_write_audit");
       db.prepare(`
         INSERT INTO policy_event (id, rule_code, lane_id, summary, detail_json, created_at, dedupe_key)
         VALUES ('policy-event', 'decision_delivery_failed', 'lane-id', 'Fixture', ?, ?, 'fixture')
@@ -573,7 +610,8 @@ test("imports verified rows into a disposable PostgreSQL shadow", { skip: !dsn }
       INSERT INTO ostrom.decision_outbox (audit_id, client_request_id, wb_msg_id)
       VALUES ('z-approval', 'new-request', 'new-msg') RETURNING outbox_order::text AS id
     `;
-    for (const row of [event, audit, newOutbox]) assert.equal(row.id, String(bigId + 1n));
+    for (const row of [event, newOutbox]) assert.equal(row.id, String(bigId + 1n));
+    assert.equal(audit.id, String(bigId + 8n));
 
     await assert.rejects(sql`UPDATE ostrom.decision SET title = 'changed' WHERE id = 'decision'`, /immutable/);
     await assert.rejects(sql`DELETE FROM ostrom.decision WHERE id = 'decision'`, /cannot be deleted/);
@@ -734,7 +772,7 @@ test("imports verified rows into a disposable PostgreSQL shadow", { skip: !dsn }
       VALUES (${sqliteTime}, 'CAP-23', 'checkpoint_add', 'http', 'owner', 'succeeded')
       RETURNING id::text AS id
     `;
-    assert.equal(audit.id, String(bigId + 1n));
+    assert.equal(audit.id, String(bigId + 12n));
   });
 
   await t.test("reads PostgreSQL health counters and formats the same metrics as SQLite", async () => {

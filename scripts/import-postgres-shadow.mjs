@@ -13,6 +13,7 @@ import { parseArgs } from "node:util";
 import postgres from "postgres";
 
 import { latestPlatformSchemaVersion } from "../src/platform/migrations.ts";
+import { liveRunStatuses } from "../src/platform/store.ts";
 
 const schema = "ostrom_shadow";
 const batchRows = 128;
@@ -24,6 +25,28 @@ const postgresTypes = new Map([
   ["TEXT", "text"],
   ["BLOB", "bytea"],
 ]);
+
+// Shared by baseline and sync. Each mutable input starts with its capture key.
+const inputs = {
+  lane: `id slug name status owner_agent_id priority_rank created_at updated_at role owner_host owner_env_id
+    owner_thread_id owner_harness parked_reason project_paths_json repositories_json silent_threshold_hours lane_group`,
+  agent: "id lane_id delegation_json",
+  run: `id agent_id lane_id connector_kind host_id external_run_ref status model started_at completed_at
+    failure_count waiting_detail_json semon_session_uid semon_identity_json updated_at`,
+  lane_checkpoints: "id lane_id kind summary owner_line evidence_json ref_id actor_thread created_at",
+  goal: "id completed_at",
+  decision: `id lane_id authority category urgency title evidence_json recommendation options_json status
+    requested_by decided_by answer_json rationale superseded_by_id created_at decided_at expires_at`,
+  decision_audit: "audit_id decision_id action retracts_audit_id",
+  decision_outbox: "audit_id delivery_status",
+  decision_follow_up_goal: "decision_id goal_id",
+};
+export const projectionKeys = new Map(Object.entries(inputs).map(([table, columns]) => [table, columns.split(" ")[0]]));
+const trackedInputs = {
+  ...inputs,
+  platform_schema_version: "version",
+  shadow_position: "epoch seq token cookie",
+};
 
 function identifier(name) {
   // PostgreSQL truncates identifiers beyond 63 bytes.
@@ -96,25 +119,92 @@ export async function insertRows(tx, table, columns, rows) {
   );
 }
 
-export function snapshotColumns(db, tableName) {
+function snapshotColumns(db, tableName, tracked) {
   const columns = db.prepare(
     "SELECT name, type, \"notnull\" AS required, pk FROM pragma_table_xinfo(?, 'main') ORDER BY cid",
-  ).all(tableName).map((column) => {
+  ).all(tableName);
+  const selected = tracked ? trackedInputs[tableName].split(/\s+/).map((name) => {
+    const column = columns.find((item) => item.name === name);
+    if (!column) throw new ImportError("Missing tracked projection column");
+    return column;
+  }) : columns;
+  const result = selected.map((column) => {
     const pgType = postgresTypes.get(column.type);
     if (!pgType) throw new ImportError("SQLite snapshot contains an unsupported column type");
-    return { name: identifier(column.name), type: column.type, pgType, required: column.required || column.pk };
+    const name = identifier(column.name);
+    if (tracked && tableName === "agent" && column.name === "delegation_json") {
+      // Routing needs only the parent reference, never the rest of the delegation.
+      return { name, type: "TEXT", pgType: "text", required: false,
+        source: `CASE WHEN json_type(delegation_json, '$.parentRef') = 'text'
+          THEN json_object('parentRef', json_extract(delegation_json, '$.parentRef')) END` };
+    }
+    return { name, type: column.type, pgType, required: column.required || column.pk };
   });
-  if (tableName === "lane_inbox" || tableName === "decision_outbox") {
-    columns.push({ name: '"__sqlite_rowid"', source: "rowid", type: "INTEGER", pgType: "bigint", required: true });
+  if (!tracked && (tableName === "lane_inbox" || tableName === "decision_outbox")) {
+    result.push({ name: '"__sqlite_rowid"', source: "rowid", type: "INTEGER", pgType: "bigint", required: true });
   }
-  return columns;
+  return result;
 }
 
-export function* snapshotRows(db, name, columns, decoder, where = "", params = []) {
+export function trackedColumns(db, table) {
+  return snapshotColumns(db, table, true);
+}
+
+// Scope links to the same effective decisions as the payload. decision_read
+// applies audit retractions even when the base decision is still approved.
+const decisionFilters = new Map([
+  ["decision", "id IN (SELECT value FROM json_each(?))"],
+  ["decision_audit", "decision_id IN (SELECT value FROM json_each(?))"],
+  ["decision_outbox", "audit_id IN (SELECT audit_id FROM decision_audit WHERE decision_id IN (SELECT value FROM json_each(?)))"],
+  ["decision_follow_up_goal", "decision_id IN (SELECT value FROM json_each(?))"],
+  ["goal", "id IN (SELECT goal_id FROM decision_follow_up_goal WHERE decision_id IN (SELECT value FROM json_each(?)))"],
+]);
+export const decisionTables = [...decisionFilters.keys()];
+
+export function currentDecisions(db, now) {
+  const ids = [];
+  const malformed = [];
+  const time = now.getTime();
+  if (!Number.isFinite(time)) throw new ImportError("Invalid comparison clock");
+  for (const row of db.prepare(`SELECT id, lane_id, status, expires_at FROM decision_read
+    WHERE status IN ('pending', 'approved', 'deferred') AND superseded_by_id IS NULL
+      AND (lane_id IS NULL OR lane_id IN (SELECT id FROM lane WHERE status = 'active'))`).iterate()) {
+    if (row.expires_at !== null) {
+      const expiry = Date.parse(row.expires_at);
+      if (!Number.isFinite(expiry)) {
+        malformed.push({ id: row.id, lane_id: row.lane_id, status: row.status });
+        continue;
+      }
+      if (expiry <= time) continue;
+    }
+    ids.push(row.id);
+  }
+  return { ids: JSON.stringify(ids), malformed };
+}
+
+const latestCheckpoints = `id IN (
+  SELECT id FROM (
+    SELECT c.id, row_number() OVER (PARTITION BY c.lane_id, c.kind ORDER BY c.created_at DESC, c.id DESC) AS rank
+    FROM lane_checkpoints c JOIN lane l ON l.id = c.lane_id WHERE l.status = 'active'
+  ) WHERE rank = 1
+)`;
+
+export function* snapshotRows(db, table, columns, decoder, { tracked, ids, decisions } = {}) {
   // Read TEXT as bytes so invalid text and embedded NULs cannot be silently truncated.
   const sourceColumns = columns.map(({ name, source = name, type }) =>
     type === "TEXT" ? `CAST(${source} AS BLOB)` : source);
-  const source = db.prepare(`SELECT ${sourceColumns.join(", ")} FROM main.${name}${where}`);
+  // Match the reader at the source. Sync still deletes the old key when a run finishes.
+  const filters = [];
+  if (tracked && table === "run") filters.push(`status IN (${liveRunStatuses}) AND completed_at IS NULL`);
+  if (ids) filters.push(`${identifier(projectionKeys.get(table))} IN (SELECT value FROM json_each(?))`);
+  const params = ids ? [JSON.stringify([...ids])] : [];
+  if (tracked && table === "lane_checkpoints") filters.push(latestCheckpoints);
+  if (tracked && decisionFilters.has(table)) {
+    filters.push(decisionFilters.get(table));
+    params.push(decisions.ids);
+  }
+  const where = filters.length ? " WHERE " + filters.join(" AND ") : "";
+  const source = db.prepare(`SELECT ${sourceColumns.join(", ")} FROM main.${identifier(table)}${where}`);
   source.setReturnArrays(true);
   source.setReadBigInts(true);
 
@@ -130,6 +220,19 @@ export function* snapshotRows(db, name, columns, decoder, where = "", params = [
       return typeof value === "bigint" ? String(value) : value;
     });
   }
+  if (tracked && table === "decision") {
+    // The API emits only a gap for invalid expiry. Preserve its routing fields
+    // and a fixed invalid marker without copying the malformed text or payload.
+    for (const gap of decisions.malformed) {
+      yield columns.map(({ name, required }) => {
+        const field = name.slice(1, -1);
+        if (Object.hasOwn(gap, field)) return gap[field];
+        if (field === "expires_at") return "invalid";
+        if (field.endsWith("_json")) return "null";
+        return required ? "" : null;
+      });
+    }
+  }
 }
 
 export function rowBytes(row) {
@@ -137,10 +240,10 @@ export function rowBytes(row) {
     typeof value === "string" ? Buffer.byteLength(value) : 32), 0);
 }
 
-async function copyTable(db, tx, table, decoder) {
+async function copyTable(db, tx, table, decoder, tracked, decisions) {
   const name = identifier(table.name);
   const destination = `${schema}.${name}`;
-  const columns = snapshotColumns(db, table.name);
+  const columns = snapshotColumns(db, table.name, tracked);
   // Migrations 49 and 50 created ordinary SQLite tables. Check storage classes
   // before casting TEXT to bytes so an incompatible value cannot be coerced.
   if (!table.strict) {
@@ -159,7 +262,7 @@ async function copyTable(db, tx, table, decoder) {
   const rowLimit = Math.min(batchRows, Math.floor(32000 / columns.length));
   let batch = [];
   let bytes = 0;
-  for (const row of snapshotRows(db, name, columns, decoder)) {
+  for (const row of snapshotRows(db, table.name, columns, decoder, { tracked, decisions })) {
     expected.add(row);
     const size = rowBytes(row);
     if (batch.length && (batch.length === rowLimit || bytes + size > batchBytes)) {
@@ -186,11 +289,29 @@ async function copyTable(db, tx, table, decoder) {
   return from.count;
 }
 
+// AUTOINCREMENT remembers allocations even after the corresponding rows disappear.
+// Keep this metadata private to frozen staging, outside the application tables.
+async function copyAuditSequences(db, tx) {
+  const counter = db.prepare("SELECT seq FROM main.sqlite_sequence WHERE name = ? LIMIT 2");
+  counter.setReadBigInts(true);
+  await tx`CREATE TABLE ostrom_shadow.sqlite_sequence (name text PRIMARY KEY, seq bigint NOT NULL CHECK (seq >= 0))`;
+  for (const table of ["operator_audit_log", "capability_write_audit"]) {
+    const entries = counter.all(table);
+    const seq = entries.length === 0 ? 0n : entries[0].seq;
+    const maximum = db.prepare(`SELECT max(id) AS id FROM main.${identifier(table)}`);
+    maximum.setReadBigInts(true);
+    if (entries.length > 1 || typeof seq !== "bigint" || seq < 0n || seq < (maximum.get().id ?? 0n)) {
+      throw new ImportError(`Invalid SQLite sequence for ${table}`);
+    }
+    await tx`INSERT INTO ostrom_shadow.sqlite_sequence (name, seq) VALUES (${table}, ${String(seq)}::bigint)`;
+  }
+}
+
 /**
  * Import a private, offline platform snapshot using a dedicated postgres.js client.
  * The caller owns the client and configures logging and access to the disposable database.
  */
-export async function importPostgresShadow(sql, path, { manifest: manifestPath } = {}) {
+export async function importPostgresShadow(sql, path, { manifest: manifestPath, tracked: requireTracked = false } = {}) {
   let phase = "validating the SQLite snapshot";
   let temporaryDirectory;
   try {
@@ -207,11 +328,18 @@ export async function importPostgresShadow(sql, path, { manifest: manifestPath }
     const db = new DatabaseSync(expected ? `${pathToFileURL(snapshotPath).href}?immutable=1` : path, { readOnly: true });
     try {
       db.exec("PRAGMA query_only = ON; PRAGMA trusted_schema = OFF; BEGIN");
-      const tables = inspectSnapshot(db);
-      if (tables.some(({ name }) => name === "import_source" || name === "shadow_baseline")) {
+      const inventory = inspectSnapshot(db);
+      if (inventory.some(({ name }) => name === "import_source" || name === "shadow_baseline")) {
         throw new ImportError("SQLite snapshot contains a reserved import table");
       }
-      const tracked = tables.some(({ name }) => name === "shadow_position");
+      const tracked = inventory.some(({ name }) => name === "shadow_position");
+      if (tracked !== inventory.some(({ name }) => name === "shadow_changes") || (requireTracked && !tracked)) {
+        throw new ImportError("A tracked shadow requires a capture position and journal");
+      }
+      const tables = tracked ? inventory.filter(({ name }) => Object.hasOwn(trackedInputs, name)) : inventory;
+      if (tracked && tables.length !== Object.keys(trackedInputs).length) {
+        throw new ImportError("Missing tracked projection table");
+      }
       if (tracked && !expected) throw new ImportError("A tracked shadow requires a manifest");
       rejectSidecars(path);
       const encoding = db.prepare("PRAGMA encoding").get().encoding;
@@ -229,8 +357,9 @@ export async function importPostgresShadow(sql, path, { manifest: manifestPath }
           throw error;
         }
         phase = "copying or verifying PostgreSQL shadow rows";
+        const decisions = tracked ? currentDecisions(db, new Date()) : undefined;
         let rows = 0;
-        for (const table of tables) rows += await copyTable(db, tx, table, decoder);
+        for (const table of tables) rows += await copyTable(db, tx, table, decoder, tracked, decisions);
         if (expected) {
           await tx`
             CREATE TABLE ostrom_shadow.import_source (
@@ -241,6 +370,7 @@ export async function importPostgresShadow(sql, path, { manifest: manifestPath }
           await tx`INSERT INTO ostrom_shadow.import_source (snapshot_sha256) VALUES (${expected.sha256})`;
           // A moving projection must never qualify as a frozen backup for promotion.
           if (tracked) await tx`ALTER TABLE ostrom_shadow.import_source RENAME TO shadow_baseline`;
+          else await copyAuditSequences(db, tx);
           requireUnchangedFile(path, "SQLite snapshot", original);
         }
         rejectSidecars(path);
@@ -263,13 +393,13 @@ async function main() {
   let options;
   try {
     options = parseArgs({ options: {
-      snapshot: { type: "string" }, "dsn-file": { type: "string" }, manifest: { type: "string" },
+      tracked: { type: "boolean" }, snapshot: { type: "string" }, "dsn-file": { type: "string" }, manifest: { type: "string" },
     } }).values;
   } catch {
     // An invalid argument can contain a credential. Print only the fixed usage text below.
   }
   if (!options?.snapshot || !options["dsn-file"] || options.manifest === "") {
-    console.error("Usage: node scripts/import-postgres-shadow.mjs --snapshot PATH --dsn-file PATH [--manifest PATH]");
+    console.error("Usage: node scripts/import-postgres-shadow.mjs --snapshot PATH --dsn-file PATH [--manifest PATH] [--tracked]");
     return 2;
   }
 
@@ -281,7 +411,7 @@ async function main() {
     const sql = postgres(dsn, { max: 1, debug: false, onnotice: () => {} });
     let result;
     try {
-      result = await importPostgresShadow(sql, options.snapshot, { manifest: options.manifest });
+      result = await importPostgresShadow(sql, options.snapshot, { manifest: options.manifest, tracked: options.tracked });
     } finally {
       await sql.end({ timeout: 5 });
     }

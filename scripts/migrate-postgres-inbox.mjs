@@ -115,11 +115,12 @@ async function migratePostgres(sql, scope, projections, schemaFiles) {
       phase = "checking the PostgreSQL shadow";
       const tables = Object.entries(projections);
       const shadowTables = new Set(["platform_schema_version", ...tables.map(([table]) => table)]);
-      // Block shadow writes from the first check through the final comparison.
-      await tx.unsafe(`LOCK TABLE ${[...shadowTables].map((table) => `ostrom_shadow.${table}`).join(", ")} IN SHARE MODE`);
       const [source] = await tx`SELECT to_regclass('ostrom_shadow.import_source') IS NOT NULL AS present`;
       if (!source.present) throw new MigrationError("PostgreSQL promotion requires a manifest-bound shadow");
-      await tx`LOCK TABLE ostrom_shadow.import_source IN SHARE MODE`;
+      shadowTables.add("import_source");
+      if (projections.operator_audit_log || projections.capability_write_audit) shadowTables.add("sqlite_sequence");
+      // Block shadow writes from the first check through the final comparison.
+      await tx.unsafe(`LOCK TABLE ${[...shadowTables].map((table) => `ostrom_shadow.${table}`).join(", ")} IN SHARE MODE`);
       const positions = await tx`SELECT snapshot_sha256 FROM ostrom_shadow.import_source LIMIT 2`;
       const snapshotSha256 = positions[0]?.snapshot_sha256;
       if (positions.length !== 1 || typeof snapshotSha256 !== "string" || !/^[a-f0-9]{64}$/.test(snapshotSha256)) {
@@ -191,13 +192,22 @@ async function migratePostgres(sql, scope, projections, schemaFiles) {
         const identity = identityColumns[table];
         if (!identity) continue;
         phase = `resetting the ${table} identity sequence`;
-        // The new sequences are rolled back with their tables. Mark positive maxima as
-        // used without adding one here, so even the largest bigint imports intact.
+        // Only SQLite AUTOINCREMENT tables retain deleted positions. Other
+        // identities (including outbox rowids) resume at the largest surviving ID.
+        let highWater = "0";
+        if (table === "operator_audit_log" || table === "capability_write_audit") {
+          const counters = await tx`SELECT seq::text AS seq FROM ostrom_shadow.sqlite_sequence WHERE name = ${table}`;
+          if (counters.length !== 1 || !/^[0-9]+$/.test(counters[0].seq)) {
+            throw new MigrationError(`Missing or invalid SQLite sequence for ${table}`);
+          }
+          highWater = counters[0].seq;
+        }
+        // Never add one to a potentially exhausted bigint. Zero means never called.
         await tx.unsafe(`
           SELECT setval(pg_get_serial_sequence('ostrom.${table}', '${identity}')::regclass,
-            greatest(max(${identity}), 1), coalesce(max(${identity}) >= 1, false))
-          FROM ostrom.${table}
-        `);
+            greatest(last_id, 1), last_id >= 1)
+          FROM (SELECT greatest(max(${identity}), $1::bigint) AS last_id FROM ostrom.${table}) AS position
+        `, [highWater]);
       }
 
       phase = "committing the PostgreSQL schema";

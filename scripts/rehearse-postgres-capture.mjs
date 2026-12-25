@@ -6,7 +6,8 @@ import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { parseArgs } from "node:util";
 import { PlatformStore } from "../src/platform/store.ts";
-import { inspectCaptureSource, installShadowCapture, retireShadowCapture } from "./postgres-shadow-changes.mjs";
+import { currentDecisions, decisionTables, rowBytes, snapshotRows, trackedColumns } from "./import-postgres-shadow.mjs";
+import { inspectCaptureSource, installShadowCapture, retireShadowCapture, syncByteLimit } from "./postgres-shadow-changes.mjs";
 import { checkSnapshotFile, readManifest, requireUnchangedFile, stageVerifiedSnapshot } from "./postgres-snapshot.mjs";
 
 function rehearse(snapshot, manifest) {
@@ -30,13 +31,24 @@ function rehearse(snapshot, manifest) {
       const retireMs = Math.ceil(performance.now() - retirement);
       db.exec("PRAGMA query_only = ON; BEGIN");
       const after = PlatformStore.readCurrentStateInTransaction(db, new Date(baseline.asOf));
+      // A lane change can refresh both sets. Measure outside the timed writer locks.
+      const decoder = new TextDecoder(db.prepare("PRAGMA encoding").get().encoding, { fatal: true, ignoreBOM: true });
+      const decisions = currentDecisions(db, new Date(baseline.asOf));
+      let replacementBytes = 0;
+      for (const table of ["lane_checkpoints", ...decisionTables]) {
+        const columns = trackedColumns(db, table);
+        for (const row of snapshotRows(db, table, columns, decoder, { tracked: true, decisions })) {
+          replacementBytes += rowBytes(row);
+        }
+      }
       db.exec("ROLLBACK");
       if (after.revision !== baseline.revision || db.prepare("PRAGMA quick_check(1)").get().quick_check !== "ok") {
         throw new Error();
       }
       requireUnchangedFile(snapshot, "SQLite snapshot", original);
       checkSnapshotFile(snapshot);
-      return { ok: true, snapshotSha256: expected.sha256, ...baseline, installMs, retireMs };
+      return { ok: replacementBytes < syncByteLimit, snapshotSha256: expected.sha256, ...baseline,
+        installMs, retireMs, replacementBytes, syncByteLimit };
     } finally {
       db.close();
     }
@@ -55,8 +67,9 @@ function main(args) {
     return 2;
   }
   try {
-    console.log(JSON.stringify(rehearse(values.snapshot, values.manifest)));
-    return 0;
+    const report = rehearse(values.snapshot, values.manifest);
+    console.log(JSON.stringify(report));
+    return report.ok ? 0 : 1;
   } catch {
     console.error("Offline capture rehearsal failed");
     return 1;
