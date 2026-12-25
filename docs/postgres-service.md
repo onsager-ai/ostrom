@@ -84,3 +84,88 @@ binding for every schema. Service readiness and lane writes fail if the
 binding is missing. Limit the service role to SELECT on the binding.
 The checksum identifies the frozen backup only. It cannot establish the
 position of a running writer or prove a live shadow window.
+
+## OAuth and dashboard storage
+
+For a disposable rehearsal, use one verified format 2 backup containing
+the platform database, OAuth database and token registry. Compare the
+manifest to the backup system's independent record. Verify all three files
+together before importing. Use a fresh application schema for each attempt.
+After promotion and before removing the shadow, run the following imports
+with private connection files and the verified platform SHA-256.
+
+```sh
+node scripts/migrate-postgres-owner-log.mjs --owner-log \
+  --verified-shadow-sha256 "$PLATFORM_SHA256" --dsn-file private/import.url \
+  --runtime-role "$DASHBOARD_ROLE"
+node scripts/import-postgres-oauth.mjs --snapshot restored/oauth.sqlite \
+  --manifest backup/manifest.json --dsn-file private/import.url --runtime-role "$OAUTH_ROLE"
+```
+
+The importers require distinct unprivileged logins with no role memberships
+in either direction. Neither runtime owns the tables. The dashboard receives
+schema usage, SELECT, INSERT and DELETE on links, and INSERT alone on the
+audit. Deleting a decision removes its links and retains prior audit events.
+Review default grants and use separate private files for each login.
+
+The OAuth signing key is readable in the database by its runtime, the table
+owner and privileged database administrators. It is also in database backups.
+Keep it out of logs and the API role. Encrypt backups and restrict decryption
+to recovery operators. Rotating the key invalidates signed client IDs. It
+does not revoke existing bearer tokens. If exposed, fence issuance, replace
+the key, invalidate approvals, pending codes and bearer sessions, then require
+client registration and authorization again.
+
+- Pass `--oauth-dsn-file PATH` to both `daemon status-mcp` and
+  `daemon status-mcp-approve`. Omit `--state-dir`. Keep the same origin
+  for existing bearer sessions. Drain authorization flows before the
+  final export. Unredeemed SQLite codes live in process memory and users
+  will need to start those flows again. Check that an imported session
+  survives a restart and that a revoked session stays revoked.
+- Pass `--owner-log-dsn-file PATH` to `daemon dashboard`. Omit
+  `--owner-log-db`. Require dashboard Access, one allowed owner email and
+  a previously pinned owner subject. Run as an unprivileged user distinct
+  from the agent session directory owner. Semon continues to store private
+  text. Reconcile any privacy change recorded as attempted without a
+  success by reading the current state in Semon before retrying.
+
+These options select storage for the two processes. The status reader and
+the remaining dashboard routes still use the platform socket. Keep all
+production processes on the original writer until that dependency is
+covered and the rollback drill includes both new schemas and the registry.
+
+## OAuth rollback after PostgreSQL writes
+
+Once PostgreSQL accepts writes, retire the pre-import SQLite OAuth database.
+Remove it from service startup and fallback configuration. Never restart
+against that file. It can revive revoked sessions and lose newly issued ones.
+
+Before export, block new requests to both Status MCP listeners, including
+`/oauth/revoke`, and stop approval issuance on both hosts. Disable automatic
+restarts. Drain in-flight requests and let outstanding authorization codes
+expire. Keep all writers fenced through the handover. The exporter cannot
+stop other processes from changing sessions after it takes its snapshot.
+
+In the isolated rehearsal, deny database writes to the OAuth runtime role
+and verify that an already connected client can neither revoke a synthetic
+session nor mint an approval. Record both denials and confirm the final
+acknowledged revocation and approval are reflected in the restored copy.
+Stop if any write succeeds after the fence.
+
+Use a new empty directory owned by the recovery user with mode `0700`.
+Run the export against the last authoritative PostgreSQL state with a private
+connection that can read the OAuth schema.
+
+```sh
+node scripts/export-postgres-oauth.mjs --dsn-file private/oauth-recovery.url --state-dir recovery/status
+```
+
+The exporter reads the signing key, current approval and token hashes from
+one repeatable-read transaction. It refuses active codes or an existing
+destination, checks SQLite integrity and publishes `oauth.sqlite` with mode
+`0600`. Verify its owner and mode before opening it. Confirm that
+a new session works, a revoked session fails, and the original registered
+client is recognized on an isolated copy. Keep the origin unchanged.
+Only after the platform and owner-log rollback is also verified through
+the last acknowledged write may the operator select the recovered directory
+with `--state-dir` on both status commands and resume one writer.

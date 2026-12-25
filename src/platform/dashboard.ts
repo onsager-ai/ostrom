@@ -9,6 +9,8 @@ import { performance } from "node:perf_hooks";
 import { createGzip, gzipSync } from "node:zlib";
 import { dirname, join, resolve } from "node:path";
 
+import type { Sql } from "postgres";
+import { verifyDecisionOwner, type ServerWritePolicyConfig, type VerifiedDecisionOwner } from "./m4-write-policy.ts";
 import { cloudflareAccessVerifier } from "./cloudflare-access.ts";
 import type { CloudflareAccessOptions } from "./cloudflare-access.ts";
 import { loadDashboardV2 } from "./dashboard-v2-source.ts";
@@ -49,7 +51,7 @@ export function renderServiceWorker(swTemplate: Buffer | string, shellInputs: re
 
 export async function startPlatformDashboard({
   socketPath, port = 0, listenHost = "127.0.0.1", readOnly = false, publicUrl, tokenFile, cfAccess, hayekAccess,
-  hayekServiceTokenCommonName, allowedDecisionOrigins = [], ownerLogDbPath, ownerLogOptions = {},
+  hayekServiceTokenCommonName, allowedDecisionOrigins = [], ownerLogDbPath, ownerLogPostgres, ownerLogOptions = {},
   reviewDir = join(dirname(resolve(socketPath)), "review"), duties,
 }: {
   socketPath: string;
@@ -64,6 +66,7 @@ export async function startPlatformDashboard({
   allowedDecisionOrigins?: readonly string[];
   reviewDir?: string;
   ownerLogDbPath?: string;
+  ownerLogPostgres?: { postgres: Sql; policy: ServerWritePolicyConfig };
   ownerLogOptions?: SemonOwnerLogOptions;
   duties?: {
     service: ReturnType<typeof managedDuties>;
@@ -80,6 +83,10 @@ export async function startPlatformDashboard({
     throw new Error("Managed duties require scoped Access reviewers and a separate target audience");
   }
   const verifyTarget = duties && cloudflareAccessVerifier(duties.target.access);
+  if (ownerLogPostgres && (ownerLogDbPath !== undefined || !cfAccess || !ownerLogPostgres.policy.ownerSub ||
+      ownerLogPostgres.policy.ownerEmails.length !== 1)) {
+    throw new Error("PostgreSQL owner log requires Access, a pinned owner and no SQLite database");
+  }
   if (isIP(listenHost) === 0) throw new Error("Dashboard listen host must be an IP address");
   if (readOnly && hayekAccess !== undefined) throw new Error("Dashboard read-only mode does not support Hayek Access");
   if (tokenFile !== undefined && publicUrl === undefined) {
@@ -233,12 +240,12 @@ export async function startPlatformDashboard({
   }
   let ownerLogStore: PlatformStore | undefined;
   // Keep verified browser requests off the operator socket so it cannot accept private calls.
-  const ownerLog = createOwnerLogHandler(ownerLogOptions, () => {
+  const ownerLog = createOwnerLogHandler(ownerLogOptions, ownerLogPostgres ?? (() => {
     if (ownerLogStore !== undefined) return ownerLogStore;
     if (ownerLogDbPath === undefined || !lstatSync(ownerLogDbPath).isFile()) throw new Error("Owner-log database unavailable");
     ownerLogStore = PlatformStore.open(ownerLogDbPath);
     return ownerLogStore;
-  });
+  }));
   const server = createServer(async (incoming, outgoing) => {
     outgoing.setHeader("Cache-Control", "no-store");
     outgoing.setHeader("Referrer-Policy", "no-referrer");
@@ -320,7 +327,17 @@ export async function startPlatformDashboard({
           (incoming.headersDistinct.origin?.length ?? 0) > 1 || !trusted(host, origin)) {
         return ownerLogError(outgoing, 403, "forbidden");
       }
+      let verifiedOwner: VerifiedDecisionOwner | undefined;
+      if (ownerLogPostgres) {
+        if (!access.sub) return ownerLogError(outgoing, 403, "forbidden");
+        try {
+          verifiedOwner = verifyDecisionOwner({ email: access.email, sub: access.sub }, ownerLogPostgres.policy);
+        } catch {
+          return ownerLogError(outgoing, 403, "forbidden");
+        }
+      }
       return ownerLog(incoming, outgoing, path, {
+        ...(verifiedOwner ? { verifiedOwner } : {}),
         surface: "dashboard", sameOrigin: origin !== undefined && origin === publicOrigin?.origin, readOnly,
         readBody: async () => {
           const raw = await readWriteBody(incoming);
