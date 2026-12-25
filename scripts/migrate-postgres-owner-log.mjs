@@ -1,11 +1,11 @@
 import { pathToFileURL } from "node:url";
 import postgres from "postgres";
 
+import { sourceSchemaVersion } from "./migrate-postgres-inbox.mjs";
 import { requireIsolatedRuntime } from "./postgres-runtime-role.mjs";
 import { ImportError } from "./postgres-snapshot.mjs";
 import { readDsn } from "../src/platform/postgres/dsn.ts";
 
-const sourceSchemaVersion = 60;
 const schemaFile = new URL("../src/platform/postgres/owner-log.sql", import.meta.url);
 const snapshotHash = /^[0-9a-f]{64}$/;
 

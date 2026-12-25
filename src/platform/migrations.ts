@@ -1584,6 +1584,28 @@ ${operatorAuditIndexesAndTriggers}
       FOREIGN KEY (source, condition_key) REFERENCES alert_condition (source, condition_key) ON DELETE CASCADE
     ) STRICT, WITHOUT ROWID;
   `,
+  (db: DatabaseSync) => {
+    const oldCheck = "CHECK (role IN ('chief_pm', 'coordinator', 'lane', 'observer'))";
+    const newCheck = "CHECK (role IN ('chief_pm', 'coordinator', 'lane', 'observer', 'memory'))";
+    const { sql } = db.prepare("SELECT sql FROM sqlite_schema WHERE type = 'table' AND name = 'lane'").get() as { sql: string };
+    // An older binary can leave the widened check in place when rolling back the version marker.
+    if (sql.includes(newCheck)) return;
+    if (!sql.includes(oldCheck)) throw new Error("unexpected lane role constraint");
+    const schemaObjects = db.prepare(`SELECT sql FROM sqlite_schema
+      WHERE tbl_name = 'lane' AND type IN ('index', 'trigger') AND sql IS NOT NULL
+      ORDER BY rowid`).all();
+    const create = sql.replace(/^CREATE TABLE (?:"lane"|lane) /, "CREATE TABLE lane_next ").replace(oldCheck, newCheck);
+    const columns = `rowid, id, slug, name, status, owner_agent_id, priority_rank, created_at, updated_at,
+      owner_host, owner_env_id, owner_thread_id, role, parked_reason, project_paths_json, repositories_json,
+      silent_threshold_hours, owner_harness, lane_group`;
+    db.exec(`
+      ${create};
+      INSERT INTO lane_next (${columns}) SELECT ${columns} FROM lane;
+      DROP TABLE lane;
+      ALTER TABLE lane_next RENAME TO lane;
+    `);
+    for (const object of schemaObjects) db.exec(object["sql"] as string);
+  },
 ];
 
 export const latestPlatformSchemaVersion = migrations.length;

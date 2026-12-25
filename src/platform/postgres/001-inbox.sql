@@ -12,7 +12,7 @@ CREATE TABLE ostrom.lane (
   owner_host text,
   owner_env_id text,
   owner_thread_id text,
-  role text NOT NULL DEFAULT 'lane' CHECK (role IN ('chief_pm', 'coordinator', 'lane', 'observer')),
+  role text NOT NULL DEFAULT 'lane' CHECK (role IN ('chief_pm', 'coordinator', 'lane', 'observer', 'memory')),
   parked_reason text,
   project_paths_json text NOT NULL DEFAULT '[]' CHECK (project_paths_json IS JSON),
   repositories_json text NOT NULL DEFAULT '[]' CHECK (repositories_json IS JSON),

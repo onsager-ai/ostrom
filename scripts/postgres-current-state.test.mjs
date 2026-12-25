@@ -191,6 +191,24 @@ test("PostgreSQL application current state matches SQLite and reads independentl
   const baseline = await readCurrentState(sql, asOf);
   assert.deepEqual(baseline, expected);
 
+  await t.test("the v60 application upgrades its lane role check in place", async () => {
+    // Recreate the v60 check and history on an otherwise equivalent application schema.
+    await sql.begin(async (tx) => {
+      await tx`ALTER TABLE ostrom.lane
+        DROP CONSTRAINT lane_role_check,
+        ADD CONSTRAINT lane_role_check CHECK (role IN ('chief_pm', 'coordinator', 'lane', 'observer'))`;
+      await tx`DELETE FROM ostrom.platform_schema_version WHERE version = 61`;
+    });
+    const setRole = (role) => sql`UPDATE ostrom.lane SET role = ${role} WHERE slug = 'fixture-active' RETURNING role`;
+    await assert.rejects(setRole("memory"), { code: "23514", constraint_name: "lane_role_check" });
+    await sql.file(new URL("../src/platform/postgres/006-memory-lane-role.sql", import.meta.url));
+    assert.deepEqual(await readCurrentState(sql, asOf), baseline);
+    const [updated] = await setRole("memory");
+    assert.equal(updated.role, "memory");
+    await assert.rejects(setRole("worker"), { code: "23514", constraint_name: "lane_role_check" });
+    await setRole("lane");
+  });
+
   await sql`UPDATE ostrom_shadow.run SET failure_count = 4 WHERE id = 'active-run'`;
   assert.notEqual((await readPostgresCurrentState(sql, asOf)).revision, expected.revision);
   assert.deepEqual(await readCurrentState(sql, asOf), expected);
