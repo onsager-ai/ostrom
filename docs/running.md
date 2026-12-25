@@ -86,6 +86,26 @@ can still take effect.
 Review pending deliveries and reconcile any uncertain prior attempts before clearing the setting
 and restarting. Normal startup can process the backlog immediately.
 
+#### Restarting with SQLite change capture
+
+During a private comparison keep the pinned SQLite writer and dashboard on
+this hold-aware release. The separate PostgreSQL tools have their own
+release and dependencies. Never use their checkout to restart the writer.
+
+Drain requests and close all writer connections before installing capture.
+Include the dashboard, which opens its own connection to the owner log
+on demand, and any direct `--db` clients. Verify the dashboard's
+`--owner-log-db` and the daemon's database resolve to the intended file.
+Keep dependent jobs, OAuth and registry updates paused during maintenance.
+
+After the operator verifies the capture position, reopen the writer with
+the existing hold and collector settings. Each new `PlatformStore.open`
+enables recursive triggers when `shadow_position` exists. Without that
+setting SQLite can omit the delete event for a displaced row on replacement.
+Verify the hold log, authenticated health and capture continuity before
+allowing traffic. Never reinstall capture on a restart or replace the
+database file to stop comparison.
+
 #### Optional single-host observation during a hold
 
 Collection stays off unless the operator sets both `OSTROM_HELD_T3_HOST` to one exact

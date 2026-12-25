@@ -1458,6 +1458,11 @@ export class PlatformStore {
       db.exec("PRAGMA busy_timeout = 5000; PRAGMA foreign_keys = ON");
       if (isExternalInboxTrialDatabase(db)) throw new Error("Open the External-Agent Inbox trial through its dedicated store");
       db.exec("PRAGMA journal_mode = WAL");
+      // SQLite only fires DELETE triggers for rows displaced by REPLACE
+      // when this connection enables recursive triggers. Reapply on restart.
+      if (db.prepare("SELECT 1 FROM sqlite_schema WHERE type = 'table' AND name = 'shadow_position'").get()) {
+        db.exec("PRAGMA recursive_triggers = ON");
+      }
       migrate(db);
       db.exec(`CREATE INDEX IF NOT EXISTS run_health_latest
         ON run(agent_id, coalesce(started_at, completed_at, updated_at) DESC, id);
