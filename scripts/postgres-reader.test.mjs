@@ -557,6 +557,8 @@ test("standalone hosted PostgreSQL reader matches SQLite and exposes only authen
         assert.deepEqual(fields("decision_follow_up_goal"), ["decision_id", "goal_id"]);
       };
       await checkStorage();
+      const runIds = async () => (await sql`SELECT id FROM ostrom_shadow.run ORDER BY id`).map(row => row.id);
+      assert.deepEqual(await runIds(), ["fixture-active"]);
       const manifest = writeFixtureManifest(snapshotPath);
       const client = join(dir, "probe.token");
       const probe = (httpUrl, bearer = token) => {
@@ -618,6 +620,14 @@ test("standalone hosted PostgreSQL reader matches SQLite and exposes only authen
       const after = run();
       assert.equal(after.status, 0);
       assert.equal(after.report.attempts[0].shadow, 1);
+      source.exec(`UPDATE run SET status = 'completed', completed_at = updated_at WHERE id = 'fixture-active'`);
+      await syncShadowProjection(source, sql);
+      assert.deepEqual(await runIds(), []);
+      assert.equal(run().status, 0);
+      source.exec(`UPDATE run SET status = 'running', completed_at = NULL WHERE id = 'fixture-completed'`);
+      await syncShadowProjection(source, sql);
+      assert.deepEqual(await runIds(), ["fixture-completed"]);
+      assert.equal(run().status, 0);
       await sql`UPDATE ostrom_shadow.lane SET name = 'private-drift' WHERE slug = 'fixture-lane'`;
       const drift = run();
       assert.equal(drift.status, 1);

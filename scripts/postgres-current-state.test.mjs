@@ -332,6 +332,10 @@ test("tracked shadow applies whole committed prefixes and refuses forks, gaps an
   imported = true;
   await assert.rejects(migratePostgresCurrentState(sql), /manifest-bound shadow/);
   assert.deepEqual(await sync(), { applied: 0, sequence: 1 });
+  const [worker] = await sql`SELECT * FROM ostrom_shadow.agent WHERE id = 'fixture-worker'`;
+  assert.deepEqual(worker, { id: "fixture-worker", lane_id: null,
+    delegation_json: JSON.stringify({ parentRef: "fixture-env/fixture-thread" }) });
+  assert.equal((await parity()).ok, true);
 
   source.exec(`BEGIN;
     UPDATE run SET failure_count = 99;
@@ -357,7 +361,7 @@ test("tracked shadow applies whole committed prefixes and refuses forks, gaps an
   const [before] = await sql`SELECT seq::int, (SELECT count(*)::int FROM ostrom_shadow.run) AS runs,
     EXISTS (SELECT 1 FROM ostrom_shadow.agent WHERE id = 'next-worker') AS parent
     FROM ostrom_shadow.shadow_position`;
-  assert.deepEqual({ ...before }, { seq: 1, runs: 2, parent: false });
+  assert.deepEqual({ ...before }, { seq: 1, runs: 1, parent: false });
   await sql`ALTER TABLE ostrom_shadow.lane DROP CONSTRAINT fail_batch`;
   assert.deepEqual(await sync(), { applied: 6, sequence: 7 });
   assert.deepEqual(await sync(), { applied: 0, sequence: 7 });
@@ -365,8 +369,8 @@ test("tracked shadow applies whole committed prefixes and refuses forks, gaps an
     JOIN ostrom_shadow.agent a ON a.id = r.agent_id WHERE a.id = 'next-worker'`;
   assert.deepEqual(linked.map(row => row.id), ["renamed"]);
   assert.equal((await parity()).ok, true);
-  const [outbox] = await sql`SELECT __sqlite_rowid::int AS id FROM ostrom_shadow.decision_outbox`;
-  assert.equal(outbox.id, source.prepare("SELECT rowid FROM decision_outbox").get().rowid);
+  const [outbox] = await sql`SELECT * FROM ostrom_shadow.decision_outbox`;
+  assert.deepEqual(outbox, { ...source.prepare("SELECT audit_id, delivery_status FROM decision_outbox").get() });
 
   const restored = new DatabaseSync(fork);
   try {

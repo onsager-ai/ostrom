@@ -94,7 +94,9 @@ function groupCheckpoints(rows: LaneCheckpoint[]): CurrentCheckpointSet[] {
   return [...byLane.values()].sort((a, b) => a.laneSlug.localeCompare(b.laneSlug));
 }
 
-function laneForRun(run: Run, agents: Map<string, Agent>): Lane["id"] | null {
+type AgentLane = Pick<Agent, "id" | "laneId">;
+
+function laneForRun(run: Run, agents: Map<string, AgentLane>): Lane["id"] | null {
   return run.laneId ?? agents.get(run.agentId)?.laneId ?? null;
 }
 
@@ -110,7 +112,7 @@ export function readCurrentStateAudit(store: PlatformStore, now = new Date()): C
 
 type CurrentStateInputs = {
   lanes: Lane[];
-  agents: Agent[];
+  agents: AgentLane[];
   runs: Run[];
   decisions: Decision[];
   checkpoints: LaneCheckpoint[];

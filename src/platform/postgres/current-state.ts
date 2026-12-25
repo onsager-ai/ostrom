@@ -5,13 +5,13 @@ import type { CurrentStateAudit } from "../current-state.ts";
 import { decisionColumns, decisionFromRow } from "../decisions-store.ts";
 import { latestPlatformSchemaVersion } from "../migrations.ts";
 import {
-  agentColumns, agentFromRow, checkpointColumns, checkpointFromRow, laneColumns, laneFromRow,
+  checkpointColumns, checkpointFromRow, laneColumns, laneFromRow,
   liveRunStatuses, runColumns, runFromRow,
 } from "../store.ts";
 
 type PgInteger = string | number | bigint;
 type LaneRow = Omit<Parameters<typeof laneFromRow>[0], "priorityRank"> & { priorityRank: PgInteger };
-type AgentRow = Parameters<typeof agentFromRow>[0];
+type AgentRow = { id: string; laneId: string | null };
 type RunRow = Omit<Parameters<typeof runFromRow>[0], "failureCount"> & { failureCount: PgInteger };
 type DecisionRow = Parameters<typeof decisionFromRow>[0];
 type CheckpointRow = Parameters<typeof checkpointFromRow>[0];
@@ -65,7 +65,7 @@ export async function projectPostgresCurrentState(
   const { lanes, agents, runs, checkpoints } = await readCurrentStateRows(tx, schema, null);
   return projectCurrentState({
     lanes: lanes.map((row) => laneFromRow({ ...row, priorityRank: safeInteger(row.priorityRank) })),
-    agents: agents.map(agentFromRow),
+    agents,
     runs: runs.map((row) => runFromRow({ ...row, failureCount: safeInteger(row.failureCount) })),
     decisions: decisions.map(decisionFromRow),
     checkpoints: checkpoints.map(checkpointFromRow),
@@ -86,7 +86,7 @@ async function readCurrentStateRows(tx: TransactionSql, schema: "ostrom" | "ostr
   )`;
   const lanes = await tx.unsafe<LaneRow[]>(`SELECT ${laneColumns} FROM ${schema}.lane
     ORDER BY priority_rank, slug COLLATE "C" LIMIT $1::bigint`, [limit]);
-  const agents = await tx.unsafe<AgentRow[]>(`SELECT ${agentColumns} FROM ${schema}.agent
+  const agents = await tx.unsafe<AgentRow[]>(`SELECT id, lane_id AS "laneId" FROM ${schema}.agent
     ORDER BY id COLLATE "C" LIMIT $1::bigint`, [limit]);
   const runs = await tx.unsafe<RunRow[]>(`SELECT ${runColumns("r.", resolvedRunLane)}
     FROM ${schema}.run r LEFT JOIN ${schema}.agent a ON a.id = r.agent_id

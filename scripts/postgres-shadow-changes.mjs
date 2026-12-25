@@ -1,13 +1,7 @@
 // Isolated rehearsal only. The service and migrations never install these triggers.
 import { PlatformStore } from "../src/platform/store.ts";
 import { latestPlatformSchemaVersion } from "../src/platform/migrations.ts";
-import { insertRows, rowBytes, snapshotColumns, snapshotRows } from "./import-postgres-shadow.mjs";
-
-const projectionKeys = new Map([
-  ["lane", "id"], ["agent", "id"], ["run", "id"], ["lane_checkpoints", "id"], ["goal", "id"],
-  ["decision", "id"], ["decision_audit", "audit_id"], ["decision_outbox", "audit_id"],
-  ["decision_follow_up_goal", "decision_id"],
-]);
+import { insertRows, projectionKeys, rowBytes, snapshotRows, trackedColumns } from "./import-postgres-shadow.mjs";
 
 export const projectionTables = [...projectionKeys.keys()];
 
@@ -187,10 +181,9 @@ function readChanges(db, previous) {
     const batches = [];
     for (const [table, ids] of keys) {
       const key = projectionKeys.get(table);
-      const columns = snapshotColumns(db, table);
-      const where = ` WHERE ${key} IN (SELECT value FROM json_each(?))`;
+      const columns = trackedColumns(db, table);
       const rows = [];
-      for (const row of snapshotRows(db, table, columns, decoder, where, [JSON.stringify([...ids])])) {
+      for (const row of snapshotRows(db, table, columns, decoder, { tracked: true, ids })) {
         bytes += rowBytes(row);
         if (bytes > 4 * 1024 * 1024) throw new CaptureError("backlog", "Shadow batch exceeds rehearsal limit");
         rows.push(row);

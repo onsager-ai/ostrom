@@ -127,10 +127,29 @@ tables behind current state. The position includes an epoch, sequence and
 random marker. Comparing the marker at the last applied sequence catches a
 restored writer that reused sequence numbers on a different history.
 
-The import keeps the checksum in `ostrom_shadow.shadow_baseline` for tracked
-snapshots. These shadows lack the frozen `import_source` required for promotion.
-Only the nine projection inputs advance. All other imported tables stay at
-the baseline. Use a fresh, verified, untracked backup for a full migration.
+For comparison, pass `--tracked` with `--manifest` to the importer. This
+refuses an untracked backup before connecting to PostgreSQL. A partial
+capture with only a journal or only a position also fails. A tracked snapshot
+always uses the limited projection, even if the flag is omitted.
+
+The initial copy and each sync use the same explicit columns for nine
+application tables. Only live runs are copied. Completing a run removes it
+on the next sync. Agent data contains only the ID, lane and parent reference.
+Audit rows contain just the decision and audit IDs, action and retraction
+link. Outbox rows carry only the audit ID and delivery status. The three
+other tables hold the schema version, capture position and baseline checksum.
+The change journal stays in SQLite. Reader access still exposes private
+business data including decision answers and checkpoint evidence. Keep the
+comparison database isolated from full imports and other workloads.
+
+A tracked shadow has `shadow_baseline` and lacks the `import_source` required
+for promotion. For recovery, use a fresh, verified, untracked backup in a
+separate database. A frozen import stages the exact SQLite allocation
+positions for both audit tables in `ostrom_shadow.sqlite_sequence`. These
+metadata rows are excluded from the reported application row count.
+Promotion preserves deleted audit positions, including empty tables, and
+refuses missing counters. Inbox and outbox order still comes from source
+rowids. Reimport older frozen snapshots before promoting audit data.
 
 Each sync reads through the committed tip in one SQLite snapshot. It refuses
 gaps, changed schemas or triggers, incompatible history, and batches over
