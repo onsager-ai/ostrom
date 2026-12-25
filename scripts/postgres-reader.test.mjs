@@ -115,6 +115,11 @@ function createSnapshot(path) {
       name: "Synthetic reader lane", ownerHost: "fixture-host", ownerEnvId: "fixture-env",
       ownerThreadId: "fixture-thread",
     });
+    const owner = { ownerHost: "fixture-host", ownerEnvId: "fixture-env" };
+    const chief = { thread: "setup-thread", environmentId: owner.ownerEnvId };
+    store.createLane({ ...owner, slug: "setup", name: "Setup", role: "chief_pm", ownerThreadId: chief.thread });
+    store.createLane({ ...owner, slug: "recipient", name: "Recipient", group: "background",
+      ownerThreadId: "recipient-thread" }, undefined, chief);
     store.upsertAgent({ id: "fixture-agent", laneId: lane.id, role: "worker", connectorKind: "t3",
       hostId: "fixture-host", externalRef: "fixture-env/fixture-agent-thread", label: "Synthetic worker", status: "idle" });
     const run = { agentId: "fixture-agent", connectorKind: "t3", hostId: "fixture-host" };
@@ -212,7 +217,7 @@ test("standalone hosted PostgreSQL reader matches SQLite and exposes only authen
 
     const snapshotPath = join(dir, "snapshot.sqlite");
     const expected = createSnapshot(snapshotPath);
-    assert.equal(expected.state.activeLaneCount, 1);
+    assert.equal(expected.state.activeLaneCount, 3);
     assert.equal(expected.state.currentCheckpointCount, 1);
     assert.equal(expected.ready.activeRuns, 1);
     assert.equal(expected.ready.pendingDecisions, 1);
@@ -277,7 +282,6 @@ test("standalone hosted PostgreSQL reader matches SQLite and exposes only authen
       await t.test("private reader image serves the restricted PostgreSQL fixture", async () => {
         const { checkReaderImage } = await import("./postgres-reader-image.mjs");
         await checkReaderImage({ dsnPath, tokensPath, token, wrongTenant, tenant, expected, asOf });
-        await checkReaderImage({ dsnPath: serviceDsnPath, tokensPath, token, wrongTenant, tenant, expected, asOf, profile: "service" });
       });
     }
 
@@ -352,6 +356,20 @@ test("standalone hosted PostgreSQL reader matches SQLite and exposes only authen
       assertRedacted(stdout + stderr, secrets, "Reader process output");
       assert.equal(stdout, line + "\n");
     });
+
+    if (process.env.READER_IMAGE_POSTGRES_ID) {
+      await t.test("packaged service deduplicates after restart and only the recipient can acknowledge", async () => {
+        const { checkReaderImage } = await import("./postgres-reader-image.mjs");
+        const sender = createHttpToken(tokensPath, "image-sender", "read,lane-write", { tenant, lane: "fixture-lane" }).token;
+        const recipient = createHttpToken(tokensPath, "image-recipient", "read,lane-write", { tenant, lane: "recipient" }).token;
+        secrets.push(sender, recipient);
+        await checkReaderImage({ dsnPath: serviceDsnPath, tokensPath, token, wrongTenant, tenant, expected, asOf,
+          profile: "service", inbox: { sender, recipient } });
+        assert.deepEqual(await readInboxCounts(), { messages: 1, counters: 1 });
+        const [row] = await sql`SELECT status, attempts::int, t3_receipt_id FROM ostrom.lane_inbox`;
+        assert.deepEqual(row, { status: "acked", attempts: 0, t3_receipt_id: null });
+      });
+    }
 
     await t.test("the service authenticates writes against a locked lane and persists across process restart", async (t) => {
       const entry = fileURLToPath(new URL("./serve-postgres-service.mjs", import.meta.url));
@@ -449,8 +467,9 @@ test("standalone hosted PostgreSQL reader matches SQLite and exposes only authen
         return response.json();
       };
       assert.deepEqual(await get("/v1/checkpoints?id=" + saved.id), { ...saved, pullRequestUrl: null });
-      assert.equal((await get("/v1/lanes"))[0].slug, "fixture-lane");
-      assert.equal((await get("/v1/current-state")).lanes[0].checkpoints[0].id, saved.id);
+      assert.deepEqual((await get("/v1/lanes")).map(lane => lane.slug).sort(), ["fixture-lane", "recipient", "setup"]);
+      const lanes = (await get("/v1/current-state")).lanes;
+      assert.equal(lanes.find(entry => entry.lane.slug === "fixture-lane").checkpoints[0].id, saved.id);
       restarted.child.kill("SIGTERM");
       assert.deepEqual(await beforeDeadline(restarted.closed, "restart shutdown"), [0, null]);
     });
