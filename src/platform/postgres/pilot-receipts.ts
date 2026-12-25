@@ -21,6 +21,32 @@ interface PilotEnrollment extends PilotAuthor {
   isCurrent: () => boolean;
 }
 
+class PilotTimeout extends Error {}
+
+// A pooled BEGIN may still start after the caller has stopped waiting.
+// Refuse that callback before it can touch any enrollment or receipt.
+async function pilotTransaction<T>(sql: Sql, run: (tx: TransactionSql) => Promise<T>) {
+  const started = performance.now();
+  const timeout = Promise.withResolvers<never>();
+  let expired = false;
+  const timer = setTimeout(() => {
+    expired = true;
+    timeout.reject(new PilotTimeout());
+  }, 1000);
+  try {
+    const transaction = sql.begin("ISOLATION LEVEL READ COMMITTED", async tx => {
+      clearTimeout(timer);
+      if (expired || performance.now() - started >= 1000) throw new PilotTimeout();
+      await tx`SET LOCAL lock_timeout = '1s'`;
+      await tx`SET LOCAL statement_timeout = '2s'`;
+      return run(tx);
+    });
+    return await Promise.race([transaction, timeout.promise]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 async function lockEnrollment(tx: TransactionSql, enrollment: PilotEnrollment, write: boolean) {
   const { lane, laneId, host, environmentId, threadId, generation } = enrollment;
   const denied = () => new PlatformForbiddenError("Pilot enrollment inactive");
@@ -118,8 +144,7 @@ export class PostgresCredentialPilot implements PilotAuthority {
   async enroll(lane: string, session: PilotSession) {
     const { host, environmentId, threadId } = session;
     validateCheckpointSenderIdentity(environmentId + "/" + threadId, environmentId);
-    const binding = await this.#sql.begin("ISOLATION LEVEL READ COMMITTED", async tx => {
-      await tx`SET LOCAL lock_timeout = '1s'`;
+    const binding = await pilotTransaction(this.#sql, async tx => {
       const [row] = await tx<{ id: string; generation: string }[]>`
         SELECT id, (SELECT coalesce(max(generation), 0) FROM ostrom.lane_owner_history
           WHERE lane_id = l.id)::text AS generation FROM ostrom.lane l WHERE slug = ${lane} FOR SHARE`;
@@ -156,10 +181,10 @@ export class PostgresCredentialPilot implements PilotAuthority {
     const b = this.#keys.get(key);
     if (!b || b.host !== pair.host || b.credentialId !== pair.credentialId) return denied("enrollment_inactive");
     const isCurrent = () => this.#keys.get(key) === b && stillPaired();
+    const commitDeadline = performance.now() + 4000;
     let readyToCommit = false;
     try {
-      return await this.#sql.begin("ISOLATION LEVEL READ COMMITTED", async (tx): Promise<PilotResult> => {
-        await tx`SET LOCAL lock_timeout = '1s'`;
+      return await pilotTransaction(this.#sql, async (tx): Promise<PilotResult> => {
         const owner = await lockEnrollment(tx, { ...b, isCurrent }, false);
         const op = planPilotCall(b, owner, name, args);
         if ("exitCode" in op) return op;
@@ -168,6 +193,7 @@ export class PostgresCredentialPilot implements PilotAuthority {
           // Revoke or expire during a uniqueness wait and the transaction rolls
           // back. Once this check succeeds the write is ordered before revocation.
           if (!isCurrent()) throw new PlatformForbiddenError("Enrollment inactive");
+          if (performance.now() >= commitDeadline) throw new PilotTimeout();
           readyToCommit = true;
           return pilotWritten(b.lane, receipt);
         }
@@ -192,7 +218,7 @@ export class PostgresCredentialPilot implements PilotAuthority {
         return { exitCode: 6, error_code: "idempotency_conflict", idempotency_key: args.idempotency_key };
       }
       if (error instanceof PlatformValidationError) return { exitCode: 2, error_code: "validation_error" };
-      const busy = error instanceof Error && "code" in error && error.code === "55P03";
+      const busy = error instanceof PilotTimeout || (error instanceof Error && "code" in error && error.code === "55P03");
       return { exitCode: 4, error_code: busy ? "storage_busy" : "storage_unavailable" };
     }
   }

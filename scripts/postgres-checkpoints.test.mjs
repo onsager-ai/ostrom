@@ -376,6 +376,28 @@ async function exerciseHttps(t, sql, other) {
   assert.equal((await callPilotHttps(next, "whoami", {})).can_write, false);
   await sql`UPDATE ostrom.lane SET status = 'active' WHERE id = 'active'`;
 
+  // Hold the pool's sole connection until the HTTP client receives a definite
+  // refusal. A queued BEGIN can still start once this transaction releases it.
+  await sql.begin(async tx => {
+    await tx`SELECT 1`;
+    const queued = await write(next, { idempotency_key: "queued" });
+    assert.equal(queued.exitCode, 4);
+    assert.equal(queued.write_state, "not_written");
+  });
+  assert.deepEqual((await callPilotHttps(next, "checkpoint_list", { idempotency_key: "queued" })).checkpoints, []);
+
+  await sql`CREATE FUNCTION ostrom.delay_pilot_insert() RETURNS trigger LANGUAGE plpgsql AS $$
+    BEGIN
+      PERFORM pg_sleep(6);
+      RETURN NEW;
+    END;
+  $$`;
+  await sql`CREATE TRIGGER slow_pilot BEFORE INSERT ON ostrom.pilot_status_receipts
+    FOR EACH ROW WHEN (NEW.idempotency_key = 'slow') EXECUTE FUNCTION ostrom.delay_pilot_insert()`;
+  const slow = await write(next, { idempotency_key: "slow" });
+  assert.equal(slow.exitCode, 4);
+  assert.equal(slow.write_state, "not_written");
+
   const [{ pid }] = await sql`SELECT pg_backend_pid() AS pid`;
   const binding = (await callPilotHttps(next, "whoami", {})).binding_id;
   let pending;
@@ -397,7 +419,13 @@ async function exerciseHttps(t, sql, other) {
     pilot.revoke(binding);
   });
   assert.equal((await pending).denial_reason, "enrollment_inactive");
+  const transient = await enroll();
+  await sql`UPDATE ostrom.agent SET status = 'offline' WHERE lane_id = 'active'`;
+  assert.equal((await write(transient)).denial_reason, "enrollment_inactive");
+  await sql`UPDATE ostrom.agent SET status = 'idle' WHERE lane_id = 'active'`;
+  assert.equal((await write(transient)).denial_reason, "enrollment_inactive");
+  assert.equal((await write(await enroll())).replayed, true);
   const [row] = await sql`SELECT count(*)::int AS n FROM ostrom.pilot_status_receipts
-    WHERE idempotency_key IN ('busy', 'revoked')`;
+    WHERE idempotency_key IN ('busy', 'revoked', 'queued', 'slow')`;
   assert.equal(row.n, 0);
 }
