@@ -1,13 +1,41 @@
-import type { Sql } from "postgres";
+import type { Sql, TransactionSql } from "postgres";
 
 import { liveRunStatuses, type PlatformReadiness } from "../store.ts";
 import { checkCurrentStateDependencies, readPlatformSchemaVersion } from "./current-state.ts";
 
-export function readReadiness(sql: Sql): Promise<PlatformReadiness> {
+export async function requireSnapshotBinding(tx: TransactionSql) {
+  const [source] = await tx`SELECT count(*) = 1 AND bool_and(snapshot_sha256 ~ '^[a-f0-9]{64}$') AS valid
+    FROM ostrom.import_source`;
+  if (!source?.valid) throw new Error("Service requires a manifest-bound snapshot");
+}
+
+export function readReadiness(sql: Sql, profile: "reader" | "service" = "reader"): Promise<PlatformReadiness> {
   return sql.begin("isolation level repeatable read read only", async (tx) => {
     await tx`SET LOCAL search_path = pg_catalog`;
     const schemaVersion = await readPlatformSchemaVersion(tx);
     await checkCurrentStateDependencies(tx);
+    if (profile === "service") {
+      await requireSnapshotBinding(tx);
+      const [writer] = await tx`
+        SELECT NOT pg_is_in_recovery() AND current_setting('default_transaction_read_only') = 'off'
+          AND has_table_privilege('ostrom.lane_inbox', 'SELECT')
+          AND has_table_privilege('ostrom.lane_inbox_seq', 'SELECT')
+          AND has_table_privilege('ostrom.capability_write_audit', 'SELECT')
+          AND has_table_privilege('ostrom.lane_owner_history', 'SELECT')
+          AND has_table_privilege('ostrom.roster_meta', 'SELECT')
+          AND has_table_privilege('ostrom.decision_audit', 'SELECT')
+          AND has_table_privilege('ostrom.decision_outbox', 'SELECT')
+          AND has_table_privilege('ostrom.t3_pending_wait', 'SELECT')
+          AND has_table_privilege('ostrom.lane_checkpoints', 'INSERT')
+          AND has_table_privilege('ostrom.capability_write_audit', 'INSERT')
+          AND has_table_privilege('ostrom.lane_inbox', 'INSERT')
+          AND has_table_privilege('ostrom.lane_inbox', 'UPDATE')
+          AND has_table_privilege('ostrom.lane_inbox_seq', 'INSERT')
+          AND has_table_privilege('ostrom.lane_inbox_seq', 'UPDATE')
+          AND has_any_column_privilege('ostrom.lane', 'UPDATE')
+          AND has_any_column_privilege('ostrom.agent', 'UPDATE') AS ready`;
+      if (!writer?.ready) throw new Error("Service requires a writable PostgreSQL role");
+    }
     const [counts] = await tx<{ activeRuns: string; pendingDecisions: string; openAlerts: string }[]>`
       SELECT
         (SELECT count(*) FROM ostrom.run

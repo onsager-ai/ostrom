@@ -1,0 +1,20 @@
+# Private PostgreSQL API. Supply app, region and OSTROM_TENANT_ID at deployment.
+kill_signal = "SIGTERM"
+kill_timeout = "15s"
+
+[build]
+  dockerfile = "deploy/postgres-reader.Dockerfile"
+
+[env]
+  OSTROM_DEPLOYMENT_MODE = "fly"
+
+[processes]
+  app = "node scripts/serve-postgres-service.mjs --http-listen fly-local-6pn:8080 --dsn-file /run/ostrom/service.url --http-tokens-file /run/ostrom/service-tokens.json"
+
+[[files]]
+  guest_path = "/root/ostrom-service/service.url"
+  secret_name = "OSTROM_SERVICE_DSN_B64"
+
+[[files]]
+  guest_path = "/root/ostrom-service/service-tokens.json"
+  secret_name = "OSTROM_SERVICE_TOKENS_B64"

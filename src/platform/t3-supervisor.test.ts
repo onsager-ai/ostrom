@@ -16,7 +16,7 @@ import { createServerWritePolicyConfig, verifyOwnerActor } from "./m4-write-poli
 import { evaluatePolicyAndHealth, readPlatformHealth } from "./policy-observer.ts";
 import { PlatformStore, t3AgentId } from "./store.ts";
 import type { T3ThreadSnapshot } from "./store.ts";
-import { reconcileT3HostOnce, T3HostSupervisor } from "./t3-supervisor.ts";
+import { readHeldT3Snapshot, reconcileT3HostOnce, T3HostSupervisor } from "./t3-supervisor.ts";
 
 const time = "2026-11-27T01:00:00.000Z";
 const later = "2026-11-27T01:01:00.000Z";
@@ -24,7 +24,7 @@ const prKey = { host: "forge.example", repository: "org/repo", number: 17 };
 
 type Rpc = { id: number; method: string; params: {
   name: string; cursor?: string; arguments: {
-    action?: string; requestId?: string; cursor?: number; threadId?: string;
+    action?: string; requestId?: string; cursor?: number; threadId?: string; environmentId?: string;
     allProjects?: boolean; includeSubagents?: boolean; limit?: number; settled?: boolean; statuses?: string[];
   };
 } };
@@ -46,9 +46,11 @@ async function mockHost(id: string, options: { deny?: number; polling?: boolean;
   let activity = 0;
   let environmentReads = 0;
   const listRequests: Rpc["params"]["arguments"][] = [];
+  const toolCalls: Rpc["params"][] = [];
   let requests = 0;
   let threadReads = 0;
   let recentRuns: FixtureRun[] | undefined;
+  let activeRunId: string | undefined;
   let threadReadFailure: "structured" | "text" | "transient" | undefined;
   let nextEnvironment: Promise<void> | undefined;
   let runStatus = "waiting";
@@ -98,12 +100,14 @@ async function mockHost(id: string, options: { deny?: number; polling?: boolean;
         polls.push({ cursor: rpc.params.cursor, at: performance.now(), name });
         result = { events: [], cursor: cursor(), truncated: truncated(rpc.params.cursor), hasMore: false, nextPollMs: 200 };
       } else {
+        toolCalls.push(rpc.params);
         let data: unknown;
         const latest = recentRuns?.[0];
         const settled = latest != null && latest.completedAt !== null;
         const thread = { threadId: "thread", title: id, status: latest?.status ?? runStatus,
           settled, latestRunId: latest?.runId ?? "run",
-          relationshipToParent: null, updatedAt: later, activeRunId: settled || runStatus === "completed" ? null : latest?.runId ?? "run",
+          relationshipToParent: null, updatedAt: later,
+          activeRunId: activeRunId ?? (settled || runStatus === "completed" ? null : latest?.runId ?? "run"),
           pendingRequestCount: pending.size };
         switch (name) {
           case "t3_environment_read":
@@ -188,12 +192,14 @@ async function mockHost(id: string, options: { deny?: number; polling?: boolean;
     get streamCount() { return streams.size; },
     get environmentReads() { return environmentReads; },
     listRequests,
+    toolCalls,
     get threadReads() { return threadReads; },
     get requests() { return requests; },
     polls,
     streamOpens,
     pending,
     setStatus: (status: string) => { runStatus = status; },
+    setActiveRunId: (value: string) => { activeRunId = value; },
     setPrState: (state: string) => { prState = state; },
     setRecentRuns: (runs: FixtureRun[]) => {
       recentRuns = runs;
@@ -235,6 +241,58 @@ function envelope(id: string) {
   return { id, occurredAt: later, projectId: null, threadId: "thread", parentThreadId: null,
     actor: { type: "agent" as const }, isSubagentChild: false };
 }
+
+test("held reconciliation reads active and known work without requesting historical threads or watches", async () => {
+  const mock = await mockHost("held");
+  try {
+    const client = new T3McpClient(mock.host, "fixture");
+    const host = mock.host;
+    const env = "env-held";
+    const work = { roster: new Set(["thread"]), open: new Map([["thread", new Set(["settling"])]]) };
+    const knownApprovals = async () => new Map([["approval", time]]);
+    await assert.rejects(readHeldT3Snapshot(client, host, "other", work, knownApprovals), /stored binding/);
+    assert.deepEqual(mock.toolCalls.map(({ name }) => name), ["t3_environment_read"]);
+    mock.toolCalls.length = 0;
+
+    mock.setRecentRuns([
+      { runId: "new", status: "waiting", startedAt: time, completedAt: null, model: "test" },
+      { runId: "settling", status: "completed", startedAt: time, completedAt: later, model: "test" },
+      { runId: "history", status: "failed", startedAt: time, completedAt: later, model: "test" },
+    ]);
+    mock.pending.set("question", "user_input");
+    mock.pending.set("approval", "approval");
+    const result = await readHeldT3Snapshot(client, host, env, work, knownApprovals);
+    assert.deepEqual(result.missingThreads, []);
+    assert.equal(result.snapshots.length, 1);
+    const snapshot = result.snapshots[0]!;
+    assert.deepEqual(snapshot.runs.map(({ externalRunRef, status }) => [externalRunRef, status]),
+      [["new", "waiting_approval"], ["settling", "completed"]]);
+    assert.deepEqual(snapshot.waits.map(({ requestId, kind }) => [requestId, kind]),
+      [["question", "user_input"], ["approval", "approval"]]);
+    assert.equal("prs" in snapshot, false);
+    assert.deepEqual(mock.toolCalls.map(({ name }) => name), [
+      "t3_environment_read", "t3_thread_list", "t3_thread_list", "t3_thread_read",
+      "t3_pending_request", "t3_pending_request",
+    ]);
+    assert(mock.toolCalls.slice(1).every(({ arguments: args }) => args.environmentId === env));
+    assert.deepEqual(mock.listRequests[0]?.statuses, ["preparing", "queued", "starting", "running", "waiting"]);
+    assert.deepEqual(mock.polls, []);
+    assert.deepEqual(mock.streamOpens, []);
+
+    mock.setRecentRuns([]);
+    mock.setActiveRunId("settling");
+    assert.equal((await readHeldT3Snapshot(client, host, env, work, knownApprovals)).snapshots[0]?.retainedRunId,
+      JSON.stringify([t3AgentId(host.id, env, "thread"), "settling"]));
+    mock.setStatus("idle");
+    mock.failThreadRead("structured");
+    assert.deepEqual(await readHeldT3Snapshot(client, host, env, work, knownApprovals),
+      { snapshots: [], missingThreads: ["thread"] });
+    mock.failThreadRead("transient");
+    await assert.rejects(readHeldT3Snapshot(client, host, env, work, knownApprovals), /HTTP 503/);
+  } finally {
+    await mock.close();
+  }
+});
 
 test("reconciles separate hosts, projects live milestones, and rebuilds after both gap signals", async () => {
   const [east, west] = await Promise.all([mockHost("east"), mockHost("west")]);

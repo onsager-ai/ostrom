@@ -4,6 +4,7 @@
 !deploy/reader-entrypoint.sh
 !scripts/postgres-dsn.mjs
 !scripts/serve-postgres-reader.mjs
+!scripts/serve-postgres-service.mjs
 
 # Runtime imports of the reader, including the shared API and store modules.
 !src/connectors/t3/mcp-client.ts
@@ -63,7 +64,16 @@
 !src/platform/owner-log-custody.ts
 !src/platform/policy-alert-routing.ts
 !src/platform/policy-observer.ts
+!src/platform/postgres/capability-audit.ts
+!src/platform/postgres/checkpoints.ts
 !src/platform/postgres/current-state.ts
+!src/platform/postgres/decision-reads.ts
+!src/platform/postgres/decisions.ts
+!src/platform/postgres/inbox.ts
+!src/platform/postgres/inbox-http.ts
+!src/platform/postgres/inbox-leases.ts
+!src/platform/postgres/lane-owner.ts
+!src/platform/postgres/operational-reads.ts
 !src/platform/postgres/reader.ts
 !src/platform/postgres/readiness.ts
 !src/platform/product-card-store.ts

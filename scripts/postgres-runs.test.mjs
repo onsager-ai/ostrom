@@ -11,7 +11,7 @@ import { readCurrentState } from "../src/platform/postgres/current-state.ts";
 import { linkRunSemonSession, upsertRun } from "../src/platform/postgres/runs.ts";
 import { applyHeldT3Snapshot, readHeldT3Work } from "../src/platform/postgres/t3.ts";
 import { t3AgentId, PlatformNotFoundError, PlatformStore, PlatformValidationError } from "../src/platform/store.ts";
-import { importPostgresShadow } from "./import-postgres-shadow.mjs";
+import { importFixtureSnapshot } from "./postgres-snapshot-fixture.mjs";
 import { migratePostgresCurrentState } from "./migrate-postgres-inbox.mjs";
 
 const testDsn = process.env.TEST_DATABASE_URL;
@@ -95,7 +95,7 @@ test("PostgreSQL run writes match SQLite and survive reconnect", {
     snapshot.close();
   }
   chmodSync(path, 0o600);
-  await importPostgresShadow(sql, path);
+  await importFixtureSnapshot(sql, path);
   shadowCreated = true;
   await migratePostgresCurrentState(sql);
   ostromCreated = true;

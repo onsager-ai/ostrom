@@ -13,7 +13,7 @@ import { readCurrentStateAudit } from "../src/platform/current-state.ts";
 import { createHttpToken } from "../src/platform/http-tokens.ts";
 import { formatPostgresReaderHttpUrl, resolvePostgresReaderListen } from "../src/platform/postgres/reader.ts";
 import { PlatformStore } from "../src/platform/store.ts";
-import { importPostgresShadow } from "./import-postgres-shadow.mjs";
+import { importFixtureSnapshot } from "./postgres-snapshot-fixture.mjs";
 
 const cli = fileURLToPath(new URL("./serve-postgres-reader.mjs", import.meta.url));
 const testDsn = process.env.TEST_DATABASE_URL;
@@ -160,8 +160,8 @@ async function beforeDeadline(promise, operation) {
   }
 }
 
-function startReader(t, args) {
-  const child = spawn(process.execPath, ["--no-warnings", cli, ...args], {
+function startReader(t, args, entry = cli) {
+  const child = spawn(process.execPath, ["--no-warnings", entry, ...args], {
     env: deployment, stdio: ["ignore", "pipe", "pipe"],
   });
   const closed = once(child, "close");
@@ -200,6 +200,8 @@ test("standalone hosted PostgreSQL reader matches SQLite and exposes only authen
   let shadowCreated = false;
   let schemaCreated = false;
   let roleCreated = false;
+  const serviceRole = "ostrom_service_test";
+  let serviceRoleCreated = false;
   try {
     const [database] = await sql`SELECT current_database() AS name,
       current_setting('server_version_num')::int / 10000 AS version,
@@ -216,7 +218,7 @@ test("standalone hosted PostgreSQL reader matches SQLite and exposes only authen
     assert.equal(expected.ready.pendingDecisions, 1);
     assert.equal(expected.ready.openAlerts, 1);
 
-    await importPostgresShadow(sql, snapshotPath);
+    await importFixtureSnapshot(sql, snapshotPath);
     shadowCreated = true;
     const importPath = join(dir, "import.url");
     writeFileSync(importPath, testDsn, { mode: 0o600 });
@@ -252,7 +254,20 @@ test("standalone hosted PostgreSQL reader matches SQLite and exposes only authen
     const wrongTenant = createHttpToken(tokensPath, "fixture-wrong-tenant", "read", { tenant: "other-fixture" }).token;
     const writeOnly = createHttpToken(tokensPath, "fixture-write-only", "lane-write", { tenant }).token;
     const readWrite = createHttpToken(tokensPath, "fixture-read-write", "read,lane-write", { tenant }).token;
-    const secrets = [readerDsn, readerPassword, token, unbound, wrongTenant, writeOnly, readWrite];
+    await sql`CREATE ROLE ${sql(serviceRole)} LOGIN PASSWORD 'fixture-service-dsn-password'`;
+    serviceRoleCreated = true;
+    await sql`GRANT ${sql(role)} TO ${sql(serviceRole)}`;
+    const serviceReads = ["lane_inbox", "lane_inbox_seq", "capability_write_audit", "lane_owner_history",
+      "roster_meta", "decision_audit", "decision_outbox", "t3_pending_wait", "import_source"];
+    for (const table of serviceReads) await sql`GRANT SELECT ON ostrom.${sql(table)} TO ${sql(serviceRole)}`;
+    await sql`GRANT INSERT ON ostrom.lane_checkpoints, ostrom.capability_write_audit TO ${sql(serviceRole)}`;
+    await sql`GRANT INSERT, UPDATE ON ostrom.lane_inbox, ostrom.lane_inbox_seq TO ${sql(serviceRole)}`;
+    await sql`GRANT UPDATE (updated_at) ON ostrom.lane, ostrom.agent TO ${sql(serviceRole)}`;
+    const serviceDsnPath = join(dir, "service.url");
+    url.username = serviceRole;
+    url.password = "fixture-service-dsn-password";
+    writeFileSync(serviceDsnPath, url.href + "\n", { mode: 0o600 });
+    const secrets = [url.href, url.password, readerDsn, readerPassword, token, unbound, wrongTenant, writeOnly, readWrite];
     const readInboxCounts = async () => (await sql`SELECT
       (SELECT count(*)::int FROM ostrom.lane_inbox) AS messages,
       (SELECT count(*)::int FROM ostrom.lane_inbox_seq) AS counters`)[0];
@@ -262,6 +277,7 @@ test("standalone hosted PostgreSQL reader matches SQLite and exposes only authen
       await t.test("private reader image serves the restricted PostgreSQL fixture", async () => {
         const { checkReaderImage } = await import("./postgres-reader-image.mjs");
         await checkReaderImage({ dsnPath, tokensPath, token, wrongTenant, tenant, expected, asOf });
+        await checkReaderImage({ dsnPath: serviceDsnPath, tokensPath, token, wrongTenant, tenant, expected, asOf, profile: "service" });
       });
     }
 
@@ -328,12 +344,115 @@ test("standalone hosted PostgreSQL reader matches SQLite and exposes only authen
         assert.equal((await expectJson(path, 503)).code, "platform_unavailable");
       }
       assert.deepEqual(await expectJson("/v1/health", 200), { ok: true });
+      await sql`INSERT INTO ostrom.platform_schema_version (version) VALUES (2)`;
 
       assert.equal(reader.child.kill("SIGTERM"), true);
       assert.deepEqual(await beforeDeadline(reader.closed, "SIGTERM shutdown"), [0, null]);
       const { stdout, stderr } = reader.output();
       assertRedacted(stdout + stderr, secrets, "Reader process output");
       assert.equal(stdout, line + "\n");
+    });
+
+    await t.test("the service authenticates writes against a locked lane and persists across process restart", async (t) => {
+      const entry = fileURLToPath(new URL("./serve-postgres-service.mjs", import.meta.url));
+      const writer = createHttpToken(tokensPath, "fixture-writer", "lane-write", { tenant, lane: "fixture-lane" }).token;
+      const foreign = createHttpToken(tokensPath, "fixture-foreign", "lane-write", { tenant: "other", lane: "fixture-lane" }).token;
+      const host = createHttpToken(tokensPath, "fixture-host-write", "lane-write", { tenant, ownerHost: "fixture-host" }).token;
+      const wrongRole = startReader(t, readerArgs(dsnPath, tokensPath), entry);
+      const wrongBase = JSON.parse(await beforeDeadline(wrongRole.started, "restricted role startup")).httpUrl;
+      const unavailable = await fetch(wrongBase + "/v1/ready", {
+        headers: { authorization: "Bearer " + token, connection: "close" }, signal: AbortSignal.timeout(5000),
+      });
+      assert.equal(unavailable.status, 503);
+      await unavailable.text();
+      wrongRole.child.kill("SIGTERM");
+      assert.deepEqual(await beforeDeadline(wrongRole.closed, "restricted role shutdown"), [0, null]);
+      const args = readerArgs(serviceDsnPath, tokensPath);
+      const service = startReader(t, args, entry);
+      const { httpUrl } = JSON.parse(await beforeDeadline(service.started, "service startup"));
+      const readiness = async () => {
+        const response = await fetch(httpUrl + "/v1/ready", {
+          headers: { authorization: "Bearer " + token, connection: "close" }, signal: AbortSignal.timeout(5000),
+        });
+        await response.text();
+        return response.status;
+      };
+      assert.equal(await readiness(), 200);
+      for (const table of serviceReads) {
+        await sql`REVOKE SELECT ON ostrom.${sql(table)} FROM ${sql(serviceRole)}`;
+        try {
+          assert.equal(await readiness(), 503, table);
+        } finally {
+          await sql`GRANT SELECT ON ostrom.${sql(table)} TO ${sql(serviceRole)}`;
+        }
+      }
+      assert.equal(await readiness(), 200);
+      const payload = { kind: "status", summary: "Hosted checkpoint", ownerLine: "Example service accepted the update." };
+      const post = async (bearer, body, status, route = "/v1/checkpoints/self") => {
+        const response = await fetch(httpUrl + route, {
+          method: "POST", headers: { authorization: "Bearer " + bearer, "content-type": "application/json",
+            "x-ostrom-caller-thread": "untrusted", connection: "close" },
+          body: typeof body === "string" ? body : JSON.stringify(body), signal: AbortSignal.timeout(5000),
+        });
+        const text = await response.text();
+        assertRedacted(text, [...secrets, writer, foreign, host], "write");
+        assert.equal(response.status, status, route);
+        return JSON.parse(text);
+      };
+      for (const bearer of [token, foreign, readWrite, host]) await post(bearer, payload, 403);
+      await post(writer, payload, 403, "/v1/lanes");
+      await post(writer, payload, 403, "/v1/decisions/example/decide");
+      await post(writer, "{", 400);
+      await post(writer, [], 400);
+      await post(writer, "x".repeat(1024 * 1024 + 1), 413);
+      const rejected = await sql`SELECT actor, error_code FROM ostrom.capability_write_audit
+        WHERE capability_id = 'CAP-23' AND outcome = 'failed' ORDER BY id`;
+      assert.deepEqual([...rejected], [
+        { actor: "fixture-read-write", error_code: "caller_identity_required" },
+        { actor: "fixture-host-write", error_code: "caller_identity_required" },
+        { actor: "fixture-writer", error_code: "invalid_request" },
+        { actor: "fixture-writer", error_code: "invalid_request" },
+        { actor: "fixture-writer", error_code: "payload_too_large" },
+      ]);
+      await post(writer, { ...payload, laneSlug: "other" }, 403);
+      await post(writer, { ...payload, callerThread: "untrusted" }, 403);
+      await post(writer, { ...payload, callerEnvironment: "fixture-env" }, 403);
+      await sql`UPDATE ostrom.lane SET status = 'paused' WHERE slug = 'fixture-lane'`;
+      await post(writer, payload, 403);
+      await sql`UPDATE ostrom.lane SET status = 'active' WHERE slug = 'fixture-lane'`;
+      const [source] = await sql`DELETE FROM ostrom.import_source RETURNING snapshot_sha256`;
+      try {
+        await post(writer, payload, 503);
+        assert.equal(await readiness(), 503);
+      } finally {
+        await sql`INSERT INTO ostrom.import_source VALUES (${source.snapshot_sha256})`;
+      }
+      await sql`INSERT INTO ostrom.lane_owner_history (id, lane_id, thread_id, moved_at, moved_by, generation)
+        SELECT 'fixture-move', id, 'previous-thread', updated_at, 'test', 7 FROM ostrom.lane WHERE slug = 'fixture-lane'`;
+      const saved = await post(writer, payload, 201);
+      assert.equal(saved.actorThread, "fixture-thread");
+      assert.equal(saved.laneSlug, "fixture-lane");
+      assert.equal((await sql`SELECT id FROM ostrom.lane_checkpoints WHERE summary = ${payload.summary}`).length, 1);
+      const [audit] = await sql`SELECT actor, outcome, identity_assurance, derived_owner_thread, owner_generation::text, identity_lane_id
+        FROM ostrom.capability_write_audit WHERE target_id = ${saved.id}`;
+      assert.deepEqual(audit, { actor: "fixture-writer", outcome: "succeeded", identity_assurance: "lane-token",
+        derived_owner_thread: "fixture-thread", owner_generation: "7", identity_lane_id: saved.laneId });
+      service.child.kill("SIGTERM");
+      assert.deepEqual(await beforeDeadline(service.closed, "service shutdown"), [0, null]);
+      const restarted = startReader(t, args, entry);
+      const base = JSON.parse(await beforeDeadline(restarted.started, "restart")).httpUrl;
+      const get = async (path) => {
+        const response = await fetch(base + path, {
+          headers: { authorization: "Bearer " + token, connection: "close" }, signal: AbortSignal.timeout(5000),
+        });
+        assert.equal(response.status, 200);
+        return response.json();
+      };
+      assert.deepEqual(await get("/v1/checkpoints?id=" + saved.id), { ...saved, pullRequestUrl: null });
+      assert.equal((await get("/v1/lanes"))[0].slug, "fixture-lane");
+      assert.equal((await get("/v1/current-state")).lanes[0].checkpoints[0].id, saved.id);
+      restarted.child.kill("SIGTERM");
+      assert.deepEqual(await beforeDeadline(restarted.closed, "restart shutdown"), [0, null]);
     });
   } finally {
     try {
@@ -343,6 +462,7 @@ test("standalone hosted PostgreSQL reader matches SQLite and exposes only authen
         try {
           if (shadowCreated) await sql`DROP SCHEMA ostrom_shadow CASCADE`;
         } finally {
+          if (serviceRoleCreated) await sql`DROP ROLE ${sql(serviceRole)}`;
           if (roleCreated) await sql`DROP ROLE ${sql(role)}`;
         }
       }

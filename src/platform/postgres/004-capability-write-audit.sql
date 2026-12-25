@@ -10,7 +10,15 @@ CREATE TABLE ostrom.capability_write_audit (
   error_code text,
   identity_status text,
   identity_key_id text,
-  identity_lane_id text
+  identity_lane_id text,
+  identity_assurance text,
+  derived_owner_thread text,
+  owner_generation bigint,
+  CHECK (
+    (identity_assurance IS NULL AND derived_owner_thread IS NULL AND owner_generation IS NULL)
+    OR (identity_assurance IS NOT DISTINCT FROM 'lane-token' AND identity_lane_id IS NOT NULL
+      AND derived_owner_thread IS NOT NULL AND owner_generation IS NOT NULL AND owner_generation >= 0)
+  )
 );
 CREATE INDEX capability_write_audit_by_time ON ostrom.capability_write_audit(occurred_at DESC, id DESC);
 

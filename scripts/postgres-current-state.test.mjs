@@ -12,7 +12,7 @@ import { readCurrentStateAudit } from "../src/platform/current-state.ts";
 import { createServerWritePolicyConfig, verifyDecisionOwner } from "../src/platform/m4-write-policy.ts";
 import { readCurrentState } from "../src/platform/postgres/current-state.ts";
 import { PlatformStore } from "../src/platform/store.ts";
-import { importPostgresShadow } from "./import-postgres-shadow.mjs";
+import { importFixtureSnapshot } from "./postgres-snapshot-fixture.mjs";
 import { migratePostgresCurrentState } from "./migrate-postgres-inbox.mjs";
 import { comparePostgresCurrentState, readPostgresCurrentState } from "./postgres-current-state.mjs";
 
@@ -117,7 +117,7 @@ test("PostgreSQL shadow current-state read matches nonempty SQLite state and rej
 
   const [beforeImport] = await sql`SELECT to_regnamespace('ostrom_shadow') IS NULL AS absent`;
   assert.equal(beforeImport.absent, true, "A test schema already exists");
-  await importPostgresShadow(sql, snapshotPath);
+  await importFixtureSnapshot(sql, snapshotPath);
   imported = true;
 
   assert.deepEqual(await readPostgresCurrentState(sql, asOf), expected);
@@ -177,7 +177,7 @@ test("PostgreSQL application current state matches SQLite and reads independentl
   assert.equal(schemas.absent, true, "A test schema already exists");
   const expected = createSnapshot(snapshotPath);
   writeFileSync(dsnPath, testDsn + "\n", { mode: 0o600 });
-  await importPostgresShadow(sql, snapshotPath);
+  await importFixtureSnapshot(sql, snapshotPath);
   imported = true;
   // A matching shadow cannot substitute for a missing application schema.
   const missing = compareApplication();

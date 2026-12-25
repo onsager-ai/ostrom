@@ -63,7 +63,7 @@ Pass a single UTC instant for both sides of the comparison.
 
 ```sh
 node scripts/import-postgres-shadow.mjs \
-  --snapshot restored/platform.sqlite --dsn-file private/import.url
+  --snapshot restored/platform.sqlite --manifest backup/manifest.json --dsn-file private/import.url
 node scripts/postgres-current-state.mjs \
   --snapshot restored/platform.sqlite --dsn-file private/reader.url \
   --as-of 2026-12-22T00:00:00.000Z
@@ -146,7 +146,8 @@ disposable database. Use the import role, then switch back to the reader.
 node scripts/migrate-postgres-inbox.mjs --current-state --dsn-file private/import.url
 ```
 
-The command refuses to replace an existing application schema. One transaction
+The command requires a manifest-bound shadow and refuses to replace an
+existing application schema. It preserves the checksum in `ostrom.import_source`. One transaction
 loads 23 application tables, including the write audit and T3 state, plus the
 source migration history in `platform_schema_version`. Rebuild older rehearsal
 databases from a verified snapshot if they lack either history. The reader

@@ -3,12 +3,16 @@ import { createServer } from "node:http";
 import { isIPv6 } from "node:net";
 import type { Sql } from "postgres";
 
-import { PlatformApiError, reply, requireLoopbackHttpToken } from "../api.ts";
+import { apiError, PlatformApiError, reply, requestBody, requireLoopbackHttpToken } from "../api.ts";
 import { platformDeployment } from "../config.ts";
 import { PlatformValidationError } from "../errors.ts";
 import { loopbackAccess } from "../http-routes.ts";
 import { loadHttpTokens, parseHttpListen } from "../http-tokens.ts";
 import { formatPlatformMetrics, isoTimestamp } from "../store.ts";
+import { addBoundCheckpoint } from "./checkpoints.ts";
+import { isDecisionReadRoute, readDecisionRoute } from "./decision-reads.ts";
+import { dispatchPostgresInbox } from "./inbox-http.ts";
+import { readOperationalRoute } from "./operational-reads.ts";
 import { readCurrentState } from "./current-state.ts";
 import { readReadiness } from "./readiness.ts";
 
@@ -31,16 +35,27 @@ export function formatPostgresReaderHttpUrl(host: string, port: number): string 
   return `http://${isIPv6(host) ? `[${host}]` : host}:${port}`;
 }
 
-/** Serve the hosted rehearsal reads using the caller's PostgreSQL connection. */
-export async function startPostgresReader({
-  sql, httpListen, httpTokensFile, env = process.env, now = Date.now,
-}: {
+type ServiceOptions = {
   sql: Sql;
   httpListen: string;
   httpTokensFile: string;
   env?: NodeJS.ProcessEnv;
   now?: () => number;
-}): Promise<{ httpUrl: string; close(): Promise<void> }> {
+};
+
+export function startPostgresReader(options: ServiceOptions) {
+  return listen(options, "reader");
+}
+
+// Only the separate service entry point enables writes. Never infer this from a DSN or token.
+export function startPostgresService(options: ServiceOptions) {
+  return listen(options, "service");
+}
+
+async function listen(
+  { sql, httpListen, httpTokensFile, env = process.env, now = Date.now }: ServiceOptions,
+  profile: "reader" | "service",
+): Promise<{ httpUrl: string; close(): Promise<void> }> {
   const { mode, tenantId } = platformDeployment(env);
   if (mode !== "fly" || tenantId === undefined) {
     throw new Error("The PostgreSQL reader requires OSTROM_DEPLOYMENT_MODE=fly and OSTROM_TENANT_ID");
@@ -53,15 +68,36 @@ export async function startPostgresReader({
       const token = requireLoopbackHttpToken(tokens, request, response, tenantId);
       const path = request.url ?? "/";
       const route = path.split("?", 1)[0]!;
-      if (request.method !== "GET" || !readRoutes.has(route) || loopbackAccess(request.method, path) !== "read"
-        || !token.scopes.includes("read")) {
-        throw new PlatformApiError(403, "This token cannot access the route over loopback HTTP");
+      const method = request.method;
+      const access = loopbackAccess(method, path);
+      const denied = new PlatformApiError(403, "This token cannot access the route over loopback HTTP");
+      if (access === "socket-only" || !token.scopes.includes(access)) throw denied;
+      const query = new URLSearchParams(path.slice(route.length + 1));
+      if (profile === "service") {
+        if (method === "GET" && access === "read" && (route === "/v1/lanes" || route === "/v1/checkpoints")) {
+          return reply(response, 200, await readOperationalRoute(sql, route, query));
+        }
+        if (method === "GET" && access === "read" && isDecisionReadRoute(route)) {
+          return reply(response, 200, await readDecisionRoute(sql, route, query));
+        }
+        const write = method === "POST" && access === "lane-write";
+        if (write && route === "/v1/checkpoints/self") {
+          const result = await addBoundCheckpoint(sql, token, () => requestBody(request), new Date(now()).toISOString());
+          return reply(response, 201, result);
+        }
+        if ((method === "GET" && access === "read" && route === "/v1/messages") ||
+            (write && (route === "/v1/messages/send" || /^\/v1\/messages\/[^/]+\/ack$/.test(route)))) {
+          const result = await dispatchPostgresInbox(sql, method, route, query, token,
+            () => requestBody(request, route.endsWith("/ack")), now);
+          return reply(response, result.status, result.body);
+        }
       }
+      if (method !== "GET" || access !== "read" || !readRoutes.has(route)) throw denied;
       if (route === "/v1/health") return reply(response, 200, { ok: true });
 
       let asOf: string | null = null;
       if (route === "/v1/current-state") {
-        const value = new URLSearchParams(path.slice(route.length + 1)).get("asOf");
+        const value = query.get("asOf");
         if (value !== null) {
           try {
             asOf = isoTimestamp(value, "asOf");
@@ -77,7 +113,7 @@ export async function startPostgresReader({
           const state = await readCurrentState(sql, new Date(asOf ?? now()));
           return reply(response, 200, state);
         }
-        const readiness = await readReadiness(sql);
+        const readiness = await readReadiness(sql, profile);
         if (route === "/v1/metrics") {
           return reply(response, 200, Buffer.from(formatPlatformMetrics(readiness), "utf8"), {
             "content-type": "text/plain; version=0.0.4; charset=utf-8",
@@ -89,7 +125,11 @@ export async function startPostgresReader({
       }
     } catch (error) {
       response.setHeader("Connection", "close");
-      const failure = error instanceof PlatformApiError ? error : new PlatformApiError(500, "internal platform error");
+      const mapped = apiError(error);
+      // Never return connection details, SQL errors or fragments of invalid request bodies.
+      const failure = error instanceof SyntaxError ? new PlatformApiError(400, "Invalid JSON body")
+        : mapped.status >= 500 ? new PlatformApiError(503, "Platform storage is unavailable or its schema is not current")
+        : mapped;
       reply(response, failure.status, failure.payload());
     }
   });

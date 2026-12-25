@@ -5,6 +5,7 @@ import { assertGroupMessageAllowed, evaluateGroupMessagePolicy, isDelegatedWorke
 import { buildRosterSnapshot, laneColumns, laneFromRow } from "../store.ts";
 import { matchLaneInboxRetry, SYSTEM_DECISION_OUTBOX_SENDER_SLUG, validateLaneInboxMessage, validateSystemDecisionNotice } from "../lane-inbox.ts";
 import type { EnqueueLaneInboxInput, EnqueueLaneInboxResult, EnqueueSystemDecisionNoticeInput, LaneInboxMessage, ListLaneInboxFilter } from "../lane-inbox.ts";
+import { lockBoundOwner } from "./lane-owner.ts";
 import { inboxColumns } from "./inbox-leases.ts";
 
 type InboxLane = ReturnType<typeof laneFromRow>;
@@ -73,32 +74,36 @@ async function acknowledge(
 }
 
 export async function enqueueLaneInboxMessage(sql: Sql, input: EnqueueLaneInboxInput): Promise<EnqueueLaneInboxResult> {
+  return sql.begin("ISOLATION LEVEL READ COMMITTED", (tx) => enqueueLaneInboxMessageInTransaction(tx, input));
+}
+
+export async function enqueueLaneInboxMessageInTransaction(
+  tx: TransactionSql, input: EnqueueLaneInboxInput,
+): Promise<EnqueueLaneInboxResult> {
   const nowMs = input.nowMs ?? Date.now();
   const now = new Date(nowMs).toISOString();
   if (isDelegatedWorkerThread(input.callerThread)) throw new PlatformForbiddenError("Delegated workers cannot send lane inbox messages");
   const to = input.to.trim();
-  return sql.begin("ISOLATION LEVEL READ COMMITTED", async (tx) => {
-    const { lanes, snapshot } = await readEnqueueRoster(tx);
-    const target = lanes.find((lane) => lane.slug === to);
-    assertGroupMessageAllowed(evaluateGroupMessagePolicy({ snapshot, fetchedAtMs: nowMs,
-      channel: "ostrom_message_send", sender: { env: input.callerEnvironment, thread: input.callerThread },
-      target: { laneSlug: input.to }, kind: input.kind, reId: input.reId, eta: input.eta,
-      allowCorrelatedChiefStatusEta: true, nowMs,
-    }));
-    const message = validateLaneInboxMessage(input);
-    const sender = lanes.find((lane) => lane.status === "active" && lane.ownerEnvId === input.callerEnvironment && lane.ownerThreadId === input.callerThread);
-    if (!sender || !target) throw new PlatformNotFoundError("Enrolled sender or target lane not found");
+  const { lanes, snapshot } = await readEnqueueRoster(tx);
+  const target = lanes.find((lane) => lane.slug === to);
+  assertGroupMessageAllowed(evaluateGroupMessagePolicy({ snapshot, fetchedAtMs: nowMs,
+    channel: "ostrom_message_send", sender: { env: input.callerEnvironment, thread: input.callerThread },
+    target: { laneSlug: input.to }, kind: input.kind, reId: input.reId, eta: input.eta,
+    allowCorrelatedChiefStatusEta: true, nowMs,
+  }));
+  const message = validateLaneInboxMessage(input);
+  const sender = lanes.find((lane) => lane.status === "active" && lane.ownerEnvId === input.callerEnvironment && lane.ownerThreadId === input.callerThread);
+  if (!sender || !target) throw new PlatformNotFoundError("Enrolled sender or target lane not found");
 
-    const retry = await findRetry(tx, sender, message);
-    if (retry) return retry;
-    const [sequence] = await tx<{ next_seq: string }[]>`
-      INSERT INTO ostrom.lane_inbox_seq AS seq (lane_id, next_seq) VALUES (${sender.id}, 1)
-      ON CONFLICT (lane_id) DO UPDATE SET next_seq = seq.next_seq + 1
-      RETURNING next_seq::text`;
-    const result = await insertMessage(tx, sender, target, message, `${sender.slug}:${sequence!.next_seq}`, now);
-    if (message.reId !== null) await acknowledge(tx, sender.id, message.reId, now, true);
-    return result;
-  });
+  const retry = await findRetry(tx, sender, message);
+  if (retry) return retry;
+  const [sequence] = await tx<{ next_seq: string }[]>`
+    INSERT INTO ostrom.lane_inbox_seq AS seq (lane_id, next_seq) VALUES (${sender.id}, 1)
+    ON CONFLICT (lane_id) DO UPDATE SET next_seq = seq.next_seq + 1
+    RETURNING next_seq::text`;
+  const result = await insertMessage(tx, sender, target, message, `${sender.slug}:${sequence!.next_seq}`, now);
+  if (message.reId !== null) await acknowledge(tx, sender.id, message.reId, now, true);
+  return result;
 }
 
 async function enqueueSystemDecisionNoticeInTransaction(
@@ -144,27 +149,35 @@ function lockCallerLane(tx: TransactionSql, env: string, thread: string) {
 export async function ackLaneInboxMessage(
   sql: Sql, id: string, callerEnvironment: string, callerThread: string, now: string,
 ): Promise<LaneInboxMessage> {
-  if (isDelegatedWorkerThread(callerThread)) throw new PlatformForbiddenError("Delegated workers cannot acknowledge lane inbox messages");
-  return sql.begin(async (tx) => {
-    const [lane] = await lockCallerLane(tx, callerEnvironment, callerThread);
-    if (!lane) throw new PlatformForbiddenError("Caller is not an enrolled lane owner");
-    const [row] = await tx<LaneInboxMessage[]>`
-      SELECT ${tx.unsafe(inboxColumns)} FROM ostrom.lane_inbox
-      WHERE id = ${id} OR wb_msg_id = ${id}
-      ORDER BY (id = ${id}) DESC LIMIT 1 FOR UPDATE`;
-    if (!row) throw new PlatformNotFoundError("Inbox message not found");
-    if (row.targetLaneId !== lane.id) throw new PlatformForbiddenError("Inbox message belongs to another lane");
-    if (row.status === "dead") throw new PlatformConflictError("Dead inbox message cannot be acknowledged");
-    if (row.status === "acked") return row;
-    const [acked] = await acknowledge(tx, lane.id, row.id, now, false);
-    return acked!;
-  });
+  return sql.begin((tx) => ackLaneInboxMessageInTransaction(tx, id, callerEnvironment, callerThread, now));
 }
 
-export async function listLaneInboxMessages(sql: Sql, filter: ListLaneInboxFilter): Promise<LaneInboxMessage[]> {
+export async function ackLaneInboxMessageInTransaction(
+  tx: TransactionSql, id: string, callerEnvironment: string, callerThread: string, now: string,
+): Promise<LaneInboxMessage> {
+  if (isDelegatedWorkerThread(callerThread)) throw new PlatformForbiddenError("Delegated workers cannot acknowledge lane inbox messages");
+  const [lane] = await lockCallerLane(tx, callerEnvironment, callerThread);
+  if (!lane) throw new PlatformForbiddenError("Caller is not an enrolled lane owner");
+  if (id.includes("\0")) throw new PlatformNotFoundError("Inbox message not found");
+  const [row] = await tx<LaneInboxMessage[]>`
+    SELECT ${tx.unsafe(inboxColumns)} FROM ostrom.lane_inbox
+    WHERE id = ${id} OR wb_msg_id = ${id}
+    ORDER BY (id = ${id}) DESC LIMIT 1 FOR UPDATE`;
+  if (!row) throw new PlatformNotFoundError("Inbox message not found");
+  if (row.targetLaneId !== lane.id) throw new PlatformForbiddenError("Inbox message belongs to another lane");
+  if (row.status === "dead") throw new PlatformConflictError("Dead inbox message cannot be acknowledged");
+  if (row.status === "acked") return row;
+  const [acked] = await acknowledge(tx, lane.id, row.id, now, false);
+  return acked!;
+}
+
+export async function listLaneInboxMessages(
+  sql: Sql, filter: ListLaneInboxFilter, boundLaneSlug?: string,
+): Promise<LaneInboxMessage[]> {
   const limit = Math.min(200, Math.max(1, filter.limit ?? 50));
   const direction = filter.unread ? "ASC" : "DESC";
   const read = async (query: Sql | TransactionSql, lane: string | undefined): Promise<LaneInboxMessage[]> => {
+    if (lane?.includes("\0")) return [];
     const rows = await query<LaneInboxMessage[]>`
       SELECT ${query.unsafe(inboxColumns)} FROM ostrom.lane_inbox WHERE TRUE
         ${lane !== undefined ? query`AND target_lane_slug = ${lane}` : query``}
@@ -175,11 +188,13 @@ export async function listLaneInboxMessages(sql: Sql, filter: ListLaneInboxFilte
   };
   if (!filter.inbox) return read(sql, filter.lane || undefined);
   return sql.begin(async (tx) => {
-    if (isDelegatedWorkerThread(filter.callerThread)) throw new PlatformForbiddenError("Delegated workers cannot read the lane inbox");
-    const [caller] = await lockCallerLane(tx, filter.callerEnvironment ?? "", filter.callerThread ?? "");
-    if (!caller || (filter.lane !== undefined && filter.lane !== caller.slug)) {
+    const owner = boundLaneSlug === undefined ? undefined : await lockBoundOwner(tx, boundLaneSlug);
+    const thread = owner?.callerThread ?? filter.callerThread;
+    if (isDelegatedWorkerThread(thread)) throw new PlatformForbiddenError("Delegated workers cannot read the lane inbox");
+    const slug = boundLaneSlug ?? (await lockCallerLane(tx, filter.callerEnvironment ?? "", thread ?? ""))[0]?.slug;
+    if (!slug || (filter.lane !== undefined && filter.lane !== slug)) {
       throw new PlatformValidationError("Inbox identity or lane does not match authenticated caller");
     }
-    return read(tx, caller.slug);
+    return read(tx, slug);
   });
 }

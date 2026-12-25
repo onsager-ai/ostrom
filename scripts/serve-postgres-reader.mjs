@@ -2,10 +2,11 @@
 import { parseArgs } from "node:util";
 import postgres from "postgres";
 
-import { startPostgresReader } from "../src/platform/postgres/reader.ts";
+import { startPostgresReader, startPostgresService } from "../src/platform/postgres/reader.ts";
 import { readDsn } from "./postgres-dsn.mjs";
 
-async function main(argv) {
+export async function servePostgres(argv, profile) {
+  const service = profile === "service";
   let values;
   try {
     const parsed = parseArgs({ args: argv, tokens: true, options: {
@@ -19,7 +20,7 @@ async function main(argv) {
       throw new Error("Expected all three options exactly once");
     }
   } catch {
-    console.error("Usage: node scripts/serve-postgres-reader.mjs --dsn-file PATH --http-listen <127.0.0.1:PORT|[::1]:PORT|fly-local-6pn:8080> --http-tokens-file PATH");
+    console.error(`Usage: node scripts/serve-postgres-${profile}.mjs --dsn-file PATH --http-listen <127.0.0.1:PORT|[::1]:PORT|fly-local-6pn:8080> --http-tokens-file PATH`);
     process.exitCode = 2;
     return;
   }
@@ -28,7 +29,7 @@ async function main(argv) {
   let deadline;
   const startShutdownDeadline = () => {
     deadline ??= setTimeout(() => {
-      console.error("PostgreSQL reader shutdown timed out");
+      console.error(`PostgreSQL ${profile} shutdown timed out`);
       process.exit(1);
     }, 10_000);
   };
@@ -47,11 +48,12 @@ async function main(argv) {
     sql = postgres(dsn, {
       max: 2,
       connect_timeout: 5,
-      connection: { statement_timeout: "3000", default_transaction_read_only: "on" },
+      connection: { statement_timeout: "3000", ...(service ? { lock_timeout: "1000" } : { default_transaction_read_only: "on" }) },
       debug: false,
       onnotice: () => {},
     });
-    reader = await startPostgresReader({
+    const start = service ? startPostgresService : startPostgresReader;
+    reader = await start({
       sql,
       httpListen: values["http-listen"],
       httpTokensFile: values["http-tokens-file"],
@@ -60,7 +62,7 @@ async function main(argv) {
     console.log(JSON.stringify({ httpUrl: reader.httpUrl }));
     await stop.promise;
   } catch {
-    console.error("PostgreSQL reader failed to start");
+    console.error(`PostgreSQL ${profile} failed to start`);
     process.exitCode = 1;
   } finally {
     if (sql !== undefined) {
@@ -72,7 +74,7 @@ async function main(argv) {
           await sql.end({ timeout: 5 });
         }
       } catch {
-        console.error("PostgreSQL reader shutdown failed");
+        console.error(`PostgreSQL ${profile} shutdown failed`);
         process.exitCode = 1;
       }
     }
@@ -82,4 +84,4 @@ async function main(argv) {
   }
 }
 
-if (import.meta.main) await main(process.argv.slice(2));
+if (import.meta.main) await servePostgres(process.argv.slice(2), "reader");
