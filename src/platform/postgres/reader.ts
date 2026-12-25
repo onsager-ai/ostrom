@@ -3,7 +3,7 @@ import { createServer } from "node:http";
 import { isIPv6 } from "node:net";
 import type { Sql } from "postgres";
 
-import { apiError, PlatformApiError, reply, requestBody, requireLoopbackHttpToken, rosterSnapshotResponse } from "../api.ts";
+import { apiError, PlatformApiError, reply, requestBody, requireLoopbackHttpToken } from "../api.ts";
 import { platformDeployment } from "../config.ts";
 import { PlatformValidationError } from "../errors.ts";
 import { loopbackAccess } from "../http-routes.ts";
@@ -75,7 +75,7 @@ async function listen(
       const query = new URLSearchParams(path.slice(route.length + 1));
       if (profile === "service") {
         if (method === "GET" && access === "read" && route === "/v1/roster/snapshot") {
-          const result = rosterSnapshotResponse(await readRosterSnapshot(sql), request.headers["if-none-match"]);
+          const result = await readRosterSnapshot(sql, request.headers["if-none-match"]);
           return reply(response, result.status, result.body, result.headers);
         }
         if (method === "GET" && access === "read" && (route === "/v1/lanes" || route === "/v1/checkpoints")) {

@@ -347,6 +347,10 @@ function laneOwner({ ownerAgentId, ownerHost, ownerEnvId, ownerThreadId, ownerHa
   return { ownerAgentId: ownerAgentId ?? id, ownerHost, ownerEnvId, ownerThreadId, ownerHarness };
 }
 
+export function rosterSnapshotEtag(generation: number): string {
+  return `"ostrom-roster-v1-${generation}"`;
+}
+
 export function buildRosterSnapshot(
   { generation, as_of }: RosterMeta, entries: { lane: Lane; history: PreviousLaneThread[] }[],
 ): RosterSnapshot {
@@ -374,7 +378,7 @@ export function buildRosterSnapshot(
     body = serialize();
   }
   if (body.byteLength > 40_960) throw new Error("minimal roster snapshot exceeds 40,960 bytes");
-  return { etag: `"ostrom-roster-v1-${generation}"`, body };
+  return { etag: rosterSnapshotEtag(generation), body };
 }
 
 function rosterText(value: string, limit: number): string {

@@ -1,11 +1,14 @@
 import type { Sql } from "postgres";
 
-import { PlatformApiError } from "../api.ts";
+import { PlatformApiError, rosterSnapshotStatus } from "../api.ts";
 import { checkpointEvidenceFields, checkpointPr } from "../checkpoint-validation.ts";
 import { PlatformNotFoundError, PlatformValidationError } from "../errors.ts";
-import { requireSnapshotBinding } from "./readiness.ts";
-import { buildRosterSnapshot, checkpointColumns, checkpointFromRow, isoTimestamp, laneColumns, laneFromRow, pathIdentifier } from "../store.ts";
+import {
+  buildRosterSnapshot, checkpointColumns, checkpointFromRow, isoTimestamp, laneColumns, laneFromRow,
+  pathIdentifier, rosterSnapshotEtag,
+} from "../store.ts";
 import { checkpointKinds } from "../types.ts";
+import { requireSnapshotBinding } from "./readiness.ts";
 
 type LaneRow = Omit<Parameters<typeof laneFromRow>[0], "priorityRank"> & { priorityRank: string | number | bigint };
 type CheckpointRow = Parameters<typeof checkpointFromRow>[0];
@@ -33,7 +36,7 @@ function decodeLane(row: LaneRow) {
   return laneFromRow({ ...row, priorityRank });
 }
 
-export function readRosterSnapshot(sql: Sql) {
+export function readRosterSnapshot(sql: Sql, condition: string | undefined) {
   // The cache validator and every owner must describe the same roster generation.
   return sql.begin("isolation level repeatable read read only", async (tx) => {
     await tx`SET LOCAL search_path = pg_catalog`;
@@ -42,6 +45,9 @@ export function readRosterSnapshot(sql: Sql) {
       SELECT generation::text, as_of FROM ostrom.roster_meta WHERE id = 1`;
     const generation = Number(meta?.generation);
     if (!meta || !Number.isSafeInteger(generation) || generation < 1) throw new Error("Invalid roster generation");
+    const result = rosterSnapshotStatus(rosterSnapshotEtag(generation), condition);
+    if (result.status === 304) return { ...result, body: undefined };
+
     type Entry = LaneRow & { history: { env: string; thread: string; moved_at: string }[] };
     const rows = await tx<Entry[]>`
       SELECT ${tx.unsafe(laneColumns)}, array_to_json(ARRAY(
@@ -51,8 +57,9 @@ export function readRosterSnapshot(sql: Sql) {
         ORDER BY h.moved_at COLLATE "C" DESC, h.id COLLATE "C" DESC LIMIT 5
       )) AS history
       FROM ostrom.lane l ORDER BY l.slug COLLATE "C"`;
-    return buildRosterSnapshot({ generation, as_of: meta.as_of },
+    const { body } = buildRosterSnapshot({ generation, as_of: meta.as_of },
       rows.map(({ history, ...row }) => ({ lane: decodeLane(row), history })));
+    return { ...result, body };
   });
 }
 

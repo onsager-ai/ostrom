@@ -397,7 +397,21 @@ test("standalone hosted PostgreSQL reader matches SQLite and exposes only authen
       };
       const { etag } = expected.roster;
       assert.deepEqual(await get(token, null, 200), expected.roster);
-      assert.deepEqual(await get(token, '"old", W/' + etag, 304), { etag, body: Buffer.alloc(0) });
+      // A conditional hit only needs the import binding and generation. A miss must read history.
+      await sql`REVOKE SELECT ON ostrom.lane_owner_history FROM ${sql(serviceRole)}`;
+      try {
+        assert.deepEqual(await get(token, '"old", W/' + etag, 304), { etag, body: Buffer.alloc(0) });
+        assert.deepEqual(await get(token, "*", 304), { etag, body: Buffer.alloc(0) });
+        await get(token, '"old"', 503);
+      } finally {
+        await sql`GRANT SELECT ON ostrom.lane_owner_history TO ${sql(serviceRole)}`;
+      }
+      await sql`REVOKE SELECT ON ostrom.import_source FROM ${sql(serviceRole)}`;
+      try {
+        await get(token, etag, 503);
+      } finally {
+        await sql`GRANT SELECT ON ostrom.import_source TO ${sql(serviceRole)}`;
+      }
       for (const bearer of [null, unbound, wrongTenant, writeOnly]) {
         assert.equal((await get(bearer, "*", bearer ? 403 : 401)).etag, null);
       }
