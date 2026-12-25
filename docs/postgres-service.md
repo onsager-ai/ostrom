@@ -21,7 +21,7 @@ authentication and a matching tenant on every request.
   current state. Service readiness also checks for a writable database
   and privileges needed for service reads, row locks and writes. The hosted
   fixture grants a dedicated service login the reader role, SELECT on the
-  import binding, inbox, counters, owner history, roster metadata, audit,
+  import binding, inbox, counters, owner history, roster metadata, goals, audit,
   decision outbox and pending waits, INSERT on checkpoints and write audit,
   and INSERT and UPDATE on the inbox and counters. Column-level UPDATE on
   `lane.updated_at` and `agent.updated_at` permits row locks.
@@ -37,6 +37,13 @@ authentication and a matching tenant on every request.
   T3 listing, so each peer reports `source.status` as `unknown` and
   `ownerListed` as `null`. Verify availability separately before contacting
   a peer. Both the reader and comparison profiles deny this route.
+- The same read scope covers `GET /v1/lanes/checkin` and
+  `GET /v1/lanes/nudges` on the application service. Both use a single
+  database snapshot. Nudges only list candidates. Neither endpoint sends
+  messages. Host alerts and thread context require the existing monitoring
+  configuration. Without it, check-ins report an unconfigured alert source.
+  When completed goals tie on both week and update time, PostgreSQL uses
+  descending goal ID because the imported goals lack SQLite row numbers.
 - Checkpoint creation, message send and acknowledgement require a
   tenant-matched lane-write token bound to a lane. A host token plus a
   caller-supplied thread does not authorize a write. PostgreSQL holds

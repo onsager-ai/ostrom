@@ -26,6 +26,7 @@ export function readReadiness(sql: Sql, profile: "reader" | "service" = "reader"
           AND has_table_privilege('ostrom.decision_audit', 'SELECT')
           AND has_table_privilege('ostrom.decision_outbox', 'SELECT')
           AND has_table_privilege('ostrom.t3_pending_wait', 'SELECT')
+          AND has_table_privilege('ostrom.goal', 'SELECT')
           AND has_table_privilege('ostrom.lane_checkpoints', 'INSERT')
           AND has_table_privilege('ostrom.capability_write_audit', 'INSERT')
           AND has_table_privilege('ostrom.lane_inbox', 'INSERT')
