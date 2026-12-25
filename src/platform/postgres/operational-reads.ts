@@ -5,9 +5,11 @@ import { checkpointEvidenceFields, checkpointPr } from "../checkpoint-validation
 import { PlatformNotFoundError, PlatformValidationError } from "../errors.ts";
 import {
   buildRosterPeers, buildRosterSnapshot, checkpointColumns, checkpointFromRow, isoTimestamp, laneColumns, laneFromRow,
-  pathIdentifier, rosterSnapshotEtag,
+  buildLaneCheckin, liveRunStatuses, pathIdentifier, rosterSnapshotEtag, type LaneCheckinRequest,
 } from "../store.ts";
-import { checkpointKinds } from "../types.ts";
+import { isOwnerPageAlert } from "../policy-alert-routing.ts";
+import { resolvedRunLaneSql } from "./current-state.ts";
+import { checkpointKinds, type LaneCheckinEntry } from "../types.ts";
 import { requireSnapshotBinding } from "./readiness.ts";
 
 type LaneRow = Omit<Parameters<typeof laneFromRow>[0], "priorityRank"> & { priorityRank: string | number | bigint };
@@ -120,4 +122,52 @@ export async function readOperationalRoute(sql: Sql, route: string, query: URLSe
     return id === null ? readCheckpoints(sql, query) : readCheckpoint(sql, id, query.get("lane"));
   }
   throw new PlatformApiError(404, "route not found");
+}
+
+export function readLaneActivity(sql: Sql, options: LaneCheckinRequest) {
+  return sql.begin("isolation level repeatable read read only", async (tx) => {
+    await tx`SET LOCAL search_path = pg_catalog`;
+    await requireSnapshotBinding(tx);
+    const lanes = await readLanes(tx, null);
+    const owners = await tx<{ id: string; last_seen_at: string | null }[]>`
+      SELECT id, last_seen_at FROM ostrom.agent WHERE id IN (SELECT owner_agent_id FROM ostrom.lane)`;
+    const goals = await tx<(NonNullable<LaneCheckinEntry["goal"]> & { laneId: string; updatedAt: string })[]>`
+      SELECT DISTINCT ON (lane_id) lane_id AS "laneId", id, statement, metric_name AS "metricName",
+        metric_current AS "metricCurrent", metric_target AS "metricTarget", metric_unit AS "metricUnit",
+        week_start AS "weekStart", completed_at AS "completedAt", updated_at AS "updatedAt"
+      FROM ostrom.goal ORDER BY lane_id, (completed_at IS NOT NULL), week_start COLLATE "C" DESC,
+        updated_at COLLATE "C" DESC, id COLLATE "C" DESC`;
+    const checkpoints = await tx<(NonNullable<LaneCheckinEntry["latestCheckpoint"]> & { laneId: string })[]>`
+      SELECT DISTINCT ON (lane_id) lane_id AS "laneId", id, kind, summary, ref_id AS "refId", created_at AS "createdAt"
+      FROM ostrom.lane_checkpoints ORDER BY lane_id, created_at COLLATE "C" DESC, id COLLATE "C" DESC`;
+    const decisions = await tx<{ lane_id: string; pending: number }[]>`
+      SELECT lane_id, count(*)::int AS pending FROM ostrom.decision_read
+      WHERE authority = 'owner' AND status = 'pending' AND lane_id IS NOT NULL GROUP BY lane_id`;
+    const alerts = await tx<{ lane_id: string; rule_code: string; detail_json: string }[]>`
+      SELECT lane_id, rule_code, detail_json FROM ostrom.policy_event WHERE resolved_at IS NULL AND lane_id IS NOT NULL`;
+    const open = alerts.filter(row => isOwnerPageAlert({ ruleCode: row.rule_code, detail: JSON.parse(row.detail_json) }));
+    // A late session link updates settled rows without indicating new activity.
+    const live = tx.unsafe(`r.status IN (${liveRunStatuses}) AND r.completed_at IS NULL`);
+    const activity = await tx<{ id: string; latest: string | null; active: number }[]>`
+      SELECT target.id, to_char(max((CASE WHEN ${live} THEN coalesce(r.started_at, r.updated_at)
+        ELSE coalesce(r.completed_at, r.started_at) END)::timestamptz) AT TIME ZONE 'UTC',
+        'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') AS latest, (count(*) FILTER (WHERE ${live}))::int AS active
+      FROM ostrom.run r JOIN ostrom.agent a ON a.id = r.agent_id
+      JOIN ostrom.lane target ON target.id = coalesce(r.lane_id, a.lane_id)
+        OR (r.lane_id IS NULL AND target.owner_agent_id = a.id)
+        OR target.id = ${tx.unsafe(resolvedRunLaneSql("ostrom"))}
+      GROUP BY target.id`;
+    return buildLaneCheckin(lanes, options, lane => {
+      const runs = activity.find(row => row.id === lane.id);
+      return {
+        goal: goals.find(row => row.laneId === lane.id) ?? null,
+        checkpoint: checkpoints.find(row => row.laneId === lane.id),
+        lastSeenAt: owners.find(row => row.id === lane.ownerAgentId)?.last_seen_at ?? null,
+        latestRunAt: runs?.latest ?? null,
+        activeRuns: runs?.active ?? 0,
+        pendingOwnerDecisions: decisions.find(row => row.lane_id === lane.id)?.pending ?? 0,
+        openAlerts: open.filter(row => row.lane_id === lane.id).length,
+      };
+    });
+  });
 }

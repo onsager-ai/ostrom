@@ -129,6 +129,7 @@ function createSnapshot(path) {
       status: "completed", completedAt: fixtureTime });
     store.createDecision({ laneId: lane.id, title: "Synthetic decision", authority: "owner",
       category: "direction", urgency: "digest", recommendation: "Proceed", requestedBy: "fixture-manager" });
+    store.setGoal({ laneId: lane.id, statement: "Verify the reader", metricName: "checks", metricTarget: 2, metricCurrent: 1 });
     store.addCheckpointAsOwner("fixture-thread", { kind: "status", summary: "Synthetic checkpoint" });
     store.recordPolicyEvent({ laneId: lane.id, ruleCode: "two_failure_stop", summary: "Synthetic policy alert" });
   } finally {
@@ -275,7 +276,7 @@ test("standalone hosted PostgreSQL reader matches SQLite and exposes only authen
     serviceRoleCreated = true;
     await sql`GRANT ${sql(role)} TO ${sql(serviceRole)}`;
     const serviceReads = ["lane_inbox", "lane_inbox_seq", "capability_write_audit", "lane_owner_history",
-      "roster_meta", "decision_audit", "decision_outbox", "t3_pending_wait", "import_source"];
+      "roster_meta", "decision_audit", "decision_outbox", "t3_pending_wait", "goal", "import_source"];
     for (const table of serviceReads) await sql`GRANT SELECT ON ostrom.${sql(table)} TO ${sql(serviceRole)}`;
     await sql`GRANT INSERT ON ostrom.lane_checkpoints, ostrom.capability_write_audit TO ${sql(serviceRole)}`;
     await sql`GRANT INSERT, UPDATE ON ostrom.lane_inbox, ostrom.lane_inbox_seq TO ${sql(serviceRole)}`;
@@ -343,6 +344,8 @@ test("standalone hosted PostgreSQL reader matches SQLite and exposes only authen
       }
       await expectJson(statePath, 200, { bearer: readWrite });
       await expectJson("/v1/lanes", 403, { bearer: readWrite });
+      await expectJson("/v1/lanes/checkin", 403, { bearer: readWrite });
+      await expectJson("/v1/lanes/nudges", 403, { bearer: readWrite });
       await expectJson("/v1/roster/snapshot", 403, { bearer: readWrite });
       await expectJson("/v1/roster/peers", 403, { bearer: readWrite });
       await expectJson("/v1/dashboard/recent", 403, { bearer: readWrite });
@@ -384,6 +387,59 @@ test("standalone hosted PostgreSQL reader matches SQLite and exposes only authen
         assert.deepEqual(row, { status: "acked", attempts: 0, t3_receipt_id: null });
       });
     }
+
+    await t.test("application check-ins and nudge candidates match SQLite without sending anything", async (t) => {
+      const entry = fileURLToPath(new URL("./serve-postgres-service.mjs", import.meta.url));
+      const service = startReader(t, readerArgs(serviceDsnPath, tokensPath), entry,
+        { ...deployment, OSTROM_SILENT_LANE_HOURS: "12" });
+      const { httpUrl } = JSON.parse(await beforeDeadline(service.started, "check-in service startup"));
+      const get = async (path, bearer, status) => {
+        const response = await fetch(httpUrl + "/v1/lanes/" + path, {
+          headers: bearer ? { authorization: "Bearer " + bearer } : {}, signal: AbortSignal.timeout(5000),
+        });
+        const body = await response.json();
+        assert.equal(response.status, status);
+        if (status === 200) assert.equal(response.headers.get("cache-control"), "private, no-store");
+        return body;
+      };
+      const source = PlatformStore.openReadOnlySnapshot(snapshotPath);
+      try {
+        for (const route of ["checkin", "nudges"]) {
+          await get(route, null, 401);
+          for (const bearer of [unbound, wrongTenant, writeOnly]) await get(route, bearer, 403);
+          for (const param of ["limit=0", "limit=201", "silentHours=0", "silentHours=Infinity"]) {
+            await get(route + "?" + param, token, 400);
+          }
+        }
+        await get("checkin?includeParked=maybe", token, 400);
+        const checkin = await get("checkin", token, 200);
+        assert.deepEqual(checkin, source.readLaneCheckin({ now: new Date(checkin.generatedAt), silentHours: 12 }));
+        const lane = checkin.lanes.find(entry => entry.lane.slug === "fixture-lane");
+        assert.equal(lane.activeRuns, 1);
+        assert.equal(lane.openAlerts, 1);
+        assert.equal(lane.pendingOwnerDecisions, 1);
+        assert.equal(lane.goal.metricCurrent, 1);
+        assert.equal(lane.latestCheckpoint.summary, "Synthetic checkpoint");
+        const limited = await get("checkin?includeParked=1&limit=1&silentHours=2", token, 200);
+        assert.equal(limited.lanes.length, 1);
+        assert.equal(limited.lanes[0].lane.slug, "setup");
+        assert.equal(limited.lanes[0].thresholdHours, 2);
+        const nudges = await get("nudges?silentHours=1", token, 200);
+        assert.deepEqual(nudges, source.readLaneNudgeCandidates({ now: new Date(nudges.generatedAt), silentHours: 1 }));
+        assert.ok(!nudges.candidates.some(candidate => candidate.slug === "fixture-lane"));
+        await sql`REVOKE SELECT ON ostrom.import_source FROM ${sql(serviceRole)}`;
+        try {
+          await get("checkin", token, 503);
+          await get("nudges", token, 503);
+        } finally {
+          await sql`GRANT SELECT ON ostrom.import_source TO ${sql(serviceRole)}`;
+        }
+      } finally {
+        source.close();
+        service.child.kill("SIGTERM");
+        await beforeDeadline(service.closed, "check-in service shutdown");
+      }
+    });
 
     await t.test("service roster matches SQLite bytes and validates the tenant before conditional reads", async (t) => {
       const entry = fileURLToPath(new URL("./serve-postgres-service.mjs", import.meta.url));
@@ -656,7 +712,8 @@ test("standalone hosted PostgreSQL reader matches SQLite and exposes only authen
       assert.equal(initial.report.attempts[0].contentEqual, true);
       assert.ok(initial.report.attempts[0].httpMs >= 0);
       assert.deepEqual(run(wrongTenant), { status: 1, report: { ok: false, reason: "http_403" } });
-      for (const [method, path] of [["GET", "/v1/metrics"], ["GET", "/v1/lanes"], ["GET", "/v1/roster/peers"], ["POST", "/v1/checkpoints/self"]]) {
+      for (const [method, path] of [["GET", "/v1/lanes/checkin"], ["GET", "/v1/lanes/nudges"],
+        ["GET", "/v1/metrics"], ["GET", "/v1/lanes"], ["GET", "/v1/roster/peers"], ["POST", "/v1/checkpoints/self"]]) {
         const response = await fetch(httpUrl + path, { method, headers: { authorization: "Bearer " + readWrite },
           signal: AbortSignal.timeout(5000) });
         assert.equal(response.status, 403);

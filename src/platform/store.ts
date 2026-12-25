@@ -726,6 +726,73 @@ export function buildRosterPeers(
     markdown, peers, truncated: peers.length < lanes.length };
 }
 
+export type LaneCheckinRequest = LaneCheckinOptions & { now: Date; silentHours: number };
+
+export function buildLaneCheckin(
+  allLanes: Lane[],
+  { now, silentHours, includeParked, threadContexts, hostAlerts = [], alertSourceStatus = "unconfigured" }:
+    LaneCheckinRequest,
+  lookup: (lane: Lane) => {
+    goal: (NonNullable<LaneCheckinEntry["goal"]> & { updatedAt: string }) | null;
+    checkpoint: NonNullable<LaneCheckinEntry["latestCheckpoint"]> | undefined;
+    lastSeenAt: string | null;
+    latestRunAt: string | null;
+    activeRuns: number;
+    pendingOwnerDecisions: number;
+    openAlerts: number;
+  },
+): LaneCheckinResponse {
+  const lanes = allLanes.filter((lane) => includeParked || lane.status === "active")
+    .sort((a, b) => chiefPmFirst(a, b) || Number(b.status === "active") - Number(a.status === "active"));
+  const entries = lanes.map((entry): LaneCheckinEntry => {
+    const { ownerAgentId: _owner, createdAt: _createdAt, updatedAt: _updatedAt, ...lane } = entry;
+    const { goal, checkpoint, lastSeenAt, latestRunAt, activeRuns, pendingOwnerDecisions, openAlerts } = lookup(entry);
+    let lastActivityAt: string | null = null;
+    let latestActivityMs = -Infinity;
+    for (const at of [checkpoint?.createdAt, lastSeenAt, latestRunAt, goal?.updatedAt]) {
+      if (at == null) continue;
+      const timestamp = Date.parse(at);
+      if (timestamp > latestActivityMs) {
+        lastActivityAt = at;
+        latestActivityMs = timestamp;
+      }
+    }
+    const hours = lastActivityAt === null ? null : Math.round(Math.max(0, now.getTime() - latestActivityMs) / 360_000) / 10;
+    const thresholdHours = lane.silentThresholdHours ?? silentHours;
+    const firingAlerts = laneAlerts(lane, hostAlerts);
+    return {
+      lane,
+      goal: goal === null ? null : { id: goal.id, statement: goal.statement, metricName: goal.metricName,
+        metricCurrent: goal.metricCurrent, metricTarget: goal.metricTarget, metricUnit: goal.metricUnit,
+        weekStart: goal.weekStart, completedAt: goal.completedAt },
+      latestCheckpoint: checkpoint === undefined ? null : { id: checkpoint.id, kind: checkpoint.kind,
+        summary: checkpoint.summary, refId: checkpoint.refId, createdAt: checkpoint.createdAt },
+      lastActivityAt,
+      silentHours: hours, thresholdHours,
+      isSilent: lane.status === "active" && lane.role === "lane" && (hours === null || hours >= thresholdHours),
+      activeRuns,
+      pendingOwnerDecisions,
+      openAlerts: openAlerts + firingAlerts.length,
+      firingAlerts,
+      context: findThreadContext(threadContexts, lane.ownerHost, lane.ownerThreadId),
+    };
+  });
+  return { generatedAt: now.toISOString(), alertSourceStatus, lanes: entries };
+}
+
+export function laneNudgeCandidates({ generatedAt, lanes }: LaneCheckinResponse): LaneNudgesResponse {
+  const candidates = lanes.flatMap(({ lane, isSilent, activeRuns, lastActivityAt, silentHours, thresholdHours,
+    latestCheckpoint }) => {
+    const { slug, name, ownerHost, ownerEnvId, ownerThreadId } = lane;
+    if (!isSilent || activeRuns !== 0 || ownerThreadId === null) return [];
+    const inactivity = silentHours === null ? "No recorded activity yet" : `No checkpoint or agent activity in ${silentHours}h`;
+    return [{ slug, name, ownerHost, ownerEnvId, ownerThreadId, lastActivityAt, silentHours, thresholdHours,
+      latestCheckpointAt: latestCheckpoint?.createdAt ?? null,
+      reason: `${inactivity} (threshold ${thresholdHours}h); no active runs.`, suggestedMcpTool: "checkpoint_add" as const }];
+  });
+  return { generatedAt, candidates };
+}
+
 const goalColumns = `id, lane_id AS laneId, statement, metric_name AS metricName,
   metric_unit AS metricUnit, metric_source AS metricSource, metric_current AS metricCurrent, metric_target AS metricTarget,
   week_start AS weekStart, weekly_plan_json AS weeklyPlan, approved_decision_id AS approvedDecisionId,
@@ -3426,12 +3493,10 @@ export class PlatformStore {
     }, "read");
   }
 
-  readLaneCheckin({ now = new Date(this.now()), silentHours = this.displayConfig.silentLaneHours, includeParked = false,
-    threadContexts, hostAlerts = [], alertSourceStatus = "unconfigured" }: LaneCheckinOptions = {}): LaneCheckinResponse {
+  readLaneCheckin(options: LaneCheckinOptions = {}): LaneCheckinResponse {
+    const { now = new Date(this.now()), silentHours = this.displayConfig.silentLaneHours } = options;
     positiveHours(silentHours, "silentHours");
     return this.transaction(() => {
-      const lanes = this.listLanes().filter((lane) => includeParked || lane.status === "active")
-        .sort((a, b) => chiefPmFirst(a, b) || Number(b.status === "active") - Number(a.status === "active"));
       // As in lane detail, an unattributed run belongs to the agent's lane, any lane it owns, or its delegated parent lane.
       // Linking a historical session or re-reading a settlement can rewrite updated_at
       // long after the agent stopped working. Only live observations can use that clock.
@@ -3448,57 +3513,23 @@ export class PlatformStore {
       const activityByLane = new Map(activity.map((row) => [row.laneId, row]));
       const alerts = this.listOpenPolicyEvents().filter(isOwnerPageAlert);
       const decisions = this.listDecisions({ authority: "owner", status: "pending" });
-      const entries = lanes.map(({ ownerAgentId, createdAt: _createdAt, updatedAt: _updatedAt, ...lane }): LaneCheckinEntry => {
-        const goal = this.getLatestGoal(lane.id);
-        const checkpoint = this.listCheckpoints({ laneSlug: lane.slug, limit: 1 })[0];
-        const owner = ownerAgentId === null ? null : this.getAgent(ownerAgentId);
+      return buildLaneCheckin(this.listLanes(), { ...options, now, silentHours }, (lane) => {
         const run = activityByLane.get(lane.id);
-        let lastActivityAt: string | null = null;
-        let latestActivityMs = -Infinity;
-        for (const at of [checkpoint?.createdAt, owner?.lastSeenAt, run?.latestRunAt, goal?.updatedAt]) {
-          if (at == null) continue;
-          const timestamp = Date.parse(at);
-          if (timestamp > latestActivityMs) {
-            lastActivityAt = at;
-            latestActivityMs = timestamp;
-          }
-        }
-        const hours = lastActivityAt === null ? null : Math.round(Math.max(0, now.getTime() - latestActivityMs) / 360_000) / 10;
-        const thresholdHours = lane.silentThresholdHours ?? silentHours;
-        const firingAlerts = laneAlerts(lane, hostAlerts);
         return {
-          lane,
-          goal: goal === null ? null : { id: goal.id, statement: goal.statement, metricName: goal.metricName,
-            metricCurrent: goal.metricCurrent, metricTarget: goal.metricTarget, metricUnit: goal.metricUnit,
-            weekStart: goal.weekStart, completedAt: goal.completedAt },
-          latestCheckpoint: checkpoint === undefined ? null : { id: checkpoint.id, kind: checkpoint.kind,
-            summary: checkpoint.summary, refId: checkpoint.refId, createdAt: checkpoint.createdAt },
-          lastActivityAt,
-          silentHours: hours, thresholdHours,
-          isSilent: lane.status === "active" && lane.role === "lane" && (hours === null || hours >= thresholdHours),
+          goal: this.getLatestGoal(lane.id),
+          checkpoint: this.listCheckpoints({ laneSlug: lane.slug, limit: 1 })[0],
+          lastSeenAt: lane.ownerAgentId === null ? null : this.getAgent(lane.ownerAgentId)?.lastSeenAt ?? null,
+          latestRunAt: run?.latestRunAt ?? null,
           activeRuns: run?.activeRuns ?? 0,
           pendingOwnerDecisions: decisions.filter(({ laneId }) => laneId === lane.id).length,
-          openAlerts: alerts.filter(({ laneId }) => laneId === lane.id).length + firingAlerts.length,
-          firingAlerts,
-          context: findThreadContext(threadContexts, lane.ownerHost, lane.ownerThreadId),
+          openAlerts: alerts.filter(({ laneId }) => laneId === lane.id).length,
         };
       });
-      return { generatedAt: now.toISOString(), alertSourceStatus, lanes: entries };
     }, "read");
   }
 
   readLaneNudgeCandidates(options?: Omit<LaneCheckinOptions, "includeParked">): LaneNudgesResponse {
-    const { generatedAt, lanes } = this.readLaneCheckin(options);
-    const candidates = lanes.flatMap(({ lane, isSilent, activeRuns, lastActivityAt, silentHours, thresholdHours,
-      latestCheckpoint }) => {
-      const { slug, name, ownerHost, ownerEnvId, ownerThreadId } = lane;
-      if (!isSilent || activeRuns !== 0 || ownerThreadId === null) return [];
-      const inactivity = silentHours === null ? "No recorded activity yet" : `No checkpoint or agent activity in ${silentHours}h`;
-      return [{ slug, name, ownerHost, ownerEnvId, ownerThreadId, lastActivityAt, silentHours, thresholdHours,
-        latestCheckpointAt: latestCheckpoint?.createdAt ?? null,
-        reason: `${inactivity} (threshold ${thresholdHours}h); no active runs.`, suggestedMcpTool: "checkpoint_add" as const }];
-    });
-    return { generatedAt, candidates };
+    return laneNudgeCandidates(this.readLaneCheckin(options));
   }
 
   renderPeersMarkdown(now = new Date(), limit?: number): PeersMarkdownResponse {

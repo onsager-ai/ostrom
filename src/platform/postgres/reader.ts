@@ -3,8 +3,9 @@ import { createServer } from "node:http";
 import { isIPv6 } from "node:net";
 import type { Sql } from "postgres";
 
-import { apiError, optionalLaneDisplayMetadata, PlatformApiError, reply, requestBody, requireLoopbackHttpToken, rosterPeersResponse } from "../api.ts";
-import { platformDeployment } from "../config.ts";
+import { apiError, laneActivityResponse, optionalLaneDisplayMetadata, PlatformApiError, reply, requestBody, requireLoopbackHttpToken, rosterPeersResponse } from "../api.ts";
+import { hostMetricsReader } from "../host-metrics.ts";
+import { loadPlatformDisplayConfig, platformDeployment } from "../config.ts";
 import { PlatformValidationError } from "../errors.ts";
 import { loopbackAccess } from "../http-routes.ts";
 import { loadHttpTokens, parseHttpListen } from "../http-tokens.ts";
@@ -13,7 +14,7 @@ import { rosterPeersPath } from "../types.ts";
 import { addBoundCheckpoint } from "./checkpoints.ts";
 import { isDecisionReadRoute, readDecisionRoute } from "./decision-reads.ts";
 import { dispatchPostgresInbox } from "./inbox-http.ts";
-import { readOperationalRoute, readRosterPeers, readRosterSnapshot } from "./operational-reads.ts";
+import { readLaneActivity, readOperationalRoute, readRosterPeers, readRosterSnapshot } from "./operational-reads.ts";
 import { readCurrentState } from "./current-state.ts";
 import { readReadiness } from "./readiness.ts";
 
@@ -71,6 +72,9 @@ async function listen(
   const httpAddress = await resolvePostgresReaderListen(httpListen);
 
   const metadata = profile === "service" ? await optionalLaneDisplayMetadata(env) : undefined;
+  const activity = profile === "service" ? {
+    defaultHours: loadPlatformDisplayConfig(env).silentLaneHours, metrics: hostMetricsReader(env),
+  } : undefined;
   const server = createServer(async (request, response) => {
     try {
       const token = requireLoopbackHttpToken(tokens, request, response, tenantId);
@@ -89,6 +93,12 @@ async function listen(
         if (method === "GET" && access === "read" && route === "/v1/roster/snapshot") {
           const result = await readRosterSnapshot(sql, request.headers["if-none-match"]);
           return reply(response, result.status, result.body, result.headers);
+        }
+        if (method === "GET" && access === "read" && activity &&
+            (route === "/v1/lanes/checkin" || route === "/v1/lanes/nudges")) {
+          const result = await laneActivityResponse(route, query, activity.defaultHours, activity.metrics,
+            new Date(now()), input => readLaneActivity(sql, input));
+          return reply(response, 200, result, { "cache-control": "private, no-store" });
         }
         if (method === "GET" && access === "read" && (route === "/v1/lanes" || route === "/v1/checkpoints")) {
           return reply(response, 200, await readOperationalRoute(sql, route, query));

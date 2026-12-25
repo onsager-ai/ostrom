@@ -70,9 +70,9 @@ import { createScopeLaneMapper } from "./semon-spend-attribution.ts";
 import { factorySpendQuery, liveDashboardSpend, livePlanSpend, liveSpendReader, projectFactorySpend, spendRanges } from "./semon-spend-view.ts";
 import { SemonPricingPilotValidationError } from "./spend.ts";
 import { semonDashboardPlanSpend, semonPlanSpend, SemonDigestCostValidationError } from "./spend-digest-cost.ts";
-import { DecisionExpiredError, DecisionReplayError, DecisionStateError, M4AuditWriteError, PlatformConflictError, PlatformForbiddenError, PlatformNotFoundError, PlatformValidationError, calendarZone, decodeRouteParam, factoryWindow, isPrivilegedLane, isoTimestamp, laneWriteNeedsOwner, requireLaneOwnerIdentity, validateSpendFilter } from "./store.ts";
+import { DecisionExpiredError, DecisionReplayError, DecisionStateError, M4AuditWriteError, PlatformConflictError, PlatformForbiddenError, PlatformNotFoundError, PlatformValidationError, calendarZone, decodeRouteParam, factoryWindow, isPrivilegedLane, isoTimestamp, laneNudgeCandidates, laneWriteNeedsOwner, requireLaneOwnerIdentity, validateSpendFilter } from "./store.ts";
 import type {
-  AnswerDecisionInput, CompleteGoalOptions, CreateDecisionInput, CreateLaneInput, PlatformStore,
+  AnswerDecisionInput, CompleteGoalOptions, CreateDecisionInput, CreateLaneInput, LaneCheckinRequest, PlatformStore,
   MoveLaneInput, PrReadFilter, RecordFrictionInput, SetGoalInput, SupersedeDecisionInput, UpdateLaneInput, UpsertBudgetInput,
 } from "./store.ts";
 import { startTelegramLoopback, type TelegramLoopbackOptions } from "./telegram-loopback.ts";
@@ -83,7 +83,7 @@ import type {
   AdoptionCapture, AdoptionPublishedPostCapture, AnalyticsSummaryResponse, FactoryRangeOptions, FactoryResponse, FrictionKind, FrictionStatus, SpendRollup, SpendSummaryFilter,
   GitHubMergedPrInput, OwnerInteractionRollupInput, SyncDigestRemindersInput, UpdateFrictionInput,
   AddCheckpointInput, CapabilityInterface, CreateAnnouncementInput, EtaDoneInput, EtaEstimateInput, EtaStartInput,
-  IdentityShadowAttribution, LaneDisplayMetadata, PeersMarkdownResponse,
+  IdentityShadowAttribution, LaneCheckinResponse, LaneDisplayMetadata, PeersMarkdownResponse,
 } from "./types.ts";
 
 const bodyLimit = 1024 * 1024;
@@ -338,6 +338,24 @@ function readLimit(query: URLSearchParams, max = 200): number | undefined {
     throw new PlatformValidationError(`limit must be an integer from 1 to ${max}`);
   }
   return limit;
+}
+
+export async function laneActivityResponse(
+  route: string, query: URLSearchParams, defaultHours: number, readHostMetrics: ReturnType<typeof hostMetricsReader>,
+  now: Date, read: (options: LaneCheckinRequest) => LaneCheckinResponse | Promise<LaneCheckinResponse>,
+) {
+  const checkin = route === "/v1/lanes/checkin";
+  const includeParked = checkin && querySwitch(query, "includeParked");
+  const rawHours = query.get("silentHours");
+  const silentHours = rawHours === null ? defaultHours : Number(rawHours);
+  if (!Number.isFinite(silentHours) || silentHours <= 0) throw new PlatformValidationError("silentHours must be a positive finite number");
+  const limit = readLimit(query);
+  const metrics = await readHostMetrics(now);
+  const result = await read({ now, silentHours, includeParked, threadContexts: metrics?.threadContexts ?? [],
+    ...alertSource(readHostMetrics.configured, metrics) });
+  if (checkin) return { ...result, lanes: result.lanes.slice(0, limit) };
+  const nudges = laneNudgeCandidates(result);
+  return { ...nudges, candidates: nudges.candidates.slice(0, limit) };
 }
 
 function readLaneFilter(store: PlatformStore, query: URLSearchParams) {
@@ -1085,20 +1103,8 @@ async function dispatch(
   }
   if (route === "/v1/lanes/checkin" || route === "/v1/lanes/nudges") {
     if (!get) throw new PlatformNotFoundError("route not found");
-    const includeParked = route === "/v1/lanes/checkin" && querySwitch(query, "includeParked");
-    const rawHours = query.get("silentHours");
-    const silentHours = rawHours === null ? store.displayConfig.silentLaneHours : Number(rawHours);
-    if (!Number.isFinite(silentHours) || silentHours <= 0) throw new PlatformValidationError("silentHours must be a positive finite number");
-    const now = new Date();
-    const hostMetrics = await readouts.readHostMetrics(now);
-    const options = { now, silentHours, threadContexts: hostMetrics?.threadContexts ?? [] };
-    const limit = readLimit(query);
-    if (route === "/v1/lanes/checkin") {
-      const result = store.readLaneCheckin({ ...options, includeParked, ...alertSource(readouts.readHostMetrics.configured, hostMetrics) });
-      return ok({ ...result, lanes: result.lanes.slice(0, limit) });
-    }
-    const result = store.readLaneNudgeCandidates(options);
-    return ok({ ...result, candidates: result.candidates.slice(0, limit) });
+    return ok(await laneActivityResponse(route, query, store.displayConfig.silentLaneHours, readouts.readHostMetrics,
+      new Date(options.now?.() ?? Date.now()), request => store.readLaneCheckin(request)));
   }
   if (get && route === "/v1/current-state") {
     const asOf = query.get("asOf");

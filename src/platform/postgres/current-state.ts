@@ -72,9 +72,9 @@ export async function projectPostgresCurrentState(
   }, now);
 }
 
-async function readCurrentStateRows(tx: TransactionSql, schema: "ostrom" | "ostrom_shadow", limit: 0 | null) {
+export function resolvedRunLaneSql(schema: "ostrom" | "ostrom_shadow") {
   // Match the SQLite run lane precedence and tie-breaks.
-  const resolvedRunLane = `coalesce(
+  return `coalesce(
     r.lane_id,
     a.lane_id,
     (SELECT l.id FROM ${schema}.lane l WHERE l.owner_agent_id = r.agent_id
@@ -84,6 +84,10 @@ async function readCurrentStateRows(tx: TransactionSql, schema: "ostrom" | "ostr
         AND l.owner_env_id || '/' || l.owner_thread_id = (a.delegation_json::json ->> 'parentRef')
       ORDER BY (l.status = 'active') DESC, (l.owner_host = r.host_id) DESC NULLS LAST, l.priority_rank, l.id COLLATE "C" LIMIT 1)
   )`;
+}
+
+async function readCurrentStateRows(tx: TransactionSql, schema: "ostrom" | "ostrom_shadow", limit: 0 | null) {
+  const resolvedRunLane = resolvedRunLaneSql(schema);
   const lanes = await tx.unsafe<LaneRow[]>(`SELECT ${laneColumns} FROM ${schema}.lane
     ORDER BY priority_rank, slug COLLATE "C" LIMIT $1::bigint`, [limit]);
   const agents = await tx.unsafe<AgentRow[]>(`SELECT id, lane_id AS "laneId" FROM ${schema}.agent
