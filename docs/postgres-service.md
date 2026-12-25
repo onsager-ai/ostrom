@@ -120,14 +120,18 @@ node scripts/postgres-shadow-probe.mjs sync --source PATH --dsn-file SHADOW_WRIT
 node scripts/postgres-shadow-probe.mjs probe --source PATH --dsn-file SHADOW_READER_PATH
 ```
 
-Both commands open SQLite read-only. Only `sync` writes to PostgreSQL.
+Run `probe` immediately after `sync`. Both open SQLite read-only. Only `sync` writes to PostgreSQL.
 The probe pins each position and its rows in the same database transaction
 and compares the full projections at one observation time. It retries once
 only if PostgreSQL trails a verified source history. A separate sync must
 catch up for that retry to succeed. A mismatch at equal positions fails
 immediately. Keep the private JSON results, including both attempts, with
 the release digest. Check the baseline against the verified manifest and
-restart the window after a reimport. Count a nonzero exit as a failed probe.
+restart the window after a reimport. Exit 3 means lag persisted across both
+attempts. Exit 2 indicates a usage error. Exit 1 covers drift, a changed
+baseline or a failed operation. Check the fixed `reason` field on stdout
+for completed comparisons or stderr for operational failures. A fork
+(`divergent`) requires a fresh import. No nonzero exit establishes parity.
 These database checks do not measure the HTTP service or prove authorization.
 
 Equal positions still require a full content comparison. In particular,

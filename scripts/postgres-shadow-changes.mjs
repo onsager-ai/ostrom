@@ -10,11 +10,18 @@ const projectionKeys = new Map([
 
 export const projectionTables = [...projectionKeys.keys()];
 
+export class CaptureError extends Error {
+  constructor(reason, message) {
+    super(message);
+    this.reason = reason;
+  }
+}
+
 function checkVersion(db) {
   const { n, first, last } = db.prepare(
     "SELECT count(*) AS n, min(version) AS first, max(version) AS last FROM platform_schema_version",
   ).get();
-  if (first !== 1 || last !== latestPlatformSchemaVersion || n !== last) throw new Error("Source version changed");
+  if (first !== 1 || last !== latestPlatformSchemaVersion || n !== last) throw new CaptureError("schema_changed", "Source version changed");
 }
 
 function* captureTriggers() {
@@ -68,16 +75,16 @@ export function verifiedSourcePosition(db, previous) {
   const triggers = new Set(db.prepare("SELECT sql FROM sqlite_schema WHERE type = 'trigger'").all().map(r => r.sql));
   if (tip.cookie !== db.prepare("PRAGMA schema_version").get().schema_version ||
       tip.cookie !== Number(previous.cookie) || [...captureTriggers()].some(sql => !triggers.has(sql))) {
-    throw new Error("Capture schema changed");
+    throw new CaptureError("schema_changed", "Capture schema changed");
   }
   const start = Number(previous.seq);
   if (tip.epoch !== previous.epoch || !Number.isSafeInteger(start) || start < 0 || tip.seq < start) {
-    throw new Error("Incompatible source position");
+    throw new CaptureError("divergent", "Incompatible source position");
   }
   // A restored copy can reach the same sequence again on a different history.
   const anchor = start === 0 ? tip.epoch : db.prepare("SELECT token FROM shadow_changes WHERE seq = ?").get(start)?.token;
-  if (anchor !== previous.token) throw new Error("Divergent source history");
-  if (tip.seq === start && tip.token !== previous.token) throw new Error("Incomplete change journal");
+  if (anchor !== previous.token) throw new CaptureError("divergent", "Divergent source history");
+  if (tip.seq === start && tip.token !== previous.token) throw new CaptureError("journal_invalid", "Incomplete change journal");
   return tip;
 }
 
@@ -88,17 +95,17 @@ function readChanges(db, previous) {
   try {
     const tip = verifiedSourcePosition(db, previous);
     const start = Number(previous.seq);
-    if (tip.seq - start > 4096) throw new Error("Shadow backlog exceeds rehearsal limit");
+    if (tip.seq - start > 4096) throw new CaptureError("backlog", "Shadow backlog exceeds rehearsal limit");
     const changes = db.prepare(`SELECT seq, token, relation, CAST(old_key AS BLOB) AS old_key,
       CAST(new_key AS BLOB) AS new_key FROM shadow_changes WHERE seq > ? ORDER BY seq LIMIT 4097`).all(start);
     if (changes.length !== tip.seq - start || (changes.at(-1)?.token ?? previous.token) !== tip.token) {
-      throw new Error("Incomplete change journal");
+      throw new CaptureError("journal_invalid", "Incomplete change journal");
     }
     const decoder = new TextDecoder(db.prepare("PRAGMA encoding").get().encoding, { fatal: true, ignoreBOM: true });
     const keys = new Map();
     let bytes = 0;
     for (const [i, change] of changes.entries()) {
-      if (change.seq !== start + i + 1 || !projectionKeys.has(change.relation)) throw new Error("Invalid change journal");
+      if (change.seq !== start + i + 1 || !projectionKeys.has(change.relation)) throw new CaptureError("journal_invalid", "Invalid change journal");
       if (!keys.has(change.relation)) keys.set(change.relation, new Set());
       for (const raw of [change.old_key, change.new_key]) {
         if (raw === null) continue;
@@ -117,7 +124,7 @@ function readChanges(db, previous) {
       const rows = [];
       for (const row of snapshotRows(db, table, columns, decoder, where, [JSON.stringify([...ids])])) {
         bytes += rowBytes(row);
-        if (bytes > 4 * 1024 * 1024) throw new Error("Shadow batch exceeds rehearsal limit");
+        if (bytes > 4 * 1024 * 1024) throw new CaptureError("backlog", "Shadow batch exceeds rehearsal limit");
         rows.push(row);
       }
       batches.push({ table, key, ids: [...ids], columns, rows });

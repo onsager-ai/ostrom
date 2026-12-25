@@ -6,7 +6,7 @@ import postgres from "postgres";
 import { PlatformStore } from "../src/platform/store.ts";
 import { readDsn } from "../src/platform/postgres/dsn.ts";
 import { compareStates, readShadowState } from "./postgres-current-state.mjs";
-import { syncShadowProjection, verifiedSourcePosition } from "./postgres-shadow-changes.mjs";
+import { CaptureError, syncShadowProjection, verifiedSourcePosition } from "./postgres-shadow-changes.mjs";
 
 async function comparePair(db, sql) {
   const started = performance.now();
@@ -38,8 +38,10 @@ export async function probeShadow(db, sql) {
   const attempts = [await comparePair(db, sql)];
   // Only a verified ancestor may be lagging. Never retry a fork, failed read or content drift.
   if (attempts[0].skew) attempts.push(await comparePair(db, sql));
-  const ok = attempts.at(-1).ok && attempts[0].baseline === attempts.at(-1).baseline;
-  return { ok, attempts };
+  const last = attempts.at(-1);
+  if (last.baseline !== attempts[0].baseline) return { ok: false, reason: "baseline_changed", attempts };
+  if (!last.ok) return { ok: false, reason: last.skew ? "lag" : "drift", attempts };
+  return { ok: true, attempts };
 }
 
 async function main(argv) {
@@ -67,16 +69,19 @@ async function main(argv) {
           ? await probeShadow(db, sql)
           : { ok: true, ...await syncShadowProjection(db, sql) };
         console.log(JSON.stringify(result));
-        return result.ok ? 0 : 1;
+        if (result.ok) return 0;
+        return result.reason === "lag" ? 3 : 1;
       } finally {
         await sql.end({ timeout: 5 });
       }
     } finally {
       db.close();
     }
-  } catch {
+  } catch (error) {
     // SQLite and driver errors can contain private rows, paths and connection strings.
-    console.error("PostgreSQL shadow operation failed");
+    const timeout = ["57014", "55P03", "CONNECT_TIMEOUT", "ETIMEDOUT"].includes(error.code);
+    const reason = error instanceof CaptureError ? error.reason : timeout ? "timeout" : "unavailable";
+    console.error(JSON.stringify({ ok: false, reason }));
     return 1;
   }
 }

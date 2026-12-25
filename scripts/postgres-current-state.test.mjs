@@ -417,7 +417,8 @@ test("tracked probes see committed WAL state, retry only verified lag and never 
   assert.equal(initial.contentEqual, true);
   writer.exec("COMMIT");
   const lag = cli();
-  assert.equal(lag.status, 1);
+  assert.equal(lag.status, 3);
+  assert.equal(JSON.parse(lag.stdout).reason, "lag");
   assert.deepEqual(JSON.parse(lag.stdout).attempts.map(a => [a.source, a.shadow, a.skew, a.ok]),
     [[1, 0, true, false], [1, 0, true, false]]);
   const sync = cli("sync");
@@ -435,6 +436,7 @@ test("tracked probes see committed WAL state, retry only verified lag and never 
     WHERE summary = 'Latest status'`;
   const drift = cli();
   assert.equal(drift.status, 1);
+  assert.equal(JSON.parse(drift.stdout).reason, "drift");
   assert.equal(drift.stdout.includes("private-drift"), false);
   assert.deepEqual(JSON.parse(drift.stdout).attempts.map(a => [a.skew, a.revisionEqual, a.contentEqual]),
     [[false, true, false]]);
@@ -442,6 +444,14 @@ test("tracked probes see committed WAL state, retry only verified lag and never 
   const fork = cli();
   assert.equal(fork.status, 1);
   assert.equal(fork.stdout, "");
-  assert.equal(fork.stderr, "PostgreSQL shadow operation failed\n");
+  assert.deepEqual(JSON.parse(fork.stderr), { ok: false, reason: "divergent" });
+  writer.exec("DROP TRIGGER shadow_run_insert");
+  const schema = cli();
+  assert.equal(schema.status, 1);
+  assert.deepEqual(JSON.parse(schema.stderr), { ok: false, reason: "schema_changed" });
+  chmodSync(dsn, 0o644);
+  const unavailable = cli();
+  assert.equal(unavailable.status, 1);
+  assert.deepEqual(JSON.parse(unavailable.stderr), { ok: false, reason: "unavailable" });
   assert.equal(writer.prepare("SELECT seq FROM shadow_position").get().seq, 1);
 });
