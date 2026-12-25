@@ -138,9 +138,18 @@ on the next sync. Agent data contains only the ID, lane and parent reference.
 Audit rows contain just the decision and audit IDs, action and retraction
 link. Outbox rows carry only the audit ID and delivery status. The three
 other tables hold the schema version, capture position and baseline checksum.
-The change journal stays in SQLite. Reader access still exposes private
-business data including decision answers and checkpoint evidence. Keep the
-comparison database isolated from full imports and other workloads.
+The change journal stays in SQLite.
+
+Only effective decisions and their links, and the latest checkpoint per
+active lane and kind, enter the comparison. A malformed expiry leaves a
+redacted row so the reader can report the gap. Changes to a lane, checkpoint
+or decision dependency refresh the affected set in the same transaction.
+Sync also removes expired decisions when the journal is idle. A clock change
+alone does not advance the capture sequence. Run sync before each comparison
+and keep access private. Until sync succeeds, SQL readers can still see the
+previous snapshot, including decisions that expired since the last sync.
+The shadow cannot reproduce historical payloads for an earlier clock.
+Keep it isolated from full imports and other workloads.
 
 A tracked shadow has `shadow_baseline` and lacks the `import_source` required
 for promotion. For recovery, use a fresh, verified, untracked backup in a

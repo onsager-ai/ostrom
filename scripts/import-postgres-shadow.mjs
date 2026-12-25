@@ -150,7 +150,46 @@ export function trackedColumns(db, table) {
   return snapshotColumns(db, table, true);
 }
 
-export function* snapshotRows(db, table, columns, decoder, { tracked, ids } = {}) {
+// Scope links to the same effective decisions as the payload. decision_read
+// applies audit retractions even when the base decision is still approved.
+const decisionFilters = new Map([
+  ["decision", "id IN (SELECT value FROM json_each(?))"],
+  ["decision_audit", "decision_id IN (SELECT value FROM json_each(?))"],
+  ["decision_outbox", "audit_id IN (SELECT audit_id FROM decision_audit WHERE decision_id IN (SELECT value FROM json_each(?)))"],
+  ["decision_follow_up_goal", "decision_id IN (SELECT value FROM json_each(?))"],
+  ["goal", "id IN (SELECT goal_id FROM decision_follow_up_goal WHERE decision_id IN (SELECT value FROM json_each(?)))"],
+]);
+export const decisionTables = [...decisionFilters.keys()];
+
+export function currentDecisions(db, now) {
+  const ids = [];
+  const malformed = [];
+  const time = now.getTime();
+  if (!Number.isFinite(time)) throw new ImportError("Invalid comparison clock");
+  for (const row of db.prepare(`SELECT id, lane_id, status, expires_at FROM decision_read
+    WHERE status IN ('pending', 'approved', 'deferred') AND superseded_by_id IS NULL
+      AND (lane_id IS NULL OR lane_id IN (SELECT id FROM lane WHERE status = 'active'))`).iterate()) {
+    if (row.expires_at !== null) {
+      const expiry = Date.parse(row.expires_at);
+      if (!Number.isFinite(expiry)) {
+        malformed.push({ id: row.id, lane_id: row.lane_id, status: row.status });
+        continue;
+      }
+      if (expiry <= time) continue;
+    }
+    ids.push(row.id);
+  }
+  return { ids: JSON.stringify(ids), malformed };
+}
+
+const latestCheckpoints = `id IN (
+  SELECT id FROM (
+    SELECT c.id, row_number() OVER (PARTITION BY c.lane_id, c.kind ORDER BY c.created_at DESC, c.id DESC) AS rank
+    FROM lane_checkpoints c JOIN lane l ON l.id = c.lane_id WHERE l.status = 'active'
+  ) WHERE rank = 1
+)`;
+
+export function* snapshotRows(db, table, columns, decoder, { tracked, ids, decisions } = {}) {
   // Read TEXT as bytes so invalid text and embedded NULs cannot be silently truncated.
   const sourceColumns = columns.map(({ name, source = name, type }) =>
     type === "TEXT" ? `CAST(${source} AS BLOB)` : source);
@@ -158,8 +197,13 @@ export function* snapshotRows(db, table, columns, decoder, { tracked, ids } = {}
   const filters = [];
   if (tracked && table === "run") filters.push(`status IN (${liveRunStatuses}) AND completed_at IS NULL`);
   if (ids) filters.push(`${identifier(projectionKeys.get(table))} IN (SELECT value FROM json_each(?))`);
-  const where = filters.length ? " WHERE " + filters.join(" AND ") : "";
   const params = ids ? [JSON.stringify([...ids])] : [];
+  if (tracked && table === "lane_checkpoints") filters.push(latestCheckpoints);
+  if (tracked && decisionFilters.has(table)) {
+    filters.push(decisionFilters.get(table));
+    params.push(decisions.ids);
+  }
+  const where = filters.length ? " WHERE " + filters.join(" AND ") : "";
   const source = db.prepare(`SELECT ${sourceColumns.join(", ")} FROM main.${identifier(table)}${where}`);
   source.setReturnArrays(true);
   source.setReadBigInts(true);
@@ -176,6 +220,19 @@ export function* snapshotRows(db, table, columns, decoder, { tracked, ids } = {}
       return typeof value === "bigint" ? String(value) : value;
     });
   }
+  if (tracked && table === "decision") {
+    // The API emits only a gap for invalid expiry. Preserve its routing fields
+    // and a fixed invalid marker without copying the malformed text or payload.
+    for (const gap of decisions.malformed) {
+      yield columns.map(({ name, required }) => {
+        const field = name.slice(1, -1);
+        if (Object.hasOwn(gap, field)) return gap[field];
+        if (field === "expires_at") return "invalid";
+        if (field.endsWith("_json")) return "null";
+        return required ? "" : null;
+      });
+    }
+  }
 }
 
 export function rowBytes(row) {
@@ -183,7 +240,7 @@ export function rowBytes(row) {
     typeof value === "string" ? Buffer.byteLength(value) : 32), 0);
 }
 
-async function copyTable(db, tx, table, decoder, tracked) {
+async function copyTable(db, tx, table, decoder, tracked, decisions) {
   const name = identifier(table.name);
   const destination = `${schema}.${name}`;
   const columns = snapshotColumns(db, table.name, tracked);
@@ -205,7 +262,7 @@ async function copyTable(db, tx, table, decoder, tracked) {
   const rowLimit = Math.min(batchRows, Math.floor(32000 / columns.length));
   let batch = [];
   let bytes = 0;
-  for (const row of snapshotRows(db, table.name, columns, decoder, { tracked })) {
+  for (const row of snapshotRows(db, table.name, columns, decoder, { tracked, decisions })) {
     expected.add(row);
     const size = rowBytes(row);
     if (batch.length && (batch.length === rowLimit || bytes + size > batchBytes)) {
@@ -300,8 +357,9 @@ export async function importPostgresShadow(sql, path, { manifest: manifestPath, 
           throw error;
         }
         phase = "copying or verifying PostgreSQL shadow rows";
+        const decisions = tracked ? currentDecisions(db, new Date()) : undefined;
         let rows = 0;
-        for (const table of tables) rows += await copyTable(db, tx, table, decoder, tracked);
+        for (const table of tables) rows += await copyTable(db, tx, table, decoder, tracked, decisions);
         if (expected) {
           await tx`
             CREATE TABLE ostrom_shadow.import_source (
