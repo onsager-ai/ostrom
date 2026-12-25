@@ -198,19 +198,19 @@ test("approval fixes the reviewed audience and policy, including after a target 
   const { api, context, clock } = fixture(t);
   const draft = await data(api("edit", "draft", { base: 0, enabled: true, effectiveAt: clock.now }));
   assert.deepEqual(draft.targets, ["north", "south"]);
-  context.targets.reverse();
+  context.targets = context.targets.toReversed();
   await data(api("approve", "approve", { revision: 1 }));
-  context.targets.push({ id: "added", online: true });
+  context.targets = [...context.targets, { id: "added", online: true }];
   assert.equal((await api("approve", "publish", { revision: 1 })).status, 409);
-  context.targets.pop();
+  context.targets = context.targets.slice(0, 2);
   await data(api("approve", "publish", { revision: 1 }));
   assert.deepEqual((await data(api("north", "pull"))).agents, draft.agents);
   assert.equal((await api("north", "context")).status, 403);
-  context.targets.pop();
+  context.targets = context.targets.slice(0, 1);
   assert.equal((await api("south", "pull")).status, 409);
   assert.equal((await data(api("read", "status"))).intendedValid, false);
   const added = { ...context.targets[0]!, id: "north" };
-  context.targets.push(added, added);
+  context.targets = [...context.targets, added, added];
   assert.equal((await api("north", "pull")).status, 409);
 });
 

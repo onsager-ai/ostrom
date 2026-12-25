@@ -274,7 +274,7 @@ test("managed duties separate browser review from target delivery with signed Ac
   const access = fixtureAccess();
   const app = exampleDuties(() => []);
   t.after(app.close);
-  app.context.targets.splice(1);
+  app.context.targets = app.context.targets.slice(0, 1);
   const targetAccess = { ...access.options, aud: "duty-consumer" };
   const duties = {
     scope: "example", service: app.service,

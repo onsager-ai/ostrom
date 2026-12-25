@@ -15,7 +15,7 @@ const sources = { objectives: ["open", "overdue"] };
 test("one enrolled consumer receives an atomic policy and observation set with missing facts marked unknown", async t => {
   const app = exampleDuties(() => []);
   t.after(app.close);
-  app.context.targets.splice(1);
+  app.context.targets = app.context.targets.slice(0, 1);
   app.clock.now = at("12:00");
   assert.equal((await app.api("edit", "draft", { base: 0, enabled: true, effectiveAt: app.clock.now })).status, 200);
   for (const action of ["approve", "publish"]) assert.equal((await app.api("approve", action, { revision: 1 })).status, 200);
