@@ -18,6 +18,8 @@ import { composeDashboardV2, loadDashboardV2 } from "./dashboard-v2-source.ts";
 import { dashboardSpendWindows } from "./types.ts";
 import type { SourceFreshness } from "./freshness.ts";
 import { fixtureAccess, fixturePairCode, fixtureThread, mockT3 } from "./m4-adapter.fixture.ts";
+import { exampleDuties } from "./managed-duties.fixture.ts";
+import type { DutyGrant } from "./managed-duties.ts";
 import { datedAuditFixture } from "./quality-audits.fixture.ts";
 import type { DatedQualityAudit } from "./quality-audits.ts";
 import { markRecent, recentPath, recentSeenPath } from "./recent.ts";
@@ -267,6 +269,111 @@ async function publicOptions(t: TestContext) {
   await writeFile(tokenFile, `${dashboardToken}\n`, { mode: 0o600 });
   return { publicUrl, tokenFile, socketPath: join(directory, "api.sock") };
 }
+
+test("managed duties separate browser review from target delivery with signed Access identities", async t => {
+  const { socketPath } = await publicOptions(t);
+  const access = fixtureAccess();
+  const app = exampleDuties(() => []);
+  t.after(app.close);
+  app.context.targets = app.context.targets.slice(0, 1);
+  const now = Date.now();
+  let targetNow = now;
+  const targetAccess = { ...access.options, aud: "duty-consumer", now: () => targetNow };
+  const valid = { scope: "example", validFrom: new Date(now - 60_000).toISOString(),
+    expiresAt: new Date(now + 7_200_000).toISOString(), revoked: false };
+  const enrolled = { ...valid, actor: "client-north", role: "coordinator", target: "north", binding: "desk" } as const;
+  const grants = new Map<string, DutyGrant>([
+    ["editor-id", { ...valid, role: "editor", actor: "editor-id", email: "edit@example.invalid" }],
+    ["approver-id", { ...valid, role: "approver", actor: "approver-id", email: "review@example.invalid" }],
+    ["client-north", enrolled],
+  ]);
+  let beforeLookup: (() => void) | undefined;
+  const duties = {
+    scope: "example", service: app.service,
+    currentGrant(actor: string) {
+      beforeLookup?.();
+      return grants.get(actor) ?? null;
+    },
+    reviewers: [
+      { role: "editor", sub: "editor-id", email: "edit@example.invalid" },
+      { role: "approver", sub: "approver-id", email: "review@example.invalid" },
+    ],
+    target: { access: targetAccess, commonName: "client-north", id: "north" },
+  } as const;
+  const settings = { socketPath, publicUrl, cfAccess: access.options, duties };
+  await assert.rejects(startPlatformDashboard({ ...settings, readOnly: true }), /Managed duties/);
+  await assert.rejects(startPlatformDashboard({ ...settings,
+    duties: { ...duties, target: { ...duties.target, access: access.options } } }), /separate target audience/);
+  const dashboard = await startPlatformDashboard(settings);
+  t.after(() => dashboard.close());
+  const url = new URL(dashboard.url);
+  const host = new URL(publicUrl).host;
+  const credentials = (email: string, claims: Record<string, unknown>) =>
+    ({ host, "cf-access-jwt-assertion": access.assertion(email, claims) });
+  const editor = credentials("edit@example.invalid", { sub: "editor-id" });
+  const approver = credentials("review@example.invalid", { sub: "approver-id" });
+  const machine = credentials("", { aud: targetAccess.aud, common_name: "client-north" });
+  const post = (action: string, headers: OutgoingHttpHeaders, input: unknown) =>
+    read(url, "/v1/duties/" + action, { ...headers, "content-type": "application/json" }, "POST", JSON.stringify(input));
+  const origin = publicUrl;
+  const draft = { enabled: false, effectiveAt: app.clock.now, base: 0 };
+  for (const headers of [{ host }, machine, credentials("edit@example.invalid", { sub: "another" }),
+    credentials("other@example.invalid", { sub: "editor-id" })]) {
+    assert.equal((await read(url, "/duties", headers)).status, 403);
+  }
+  assert.equal((await read(url, "/duties", editor)).status, 200);
+  assert.equal((await post("draft", editor, draft)).status, 403);
+  assert.equal((await post("draft", { ...editor, origin: "https://other.invalid" }, draft)).status, 403);
+  let checks = 0;
+  const editorGrant = grants.get("editor-id")!;
+  beforeLookup = () => {
+    if (++checks === 2) grants.set("editor-id", { ...editorGrant, revoked: true });
+  };
+  assert.equal((await post("draft", { ...editor, origin }, draft)).status, 403);
+  beforeLookup = undefined;
+  assert.equal((await read(url, "/duties", editor)).status, 403);
+  grants.set("editor-id", editorGrant);
+  assert.deepEqual(JSON.parse((await read(url, "/v1/duties/status", editor)).body).history, []);
+  assert.equal((await post("draft", { ...editor, origin }, draft)).status, 200);
+  assert.equal((await post("approve", { ...editor, origin }, { revision: 1 })).status, 403);
+  for (const action of ["approve", "publish"]) {
+    assert.equal((await post(action, { ...approver, origin }, { revision: 1 })).status, 200);
+  }
+  for (const headers of [approver, credentials("", { common_name: "client-north" }),
+    credentials("", { aud: targetAccess.aud, common_name: "client-south" })]) {
+    assert.equal((await read(url, "/v1/duties/pull", headers)).status, 403);
+  }
+  const pull = await read(url, "/v1/duties/pull", machine);
+  assert.equal(pull.status, 200);
+  assert.equal((await read(url, "/v1/duties/context", editor)).status, 403);
+  const context = await read(url, "/v1/duties/context", machine);
+  assert.equal(context.status, 200);
+  assert.deepEqual(JSON.parse(context.body), app.input(JSON.parse(pull.body)));
+  const receipt = { revision: 1, scope: "example", appliedAt: app.clock.now, result: "applied" };
+  assert.equal((await post("receipt", { ...machine, origin }, receipt)).status, 403);
+  for (const change of [{ revoked: true }, { scope: "other" }, { target: "south" }, { binding: "previous" },
+    { actor: "another" }, { validFrom: new Date(now + 1).toISOString() }, { expiresAt: new Date(now).toISOString() },
+    { expiresAt: "invalid" }]) {
+    grants.set(enrolled.actor, { ...enrolled, ...change });
+    assert.equal((await read(url, "/v1/duties/context", machine)).status, 403);
+    assert.equal((await post("receipt", machine, receipt)).status, 403);
+  }
+  grants.delete(enrolled.actor);
+  assert.equal((await read(url, "/v1/duties/pull", machine)).status, 403);
+  grants.set(enrolled.actor, enrolled);
+  // The JWT expires after verification but before the parsed body is used.
+  beforeLookup = () => { targetNow = now + 4_000_000; };
+  assert.equal((await post("receipt", machine, receipt)).status, 403);
+  beforeLookup = undefined;
+  targetNow = now;
+  assert.equal(JSON.parse((await read(url, "/v1/duties/status", editor)).body).targets[0].applied, null);
+  app.clock.now = "2030-01-02T10:05:00Z";
+  assert.equal((await post("receipt", machine, receipt)).status, 200);
+  const status = JSON.parse((await read(url, "/v1/duties/status", editor)).body);
+  assert.equal(status.history[0].approvedBy, "approver-id");
+  assert.equal(status.targets[0].applied, 1);
+  assert.equal(status.targets[0].appliedAt, receipt.appliedAt);
+});
 
 test("rejects invalid public dashboard configuration and token files", async (t) => {
   const options = await publicOptions(t);

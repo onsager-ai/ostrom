@@ -1,4 +1,4 @@
-// No listener or platform route. The host supplies a trusted session resolver.
+// The host supplies a trusted session resolver.
 import { PlatformConflictError, PlatformForbiddenError, PlatformValidationError } from "./errors.ts";
 import type { DutyPrincipal, managedDuties } from "./managed-duties.ts";
 
@@ -22,9 +22,14 @@ function page(service: Service, actor: DutyPrincipal, selected: string | null) {
   const label = (r: typeof history[number]) => r.enabled ? "Triage overdue objectives" : "No overdue triage";
   const review = row && preview && "outcomes" in preview && preview.outcomes ? `
     <h2>Preview R${row.revision}</h2><strong>${label(row)}</strong>
-    <p>Coordinator · ${escape(binding ?? "Unresolved")}<br>Effective no earlier than ${escape(row.effectiveAt)}</p>
+    <p>Coordinator · ${escape(row.binding ?? "Unresolved")}<br>Effective no earlier than ${escape(row.effectiveAt)}</p>
+    <p>Reviewed targets · ${escape(row.targets.join(", "))}</p>
+    <details><summary>Exact policy</summary><code>${escape(JSON.stringify(row.agents))}</code></details>
     <p>Permissions, owners, deadlines and holds stay unchanged.</p>
-    ${!preview.validBinding ? "<p>Binding unresolved or changed. Create a new draft after verification.</p>" : ""}
+    <p>Matched ${preview.coverage.matched} · Held ${preview.coverage.held} · Clear ${preview.coverage.clear} · Unknown ${preview.coverage.unknown}</p>
+    ${preview.coverage.unknown && preview.coverage.unknown === preview.outcomes.length
+      ? "<p>All findings are unknown. Verify deadlines, holds and assignments before relying on this advice.</p>" : ""}
+    ${!preview.validBinding ? "<p>Binding or target list changed or unresolved. Verify before creating a new draft.</p>" : ""}
     <ul>${preview.outcomes.filter(o => o.outcome !== "clear").map(o =>
       `<li>${escape(o.id)} · ${o.outcome === "matched" ? "Review overdue objective" : escape(o.outcome)}</li>`).join("")}</ul>
     ${actor.role === "approver" && preview.validBinding && row.base === head && !row.publishedAt ?
@@ -42,7 +47,10 @@ function page(service: Service, actor: DutyPrincipal, selected: string | null) {
     button{background:#095967;color:white;border:0;cursor:pointer}label,input,select{display:block;margin:.4rem 0}input{width:100%}
     </style><main><header>${escape(scope)} · ${escape(actor.role)}<h1>Coordinator duties</h1>
     <p>Intended now · ${intended ? "R" + intended : "None"} &nbsp; Latest publication · ${head ? "R" + head : "None"}</p>
-    ${intended && !intendedValid ? "<p>Coordinator binding changed or unresolved. Publication unavailable until a new revision is approved and published.</p>" : ""}</header>
+    ${intended && !intendedValid ? "<p>Coordinator binding changed or targets no longer match. Review and publish a new revision.</p>" : ""}</header>
+    <p>Current coordinator · ${escape(binding ?? "Unresolved")}</p>
+    <p>Only overdue advice is supported. Primary assignments, handoff acceptance, custody,
+    reporting and escalation still follow the reviewed manual rules.</p>
     ${edit ? `<section><h2>Edit responsibility</h2><form action="/duties/draft" method="post">${base}
       <label>Advisory duty<select name="enabled"><option value="true">Triage overdue objectives</option>
       <option value="false">No overdue triage</option></select></label>${time}<button>Create draft and preview</button></form></section>` : ""}
@@ -74,7 +82,7 @@ export function dutyHandler(service: Service, authenticate: (request: Request) =
       const form = url.pathname.startsWith(root + "/");
       if (!form && !url.pathname.startsWith(api)) return json({ error: "Not found" }, 404);
       const action = url.pathname.slice(form ? root.length + 1 : api.length);
-      if (!form && request.method === "GET" && (action === "status" || action === "pull")) {
+      if (!form && request.method === "GET" && ["status", "pull", "context"].includes(action)) {
         return json(service(actor, action));
       }
       if (request.method !== "POST" || !["draft", "preview", "rollback", "approve", "publish", "receipt"].includes(action)) {

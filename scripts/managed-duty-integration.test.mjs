@@ -12,6 +12,29 @@ const cli = resolve(process.argv[2] ?? ".awb/target/debug/awb");
 const consumer = resolve(process.argv[3] ?? ".awb/target/debug/examples/managed");
 const sources = { objectives: ["open", "overdue"] };
 
+test("one enrolled consumer receives an atomic policy and observation set with missing facts marked unknown", async t => {
+  const app = exampleDuties(() => []);
+  t.after(app.close);
+  app.context.targets = app.context.targets.slice(0, 1);
+  app.clock.now = at("12:00");
+  assert.equal((await app.api("edit", "draft", { base: 0, enabled: true, effectiveAt: app.clock.now })).status, 200);
+  for (const action of ["approve", "publish"]) assert.equal((await app.api("approve", action, { revision: 1 })).status, 200);
+  assert.equal((await app.api("south", "context")).status, 403);
+  const consume = async () => {
+    const response = await app.api("north", "context");
+    assert.equal(response.status, 200);
+    const input = await response.json();
+    assert.deepEqual(input, app.input(await (await app.api("north", "pull")).json()));
+    return JSON.parse(execFileSync(consumer, [], { input: JSON.stringify(input), encoding: "utf8", env: {} }));
+  };
+  const result = await consume();
+  assert.deepEqual(result.findings.map(f => f.outcome), ["matched", "held", "clear", "clear", "unknown", "unknown", "unknown"]);
+  delete app.context.objectives[0].held;
+  delete app.context.objectives[1].assignmentCurrent;
+  assert.deepEqual((await consume()).findings.slice(0, 2).map(f => f.outcome), ["unknown", "unknown"]);
+  assert.equal((await app.api("north", "receipt", result.receipt)).status, 200);
+});
+
 function local(home, ...args) {
   return JSON.parse(execFileSync(cli, ["policy", ...args], { env: { AWB_HOME: home }, encoding: "utf8" }));
 }

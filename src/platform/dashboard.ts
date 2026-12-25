@@ -20,6 +20,8 @@ import {
 } from "./hayek-routes.ts";
 import { dashboardOriginHeader, decisionRequestOrigin, isM4DecisionWritePath, isM4WriteRoute, isOwnerDecisionWrite } from "./m4-control.ts";
 import { createOwnerLogHandler, isOwnerLogPath, ownerLogError } from "./owner-log-api.ts";
+import { dutyHandler } from "./managed-duties-http.ts";
+import { permitsDutyUse, type DutyGrant, type DutyPrincipal, type managedDuties } from "./managed-duties.ts";
 import type { SemonOwnerLogOptions } from "./semon-owner-log-client.ts";
 import { recentPath, recentSeenPath } from "./recent.ts";
 import { weeklyPlansPath } from "./weekly-plans.ts";
@@ -50,7 +52,7 @@ export function renderServiceWorker(swTemplate: Buffer | string, shellInputs: re
 export async function startPlatformDashboard({
   socketPath, port = 0, listenHost = "127.0.0.1", readOnly = false, publicUrl, tokenFile, cfAccess, hayekAccess,
   hayekServiceTokenCommonName, allowedDecisionOrigins = [], ownerLogDbPath, ownerLogPostgres, ownerLogOptions = {},
-  reviewDir = join(dirname(resolve(socketPath)), "review"),
+  reviewDir = join(dirname(resolve(socketPath)), "review"), duties,
 }: {
   socketPath: string;
   port?: number;
@@ -66,7 +68,23 @@ export async function startPlatformDashboard({
   ownerLogDbPath?: string;
   ownerLogPostgres?: { postgres: Sql; policy: ServerWritePolicyConfig };
   ownerLogOptions?: SemonOwnerLogOptions;
+  duties?: {
+    service: ReturnType<typeof managedDuties>;
+    currentGrant: (actor: string) => DutyGrant | null;
+    scope: string;
+    reviewers: readonly { sub: string; email: string; role: "reader" | "editor" | "approver" }[];
+    target: { access: CloudflareAccessOptions; commonName: string; id: string };
+  };
 }) {
+  if (duties && (readOnly || !cfAccess || tokenFile !== undefined || !duties.scope.trim() ||
+      typeof duties.currentGrant !== "function" ||
+      !duties.target.commonName.trim() || !duties.target.id.trim() ||
+      [cfAccess.aud, hayekAccess?.aud].includes(duties.target.access.aud) ||
+      new Set(duties.reviewers.map(r => r.sub)).size !== duties.reviewers.length ||
+      duties.reviewers.some(r => !r.sub.trim() || !r.email.trim() || !["reader", "editor", "approver"].includes(r.role)))) {
+    throw new Error("Managed duties require scoped Access reviewers and a separate target audience");
+  }
+  const verifyTarget = duties && cloudflareAccessVerifier(duties.target.access);
   if (ownerLogPostgres && (ownerLogDbPath !== undefined || !cfAccess || !ownerLogPostgres.policy.ownerSub ||
       ownerLogPostgres.policy.ownerEmails.length !== 1)) {
     throw new Error("PostgreSQL owner log requires Access, a pinned owner and no SQLite database");
@@ -257,6 +275,61 @@ export async function startPlatformDashboard({
         query.delete(rosterDisplayQuery);
         const encoded = query.toString();
         path = encoded ? `${pathname}?${encoded}` : pathname;
+      }
+    }
+    if (pathname === "/duties" || pathname.startsWith("/duties/") || pathname.startsWith("/v1/duties/")) {
+      if (!duties || !verifyTarget || !verifyAccess || !publicOrigin) return send(outgoing, 404, "Not found");
+      if (incoming.headersDistinct.host?.length !== 1 || (incoming.headersDistinct.origin?.length ?? 0) > 1 ||
+          !trusted(host, origin) || URL.parse(publicOrigin.origin + path)?.pathname !== pathname) {
+        return send(outgoing, 403, "Forbidden");
+      }
+      const assertion = incoming.headersDistinct["cf-access-jwt-assertion"];
+      const target = ["/v1/duties/pull", "/v1/duties/context", "/v1/duties/receipt"].includes(pathname);
+      const claims = await (target ? verifyTarget : verifyAccess)(assertion);
+      if (!claims || !claims.exp) return send(outgoing, 403, "Forbidden");
+      const expiresAt = claims.exp * 1000;
+      const clock = (target ? duties.target.access : cfAccess)?.now ?? Date.now;
+      let actor: DutyPrincipal;
+      if (target) {
+        if (claims.email || claims.common_name !== duties.target.commonName || origin !== undefined) {
+          return send(outgoing, 403, "Forbidden");
+        }
+        actor = { scope: duties.scope, actor: claims.common_name, role: "target", target: duties.target.id };
+      } else {
+        if (claims.common_name || !claims.email || !claims.sub ||
+            (incoming.method === "POST" && origin !== publicOrigin.origin)) return send(outgoing, 403, "Forbidden");
+        const reviewer = duties.reviewers.find(r => r.sub === claims.sub && r.email === claims.email);
+        if (!reviewer) return send(outgoing, 403, "Forbidden");
+        actor = { scope: duties.scope, actor: reviewer.sub, role: reviewer.role };
+      }
+      if (incoming.method !== "GET" && incoming.method !== "POST") return send(outgoing, 405, "Method not allowed");
+      try {
+        const headers = new Headers();
+        if (origin) headers.set("origin", origin);
+        const init: RequestInit = { method: incoming.method, headers };
+        if (incoming.method === "POST") {
+          const body = await readWriteBody(incoming);
+          if (body === null) {
+            outgoing.setHeader("Connection", "close");
+            incoming.resume();
+            return send(outgoing, 413, "Duty request exceeds 16 KiB");
+          }
+          headers.set("content-type", incoming.headers["content-type"] ?? "");
+          init.body = body;
+        }
+        const handler = dutyHandler((principal, action, input) =>
+          duties.service(principal, action, input, binding => {
+            const grant = duties.currentGrant(principal.actor);
+            const now = clock();
+            return now < expiresAt && permitsDutyUse(grant, principal, claims.email, binding, now);
+          }), () => actor);
+        const response = await handler(new Request(publicOrigin.origin + path, init));
+        outgoing.statusCode = response.status;
+        response.headers.forEach((value, name) => outgoing.setHeader(name, value));
+        outgoing.end(await response.text());
+        return;
+      } catch {
+        return send(outgoing, 400, "Invalid duty request");
       }
     }
     if (isOwnerLogPath(pathname)) {
