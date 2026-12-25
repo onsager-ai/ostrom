@@ -83,7 +83,7 @@ import type {
   AdoptionCapture, AdoptionPublishedPostCapture, AnalyticsSummaryResponse, FactoryRangeOptions, FactoryResponse, FrictionKind, FrictionStatus, SpendRollup, SpendSummaryFilter,
   GitHubMergedPrInput, OwnerInteractionRollupInput, SyncDigestRemindersInput, UpdateFrictionInput,
   AddCheckpointInput, CapabilityInterface, CreateAnnouncementInput, EtaDoneInput, EtaEstimateInput, EtaStartInput,
-  IdentityShadowAttribution, LaneDisplayMetadata,
+  IdentityShadowAttribution, LaneDisplayMetadata, PeersMarkdownResponse,
 } from "./types.ts";
 
 const bodyLimit = 1024 * 1024;
@@ -361,6 +361,26 @@ function querySwitch(query: URLSearchParams, key: string): boolean {
   if (value === null || value === "false" || value === "0") return false;
   if (value === "true" || value === "1") return true;
   throw new PlatformValidationError(`invalid ${key}: expected a boolean`);
+}
+
+export async function optionalLaneDisplayMetadata(env: NodeJS.ProcessEnv) {
+  try {
+    return await loadLaneDisplayMetadata(env);
+  } catch {
+    console.error("Lane display metadata disabled because its configuration could not be loaded.");
+    return undefined;
+  }
+}
+
+export async function rosterPeersResponse(
+  query: URLSearchParams, metadata: Readouts["laneDisplayMetadata"],
+  read: (limit: number | undefined) => PeersMarkdownResponse | Promise<PeersMarkdownResponse>,
+): Promise<PlatformResponse> {
+  const includeDisplay = querySwitch(query, rosterDisplayQuery);
+  const body = await read(readLimit(query, rosterPeersMaxRows));
+  if (!includeDisplay) return { status: 200, body };
+  if (metadata) body.peers = body.peers.map(peer => ({ ...peer, ...metadata.get(peer.slug) }));
+  return { status: 200, body, headers: { "cache-control": "private, no-store" } };
 }
 
 function viewerZone(query: URLSearchParams) {
@@ -1086,15 +1106,7 @@ async function dispatch(
     return ok(readCurrentStateAudit(store, now));
   }
   if (get && route === rosterPeersPath) {
-    const includeDisplay = querySwitch(query, rosterDisplayQuery);
-    const roster = store.renderPeersMarkdown(new Date(), readLimit(query, rosterPeersMaxRows));
-    const metadata = readouts?.laneDisplayMetadata;
-    if (includeDisplay && metadata !== undefined) {
-      roster.peers = roster.peers.map((peer) => ({ ...peer, ...metadata.get(peer.slug) }));
-    }
-    return includeDisplay
-      ? { ...ok(roster), headers: { "cache-control": "private, no-store" } }
-      : ok(roster);
+    return rosterPeersResponse(query, readouts?.laneDisplayMetadata, limit => store.renderPeersMarkdown(new Date(), limit));
   }
   if (get && route === "/v1/goals") {
     const slug = query.get("lane");
@@ -1409,13 +1421,7 @@ export async function startPlatformApiServer({
   controlModelIntervalMs?: number;
   ownerSubPinPath?: string;
 }): Promise<PlatformApiServer> {
-  let laneDisplayMetadata: Awaited<ReturnType<typeof loadLaneDisplayMetadata>>;
-  try {
-    laneDisplayMetadata = await loadLaneDisplayMetadata(env);
-  } catch {
-    console.error("Lane display metadata disabled because its configuration could not be loaded.");
-    laneDisplayMetadata = undefined;
-  }
+  const laneDisplayMetadata = await optionalLaneDisplayMetadata(env);
   const verifyIdentity = createIdentityShadowVerifier(identityAudience(instanceId, env),
     (keyId) => store.getIdentityKey(keyId), now);
   function shadowRequest(request: IncomingMessage, path: string) {

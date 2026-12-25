@@ -1,10 +1,10 @@
-import type { Sql } from "postgres";
+import type { Sql, TransactionSql } from "postgres";
 
 import { PlatformApiError, rosterSnapshotStatus } from "../api.ts";
 import { checkpointEvidenceFields, checkpointPr } from "../checkpoint-validation.ts";
 import { PlatformNotFoundError, PlatformValidationError } from "../errors.ts";
 import {
-  buildRosterSnapshot, checkpointColumns, checkpointFromRow, isoTimestamp, laneColumns, laneFromRow,
+  buildRosterPeers, buildRosterSnapshot, checkpointColumns, checkpointFromRow, isoTimestamp, laneColumns, laneFromRow,
   pathIdentifier, rosterSnapshotEtag,
 } from "../store.ts";
 import { checkpointKinds } from "../types.ts";
@@ -22,8 +22,7 @@ function readLimit(query: URLSearchParams, rangeError: string): number | null {
   return limit;
 }
 
-async function readLanes(sql: Sql, query: URLSearchParams) {
-  const limit = readLimit(query, "limit must be an integer from 1 to 200");
+async function readLanes(sql: Sql | TransactionSql, limit: number | null) {
   const rows = await sql<LaneRow[]>`
     SELECT ${sql.unsafe(laneColumns)} FROM ostrom.lane
     ORDER BY priority_rank, slug COLLATE "C" LIMIT ${limit}::bigint`;
@@ -34,6 +33,18 @@ function decodeLane(row: LaneRow) {
   const priorityRank = Number(row.priorityRank);
   if (!Number.isSafeInteger(priorityRank)) throw new Error("PostgreSQL lane priority rank cannot be read as a safe number");
   return laneFromRow({ ...row, priorityRank });
+}
+
+export function readRosterPeers(sql: Sql, now: Date, limit?: number) {
+  return sql.begin("isolation level repeatable read read only", async (tx) => {
+    await tx`SET LOCAL search_path = pg_catalog`;
+    await requireSnapshotBinding(tx);
+    // Count all lanes and order chiefs before applying the response limit.
+    // A stored owner binding cannot prove a live, complete T3 listing.
+    return buildRosterPeers(await readLanes(tx, null), now, limit, () => ({
+      status: "unknown", connectionState: null, lastCompleteOwnerListingAt: null, ownerListed: null,
+    }));
+  });
 }
 
 export function readRosterSnapshot(sql: Sql, condition: string | undefined) {
@@ -103,7 +114,7 @@ async function readCheckpoints(sql: Sql, query: URLSearchParams) {
 }
 
 export async function readOperationalRoute(sql: Sql, route: string, query: URLSearchParams): Promise<unknown> {
-  if (route === "/v1/lanes") return readLanes(sql, query);
+  if (route === "/v1/lanes") return readLanes(sql, readLimit(query, "limit must be an integer from 1 to 200"));
   if (route === "/v1/checkpoints") {
     const id = query.get("id");
     return id === null ? readCheckpoints(sql, query) : readCheckpoint(sql, id, query.get("lane"));

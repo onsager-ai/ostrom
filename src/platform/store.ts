@@ -702,6 +702,30 @@ export function laneFromRow({ projectPathsJson, repositoriesJson, ...lane }: Lan
 
 const chiefPmFirst = (a: Lane, b: Lane) => Number(b.role === "chief_pm") - Number(a.role === "chief_pm");
 
+export function buildRosterPeers(
+  lanes: Lane[], now: Date, limit: number | undefined, source: (lane: Lane) => RosterPeer["source"],
+): PeersMarkdownResponse {
+  lanes.sort(chiefPmFirst);
+  const activeCount = lanes.filter(({ status }) => status === "active").length;
+  const cell = (value: string | null) => (value ?? "").replaceAll("\\", "\\\\").replaceAll("|", "\\|").replace(/\r\n?|\n/g, "<br>");
+  const rows = lanes.slice(0, limit).map(({ name, ownerHost, ownerEnvId, ownerThreadId, status, projectPaths, repositories, parkedReason }) => {
+    const active = status === "active";
+    const repos = repositories.join("; ");
+    const repository = !active && parkedReason ? (repos ? `${repos} (${parkedReason})` : parkedReason) : repos;
+    return `| ${[name, ownerHost, ownerEnvId, ownerThreadId, active ? "active" : "parked",
+      active ? projectPaths.join(";") : "", repository].map(cell).join(" | ")} |`;
+  });
+  const markdown = ["| Name | Host | environmentId | threadId | State | Project | Repository |",
+    "| --- | --- | --- | --- | --- | --- | --- |", ...rows, ""].join("\n");
+  const peers = lanes.slice(0, Math.min(limit ?? rosterPeersMaxRows, rosterPeersMaxRows)).map((lane): RosterPeer => ({
+    slug: lane.slug, name: lane.name, host: lane.ownerHost, environmentId: lane.ownerEnvId, threadId: lane.ownerThreadId,
+    role: lane.role, status: lane.status, repositories: lane.repositories, projectPaths: lane.projectPaths,
+    source: source(lane),
+  }));
+  return { generatedAt: now.toISOString(), laneCount: lanes.length, activeCount, parkedCount: lanes.length - activeCount,
+    markdown, peers, truncated: peers.length < lanes.length };
+}
+
 const goalColumns = `id, lane_id AS laneId, statement, metric_name AS metricName,
   metric_unit AS metricUnit, metric_source AS metricSource, metric_current AS metricCurrent, metric_target AS metricTarget,
   week_start AS weekStart, weekly_plan_json AS weeklyPlan, approved_decision_id AS approvedDecisionId,
@@ -3478,30 +3502,10 @@ export class PlatformStore {
   }
 
   renderPeersMarkdown(now = new Date(), limit?: number): PeersMarkdownResponse {
-    return this.transaction(() => this.readPeers(now, limit), "read");
-  }
-
-  private readPeers(now: Date, limit?: number): PeersMarkdownResponse {
-    const lanes = this.listLanes().sort(chiefPmFirst);
-    const activeCount = lanes.filter(({ status }) => status === "active").length;
-    const cell = (value: string | null) => (value ?? "").replaceAll("\\", "\\\\").replaceAll("|", "\\|").replace(/\r\n?|\n/g, "<br>");
-    const rows = lanes.slice(0, limit).map(({ name, ownerHost, ownerEnvId, ownerThreadId, status, projectPaths, repositories, parkedReason }) => {
-      const active = status === "active";
-      const repos = repositories.join("; ");
-      const repository = !active && parkedReason ? (repos ? `${repos} (${parkedReason})` : parkedReason) : repos;
-      return `| ${[name, ownerHost, ownerEnvId, ownerThreadId, active ? "active" : "parked",
-        active ? projectPaths.join(";") : "", repository].map(cell).join(" | ")} |`;
-    });
-    const markdown = ["| Name | Host | environmentId | threadId | State | Project | Repository |",
-      "| --- | --- | --- | --- | --- | --- | --- |", ...rows, ""].join("\n");
-    const hosts = new Map(this.listT3HostStates().map((host) => [host.hostId, host]));
-    const peers = lanes.slice(0, Math.min(limit ?? rosterPeersMaxRows, rosterPeersMaxRows)).map((lane): RosterPeer => ({
-      slug: lane.slug, name: lane.name, host: lane.ownerHost, environmentId: lane.ownerEnvId, threadId: lane.ownerThreadId,
-      role: lane.role, status: lane.status, repositories: lane.repositories, projectPaths: lane.projectPaths,
-      source: this.readPeerSource(lane, hosts),
-    }));
-    return { generatedAt: now.toISOString(), laneCount: lanes.length, activeCount, parkedCount: lanes.length - activeCount,
-      markdown, peers, truncated: peers.length < lanes.length };
+    return this.transaction(() => {
+      const hosts = new Map(this.listT3HostStates().map((host) => [host.hostId, host]));
+      return buildRosterPeers(this.listLanes(), now, limit, (lane) => this.readPeerSource(lane, hosts));
+    }, "read");
   }
 
   private readPeerSource({ ownerHost, ownerEnvId, ownerThreadId }: Lane,
