@@ -291,8 +291,13 @@ test("tracked shadow applies whole committed prefixes and refuses forks, gaps an
     DELETE FROM run;
     ROLLBACK;`);
   assert.deepEqual(await sync(), { applied: 0, sequence: 1 });
-  source.exec(`BEGIN;
-    UPDATE run SET id = 'renamed', failure_count = 7 WHERE id = 'active-run';
+  // Commit a new parent and its dependent run together under SQLite's FK checks.
+  source.exec(`PRAGMA foreign_keys = ON;
+    BEGIN;
+    INSERT INTO agent (id, role, lane_id, connector_kind, host_id, external_ref, label, status, updated_at)
+      SELECT 'next-worker', 'worker', id, 't3', 'fixture-host', 'fixture-env/next', 'Next', 'active', updated_at
+      FROM lane WHERE slug = 'fixture-active';
+    UPDATE run SET id = 'renamed', agent_id = 'next-worker', failure_count = 7 WHERE id = 'active-run';
     DELETE FROM run WHERE id = 'completed-run';
     UPDATE lane SET name = 'Changed' WHERE slug = 'fixture-active';
     UPDATE lane SET name = 'Final' WHERE slug = 'fixture-active';
@@ -302,12 +307,16 @@ test("tracked shadow applies whole committed prefixes and refuses forks, gaps an
   // Reject a late table insert and verify the earlier key replacements rolled back too.
   await sql`ALTER TABLE ostrom_shadow.lane ADD CONSTRAINT fail_batch CHECK (name <> 'Final')`;
   await assert.rejects(sync(), { code: "23514" });
-  const [before] = await sql`SELECT seq::int, (SELECT count(*)::int FROM ostrom_shadow.run) AS runs
+  const [before] = await sql`SELECT seq::int, (SELECT count(*)::int FROM ostrom_shadow.run) AS runs,
+    EXISTS (SELECT 1 FROM ostrom_shadow.agent WHERE id = 'next-worker') AS parent
     FROM ostrom_shadow.shadow_position`;
-  assert.deepEqual({ ...before }, { seq: 1, runs: 2 });
+  assert.deepEqual({ ...before }, { seq: 1, runs: 2, parent: false });
   await sql`ALTER TABLE ostrom_shadow.lane DROP CONSTRAINT fail_batch`;
-  assert.deepEqual(await sync(), { applied: 5, sequence: 6 });
-  assert.deepEqual(await sync(), { applied: 0, sequence: 6 });
+  assert.deepEqual(await sync(), { applied: 6, sequence: 7 });
+  assert.deepEqual(await sync(), { applied: 0, sequence: 7 });
+  const linked = await sql`SELECT r.id FROM ostrom_shadow.run r
+    JOIN ostrom_shadow.agent a ON a.id = r.agent_id WHERE a.id = 'next-worker'`;
+  assert.deepEqual(linked.map(row => row.id), ["renamed"]);
   assert.equal((await parity()).ok, true);
   const [outbox] = await sql`SELECT __sqlite_rowid::int AS id FROM ostrom_shadow.decision_outbox`;
   assert.equal(outbox.id, source.prepare("SELECT rowid FROM decision_outbox").get().rowid);
@@ -315,7 +324,7 @@ test("tracked shadow applies whole committed prefixes and refuses forks, gaps an
   const restored = new DatabaseSync(fork);
   try {
     await assert.rejects(syncShadowProjection(restored, sql), /Incompatible source/);
-    for (let i = 0; i < 6; i++) restored.exec("UPDATE run SET failure_count = failure_count + 1 WHERE id = 'active-run'");
+    for (let i = 0; i < 7; i++) restored.exec("UPDATE run SET failure_count = failure_count + 1 WHERE id = 'active-run'");
     await assert.rejects(syncShadowProjection(restored, sql), /Divergent source/);
     restored.exec("UPDATE shadow_position SET epoch = hex(randomblob(16))");
     await assert.rejects(syncShadowProjection(restored, sql), /Incompatible source/);
