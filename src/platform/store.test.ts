@@ -62,6 +62,45 @@ function disk(t: TestContext): { store: PlatformStore; db: DatabaseSync; path: s
   return { store, db, path };
 }
 
+test("reopened tracked writers capture rows displaced by a unique slug replacement", t => {
+  const directory = mkdtempSync(join(tmpdir(), "ostrom-tracked-writer-"));
+  t.after(() => rmSync(directory, { recursive: true, force: true }));
+  const path = join(directory, "platform.sqlite");
+  PlatformStore.open(path).close();
+  const setup = new DatabaseSync(path);
+  try {
+    setup.exec(`CREATE TABLE shadow_position (seq INTEGER NOT NULL);
+      INSERT INTO shadow_position VALUES (0);
+      CREATE TABLE shadow_changes (old_key TEXT NOT NULL);
+      CREATE TRIGGER shadow_lane_delete AFTER DELETE ON lane BEGIN
+        UPDATE shadow_position SET seq = seq + 1;
+        INSERT INTO shadow_changes VALUES (OLD.id);
+      END;`);
+  } finally {
+    setup.close();
+  }
+
+  for (const id of ["first", "second", "third"]) {
+    const writer = PlatformStore.open(path);
+    try {
+      // Use the writer connection itself because recursive_triggers is connection-local.
+      writer["db"].prepare(`INSERT OR REPLACE INTO lane
+        (id, slug, name, status, priority_rank, created_at, updated_at)
+        VALUES (?, 'replacement', 'Synthetic', 'active', 1, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)`).run(id);
+    } finally {
+      writer.close();
+    }
+  }
+  const reader = new DatabaseSync(path, { readOnly: true });
+  try {
+    assert.equal(reader.prepare("SELECT seq FROM shadow_position").get()?.["seq"], 2);
+    assert.deepEqual(reader.prepare("SELECT old_key FROM shadow_changes ORDER BY rowid").all()
+      .map(row => row["old_key"]), ["first", "second"]);
+  } finally {
+    reader.close();
+  }
+});
+
 const t3ReconcileIndexes = [
   "idx_run_agent_id",
   "idx_run_host_connector",
