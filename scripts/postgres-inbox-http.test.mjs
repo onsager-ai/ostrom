@@ -80,11 +80,12 @@ test("PostgreSQL service enforces inbox authority and audits idempotent writes",
     const unbound = token("unbound", "lane-write");
     const host = token("host", "read,lane-write", { ownerHost: "fixture-host" });
     const otherTenant = token("other-tenant", "read,lane-write", { tenant: "other", lane: "beta" });
-    service = await startPostgresService({
+    const start = () => startPostgresService({
       sql, httpListen: "127.0.0.1:0", httpTokensFile,
       env: { OSTROM_DEPLOYMENT_MODE: "fly", OSTROM_TENANT_ID: tenant }, now: () => now,
     });
 
+    service = await start();
     async function request(method, route, bearer, input, extraHeaders = {}) {
       const headers = { ...extraHeaders };
       if (bearer) headers.authorization = `Bearer ${bearer}`;
@@ -127,6 +128,8 @@ test("PostgreSQL service enforces inbox authority and audits idempotent writes",
       assert.equal(message.senderLaneSlug, "alpha");
       assert.equal(message.targetLaneSlug, "beta");
       assert.equal(message.wbMsgId, "alpha:1");
+      await service.close();
+      service = await start();
       assert.deepEqual(await request("POST", sendRoute, alpha, outgoing),
         { status: 201, body: { deduplicated: true, message } });
       assert.equal((await request("POST", sendRoute, alpha, { ...outgoing, body: "Different body" })).status, 409);
@@ -135,6 +138,8 @@ test("PostgreSQL service enforces inbox authority and audits idempotent writes",
       assert.deepEqual(await request("GET", unread, beta), { status: 200, body: [message] });
       assert.deepEqual(await request("GET", unread, alpha, undefined, forged), { status: 200, body: [] });
       assert.deepEqual(await request("GET", `${listRoute}?lane=beta`, read), { status: 200, body: [message] });
+      assert.deepEqual(await request("GET", listRoute + "?lane=beta%00", read), { status: 200, body: [] });
+      assert.equal((await request("POST", ackRoute(message.id + "\0"), beta)).status, 404);
       assert.equal((await request("GET", unread, read, undefined, forged)).status, 400);
       assert.equal((await request("GET", `${unread}&lane=alpha`, beta)).status, 400);
       for (const query of ["limit=201", "limit=x", "status=missing", "inbox=yes", "unread=yes"]) {
@@ -174,6 +179,10 @@ test("PostgreSQL service enforces inbox authority and audits idempotent writes",
         SELECT capability_id, actor, error_code FROM ostrom.capability_write_audit
         WHERE outcome = 'failed'`;
       for (const [capability_id, actor, error_code] of [
+        ["CAP-111", "unbound", "caller_identity_required"],
+        ["CAP-111", "host", "caller_identity_required"],
+        ["CAP-112", "host", "caller_identity_required"],
+        ["CAP-112", "beta", "not_found"],
         ["CAP-111", "alpha", "caller_identity_forbidden"],
         ["CAP-111", "alpha", "conflict"],
         ["CAP-112", "alpha", "forbidden"],

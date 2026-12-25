@@ -3,13 +3,12 @@ import { createServer } from "node:http";
 import { isIPv6 } from "node:net";
 import type { Sql } from "postgres";
 
-import { apiError, objectBody, PlatformApiError, reply, requestBody, requireLoopbackHttpToken } from "../api.ts";
+import { apiError, PlatformApiError, reply, requestBody, requireLoopbackHttpToken } from "../api.ts";
 import { platformDeployment } from "../config.ts";
 import { PlatformValidationError } from "../errors.ts";
 import { loopbackAccess } from "../http-routes.ts";
 import { loadHttpTokens, parseHttpListen } from "../http-tokens.ts";
 import { formatPlatformMetrics, isoTimestamp } from "../store.ts";
-import type { AddCheckpointInput } from "../types.ts";
 import { addBoundCheckpoint } from "./checkpoints.ts";
 import { isDecisionReadRoute, readDecisionRoute } from "./decision-reads.ts";
 import { dispatchPostgresInbox } from "./inbox-http.ts";
@@ -81,10 +80,9 @@ async function listen(
         if (method === "GET" && access === "read" && isDecisionReadRoute(route)) {
           return reply(response, 200, await readDecisionRoute(sql, route, query));
         }
-        const write = method === "POST" && access === "lane-write" && token.lane !== undefined;
-        if (write && token.lane && route === "/v1/checkpoints/self") {
-          const input = objectBody<AddCheckpointInput>(await requestBody(request));
-          const result = await addBoundCheckpoint(sql, token.id, token.lane, input, new Date(now()).toISOString());
+        const write = method === "POST" && access === "lane-write";
+        if (write && route === "/v1/checkpoints/self") {
+          const result = await addBoundCheckpoint(sql, token, () => requestBody(request), new Date(now()).toISOString());
           return reply(response, 201, result);
         }
         if ((method === "GET" && access === "read" && route === "/v1/messages") ||

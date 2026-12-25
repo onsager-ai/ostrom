@@ -19,7 +19,12 @@ authentication and a matching tenant on every request.
 
 - The four reader endpoints still support health, readiness, metrics and
   current state. Service readiness also checks for a writable database
-  and privileges needed for row locks and writes.
+  and privileges needed for service reads, row locks and writes. The hosted
+  fixture grants a dedicated service login the reader role, SELECT on the
+  import binding, inbox, counters, owner history, roster metadata, audit,
+  decision outbox and pending waits, INSERT on checkpoints and write audit,
+  and INSERT and UPDATE on the inbox and counters. Column-level UPDATE on
+  `lane.updated_at` and `agent.updated_at` permits row locks.
 - A tenant-matched read token can list lanes, read checkpoints, decisions,
   decision audits and open waits, and list messages. Personal inbox reads
   additionally require a lane binding.

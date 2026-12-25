@@ -18,6 +18,14 @@ export function readReadiness(sql: Sql, profile: "reader" | "service" = "reader"
       await requireSnapshotBinding(tx);
       const [writer] = await tx`
         SELECT NOT pg_is_in_recovery() AND current_setting('default_transaction_read_only') = 'off'
+          AND has_table_privilege('ostrom.lane_inbox', 'SELECT')
+          AND has_table_privilege('ostrom.lane_inbox_seq', 'SELECT')
+          AND has_table_privilege('ostrom.capability_write_audit', 'SELECT')
+          AND has_table_privilege('ostrom.lane_owner_history', 'SELECT')
+          AND has_table_privilege('ostrom.roster_meta', 'SELECT')
+          AND has_table_privilege('ostrom.decision_audit', 'SELECT')
+          AND has_table_privilege('ostrom.decision_outbox', 'SELECT')
+          AND has_table_privilege('ostrom.t3_pending_wait', 'SELECT')
           AND has_table_privilege('ostrom.lane_checkpoints', 'INSERT')
           AND has_table_privilege('ostrom.capability_write_audit', 'INSERT')
           AND has_table_privilege('ostrom.lane_inbox', 'INSERT')

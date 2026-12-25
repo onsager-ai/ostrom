@@ -158,6 +158,7 @@ export async function ackLaneInboxMessageInTransaction(
   if (isDelegatedWorkerThread(callerThread)) throw new PlatformForbiddenError("Delegated workers cannot acknowledge lane inbox messages");
   const [lane] = await lockCallerLane(tx, callerEnvironment, callerThread);
   if (!lane) throw new PlatformForbiddenError("Caller is not an enrolled lane owner");
+  if (id.includes("\0")) throw new PlatformNotFoundError("Inbox message not found");
   const [row] = await tx<LaneInboxMessage[]>`
     SELECT ${tx.unsafe(inboxColumns)} FROM ostrom.lane_inbox
     WHERE id = ${id} OR wb_msg_id = ${id}
@@ -176,6 +177,7 @@ export async function listLaneInboxMessages(
   const limit = Math.min(200, Math.max(1, filter.limit ?? 50));
   const direction = filter.unread ? "ASC" : "DESC";
   const read = async (query: Sql | TransactionSql, lane: string | undefined): Promise<LaneInboxMessage[]> => {
+    if (lane?.includes("\0")) return [];
     const rows = await query<LaneInboxMessage[]>`
       SELECT ${query.unsafe(inboxColumns)} FROM ostrom.lane_inbox WHERE TRUE
         ${lane !== undefined ? query`AND target_lane_slug = ${lane}` : query``}

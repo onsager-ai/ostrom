@@ -89,7 +89,9 @@ export async function dispatchPostgresInbox(
     });
   } catch (error) {
     try {
-      await recordCapabilityWriteAudit(sql, { ...audit, targetId, outcome: "failed", errorCode: apiError(error).code }, nowIso);
+      // Keep an unrepresentable target percent-encoded in the failure audit.
+      const target = targetId?.includes("\0") ? ack ?? null : targetId;
+      await recordCapabilityWriteAudit(sql, { ...audit, targetId: target, outcome: "failed", errorCode: apiError(error).code }, nowIso);
     } catch { /* preserve the original error */ }
     throw error;
   }

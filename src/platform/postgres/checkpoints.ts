@@ -1,6 +1,8 @@
 import { randomBytes } from "node:crypto";
 import type { Sql, TransactionSql } from "postgres";
 
+import { apiError, objectBody, PlatformApiError } from "../api.ts";
+import type { HttpToken } from "../http-tokens.ts";
 import { matchCapabilityWrite } from "../capabilities.ts";
 import { validateCheckpointWriteInput } from "../checkpoint-validation.ts";
 import { PlatformForbiddenError, PlatformNotFoundError, PlatformValidationError } from "../errors.ts";
@@ -11,11 +13,12 @@ import { recordCapabilityWriteAudit } from "./capability-audit.ts";
 
 const { capabilityId, capabilityName } = matchCapabilityWrite("POST", "/v1/checkpoints/self")!;
 
-function checkpointErrorCode(error: unknown): string {
-  if (error instanceof PlatformForbiddenError) return "forbidden";
-  if (error instanceof PlatformValidationError) return "invalid_request";
-  if (error instanceof PlatformNotFoundError) return "not_found";
-  return "internal_error";
+async function auditFailure(sql: Sql, actor: string, error: unknown, now: string): Promise<never> {
+  try {
+    await recordCapabilityWriteAudit(sql, { capabilityId, capabilityName, interface: "http", actor,
+      outcome: "failed", errorCode: apiError(error).code }, now);
+  } catch { /* preserve the original failure if storage is unavailable */ }
+  throw error;
 }
 
 async function lockOwnedLane(tx: TransactionSql, ownerRef: string, exact: boolean, laneSlug?: string): Promise<string> {
@@ -60,11 +63,21 @@ export async function addCheckpointAsOwner(
 }
 
 // A hosted HTTP request derives its actor from the locked roster, never a caller header.
-export function addBoundCheckpoint(
-  sql: Sql, tokenId: string, slug: string,
-  input: AddCheckpointInput & { callerThread?: string; laneSlug?: string }, nowIso: string,
+export async function addBoundCheckpoint(
+  sql: Sql, token: HttpToken, readBody: () => Promise<unknown>, nowIso: string,
 ): Promise<LaneCheckpoint> {
-  return writeCheckpoint(sql, tokenId, nowIso, async (tx) => {
+  const slug = token.lane;
+  let input: AddCheckpointInput & { callerThread?: string; laneSlug?: string };
+  try {
+    if (slug === undefined || token.ownerHost !== undefined) {
+      throw new PlatformApiError(403, "A lane-bound credential is required", "caller_identity_required");
+    }
+    // Parse before taking a connection or acquiring locks.
+    input = objectBody<typeof input>(await readBody());
+  } catch (error) {
+    return auditFailure(sql, token.id, error, nowIso);
+  }
+  return writeCheckpoint(sql, token.id, nowIso, async (tx) => {
     if (Object.hasOwn(input, "callerEnvironment") || (input.laneSlug !== undefined && input.laneSlug !== slug)) {
       throw new PlatformForbiddenError("Caller identity and lane are bound to the authenticated session");
     }
@@ -105,9 +118,6 @@ async function writeCheckpoint(
     });
   } catch (error) {
     // A rejected attempt can only be audited after PostgreSQL rolls back the checkpoint transaction.
-    try {
-      await recordCapabilityWriteAudit(sql, { ...audit, outcome: "failed", errorCode: checkpointErrorCode(error) }, nowIso);
-    } catch { /* preserve the original error */ }
-    throw error;
+    return auditFailure(sql, tokenId, error, nowIso);
   }
 }

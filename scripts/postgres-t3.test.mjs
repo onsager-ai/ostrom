@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -177,4 +178,17 @@ test("PostgreSQL held T3 lifecycle preserves the last successful snapshot", {
     assert.equal(saved.last_event_at, initial.last_event_at);
     assert.equal(saved.partial_coverage, "1");
   });
+});
+
+test("held collector CLI rejects missing arguments and unavailable inputs without disclosing paths", () => {
+  const entry = fileURLToPath(new URL("./collect-postgres-t3.mjs", import.meta.url));
+  const run = (args) => spawnSync(process.execPath, ["--no-warnings", entry, ...args], { encoding: "utf8", timeout: 5000 });
+  const missing = run(["--host", "fixture"]);
+  assert.equal(missing.status, 2);
+  assert.match(missing.stderr, /^Usage:/);
+  const inaccessible = run(["--host", "fixture", "--hosts-config", "/missing-fixture/hosts",
+    "--tokens-dir", "/missing-fixture/tokens", "--dsn-file", "/missing-fixture/connection"]);
+  assert.equal(inaccessible.status, 1);
+  assert.equal(inaccessible.stdout, "");
+  assert.equal(inaccessible.stderr.trim(), "PostgreSQL T3 collector failed");
 });
