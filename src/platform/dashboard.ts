@@ -18,6 +18,8 @@ import {
 } from "./hayek-routes.ts";
 import { dashboardOriginHeader, decisionRequestOrigin, isM4DecisionWritePath, isM4WriteRoute, isOwnerDecisionWrite } from "./m4-control.ts";
 import { createOwnerLogHandler, isOwnerLogPath, ownerLogError } from "./owner-log-api.ts";
+import { dutyHandler } from "./managed-duties-http.ts";
+import type { DutyPrincipal, managedDuties } from "./managed-duties.ts";
 import type { SemonOwnerLogOptions } from "./semon-owner-log-client.ts";
 import { recentPath, recentSeenPath } from "./recent.ts";
 import { weeklyPlansPath } from "./weekly-plans.ts";
@@ -48,7 +50,7 @@ export function renderServiceWorker(swTemplate: Buffer | string, shellInputs: re
 export async function startPlatformDashboard({
   socketPath, port = 0, listenHost = "127.0.0.1", readOnly = false, publicUrl, tokenFile, cfAccess, hayekAccess,
   hayekServiceTokenCommonName, allowedDecisionOrigins = [], ownerLogDbPath, ownerLogOptions = {},
-  reviewDir = join(dirname(resolve(socketPath)), "review"),
+  reviewDir = join(dirname(resolve(socketPath)), "review"), duties,
 }: {
   socketPath: string;
   port?: number;
@@ -63,7 +65,21 @@ export async function startPlatformDashboard({
   reviewDir?: string;
   ownerLogDbPath?: string;
   ownerLogOptions?: SemonOwnerLogOptions;
+  duties?: {
+    service: ReturnType<typeof managedDuties>;
+    scope: string;
+    reviewers: readonly { sub: string; email: string; role: "reader" | "editor" | "approver" }[];
+    target: { access: CloudflareAccessOptions; commonName: string; id: string };
+  };
 }) {
+  if (duties && (readOnly || !cfAccess || tokenFile !== undefined || !duties.scope.trim() ||
+      !duties.target.commonName.trim() || !duties.target.id.trim() ||
+      [cfAccess.aud, hayekAccess?.aud].includes(duties.target.access.aud) ||
+      new Set(duties.reviewers.map(r => r.sub)).size !== duties.reviewers.length ||
+      duties.reviewers.some(r => !r.sub.trim() || !r.email.trim() || !["reader", "editor", "approver"].includes(r.role)))) {
+    throw new Error("Managed duties require scoped Access reviewers and a separate target audience");
+  }
+  const verifyTarget = duties && cloudflareAccessVerifier(duties.target.access);
   if (isIP(listenHost) === 0) throw new Error("Dashboard listen host must be an IP address");
   if (readOnly && hayekAccess !== undefined) throw new Error("Dashboard read-only mode does not support Hayek Access");
   if (tokenFile !== undefined && publicUrl === undefined) {
@@ -250,6 +266,52 @@ export async function startPlatformDashboard({
         query.delete(rosterDisplayQuery);
         const encoded = query.toString();
         path = encoded ? `${pathname}?${encoded}` : pathname;
+      }
+    }
+    if (pathname === "/duties" || pathname.startsWith("/duties/") || pathname.startsWith("/v1/duties/")) {
+      if (!duties || !verifyTarget || !verifyAccess || !publicOrigin) return send(outgoing, 404, "Not found");
+      if (incoming.headersDistinct.host?.length !== 1 || (incoming.headersDistinct.origin?.length ?? 0) > 1 ||
+          !trusted(host, origin) || URL.parse(publicOrigin.origin + path)?.pathname !== pathname) {
+        return send(outgoing, 403, "Forbidden");
+      }
+      const assertion = incoming.headersDistinct["cf-access-jwt-assertion"];
+      let actor: DutyPrincipal;
+      if (["/v1/duties/pull", "/v1/duties/context", "/v1/duties/receipt"].includes(pathname)) {
+        const claims = await verifyTarget(assertion);
+        if (!claims || claims.email || claims.common_name !== duties.target.commonName || origin !== undefined) {
+          return send(outgoing, 403, "Forbidden");
+        }
+        actor = { scope: duties.scope, actor: claims.common_name, role: "target", target: duties.target.id };
+      } else {
+        const claims = await verifyAccess(assertion);
+        if (!claims || claims.common_name || !claims.email || !claims.sub ||
+            (incoming.method === "POST" && origin !== publicOrigin.origin)) return send(outgoing, 403, "Forbidden");
+        const reviewer = duties.reviewers.find(r => r.sub === claims.sub && r.email === claims.email);
+        if (!reviewer) return send(outgoing, 403, "Forbidden");
+        actor = { scope: duties.scope, actor: reviewer.sub, role: reviewer.role };
+      }
+      if (incoming.method !== "GET" && incoming.method !== "POST") return send(outgoing, 405, "Method not allowed");
+      try {
+        const headers = new Headers();
+        if (origin) headers.set("origin", origin);
+        const init: RequestInit = { method: incoming.method, headers };
+        if (incoming.method === "POST") {
+          const body = await readWriteBody(incoming);
+          if (body === null) {
+            outgoing.setHeader("Connection", "close");
+            incoming.resume();
+            return send(outgoing, 413, "Duty request exceeds 16 KiB");
+          }
+          headers.set("content-type", incoming.headers["content-type"] ?? "");
+          init.body = body;
+        }
+        const response = await dutyHandler(duties.service, () => actor)(new Request(publicOrigin.origin + path, init));
+        outgoing.statusCode = response.status;
+        response.headers.forEach((value, name) => outgoing.setHeader(name, value));
+        outgoing.end(await response.text());
+        return;
+      } catch {
+        return send(outgoing, 400, "Invalid duty request");
       }
     }
     if (isOwnerLogPath(pathname)) {

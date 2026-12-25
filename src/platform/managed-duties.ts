@@ -1,4 +1,4 @@
-// Isolated managed-mode implementation. The embedding service authenticates
+// The embedding service authenticates
 // principals and supplies authorized observations. AWB evaluates the rule.
 import type { DatabaseSync } from "node:sqlite";
 import { PlatformConflictError, PlatformForbiddenError, PlatformValidationError } from "./errors.ts";
@@ -11,9 +11,9 @@ export type DutyPrincipal =
 export interface ObjectiveFact {
   id: string;
   open: boolean;
-  held: boolean;
+  held?: boolean;
   dueAt?: string;
-  assignmentCurrent: boolean;
+  assignmentCurrent?: boolean;
 }
 
 export interface DutyContext {
@@ -29,7 +29,10 @@ export function observations(context: DutyContext, at: string) {
     id: item.id, resource: "objectives",
     facts: { open: item.open, ...(isValidUtcIsoTimestamp(item.dueAt)
       ? { overdue: Date.parse(item.dueAt!) < Date.parse(at) } : {}) },
-    held: item.held, current: binding !== null && item.assignmentCurrent,
+    // AWB requires a boolean hold flag. Incomplete observations must stay
+    // unknown, even if their other conditions would match.
+    held: item.held !== false, current: binding !== null && item.assignmentCurrent === true &&
+      typeof item.held === "boolean" && typeof item.open === "boolean",
   }));
 }
 
@@ -52,6 +55,8 @@ interface Revision {
   restoreFrom: number | null;
   effectiveAt: string;
   enabled: boolean;
+  agents: ReturnType<typeof dutyAgents>;
+  targets: string[];
   binding: string | null;
   editor: string;
   createdAt: string;
@@ -81,7 +86,7 @@ function effectiveAt(row: Revision) {
 
 export function managedDuties(db: DatabaseSync, scope: string, context: () => DutyContext,
   evaluate: DutyEvaluator, clock: () => Date = () => new Date()) {
-  // Separate pilot database. No schema changes in the running platform.
+  // A dedicated journal, separate from the platform database.
   db.exec(`CREATE TABLE IF NOT EXISTS duty_revision (
     scope TEXT NOT NULL, revision INTEGER NOT NULL, body TEXT NOT NULL,
     PRIMARY KEY(scope,revision)) STRICT;
@@ -94,7 +99,7 @@ export function managedDuties(db: DatabaseSync, scope: string, context: () => Du
     // Reject requests outside the authenticated role before inspecting input
     // or looking up the proposed revision.
     const roles = {
-      target: ["pull", "receipt"], reader: ["status", "preview"],
+      target: ["pull", "context", "receipt"], reader: ["status", "preview"],
       editor: ["status", "preview", "draft", "rollback"],
       approver: ["status", "preview", "approve", "publish"],
     };
@@ -102,12 +107,17 @@ export function managedDuties(db: DatabaseSync, scope: string, context: () => Du
     const now = clock().toISOString().replace(".000Z", "Z");
     const current = context();
     const binding = coordinator(current);
+    const targets = current.targets.map(t => t.id).sort();
+    if (!targets.length || targets.some((id, i) => !id.trim() || id === targets[i - 1])) {
+      conflict("Expected unique enrolled targets");
+    }
     const history = db.prepare("SELECT body FROM duty_revision WHERE scope=? ORDER BY revision DESC")
       .all(scope).map(row => JSON.parse(String(row.body)) as Revision);
     const published = history.filter(r => r.publishedAt !== null);
     const head = published[0]?.revision ?? 0;
     const intended = published.find(r => effectiveAt(r) <= Date.parse(now));
-    const valid = (r: Revision) => !!binding && r.binding === binding;
+    const valid = (r: Revision) => !!binding && r.binding === binding && !!r.agents &&
+      r.targets?.length === targets.length && targets.every((id, i) => r.targets[i] === id);
     const save = (r: Revision) => {
       db.prepare(`INSERT INTO duty_revision(scope,revision,body) VALUES(?,?,?)
         ON CONFLICT(scope,revision) DO UPDATE SET body=excluded.body`).run(scope, r.revision, JSON.stringify(r));
@@ -116,11 +126,17 @@ export function managedDuties(db: DatabaseSync, scope: string, context: () => Du
     if (actor.role === "target") {
       const target = actor.target;
       if (!current.targets.some(t => t.id === target)) denied();
-      if (action === "pull") {
+      if (action === "pull" || action === "context") {
         fields(input, []);
         if (!intended || !valid(intended)) conflict("No applicable publication");
         const { revision, base, publishedAt, effectiveAt: start } = intended;
-        return { scope, revision, base, publishedAt, effectiveAt: start, agents: dutyAgents(intended.enabled) };
+        const publication = { scope, revision, base, publishedAt, effectiveAt: start, agents: intended.agents };
+        if (action === "pull") return publication;
+        // The first live advisory is for one recipient only. A shared
+        // publication does not authorize sharing observations among targets.
+        if (targets.length !== 1) denied();
+        return { scope, role: "coordinator", sources: { objectives: ["open", "overdue"] },
+          publication, observations: observations(current, now), now };
       }
       fields(input, ["scope", "revision", "appliedAt", "result"]);
       if (input.scope !== scope) denied();
@@ -128,7 +144,7 @@ export function managedDuties(db: DatabaseSync, scope: string, context: () => Du
       const appliedAt = new Date(timestamp(input.appliedAt)).toISOString().replace(".000Z", "Z");
       // A target may finish loading a previously downloaded revision after
       // its successor takes effect. Record that fact without making it current.
-      if (!row || input.result !== "applied" || Date.parse(appliedAt) > Date.parse(now) ||
+      if (!row || !row.targets?.includes(target) || input.result !== "applied" || Date.parse(appliedAt) > Date.parse(now) ||
           Date.parse(appliedAt) < effectiveAt(row) ||
           published.some(newer => newer.revision > row.revision && effectiveAt(newer) <= effectiveAt(row))) {
         conflict("Revision was never effective by the reported application time");
@@ -156,10 +172,12 @@ export function managedDuties(db: DatabaseSync, scope: string, context: () => Du
       if (input.base !== head) conflict("Reload the latest publication");
       const prior = action === "rollback" ? published.find(r => r.revision === input.restoreFrom) : undefined;
       if (action === "rollback" && !prior) bad("Expected a published source revision");
+      if (prior && !prior.agents) conflict("Source revision has no stored policy");
       const enabled = prior ? prior.enabled : input.enabled;
       if (typeof enabled !== "boolean") bad("Expected a duty selection");
       return save({ revision: (history[0]?.revision ?? 0) + 1, base: head, restoreFrom: prior?.revision ?? null,
-        effectiveAt: timestamp(input.effectiveAt), enabled, binding, editor: actor.actor, createdAt: now,
+        effectiveAt: timestamp(input.effectiveAt), enabled, binding, targets, agents: prior ? prior.agents : dutyAgents(enabled),
+        editor: actor.actor, createdAt: now,
         approvedBy: null, approvedAt: null, publishedBy: null, publishedAt: null });
     }
     fields(input, ["revision"]);
@@ -171,8 +189,11 @@ export function managedDuties(db: DatabaseSync, scope: string, context: () => Du
     if (action === "preview" || action === "approve" || action === "publish") {
       const facts = observations(current, now);
       if (!valid(row)) for (const item of facts) item.current = false;
-      const outcomes = evaluate(dutyAgents(row.enabled), facts);
+      if (!row.agents) conflict("Missing policy. Create a new draft.");
+      const outcomes = evaluate(structuredClone(row.agents), facts);
+      const count = (value: DutyOutcome["outcome"]) => outcomes.filter(o => o.outcome === value).length;
       if (action === "preview") return { revision: row.revision, binding, validBinding: valid(row), outcomes,
+        coverage: { matched: count("matched"), held: count("held"), clear: count("clear"), unknown: count("unknown") },
         advisory: [...new Set(outcomes.filter(o => o.outcome === "matched").map(o => o.id))],
         permissionChanges: [], ownershipChanges: [] };
     }
@@ -188,7 +209,7 @@ export function managedDuties(db: DatabaseSync, scope: string, context: () => Du
   }
 
   return (actor: DutyPrincipal, action: string, input?: unknown) => {
-    db.exec(["status", "preview", "pull"].includes(action) ? "BEGIN" : "BEGIN IMMEDIATE");
+    db.exec(["status", "preview", "pull", "context"].includes(action) ? "BEGIN" : "BEGIN IMMEDIATE");
     try {
       const result = execute(actor, action, input);
       db.exec("COMMIT");

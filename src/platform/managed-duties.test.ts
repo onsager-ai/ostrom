@@ -5,7 +5,7 @@ import { join } from "node:path";
 import test, { type TestContext } from "node:test";
 import { at, exampleDuties } from "./managed-duties.fixture.ts";
 import { dutyHandler } from "./managed-duties-http.ts";
-import { type DutyEvaluator } from "./managed-duties.ts";
+import { observations, type DutyEvaluator } from "./managed-duties.ts";
 
 // Fixed evaluator response for UI tests. The cross-product test runs AWB.
 const example: DutyEvaluator = (agents, items) => {
@@ -192,6 +192,42 @@ test("a late offline load is recorded as stale and cannot replace a newer applic
   assert.equal((await target()).applied, 3);
   assert.equal((await target()).stale, false);
   assert.equal((await target()).receipts.length, 2);
+});
+
+test("approval fixes the reviewed audience and policy, including after a target change", async t => {
+  const { api, context, clock } = fixture(t);
+  const draft = await data(api("edit", "draft", { base: 0, enabled: true, effectiveAt: clock.now }));
+  assert.deepEqual(draft.targets, ["north", "south"]);
+  context.targets.reverse();
+  await data(api("approve", "approve", { revision: 1 }));
+  context.targets.push({ id: "added", online: true });
+  assert.equal((await api("approve", "publish", { revision: 1 })).status, 409);
+  context.targets.pop();
+  await data(api("approve", "publish", { revision: 1 }));
+  assert.deepEqual((await data(api("north", "pull"))).agents, draft.agents);
+  assert.equal((await api("north", "context")).status, 403);
+  context.targets.pop();
+  assert.equal((await api("south", "pull")).status, 409);
+  assert.equal((await data(api("read", "status"))).intendedValid, false);
+  const added = { ...context.targets[0]!, id: "north" };
+  context.targets.push(added, added);
+  assert.equal((await api("north", "pull")).status, 409);
+});
+
+test("missing hold or assignment facts cannot become advice and unknown coverage is explicit", async t => {
+  const { api, context, clock, request } = fixture(t);
+  await publish(api, 1, true, clock.now);
+  clock.now = at("12:00");
+  assert.deepEqual((await data(api("read", "preview", { revision: 1 }))).coverage,
+    { matched: 1, held: 1, clear: 2, unknown: 3 });
+  const partial = [{ id: "A", open: true, dueAt: at("11:00"), assignmentCurrent: true },
+    { id: "B", open: true, dueAt: at("11:00"), held: false }];
+  assert.deepEqual(observations({ ...context, objectives: partial }, clock.now).map(x => x.current), [false, false]);
+  context.objectives.forEach(item => { item.assignmentCurrent = false; });
+  const preview = await data(api("read", "preview", { revision: 1 }));
+  assert.deepEqual(preview.coverage, { matched: 0, held: 0, clear: 0, unknown: 7 });
+  assert.deepEqual(preview.advisory, []);
+  assert.match(await (await request("read", "/duties")).text(), /All findings are unknown/);
 });
 
 test("a scheduled revision superseded before activation cannot be receipted", async t => {
