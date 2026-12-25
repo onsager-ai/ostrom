@@ -2,7 +2,6 @@
 !package.json
 !package-lock.json
 !deploy/reader-entrypoint.sh
-!scripts/postgres-dsn.mjs
 !scripts/serve-postgres-reader.mjs
 !scripts/serve-postgres-service.mjs
 
@@ -69,11 +68,13 @@
 !src/platform/postgres/current-state.ts
 !src/platform/postgres/decision-reads.ts
 !src/platform/postgres/decisions.ts
+!src/platform/postgres/dsn.ts
 !src/platform/postgres/inbox.ts
 !src/platform/postgres/inbox-http.ts
 !src/platform/postgres/inbox-leases.ts
 !src/platform/postgres/lane-owner.ts
 !src/platform/postgres/operational-reads.ts
+!src/platform/postgres/owner-log.ts
 !src/platform/postgres/reader.ts
 !src/platform/postgres/readiness.ts
 !src/platform/product-card-store.ts

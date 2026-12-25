@@ -5,6 +5,8 @@ import type { IncomingMessage, ServerResponse } from "node:http";
 import { decisionAuditMismatch, PlatformApiError } from "./api.ts";
 import { mcpToolDefinitions } from "./capabilities.ts";
 import { isDigestWindow } from "./digest.ts";
+import type { Sql } from "postgres";
+import { createPostgresStatusOAuth } from "./postgres/oauth.ts";
 import { createStatusOAuth, statusPublicOrigin } from "./status-mcp-oauth.ts";
 import { createStatusReader } from "./status-mcp-sanitize.ts";
 
@@ -136,11 +138,15 @@ async function handleRpc(value: unknown, response: ServerResponse, reader: Retur
   }
 }
 
-export async function startStatusMcp({ publicUrl, socketPath, stateDir, port = 0, redirectAllowlist }: {
-  publicUrl: string; socketPath: string; stateDir: string; port?: number; redirectAllowlist?: readonly string[];
-}) {
+export async function startStatusMcp({ publicUrl, socketPath, stateDir, postgres, port = 0, redirectAllowlist }: {
+  publicUrl: string; socketPath: string; port?: number; redirectAllowlist?: readonly string[];
+} & ({ stateDir: string; postgres?: never } | { postgres: Sql; stateDir?: never })) {
   const origin = statusPublicOrigin(publicUrl);
-  const oauth = createStatusOAuth(origin, stateDir, redirectAllowlist);
+  if ((postgres === undefined) === (stateDir === undefined)) throw new Error("Choose exactly one OAuth store");
+  // The caller owns the PostgreSQL pool. A missing signing key must never initialize a new SQLite store.
+  const oauth = postgres === undefined
+    ? createStatusOAuth(origin, stateDir, redirectAllowlist)
+    : await createPostgresStatusOAuth(postgres, origin, redirectAllowlist);
   const reader = createStatusReader(socketPath);
   const limit = limiter();
   const routes = new Map([
@@ -170,7 +176,7 @@ export async function startStatusMcp({ publicUrl, socketPath, stateDir, port = 0
       throw new RequestError(405);
     }
     if (request.headers.origin !== undefined && request.headers.origin !== origin) throw new RequestError(403);
-    const token = url.pathname === "/mcp" ? oauth.authenticate(request.headers.authorization) : undefined;
+    const token = url.pathname === "/mcp" ? await oauth.authenticate(request.headers.authorization) : undefined;
     // A reverse proxy shares one anonymous IP budget. Authenticated reads have their own budget.
     const retry = token === undefined
       ? limit(`ip:${request.socket.remoteAddress ?? ""}`, 120)
@@ -217,17 +223,17 @@ export async function startStatusMcp({ publicUrl, socketPath, stateDir, port = 0
           response.writeHead(200, { "Content-Type": "text/html; charset=utf-8" }).end(page.html);
           return;
         }
-        const redirect = oauth.authorize(new URLSearchParams(await readBody(request, "application/x-www-form-urlencoded")));
+        const redirect = await oauth.authorize(new URLSearchParams(await readBody(request, "application/x-www-form-urlencoded")));
         if (!redirect) return json(response, 400, { error: "access_denied" });
         response.writeHead(303, { Location: redirect }).end();
         return;
       }
       case "/oauth/token": {
-        const result = oauth.exchange(new URLSearchParams(await readBody(request, "application/x-www-form-urlencoded")));
+        const result = await oauth.exchange(new URLSearchParams(await readBody(request, "application/x-www-form-urlencoded")));
         return json(response, result.status, result.body);
       }
       case "/oauth/revoke":
-        oauth.revoke(new URLSearchParams(await readBody(request, "application/x-www-form-urlencoded")));
+        await oauth.revoke(new URLSearchParams(await readBody(request, "application/x-www-form-urlencoded")));
         response.writeHead(200).end();
     }
   }
@@ -249,7 +255,7 @@ export async function startStatusMcp({ publicUrl, socketPath, stateDir, port = 0
     server.listen(port, "127.0.0.1");
     await once(server, "listening");
   } catch (error) {
-    oauth.close();
+    if ("close" in oauth) oauth.close();
     throw error;
   }
   const address = server.address();
@@ -257,7 +263,7 @@ export async function startStatusMcp({ publicUrl, socketPath, stateDir, port = 0
   return {
     url: `http://127.0.0.1:${address.port}/mcp`,
     close: () => new Promise<void>((resolve, reject) => server.close((error) => {
-      oauth.close();
+      if ("close" in oauth) oauth.close();
       if (error) reject(error);
       else resolve();
     })),

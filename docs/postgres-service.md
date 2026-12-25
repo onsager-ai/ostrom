@@ -84,3 +84,44 @@ binding for every schema. Service readiness and lane writes fail if the
 binding is missing. Limit the service role to SELECT on the binding.
 The checksum identifies the frozen backup only. It cannot establish the
 position of a running writer or prove a live shadow window.
+
+## OAuth and dashboard storage
+
+For a disposable rehearsal, use one verified format 2 backup containing
+the platform database, OAuth database and token registry. Compare the
+manifest to the backup system's independent record. Verify all three files
+together before importing. Use a fresh application schema for each attempt.
+After promotion and before removing the shadow, run the following imports
+with private connection files and the verified platform SHA-256.
+
+```sh
+node scripts/migrate-postgres-owner-log.mjs --owner-log \
+  --verified-shadow-sha256 "$PLATFORM_SHA256" --dsn-file private/import.url
+node scripts/import-postgres-oauth.mjs --snapshot restored/oauth.sqlite \
+  --manifest backup/manifest.json --dsn-file private/import.url --runtime-role "$OAUTH_ROLE"
+```
+
+The dashboard role needs schema usage on `ostrom_owner_log`, SELECT,
+INSERT and DELETE on its links table, and INSERT on its audit table.
+The OAuth importer requires a separate unprivileged login with no role
+memberships. Review inherited and default grants first. Keep the signing
+key, backups and approval codes out of logs and the application role.
+Use separate private files for each login.
+
+- Pass `--oauth-dsn-file PATH` to both `daemon status-mcp` and
+  `daemon status-mcp-approve`. Omit `--state-dir`. Keep the same origin
+  for existing bearer sessions. Drain authorization flows before the
+  final export. Unredeemed SQLite codes live in process memory and users
+  will need to start those flows again. Check that an imported session
+  survives a restart and that a revoked session stays revoked.
+- Pass `--owner-log-dsn-file PATH` to `daemon dashboard`. Omit
+  `--owner-log-db`. Require dashboard Access, one allowed owner email and
+  a previously pinned owner subject. Run as an unprivileged user distinct
+  from the agent session directory owner. Semon continues to store private
+  text. Reconcile any privacy change recorded as attempted without a
+  success by reading the current state in Semon before retrying.
+
+These options select storage for the two processes. The status reader and
+the remaining dashboard routes still use the platform socket. Keep all
+production processes on the original writer until that dependency is
+covered and the rollback drill includes both new schemas and the registry.

@@ -5,10 +5,14 @@ import { access } from "node:fs/promises";
 import { validateHeaderValue } from "node:http";
 import { isIP } from "node:net";
 import { hostname } from "node:os";
-import { resolve } from "node:path";
+import { dirname, join, resolve } from "node:path";
 import type { Readable } from "node:stream";
 import { text } from "node:stream/consumers";
 import { inspect } from "node:util";
+import postgres from "postgres";
+import { readDsn } from "./postgres/dsn.ts";
+import { mintPostgresStatusApproval } from "./postgres/oauth.ts";
+import { createServerWritePolicyConfig } from "./m4-write-policy.ts";
 
 import {
   approveWithPairingCode, buildAuthorizationRequest, defaultT3TokenDirectory,
@@ -18,7 +22,7 @@ import {
 
 import {
   collectFeedsSocketPath, collectKirznerSocketPath, defaultPlatformDbPath, defaultPlatformSocketPath, dispatchPlatformRequest,
-  apiError, decisionAuditMismatch, platformCallerHeaders, PlatformApiClient, PlatformApiError, rosterSnapshotMaxBytes, startPlatformApiServer,
+  apiError, decisionAuditMismatch, platformCallerHeaders, PlatformApiClient, PlatformApiError, rosterSnapshotMaxBytes, startPlatformApiServer, readOwnerSubPin,
 } from "./api.ts";
 import { createHttpToken, parseHttpApiUrl } from "./http-tokens.ts";
 import { adoptionCaptureTime, adoptionValue, collectAdoptionProduct, pageViewTableRows, publishedPostLines, syncFeedPublications, syncKirznerAdoption } from "./adoption.ts";
@@ -1185,6 +1189,16 @@ async function runCli(argv: readonly string[], program: "ostrom" | "ostrom-platf
     stdout.write(`${usage(program)}\n`);
     return 0;
   }
+  let database: postgres.Sql | undefined;
+  let usingPostgres = false;
+  function openPostgres(path: string) {
+    usingPostgres = true;
+    const dsn = readDsn(path);
+    if (new URL(dsn).pathname.length <= 1) throw new UsageError("Expected an explicit PostgreSQL database");
+    database = postgres(dsn, { max: 2, connect_timeout: 5, debug: false, onnotice: () => {},
+      connection: { statement_timeout: "5000", lock_timeout: "1000" } });
+    return database;
+  }
   let json = argv.includes("--json");
   try {
     const parsed = parse(argv);
@@ -1303,12 +1317,14 @@ async function runCli(argv: readonly string[], program: "ostrom" | "ostrom-platf
       if (db !== undefined || (command === "status-mcp-approve" && socket !== undefined)) {
         throw new UsageError("unexpected database or socket option");
       }
+      const dsn = flags.get("--oauth-dsn-file");
+      if (dsn !== undefined && flags.has("--state-dir")) throw new UsageError("Choose --oauth-dsn-file or --state-dir");
       const stateDir = flags.get("--state-dir") ?? defaultStatusStateDir(env);
       if (!stateDir.trim()) throw new UsageError("--state-dir requires a non-empty path");
       if (command === "status-mcp-approve") {
         const ttl = parseNumber(flags.get("--ttl-sec"), "ttl-sec") ?? 600;
         if (!Number.isInteger(ttl) || ttl < 1 || ttl > 600) throw new UsageError("--ttl-sec must be an integer from 1 to 600");
-        const code = mintStatusApproval(stateDir, ttl);
+        const code = dsn === undefined ? mintStatusApproval(stateDir, ttl) : await mintPostgresStatusApproval(openPostgres(dsn), ttl);
         stdout.write(json ? `${JSON.stringify({ code })}\n` : `${code}\n`);
         return 0;
       }
@@ -1320,7 +1336,8 @@ async function runCli(argv: readonly string[], program: "ostrom" | "ostrom-platf
       } catch (error) {
         throw new UsageError((error as Error).message);
       }
-      const server = await startStatusMcp({ publicUrl, socketPath: socket ?? defaultPlatformSocketPath(env), stateDir, port });
+      const server = await startStatusMcp({ publicUrl, socketPath: socket ?? defaultPlatformSocketPath(env), port,
+        ...(dsn === undefined ? { stateDir } : { postgres: openPostgres(dsn) }) });
       try {
         await waitForShutdown(() => {
           stdout.write(json ? `${JSON.stringify({ url: server.url })}\n` : `${server.url}\n`);
@@ -1370,9 +1387,20 @@ async function runCli(argv: readonly string[], program: "ostrom" | "ostrom-platf
       if (publicUrl !== undefined && tokenFile === undefined && aud === undefined) {
         throw new UsageError("--public-url requires --token-file or Cloudflare Access");
       }
+      const ownerDsn = flags.get("--owner-log-dsn-file");
+      if (ownerDsn !== undefined && (flags.has("--owner-log-db") || aud === undefined)) {
+        throw new UsageError("--owner-log-dsn-file requires dashboard Access and excludes --owner-log-db");
+      }
+      const ownerLogStorage = ownerDsn === undefined
+        ? { ownerLogDbPath: flags.get("--owner-log-db") ?? defaultPlatformDbPath(env) }
+        : { ownerLogPostgres: { postgres: openPostgres(ownerDsn), policy: createServerWritePolicyConfig({
+          ownerEmails: (env["OSTROM_M4_OWNER_EMAILS"] ?? "").split(",").filter((email) => email.trim()),
+          ownerSub: env["OSTROM_M4_OWNER_SUB"] ?? await readOwnerSubPin(
+            env["OSTROM_M4_OWNER_SUB_FILE"] ?? join(dirname(defaultPlatformDbPath(env)), "owner-sub.pin")),
+        }) } };
       const dashboard = await startPlatformDashboard({
         socketPath: socket ?? defaultPlatformSocketPath(env), port, readOnly, allowedDecisionOrigins,
-        ownerLogDbPath: flags.get("--owner-log-db") ?? defaultPlatformDbPath(env), ownerLogOptions: { env },
+        ...ownerLogStorage, ownerLogOptions: { env },
         ...(listenHost !== undefined ? { listenHost } : {}),
         ...(publicUrl !== undefined ? { publicUrl } : {}),
         ...(tokenFile !== undefined ? { tokenFile } : {}),
@@ -1595,12 +1623,15 @@ async function runCli(argv: readonly string[], program: "ostrom" | "ostrom-platf
       store?.close();
     }
   } catch (error) {
+    if (usingPostgres && !(error instanceof UsageError)) error = new Error("PostgreSQL service failed. Check private database and identity configuration.");
     const message = (error instanceof Error ? error.message : String(error)).replace(/[\r\n]+/g, " ");
     const failure = error instanceof UsageError
       ? new PlatformApiError(400, message, "invalid_usage", `Run ${program} --help for command syntax.`)
       : apiError(error);
     stderr.write(json ? `${JSON.stringify({ ...failure.payload(), error: message })}\n` : `${program}: ${message}\n`);
     return error instanceof UsageError ? 2 : 1;
+  } finally {
+    await database?.end({ timeout: 5 });
   }
 }
 

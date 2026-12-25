@@ -1,6 +1,10 @@
 import type { IncomingMessage, ServerResponse } from "node:http";
+import type { Sql } from "postgres";
 
+import { assertVerifiedDecisionOwner, M4WritePolicyError } from "./m4-write-policy.ts";
+import type { VerifiedDecisionOwner } from "./m4-write-policy.ts";
 import { isOwnerLogEntryId, ownerLogCustody } from "./owner-log-custody.ts";
+import { postgresOwnerLogStore } from "./postgres/owner-log.ts";
 import { createSemonOwnerLogClient, ownerLogObject, SemonOwnerLogError } from "./semon-owner-log-client.ts";
 import type { SemonOwnerLogOptions } from "./semon-owner-log-client.ts";
 import { PlatformNotFoundError, PlatformValidationError } from "./store.ts";
@@ -23,7 +27,8 @@ export function ownerLogError(response: ServerResponse, status: number, code: st
 
 type OwnerLogContext =
   | { surface: "socket"; socketIsPrivate: () => boolean }
-  | { surface: "dashboard"; sameOrigin: boolean; readOnly: boolean; readBody: () => Promise<unknown> };
+  | { surface: "dashboard"; sameOrigin: boolean; readOnly: boolean; readBody: () => Promise<unknown>;
+    verifiedOwner?: VerifiedDecisionOwner };
 
 function validQuery(query: URLSearchParams, fields: readonly string[]) {
   const seen = new Set<string>();
@@ -34,9 +39,11 @@ function validQuery(query: URLSearchParams, fields: readonly string[]) {
   return true;
 }
 
-export function createOwnerLogHandler(options: SemonOwnerLogOptions, getStore: () => PlatformStore) {
+export function createOwnerLogHandler(options: SemonOwnerLogOptions, storage: (() => PlatformStore) | { postgres: Sql }) {
   const env = options.env ?? process.env;
   const client = createSemonOwnerLogClient(options);
+  const usePostgres = typeof storage !== "function";
+  if (usePostgres && typeof storage.postgres !== "function") throw new Error("Owner-log PostgreSQL client is required");
   return async (request: IncomingMessage, response: ServerResponse, path: string, context: OwnerLogContext) => {
     response.setHeader("Cache-Control", "no-store");
     const error = (status: number, code: string) => ownerLogError(response, status, code);
@@ -62,9 +69,15 @@ export function createOwnerLogHandler(options: SemonOwnerLogOptions, getStore: (
 
     const privateParam = query.get("includePrivate");
     const explicitPrivate = query.getAll("includePrivate").includes("true");
-    if (context.surface === "socket" && (!read || explicitPrivate)) return error(403, "forbidden");
-    const { ready } = ownerLogCustody(env);
-    if (!ready && (!read || explicitPrivate || context.surface === "socket")) return error(503, "custody-not-ready");
+    if (context.surface === "socket" && (usePostgres || !read || explicitPrivate)) return error(403, "forbidden");
+    const actor = context.surface === "dashboard" ? context.verifiedOwner : undefined;
+    if (usePostgres) {
+      try { assertVerifiedDecisionOwner(actor); } catch { return error(403, "forbidden"); }
+    }
+    const { ready } = ownerLogCustody(env, usePostgres);
+    if (!ready && (usePostgres || !read || explicitPrivate || context.surface === "socket")) {
+      return error(503, "custody-not-ready");
+    }
     if (context.surface === "socket" && !context.socketIsPrivate()) return error(403, "forbidden");
     if (!read && (context.surface !== "dashboard" || !context.sameOrigin || context.readOnly)) return error(403, "forbidden");
     if (!validQuery(query, list ? listFields : gaps ? gapFields : read ? ["includePrivate"] : []) ||
@@ -76,11 +89,13 @@ export function createOwnerLogHandler(options: SemonOwnerLogOptions, getStore: (
     }
 
     try {
+      const postgresStore = usePostgres ? postgresOwnerLogStore(storage.postgres, actor) : null;
+      const getStore = typeof storage === "function" ? storage : () => postgresStore!;
       if (gaps) return send(await client.gaps(query));
       if (list) {
         const result = await client.list(query, explicitPrivate);
         const decisionsByEntry = new Map<string, string[]>();
-        for (const link of getStore().listOwnerLogLinksForEntries(result.entries.map((entry) => entry.entryId))) {
+        for (const link of await getStore().listOwnerLogLinksForEntries(result.entries.map((entry) => entry.entryId))) {
           const ids = decisionsByEntry.get(link.entryId) ?? [];
           ids.push(link.decisionId);
           decisionsByEntry.set(link.entryId, ids);
@@ -93,7 +108,7 @@ export function createOwnerLogHandler(options: SemonOwnerLogOptions, getStore: (
       if (read) {
         const includePrivate = context.surface === "dashboard" && ready && privateParam !== "false";
         const result = await client.show(entryId!, includePrivate);
-        const linkedDecisionIds = getStore().listOwnerLogLinksForEntries([entryId!]).map((link) => link.decisionId);
+        const linkedDecisionIds = (await getStore().listOwnerLogLinksForEntries([entryId!])).map((link) => link.decisionId);
         return send({ ...result, entry: { ...result.entry, linkedDecisionIds } });
       }
       if (privacy && context.surface === "dashboard") {
@@ -102,23 +117,26 @@ export function createOwnerLogHandler(options: SemonOwnerLogOptions, getStore: (
         if (!ownerLogObject(body) || Object.keys(body).length !== 1 || typeof body.private !== "boolean") {
           return error(400, "invalid-owner-log-privacy");
         }
-        return send(await client.markPrivacy(entryId!, body.private));
+        const privateEntry = body.private;
+        const markPrivacy = () => client.markPrivacy(entryId!, privateEntry);
+        return send(await (postgresStore ? postgresStore.auditPrivacyChange(entryId!, privateEntry, markPrivacy) : markPrivacy()));
       }
       if (method === "POST") {
         await client.show(entryId!, true);
-        getStore().linkOwnerLogDecision(entryId!, decisionId!);
+        await getStore().linkOwnerLogDecision(entryId!, decisionId!);
       } else {
         // A missing entry may still have a local pointer to remove.
         try { await client.show(entryId!, true); } catch (cause) {
           if (!(cause instanceof SemonOwnerLogError && cause.status === 404)) throw cause;
         }
-        getStore().unlinkOwnerLogDecision(entryId!, decisionId!);
+        await getStore().unlinkOwnerLogDecision(entryId!, decisionId!);
       }
-      return send({ linkedDecisionIds: getStore().listOwnerLogLinksForEntries([entryId!]).map((link) => link.decisionId) });
+      return send({ linkedDecisionIds: (await getStore().listOwnerLogLinksForEntries([entryId!])).map((link) => link.decisionId) });
     } catch (cause) {
       if (cause instanceof SemonOwnerLogError) return error(cause.status, cause.code);
       if (cause instanceof PlatformNotFoundError) return error(404, "decision-not-found");
       if (cause instanceof PlatformValidationError) return error(400, "invalid-owner-log-request");
+      if (cause instanceof M4WritePolicyError) return error(403, "forbidden");
       return error(503, "owner-log-unavailable");
     }
   };

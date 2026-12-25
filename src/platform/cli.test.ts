@@ -39,6 +39,29 @@ async function cli(argv: string[], input?: string, run = runPlatformCli,
   return { code, stdout, stderr };
 }
 
+test("PostgreSQL service flags reject mixed stores and never fall back to local state", async (t) => {
+  const dir = mkdtempSync(join(tmpdir(), "ostrom-store-selection-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const state = join(dir, "local");
+  const dsn = join(dir, "private.url");
+  const options = { env: { XDG_STATE_HOME: state } };
+  for (const args of [
+    ["status-mcp-approve", "--state-dir", state, "--oauth-dsn-file", dsn],
+    ["status-mcp", "--state-dir", state, "--oauth-dsn-file", dsn],
+    ["dashboard", "--owner-log-db", state, "--owner-log-dsn-file", dsn],
+    ["dashboard", "--owner-log-dsn-file", dsn],
+  ]) {
+    const result = await cli(["daemon", ...args], undefined, runOstromCli, options);
+    assert.equal(result.code, 2, result.stderr);
+    assert.match(result.stderr, /--(oauth|owner-log)-dsn-file/);
+  }
+  const result = await cli(["daemon", "status-mcp-approve", "--oauth-dsn-file", dsn], undefined, runOstromCli, options);
+  assert.equal(result.code, 1);
+  assert.equal(result.stdout, "");
+  assert(!result.stderr.includes(dsn));
+  assert(!existsSync(state));
+});
+
 test("manager pause and resume use the daemon socket and report errors", async (t) => {
   const directory = mkdtempSync(join(tmpdir(), "ostrom-manager-cli-"));
   const socketPath = join(directory, "api.sock");

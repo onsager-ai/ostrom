@@ -7,7 +7,7 @@ import { decisionColumns } from "../src/platform/decisions-store.ts";
 import { decisionDeliveryStatusRead, latestPlatformSchemaVersion } from "../src/platform/migrations.ts";
 import { projectPostgresCurrentState, readCurrentState } from "../src/platform/postgres/current-state.ts";
 import { isoTimestamp, PlatformStore } from "../src/platform/store.ts";
-import { readDsn } from "./postgres-dsn.mjs";
+import { readDsn } from "../src/platform/postgres/dsn.ts";
 
 // The import contains only tables. Recreate the decision_read projection for this query.
 const decisions = `WITH decision_read AS (
