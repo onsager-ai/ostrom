@@ -10,7 +10,7 @@ import { apiError, dispatchPlatformRequest, PlatformApiError } from "../src/plat
 import { PlatformNotFoundError, PlatformValidationError } from "../src/platform/errors.ts";
 import { readOperationalRoute } from "../src/platform/postgres/operational-reads.ts";
 import { PlatformStore } from "../src/platform/store.ts";
-import { importPostgresShadow } from "./import-postgres-shadow.mjs";
+import { importFixtureSnapshot } from "./postgres-snapshot-fixture.mjs";
 import { migratePostgresCurrentState } from "./migrate-postgres-inbox.mjs";
 
 const testDsn = process.env.TEST_DATABASE_URL;
@@ -92,7 +92,7 @@ test("PostgreSQL operational reads match the SQLite API", {
   assert.equal(database.version, 16);
   assert.equal(database.schemas_absent, true, "A test schema already exists");
   createSnapshot(path);
-  await importPostgresShadow(sql, path);
+  await importFixtureSnapshot(sql, path);
   shadowCreated = true;
   await migratePostgresCurrentState(sql);
   ostromCreated = true;

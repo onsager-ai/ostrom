@@ -19,7 +19,7 @@ import { pilotCertificate } from "../src/platform/credential-pilot-tls.fixture.t
 import { appendPilotReceipt, findPilotReceipt, PostgresCredentialPilot } from "../src/platform/postgres/pilot-receipts.ts";
 import { readCurrentState } from "../src/platform/postgres/current-state.ts";
 import { PlatformStore } from "../src/platform/store.ts";
-import { importPostgresShadow } from "./import-postgres-shadow.mjs";
+import { importFixtureSnapshot } from "./postgres-snapshot-fixture.mjs";
 import { migratePostgresCurrentState } from "./migrate-postgres-inbox.mjs";
 
 const testDsn = process.env.TEST_DATABASE_URL;
@@ -101,7 +101,7 @@ test("PostgreSQL checkpoint writes match SQLite ownership and project current st
   assert.equal(database.version, 16);
   assert.equal(database.schemas_absent, true, "A test schema already exists");
   const older = createSnapshot(path);
-  await importPostgresShadow(sql, path);
+  await importFixtureSnapshot(sql, path);
   shadowCreated = true;
   await migratePostgresCurrentState(sql);
   ostromCreated = true;
@@ -113,6 +113,7 @@ test("PostgreSQL checkpoint writes match SQLite ownership and project current st
   const expectedAudit = {
     occurred_at: now, capability_id: "CAP-23", capability_name: "checkpoint_add", interface: "http",
     actor: callerContext.tokenId, identity_status: null, identity_key_id: null, identity_lane_id: null,
+    identity_assurance: null, derived_owner_thread: null, owner_generation: null,
   };
 
   await t.test("writes are visible in current state while older and paused checkpoints stay in history", async () => {

@@ -13,7 +13,9 @@ The service requires Fly mode, one tenant ID, a private database connection
 file and a token registry. Both files are mounted separately from the
 reader's files. The process drops privileges before reading either file.
 Use the same release digest verified in hosted CI. Set the app, region and
-tenant explicitly, with no public services or IPs.
+tenant explicitly, with no public services or IPs. Other apps on the same
+Fly organization network can reach the 6PN listener. Require bearer
+authentication and a matching tenant on every request.
 
 - The four reader endpoints still support health, readiness, metrics and
   current state. Service readiness also checks for a writable database
@@ -24,8 +26,11 @@ tenant explicitly, with no public services or IPs.
 - Checkpoint creation, message send and acknowledgement require a
   tenant-matched lane-write token bound to a lane. A host token plus a
   caller-supplied thread does not authorize a write. PostgreSQL holds
-  the lane and owner locks through the audit and commit. A lane credential
-  represents the lane and must be rotated before ownership transfers.
+  the lane and owner locks through the audit and commit. Each successful
+  write records the token ID, lane ID, derived owner thread and owner
+  generation with assurance `lane-token`. This identifies the credential
+  used. It does not prove the registered thread made the request. An owner
+  change does not invalidate the token. Revoke and rotate it before transfer.
 - An inbox retry uses its original client request ID. Reconcile an
   uncertain checkpoint response against checkpoint history before
   attempting another write. No delivery workers start with the API.
@@ -69,6 +74,8 @@ Use the private format 2 manifest from the verified backup. The importer
 checks the platform bytes before import and records the snapshot checksum.
 The constrained schema import copies that checksum to
 `ostrom.import_source.snapshot_sha256`. Compare it with the source manifest
-alongside the current-state comparison. An unbound import lacks that record.
+and the independent backup record before cutover. Promotion requires that
+binding for every schema. Service readiness and lane writes fail if the
+binding is missing. Limit the service role to SELECT on the binding.
 The checksum identifies the frozen backup only. It cannot establish the
 position of a running writer or prove a live shadow window.

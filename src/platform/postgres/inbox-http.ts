@@ -70,7 +70,7 @@ export async function dispatchPostgresInbox(
       const owner = await lockBoundOwner(tx, slug);
       if (targetId !== null) {
         const message = await ackLaneInboxMessageInTransaction(tx, targetId, owner.callerEnvironment, owner.callerThread, nowIso);
-        await recordCapabilityWriteAudit(tx, { ...audit, targetId, outcome: "succeeded" }, nowIso);
+        await recordCapabilityWriteAudit(tx, { ...audit, targetId, outcome: "succeeded" }, nowIso, owner);
         return { status: 200, body: message };
       }
 
@@ -84,7 +84,7 @@ export async function dispatchPostgresInbox(
       }
       const result = await enqueueLaneInboxMessageInTransaction(tx, { callerEnvironment: owner.callerEnvironment,
         callerThread: owner.callerThread, to, kind, body, reId, eta, clientRequestId, nowMs });
-      await recordCapabilityWriteAudit(tx, { ...audit, targetId: result.message.id, outcome: "succeeded" }, nowIso);
+      await recordCapabilityWriteAudit(tx, { ...audit, targetId: result.message.id, outcome: "succeeded" }, nowIso, owner);
       return { status: 201, body: result };
     });
   } catch (error) {

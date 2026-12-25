@@ -13,7 +13,7 @@ import { readCurrentStateAudit } from "../src/platform/current-state.ts";
 import { createHttpToken } from "../src/platform/http-tokens.ts";
 import { formatPostgresReaderHttpUrl, resolvePostgresReaderListen } from "../src/platform/postgres/reader.ts";
 import { PlatformStore } from "../src/platform/store.ts";
-import { importPostgresShadow } from "./import-postgres-shadow.mjs";
+import { importFixtureSnapshot } from "./postgres-snapshot-fixture.mjs";
 
 const cli = fileURLToPath(new URL("./serve-postgres-reader.mjs", import.meta.url));
 const testDsn = process.env.TEST_DATABASE_URL;
@@ -216,7 +216,7 @@ test("standalone hosted PostgreSQL reader matches SQLite and exposes only authen
     assert.equal(expected.ready.pendingDecisions, 1);
     assert.equal(expected.ready.openAlerts, 1);
 
-    await importPostgresShadow(sql, snapshotPath);
+    await importFixtureSnapshot(sql, snapshotPath);
     shadowCreated = true;
     const importPath = join(dir, "import.url");
     writeFileSync(importPath, testDsn, { mode: 0o600 });
@@ -378,12 +378,27 @@ test("standalone hosted PostgreSQL reader matches SQLite and exposes only authen
       await sql`UPDATE ostrom.lane SET status = 'paused' WHERE slug = 'fixture-lane'`;
       await post(writer, payload, 403);
       await sql`UPDATE ostrom.lane SET status = 'active' WHERE slug = 'fixture-lane'`;
+      const [source] = await sql`DELETE FROM ostrom.import_source RETURNING snapshot_sha256`;
+      try {
+        await post(writer, payload, 503);
+        const ready = await fetch(httpUrl + "/v1/ready", {
+          headers: { authorization: "Bearer " + token, connection: "close" }, signal: AbortSignal.timeout(5000),
+        });
+        assert.equal(ready.status, 503);
+        await ready.text();
+      } finally {
+        await sql`INSERT INTO ostrom.import_source VALUES (${source.snapshot_sha256})`;
+      }
+      await sql`INSERT INTO ostrom.lane_owner_history (id, lane_id, thread_id, moved_at, moved_by, generation)
+        SELECT 'fixture-move', id, 'previous-thread', updated_at, 'test', 7 FROM ostrom.lane WHERE slug = 'fixture-lane'`;
       const saved = await post(writer, payload, 201);
       assert.equal(saved.actorThread, "fixture-thread");
       assert.equal(saved.laneSlug, "fixture-lane");
       assert.equal((await sql`SELECT id FROM ostrom.lane_checkpoints WHERE summary = ${payload.summary}`).length, 1);
-      const [audit] = await sql`SELECT actor, outcome FROM ostrom.capability_write_audit WHERE target_id = ${saved.id}`;
-      assert.deepEqual(audit, { actor: "fixture-writer", outcome: "succeeded" });
+      const [audit] = await sql`SELECT actor, outcome, identity_assurance, derived_owner_thread, owner_generation::text, identity_lane_id
+        FROM ostrom.capability_write_audit WHERE target_id = ${saved.id}`;
+      assert.deepEqual(audit, { actor: "fixture-writer", outcome: "succeeded", identity_assurance: "lane-token",
+        derived_owner_thread: "fixture-thread", owner_generation: "7", identity_lane_id: saved.laneId });
       service.child.kill("SIGTERM");
       assert.deepEqual(await beforeDeadline(service.closed, "service shutdown"), [0, null]);
       const restarted = startReader(t, args, entry);

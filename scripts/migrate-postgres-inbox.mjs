@@ -118,14 +118,12 @@ async function migratePostgres(sql, scope, projections, schemaFiles) {
       // Block shadow writes from the first check through the final comparison.
       await tx.unsafe(`LOCK TABLE ${[...shadowTables].map((table) => `ostrom_shadow.${table}`).join(", ")} IN SHARE MODE`);
       const [source] = await tx`SELECT to_regclass('ostrom_shadow.import_source') IS NOT NULL AS present`;
-      let snapshotSha256;
-      if (source.present) {
-        await tx`LOCK TABLE ostrom_shadow.import_source IN SHARE MODE`;
-        const positions = await tx`SELECT snapshot_sha256 FROM ostrom_shadow.import_source LIMIT 2`;
-        snapshotSha256 = positions[0]?.snapshot_sha256;
-        if (positions.length !== 1 || typeof snapshotSha256 !== "string" || !/^[a-f0-9]{64}$/.test(snapshotSha256)) {
-          throw new MigrationError("PostgreSQL shadow has an invalid import source position");
-        }
+      if (!source.present) throw new MigrationError("PostgreSQL promotion requires a manifest-bound shadow");
+      await tx`LOCK TABLE ostrom_shadow.import_source IN SHARE MODE`;
+      const positions = await tx`SELECT snapshot_sha256 FROM ostrom_shadow.import_source LIMIT 2`;
+      const snapshotSha256 = positions[0]?.snapshot_sha256;
+      if (positions.length !== 1 || typeof snapshotSha256 !== "string" || !/^[a-f0-9]{64}$/.test(snapshotSha256)) {
+        throw new MigrationError("PostgreSQL shadow has an invalid import source position");
       }
       const [version] = await tx`
         SELECT min(version) = 1 AND max(version) = ${sourceSchemaVersion}::bigint
@@ -153,16 +151,14 @@ async function migratePostgres(sql, scope, projections, schemaFiles) {
         throw error;
       }
 
-      if (snapshotSha256 !== undefined) {
-        phase = "copying the import source position";
-        await tx`
-          CREATE TABLE ostrom.import_source (
-            snapshot_sha256 text NOT NULL CHECK (snapshot_sha256 ~ '^[a-f0-9]{64}$')
-          )
-        `;
-        await tx`CREATE UNIQUE INDEX import_source_singleton ON ostrom.import_source ((true))`;
-        await tx`INSERT INTO ostrom.import_source (snapshot_sha256) VALUES (${snapshotSha256})`;
-      }
+      phase = "copying the import source position";
+      await tx`
+        CREATE TABLE ostrom.import_source (
+          snapshot_sha256 text NOT NULL CHECK (snapshot_sha256 ~ '^[a-f0-9]{64}$')
+        )
+      `;
+      await tx`CREATE UNIQUE INDEX import_source_singleton ON ostrom.import_source ((true))`;
+      await tx`INSERT INTO ostrom.import_source (snapshot_sha256) VALUES (${snapshotSha256})`;
 
       let rows = 0;
       for (const [table, columns] of tables) {

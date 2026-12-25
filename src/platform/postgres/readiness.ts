@@ -1,7 +1,13 @@
-import type { Sql } from "postgres";
+import type { Sql, TransactionSql } from "postgres";
 
 import { liveRunStatuses, type PlatformReadiness } from "../store.ts";
 import { checkCurrentStateDependencies, readPlatformSchemaVersion } from "./current-state.ts";
+
+export async function requireSnapshotBinding(tx: TransactionSql) {
+  const [source] = await tx`SELECT count(*) = 1 AND bool_and(snapshot_sha256 ~ '^[a-f0-9]{64}$') AS valid
+    FROM ostrom.import_source`;
+  if (!source?.valid) throw new Error("Service requires a manifest-bound snapshot");
+}
 
 export function readReadiness(sql: Sql, profile: "reader" | "service" = "reader"): Promise<PlatformReadiness> {
   return sql.begin("isolation level repeatable read read only", async (tx) => {
@@ -9,6 +15,7 @@ export function readReadiness(sql: Sql, profile: "reader" | "service" = "reader"
     const schemaVersion = await readPlatformSchemaVersion(tx);
     await checkCurrentStateDependencies(tx);
     if (profile === "service") {
+      await requireSnapshotBinding(tx);
       const [writer] = await tx`
         SELECT NOT pg_is_in_recovery() AND current_setting('default_transaction_read_only') = 'off'
           AND has_table_privilege('ostrom.lane_checkpoints', 'INSERT')

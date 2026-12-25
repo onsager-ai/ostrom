@@ -14,6 +14,7 @@ import { readCurrentState } from "../src/platform/postgres/current-state.ts";
 import { readReadiness } from "../src/platform/postgres/readiness.ts";
 import { formatPlatformMetrics, PlatformStore } from "../src/platform/store.ts";
 import { importPostgresShadow } from "./import-postgres-shadow.mjs";
+import { importFixtureSnapshot } from "./postgres-snapshot-fixture.mjs";
 import { migratePostgresCurrentState, migratePostgresDecisions, migratePostgresInbox } from "./migrate-postgres-inbox.mjs";
 
 const dsn = process.env.TEST_DATABASE_URL;
@@ -367,13 +368,21 @@ test("imports verified rows into a disposable PostgreSQL shadow", { skip: !dsn }
       ).all().reduce((sum, { name }) => sum + db.prepare(`SELECT count(*) AS rows FROM "${name}"`).get().rows, 0);
     });
     const before = readFileSync(path);
-    const result = await importPostgresShadow(sql, path);
+    await importPostgresShadow(sql, path);
+    ownsShadow = true;
+    for (const promote of [migratePostgresInbox, migratePostgresDecisions, migratePostgresCurrentState]) {
+      await assert.rejects(promote(sql), /requires a manifest-bound shadow/);
+      assert.equal(await schemaExists("ostrom"), false);
+    }
+    await sql`DROP SCHEMA ostrom_shadow CASCADE`;
+    ownsShadow = false;
+    const result = await importFixtureSnapshot(sql, path);
     ownsShadow = true;
     assert.equal(result.schemaVersion, latestPlatformSchemaVersion);
     assert.ok(result.tables > 4);
     assert.equal(result.rows, sourceRows);
-    const [position] = await sql`SELECT to_regclass('ostrom_shadow.import_source') AS name`;
-    assert.equal(position.name, null);
+    const [source] = await sql`SELECT snapshot_sha256 FROM ostrom_shadow.import_source`;
+    assert.equal(source.snapshot_sha256, createHash('sha256').update(before).digest('hex'));
     const [advisory] = await sql`SELECT recommendation, deadband_pct FROM ostrom_shadow.control_model_advisories`;
     assert.deepEqual(advisory, { recommendation: "keep", deadband_pct: 10 });
     assert.deepEqual(readFileSync(path), before);
@@ -624,9 +633,9 @@ test("imports verified rows into a disposable PostgreSQL shadow", { skip: !dsn }
       SELECT count(*)::int AS tables FROM information_schema.tables
       WHERE table_schema = 'ostrom' AND table_type = 'BASE TABLE'
     `;
-    assert.equal(tableCount.tables, 24);
-    const [position] = await sql`SELECT to_regclass('ostrom.import_source') AS name`;
-    assert.equal(position.name, null);
+    assert.equal(tableCount.tables, 25); // Includes the manifest binding.
+    assert.deepEqual([...(await sql`SELECT * FROM ostrom.import_source`)],
+      [...(await sql`SELECT * FROM ostrom_shadow.import_source`)]);
     const versions = await sql`SELECT version::text FROM ostrom.platform_schema_version AS history ORDER BY history.version`;
     const shadowVersions = await sql`SELECT version::text FROM ostrom_shadow.platform_schema_version AS history ORDER BY history.version`;
     assert.deepEqual([...versions], [...shadowVersions]);

@@ -16,7 +16,7 @@ import { leaseNextLaneInboxMessage, recordLaneInboxQueuedReceipt } from "../src/
 import { readReadiness } from "../src/platform/postgres/readiness.ts";
 import { readHeldT3Work } from "../src/platform/postgres/t3.ts";
 import { PlatformStore, t3AgentId } from "../src/platform/store.ts";
-import { importPostgresShadow } from "./import-postgres-shadow.mjs";
+import { importFixtureSnapshot } from "./postgres-snapshot-fixture.mjs";
 import { migratePostgresCurrentState } from "./migrate-postgres-inbox.mjs";
 
 const fixtureTime = "2026-12-21T11:00:00.000Z";
@@ -190,7 +190,7 @@ test("PostgreSQL custom archive restores all application data and reader access"
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   const path = join(dir, "snapshot.sqlite");
   createSnapshot(path);
-  await importPostgresShadow(sql, path);
+  await importFixtureSnapshot(sql, path);
   ownsShadow = true;
   await migratePostgresCurrentState(sql);
   ownsSchema = true;
@@ -223,7 +223,7 @@ test("PostgreSQL custom archive restores all application data and reader access"
   assert.equal(expected.state.effectiveDecisionCount, 1);
   assert.equal(expected.ready.openAlerts, 1);
   const tables = await tableNames(sql);
-  assert.equal(tables.length, 24);
+  assert.equal(tables.length, 25); // 24 application tables plus the manifest binding
   const sourceContents = new Map();
   for (const table of tables) {
     const snapshot = await tableContents(sql, table);

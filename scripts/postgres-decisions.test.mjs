@@ -16,7 +16,7 @@ import {
   leaseNextLaneInboxMessage, recordLaneInboxQueuedReceipt, releaseLaneInboxLease,
 } from "../src/platform/postgres/inbox-leases.ts";
 import { DecisionExpiredError, DecisionReplayError, DecisionStateError, PlatformStore } from "../src/platform/store.ts";
-import { importPostgresShadow } from "./import-postgres-shadow.mjs";
+import { importFixtureSnapshot } from "./postgres-snapshot-fixture.mjs";
 import { migratePostgresDecisions } from "./migrate-postgres-inbox.mjs";
 
 const testDsn = process.env.TEST_DATABASE_URL;
@@ -109,7 +109,7 @@ test("PostgreSQL owner decisions and inbox delivery", {
   assert.equal(database.version, 16);
   assert.equal(database.schemas_absent, true, "A test schema already exists");
   const history = createSnapshot(path);
-  await importPostgresShadow(sql, path);
+  await importFixtureSnapshot(sql, path);
   shadowCreated = true;
   await migratePostgresDecisions(sql);
   ostromCreated = true;

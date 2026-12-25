@@ -13,7 +13,7 @@ import { createServerWritePolicyConfig, verifyDecisionOwner } from "../src/platf
 import { isDecisionReadRoute } from "../src/platform/postgres/decision-reads.ts";
 import { startPostgresService } from "../src/platform/postgres/reader.ts";
 import { PlatformStore } from "../src/platform/store.ts";
-import { importPostgresShadow } from "./import-postgres-shadow.mjs";
+import { importFixtureSnapshot } from "./postgres-snapshot-fixture.mjs";
 import { migratePostgresCurrentState } from "./migrate-postgres-inbox.mjs";
 
 const testDsn = process.env.TEST_DATABASE_URL;
@@ -149,7 +149,7 @@ test("PostgreSQL decision and wait reads match the SQLite HTTP API", {
   assert.equal(database.version, 16);
   assert.equal(database.schemas_absent, true, "A test schema already exists");
   const audits = createSnapshot(path);
-  await importPostgresShadow(sql, path);
+  await importFixtureSnapshot(sql, path);
   shadowCreated = true;
   await migratePostgresCurrentState(sql);
   ostromCreated = true;

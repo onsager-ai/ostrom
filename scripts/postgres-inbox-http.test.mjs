@@ -9,7 +9,7 @@ import postgres from "postgres";
 import { createHttpToken } from "../src/platform/http-tokens.ts";
 import { startPostgresService } from "../src/platform/postgres/reader.ts";
 import { PlatformStore } from "../src/platform/store.ts";
-import { importPostgresShadow } from "./import-postgres-shadow.mjs";
+import { importFixtureSnapshot } from "./postgres-snapshot-fixture.mjs";
 import { migratePostgresCurrentState } from "./migrate-postgres-inbox.mjs";
 
 const testDsn = process.env.TEST_DATABASE_URL;
@@ -67,7 +67,7 @@ test("PostgreSQL service enforces inbox authority and audits idempotent writes",
 
     const snapshotPath = join(dir, "snapshot.sqlite");
     createSnapshot(snapshotPath);
-    await importPostgresShadow(sql, snapshotPath);
+    await importFixtureSnapshot(sql, snapshotPath);
     shadowCreated = true;
     await migratePostgresCurrentState(sql);
     schemaCreated = true;
@@ -161,6 +161,15 @@ test("PostgreSQL service enforces inbox authority and audits idempotent writes",
         { capability_id: "CAP-112", actor: "beta", target_id: message.wbMsgId, interface: "http" },
         { capability_id: "CAP-112", actor: "beta", target_id: message.id, interface: "http" },
       ]);
+      const attributed = await sql`
+        SELECT actor, derived_owner_thread, owner_generation::text, identity_assurance
+        FROM ostrom.capability_write_audit WHERE outcome = 'succeeded'`;
+      assert.equal(attributed.length, 4);
+      for (const row of attributed) {
+        assert.equal(row.derived_owner_thread, row.actor + "-thread");
+        assert.equal(row.identity_assurance, "lane-token");
+        assert.equal(row.owner_generation, "0");
+      }
       const failures = await sql`
         SELECT capability_id, actor, error_code FROM ostrom.capability_write_audit
         WHERE outcome = 'failed'`;

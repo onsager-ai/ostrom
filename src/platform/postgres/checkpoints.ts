@@ -68,17 +68,19 @@ export function addBoundCheckpoint(
     if (Object.hasOwn(input, "callerEnvironment") || (input.laneSlug !== undefined && input.laneSlug !== slug)) {
       throw new PlatformForbiddenError("Caller identity and lane are bound to the authenticated session");
     }
-    const { id, callerThread, callerEnvironment } = await lockBoundOwner(tx, slug);
+    const owner = await lockBoundOwner(tx, slug);
+    const { id, callerThread, callerEnvironment } = owner;
     if (input.callerThread !== undefined && input.callerThread !== callerThread) {
       throw new PlatformForbiddenError("Bound lane does not match an active registered owner");
     }
-    return { laneId: id, callerThread, fields: validateCheckpointWriteInput(callerThread, input, callerEnvironment) };
+    return { owner, laneId: id, callerThread, fields: validateCheckpointWriteInput(callerThread, input, callerEnvironment) };
   });
 }
 
 async function writeCheckpoint(
   sql: Sql, tokenId: string, nowIso: string,
   prepare: (tx: TransactionSql) => Promise<{
+    owner?: Awaited<ReturnType<typeof lockBoundOwner>>;
     laneId: string; callerThread: string; fields: ReturnType<typeof validateCheckpointWriteInput>;
   }>,
 ): Promise<LaneCheckpoint> {
@@ -87,7 +89,7 @@ async function writeCheckpoint(
 
   try {
     return await sql.begin("ISOLATION LEVEL READ COMMITTED", async (tx) => {
-      const { laneId, callerThread, fields: { kind, summary, ownerLine, refId, evidenceJson } } = await prepare(tx);
+      const { owner, laneId, callerThread, fields: { kind, summary, ownerLine, refId, evidenceJson } } = await prepare(tx);
       const id = `chk_${randomBytes(6).toString("hex")}`;
       const now = isoTimestamp(nowIso, "nowIso");
       const [row] = await tx<Parameters<typeof checkpointFromRow>[0][]>`
@@ -98,7 +100,7 @@ async function writeCheckpoint(
         )
         SELECT ${tx.unsafe(checkpointColumns)} FROM inserted c JOIN ostrom.lane l ON l.id = c.lane_id`;
       if (!row) throw new Error("platform write returned no row");
-      await recordCapabilityWriteAudit(tx, { ...audit, targetId: id, outcome: "succeeded" }, now);
+      await recordCapabilityWriteAudit(tx, { ...audit, targetId: id, outcome: "succeeded" }, now, owner);
       return checkpointFromRow(row);
     });
   } catch (error) {
