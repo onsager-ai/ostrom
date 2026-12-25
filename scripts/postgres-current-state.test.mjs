@@ -12,7 +12,7 @@ import { readCurrentStateAudit } from "../src/platform/current-state.ts";
 import { createServerWritePolicyConfig, verifyDecisionOwner } from "../src/platform/m4-write-policy.ts";
 import { readCurrentState } from "../src/platform/postgres/current-state.ts";
 import { PlatformStore } from "../src/platform/store.ts";
-import { importFixtureSnapshot } from "./postgres-snapshot-fixture.mjs";
+import { importFixtureSnapshot, writeFixtureManifest } from "./postgres-snapshot-fixture.mjs";
 import {
   inspectCaptureSource, installShadowCapture, projectionTables, pruneShadowChanges, retireShadowCapture, syncShadowProjection,
 } from "./postgres-shadow-changes.mjs";
@@ -72,6 +72,33 @@ function createSnapshot(path) {
   chmodSync(path, 0o600);
   return audit;
 }
+
+test("offline capture timing uses a verified copy, leaves the original intact and rejects drift", t => {
+  const directory = mkdtempSync(join(tmpdir(), "ostrom-timing-"));
+  t.after(() => rmSync(directory, { recursive: true, force: true }));
+  const path = join(directory, "private.sqlite");
+  createSnapshot(path);
+  const manifest = writeFixtureManifest(path);
+  const before = readFileSync(path);
+  const run = () => spawnSync(process.execPath, ["--no-warnings",
+    fileURLToPath(new URL("./rehearse-postgres-capture.mjs", import.meta.url)), "--snapshot", path, "--manifest", manifest],
+    { env: { ...process.env, TMPDIR: directory }, encoding: "utf8", timeout: 15000 });
+  const good = run();
+  assert.equal(good.status, 0, good.stderr);
+  const report = JSON.parse(good.stdout);
+  assert.equal(report.ok, true);
+  assert.equal(report.snapshotSha256, JSON.parse(readFileSync(manifest)).files["platform-db"].sha256);
+  assert.ok(report.installMs >= 0 && report.retireMs >= 0);
+  assert.equal(good.stdout.includes("fixture-active"), false);
+  assert.ok(before.equals(readFileSync(path)));
+  before[before.length - 1] ^= 1;
+  writeFileSync(path, before);
+  const bad = run();
+  assert.equal(bad.status, 1);
+  assert.equal(bad.stdout, "");
+  assert.equal(bad.stderr.trim(), "Offline capture rehearsal failed");
+  assert.deepEqual(readdirSync(directory).sort(), ["private.sqlite", "private.sqlite.manifest.json"]);
+});
 
 function openTestPostgres() {
   const url = new URL(testDsn);

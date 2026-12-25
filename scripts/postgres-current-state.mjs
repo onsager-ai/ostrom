@@ -33,6 +33,17 @@ export async function readPostgresCurrentState(sql, now = new Date()) {
   });
 }
 
+export async function readTrackedState(sql, now) {
+  return sql.begin("isolation level repeatable read read only", async tx => {
+    await tx`SET LOCAL search_path = pg_catalog`;
+    const positions = await tx`SELECT p.epoch, p.cookie, p.seq, p.token, b.snapshot_sha256
+      FROM ostrom_shadow.shadow_position p CROSS JOIN ostrom_shadow.shadow_baseline b`;
+    if (positions.length !== 1) throw new Error("Missing unique shadow baseline");
+    const [position] = positions;
+    return { position, state: await readShadowState(tx, now) };
+  });
+}
+
 export async function readShadowState(tx, now) {
   const [schema] = await tx`SELECT max(version) = ${latestPlatformSchemaVersion}::bigint AS is_current
     FROM ostrom_shadow.platform_schema_version`;

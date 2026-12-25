@@ -2,7 +2,7 @@
 import { parseArgs } from "node:util";
 import postgres from "postgres";
 
-import { startPostgresReader, startPostgresService } from "../src/platform/postgres/reader.ts";
+import { startPostgresReader, startPostgresService, startPostgresShadowReader } from "../src/platform/postgres/reader.ts";
 import { readDsn } from "../src/platform/postgres/dsn.ts";
 
 export async function servePostgres(argv, profile) {
@@ -52,13 +52,18 @@ export async function servePostgres(argv, profile) {
       debug: false,
       onnotice: () => {},
     });
-    const start = service ? startPostgresService : startPostgresReader;
-    reader = await start({
+    const options = {
       sql,
       httpListen: values["http-listen"],
       httpTokensFile: values["http-tokens-file"],
       env: process.env,
-    });
+    };
+    if (profile === "shadow") {
+      const { readTrackedState } = await import("./postgres-current-state.mjs");
+      reader = await startPostgresShadowReader(options, readTrackedState);
+    } else {
+      reader = await (service ? startPostgresService : startPostgresReader)(options);
+    }
     console.log(JSON.stringify({ httpUrl: reader.httpUrl }));
     await stop.promise;
   } catch {

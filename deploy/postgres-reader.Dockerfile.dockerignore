@@ -4,6 +4,8 @@
 !deploy/reader-entrypoint.sh
 !scripts/serve-postgres-reader.mjs
 !scripts/serve-postgres-service.mjs
+!scripts/serve-postgres-shadow.mjs
+!scripts/postgres-current-state.mjs
 
 # Runtime imports of the reader, including the shared API and store modules.
 !src/connectors/t3/mcp-client.ts

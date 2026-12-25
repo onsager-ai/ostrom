@@ -47,6 +47,12 @@ export function startPostgresReader(options: ServiceOptions) {
   return listen(options, "reader");
 }
 
+type ShadowRead = (sql: Sql, now: Date) => Promise<{ state: unknown; position: unknown }>;
+
+export function startPostgresShadowReader(options: ServiceOptions, read: ShadowRead) {
+  return listen(options, read);
+}
+
 // Only the separate service entry point enables writes. Never infer this from a DSN or token.
 export function startPostgresService(options: ServiceOptions) {
   return listen(options, "service");
@@ -54,7 +60,7 @@ export function startPostgresService(options: ServiceOptions) {
 
 async function listen(
   { sql, httpListen, httpTokensFile, env = process.env, now = Date.now }: ServiceOptions,
-  profile: "reader" | "service",
+  profile: "reader" | "service" | ShadowRead,
 ): Promise<{ httpUrl: string; close(): Promise<void> }> {
   const { mode, tenantId } = platformDeployment(env);
   if (mode !== "fly" || tenantId === undefined) {
@@ -99,6 +105,8 @@ async function listen(
       if (method !== "GET" || access !== "read" || !readRoutes.has(route)) throw denied;
       if (route === "/v1/health") return reply(response, 200, { ok: true });
 
+      // The tracked copy only advances current-state inputs. Never serve frozen metrics from it.
+      if (typeof profile === "function" && route !== "/v1/current-state") throw denied;
       let asOf: string | null = null;
       if (route === "/v1/current-state") {
         const value = query.get("asOf");
@@ -113,6 +121,12 @@ async function listen(
       }
 
       try {
+        if (typeof profile === "function") {
+          const { state, position } = await profile(sql, new Date(asOf ?? now()));
+          return reply(response, 200, state, {
+            "cache-control": "private, no-store", "x-ostrom-shadow-position": JSON.stringify(position),
+          });
+        }
         if (route === "/v1/current-state") {
           const state = await readCurrentState(sql, new Date(asOf ?? now()));
           return reply(response, 200, state);

@@ -111,7 +111,7 @@ position of a running writer or prove a live shadow window.
 ## Rehearsing changes after a snapshot
 
 The hosted current-state test uses a disposable SQLite writer and
-`ostrom_shadow` on PostgreSQL. Only the test calls
+`ostrom_shadow` on PostgreSQL. The test and the offline timing command call
 [`installShadowCapture`](../scripts/postgres-shadow-changes.mjs). No platform
 migration, CLI or service starts capture. Discard both fixtures after the run.
 
@@ -162,6 +162,24 @@ Choose a pruning interval from the observed write rate and lock timings.
 Prune only after successful sync, outside busy periods. A disposable
 fixture does not establish that production can tolerate these locks.
 
+On a permitted recovery host, set `TMPDIR` to private encrypted storage
+with room for a full copy and WAL. Use a verified standalone platform backup
+and the matching private format 2 manifest.
+
+```sh
+node scripts/rehearse-postgres-capture.mjs --snapshot PATH --manifest PATH
+```
+
+The command times installation and retirement on a disposable WAL copy.
+It checks the current-state revision at one instant and runs SQLite quick
+check before discarding the copy. Keep the result private. Compare both
+times with the platform's five-second busy timeout. Neither timing includes
+live contention or proves pruning latency. This command never activates
+capture on the supplied database. After a forced termination, check the
+encrypted temporary directory for an abandoned `ostrom-capture-*` copy.
+Confirm the rehearsal has stopped and the directory belongs to that run
+before removing it.
+
 For an already tracked source and its isolated import, run these one-shot
 commands from the source host. Use separate private DSN files for the
 shadow writer and the read-only comparison role. Neither needs access to
@@ -192,6 +210,47 @@ when recursive triggers are disabled. The test demonstrates that mismatch.
 Before live use, verify every writer's replacement behavior, review capture
 overhead and retention, and rehearse installation, restart and rollback.
 The disposable test does not establish live parity or authorize a cutover.
+
+## Compare the private HTTP response
+
+The application service reads the constrained `ostrom` schema. Sync advances
+only `ostrom_shadow`. For the live read comparison, run the same image with
+the explicit shadow command on an isolated private target. Use the reader
+file mounts with a dedicated tenant-bound read registry and a read-only
+connection limited to the nine projection inputs, platform schema version,
+shadow position and baseline. Keep normal clients on the original service.
+
+```sh
+node scripts/serve-postgres-shadow.mjs --http-listen fly-local-6pn:8080 \
+  --dsn-file /run/ostrom/reader.url --http-tokens-file /run/ostrom/reader-tokens.json
+```
+
+Only authenticated health and current-state reads are available. The latter
+uses the hosted HTTP handler and shared current-state projection. The
+tracked schema reconstructs the decision view from its source tables.
+The private `X-Ostrom-Shadow-Position` header describes the same PostgreSQL
+transaction as the body. Keep this header and response out of logs.
+
+After sync, run one comparison on the approved source host. Use the trusted
+format 2 manifest for the tracked import, a separate private client token
+file and a verified private HTTPS endpoint or operator-controlled loopback
+proxy. This probe needs no database credentials for PostgreSQL.
+
+```sh
+node scripts/postgres-shadow-probe.mjs probe-http --source PATH \
+  --api-url URL --token-file PATH --manifest PATH
+```
+
+Record each result with the exact image and endpoint identity. The probe
+checks the baseline, source history, position, timestamp, revision and
+full JSON response. It reports HTTP latency separately from total time.
+`not_shadow` means the response lacked the position header. Check the
+endpoint, service profile and proxy before investigating database drift.
+Only a verified lag gets one immediate retry. Count neither a failed read
+nor a database-only check as a matching HTTP pair. Retain failures when
+evaluating the window. A matching shadow does not prove the constrained
+import, other client routes, write permissions or recovery. Verify those
+separately before switching traffic.
 
 ## OAuth and dashboard storage
 
