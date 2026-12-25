@@ -26,7 +26,7 @@ export interface PilotReceipt {
 
 export class PilotConflictError extends PlatformConflictError {}
 
-interface PilotStatusRow extends PilotAuthor, Record<string, SQLOutputValue> {
+export interface PilotStatusRow extends PilotAuthor, Record<string, SQLOutputValue> {
   checkpoint_id: string;
   summary: string;
   ownerLine: string | null;
@@ -66,7 +66,7 @@ function validateOperationKey(value: string): void {
   if (value.length > 128) throw new PlatformValidationError("idempotencyKey must be at most 128 characters");
 }
 
-function receiptFromRow(
+export function receiptFromRow(
   { environmentId, threadId, credentialId, bindingId, ...status }: PilotStatusRow, replayed: boolean,
 ): PilotReceipt {
   return {
@@ -77,9 +77,13 @@ function receiptFromRow(
   };
 }
 
-/** The caller authorizes the bound author and holds an immediate transaction. */
-export function appendPilotStatus(db: DatabaseSync, author: PilotAuthor,
-  input: { summary: string; ownerLine?: string; idempotencyKey: string }): PilotReceipt {
+export interface PilotStatusInput {
+  summary: string;
+  ownerLine?: string;
+  idempotencyKey: string;
+}
+
+export function normalizePilotStatus(author: PilotAuthor, input: PilotStatusInput) {
   if (author == null || input == null) throw new PlatformValidationError("author and status input are required");
   const { laneId, environmentId, threadId, credentialId, bindingId } = author;
   validateIdentifier(laneId, "laneId");
@@ -106,6 +110,13 @@ export function appendPilotStatus(db: DatabaseSync, author: PilotAuthor,
     throw new PlatformValidationError("summary and ownerLine must be well-formed Unicode");
   }
 
+  return { summary, ownerLine, idempotencyKey };
+}
+
+/** The caller authorizes the bound author and holds an immediate transaction. */
+export function appendPilotStatus(db: DatabaseSync, author: PilotAuthor, input: PilotStatusInput): PilotReceipt {
+  const { summary, ownerLine, idempotencyKey } = normalizePilotStatus(author, input);
+  const { laneId, environmentId, threadId, credentialId, bindingId } = author;
   const prior = db.prepare(`SELECT ${statusColumns} FROM pilot_status_receipts
     WHERE lane_id = ? AND idempotency_key = ?`).get(laneId, idempotencyKey) as PilotStatusRow | undefined;
   if (prior) {

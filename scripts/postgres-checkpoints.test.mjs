@@ -9,6 +9,8 @@ import postgres from "postgres";
 import { PlatformForbiddenError, PlatformNotFoundError, PlatformValidationError } from "../src/platform/errors.ts";
 import { recordCapabilityWriteAudit } from "../src/platform/postgres/capability-audit.ts";
 import { addCheckpointAsOwner } from "../src/platform/postgres/checkpoints.ts";
+import { PilotConflictError } from "../src/platform/credential-pilot-receipts.ts";
+import { appendPilotReceipt, findPilotReceipt } from "../src/platform/postgres/pilot-receipts.ts";
 import { readCurrentState } from "../src/platform/postgres/current-state.ts";
 import { PlatformStore } from "../src/platform/store.ts";
 import { importPostgresShadow } from "./import-postgres-shadow.mjs";
@@ -226,5 +228,75 @@ test("PostgreSQL checkpoint writes match SQLite ownership and project current st
     const filtered = await recordCapabilityWriteAudit(sql, { ...input, identityKeyId: fakeBearer }, now);
     assert.equal(filtered.identityKeyId, null);
     assert.equal((await audits()).at(-1).identity_key_id, null);
+  });
+
+  await t.test("pilot receipts survive replacement without updating the operational checkpoint history", async (t) => {
+    const other = postgres(testDsn, { max: 1, connect_timeout: 5, onnotice: () => {} });
+    t.after(() => other.end({ timeout: 5 }));
+    const previous = await history();
+    // This table exists only in the guarded disposable database above.
+    await sql`CREATE TABLE ostrom.pilot_status_receipts (
+      id text PRIMARY KEY, lane_id text NOT NULL REFERENCES ostrom.lane(id),
+      summary text NOT NULL, owner_line text, created_at text NOT NULL, idempotency_key text NOT NULL,
+      environment_id text NOT NULL, thread_id text NOT NULL, credential_id text NOT NULL, binding_id text NOT NULL,
+      UNIQUE (lane_id, idempotency_key)
+    )`;
+    const enrollment = {
+      laneId: "active", lane: "active", host, environmentId: rosterEnv, threadId: thread,
+      credentialId: "first", bindingId: "original", generation: 0, isCurrent: () => true,
+    };
+    const input = { summary: "  Reports are ready. ", idempotencyKey: "op_42" };
+    const append = (db, binding = enrollment, body = input) =>
+      db.begin("ISOLATION LEVEL READ COMMITTED", tx => appendPilotReceipt(tx, binding, body));
+    const lookup = binding => sql.begin(tx => findPilotReceipt(tx, binding, input.idempotencyKey));
+    // The imported legacy owner's external reference disagrees with the roster.
+    await assert.rejects(append(sql), PlatformForbiddenError);
+    await sql`UPDATE ostrom.agent SET external_ref = ${rosterEnv + "/" + thread}, last_seen_at = ${now}
+      WHERE id = (SELECT owner_agent_id FROM ostrom.lane WHERE id = 'active')`;
+    await assert.rejects(append(sql, { ...enrollment, isCurrent: () => false }), PlatformForbiddenError);
+    await assert.rejects(append(sql, enrollment, { ...input, summary: " " }), PlatformValidationError);
+    assert.equal(await lookup(enrollment), null);
+
+    const results = await Promise.all([append(sql), append(other)]);
+    assert.deepEqual(results.map(r => r.replayed).sort(), [false, true]);
+    const original = results.find(r => !r.replayed);
+    assert.equal(original.summary, "Reports are ready.");
+    assert.deepEqual(results.find(r => r.replayed), { ...original, replayed: true });
+    await assert.rejects(append(sql, enrollment, { ...input, ownerLine: "Reports now open faster." }), PilotConflictError);
+    await assert.rejects(append(sql, enrollment, { ...input, summary: "Changed" }), PilotConflictError);
+
+    // A granted write holds both locks to commit, even on replay.
+    await sql.begin(async tx => {
+      assert.equal((await appendPilotReceipt(tx, enrollment, input)).replayed, true);
+      await assert.rejects(other`SELECT id FROM ostrom.lane WHERE id = 'active' FOR UPDATE NOWAIT`, { code: "55P03" });
+      await assert.rejects(other`SELECT id FROM ostrom.agent WHERE lane_id = 'active' FOR UPDATE NOWAIT`, { code: "55P03" });
+    });
+    // Reverse order. Refuse lock contention, then re-evaluate the committed state.
+    await sql.begin(async tx => {
+      await tx`UPDATE ostrom.lane SET status = 'paused' WHERE id = 'active'`;
+      await assert.rejects(other.begin(async competing => {
+        await competing`SET LOCAL lock_timeout = '250ms'`;
+        await appendPilotReceipt(competing, enrollment, { ...input, idempotencyKey: "blocked" });
+      }), { code: "55P03" });
+    });
+    await assert.rejects(append(sql), PlatformForbiddenError);
+    assert.deepEqual(await lookup(enrollment), original);
+    await sql`UPDATE ostrom.lane SET status = 'active', owner_thread_id = 'changed' WHERE id = 'active'`;
+    await assert.rejects(lookup(enrollment), PlatformForbiddenError);
+    await assert.rejects(append(sql), PlatformForbiddenError);
+    await sql.begin(async tx => {
+      await tx`UPDATE ostrom.lane SET owner_thread_id = ${thread} WHERE id = 'active'`;
+      await tx`INSERT INTO ostrom.lane_owner_history (id, lane_id, host, env_id, thread_id, moved_at, moved_by, generation)
+        VALUES ('return', 'active', ${host}, ${rosterEnv}, 'changed', ${now}, 'fixture', 2)`;
+    });
+    await assert.rejects(append(sql), PlatformForbiddenError);
+    const replacement = { ...enrollment, credentialId: "second", bindingId: "replacement", generation: 2 };
+    assert.deepEqual(await lookup(replacement), original);
+    assert.deepEqual(await append(other, replacement, { ...input, summary: original.summary }),
+      { ...original, replayed: true });
+    assert.equal(original.original_author.credentialId, "first");
+    const [count] = await sql`SELECT count(*)::int AS n FROM ostrom.pilot_status_receipts`;
+    assert.equal(count.n, 1);
+    assert.deepEqual(await history(), previous);
   });
 });
