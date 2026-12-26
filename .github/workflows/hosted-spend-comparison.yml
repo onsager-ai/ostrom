@@ -1,0 +1,40 @@
+name: Hosted spend comparison
+
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - .github/workflows/hosted-spend-comparison.yml
+      - scripts/hosted-spend-comparison.mjs
+
+permissions:
+  contents: read
+
+jobs:
+  comparison:
+    if: github.event.pull_request.draft && github.event.pull_request.head.repo.full_name == github.repository && github.head_ref == 'ci/hosted-spend-comparison'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version-file: .node-version
+          cache: npm
+      - name: Prepare the two pinned checkouts
+        run: |
+          git worktree add --detach "$RUNNER_TEMP/restored" d01743b42ec8ae8609462efaf7e18ff10ba8beea
+          git worktree add --detach "$RUNNER_TEMP/candidate" d6f6b9271eade85e66ce27225a9e01911bdac418
+          npm ci --prefix "$RUNNER_TEMP/restored"
+          npm ci --prefix "$RUNNER_TEMP/candidate"
+      - name: Compare the immediate and delayed Today responses
+        run: node scripts/hosted-spend-comparison.mjs "$RUNNER_TEMP/restored" "$RUNNER_TEMP/candidate" "$RUNNER_TEMP/spend-comparison.json"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        if: always()
+        with:
+          name: ostrom-hosted-spend-comparison
+          path: ${{ runner.temp }}/spend-comparison.json
+          if-no-files-found: error
