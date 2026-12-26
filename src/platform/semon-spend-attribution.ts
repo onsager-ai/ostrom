@@ -133,9 +133,6 @@ export function sumUsdRange(a: [number, number] | null, b: [number, number] | nu
 type CacheTokenCounts = Partial<Pick<SemonSpendV2["window"]["current"],
   "cache_unknown_tokens" | "cache_estimated_tokens" | "cache_range_only_tokens">>;
 
-export const meteredUsd = (row: { exact_usd: number; cache_estimated_usd?: number | undefined }) =>
-  row.exact_usd + (row.cache_estimated_usd ?? 0);
-
 export const unestimatedCacheTokens = (row: CacheTokenCounts) =>
   row.cache_range_only_tokens ?? Math.max(0, (row.cache_unknown_tokens ?? 0) - (row.cache_estimated_tokens ?? 0));
 
