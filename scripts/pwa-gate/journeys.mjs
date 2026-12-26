@@ -961,23 +961,46 @@ async function v32Surfaces(page, { phone }) {
   await layout(".system-hosts");
 }
 
-async function assertDrillHeader(page, parent, title) {
+async function assertDrillHeader(page, parent, semanticTitle, { pickerLabel, pickerName = pickerLabel, focusPicker = false } = {}) {
   const back = page.locator("#back-btn");
   assert.equal(await back.getAttribute("aria-label"), `Back to ${parent}`);
   assert.equal(await back.innerText(), `‹ ${parent}`);
+  const topbar = page.locator(".topbar");
+  const pageTitle = topbar.locator("#page-title");
+  const target = pickerLabel ? button(topbar, pickerName) : pageTitle;
+  const visibleTitle = pickerLabel ?? semanticTitle;
+  if (pickerLabel) {
+    const heading = topbar.getByRole("heading", { level: 1, name: semanticTitle, exact: true });
+    assert.equal(await pageTitle.and(heading).count(), 1, `Expected H1 "${semanticTitle}" at ${page.url()}`);
+    assert.equal(await target.getAttribute("aria-haspopup"), "menu");
+    if (focusPicker) await target.and(page.locator(":focus")).waitFor();
+  }
   for (const colorScheme of ["light", "dark"]) {
     await page.emulateMedia({ colorScheme });
-    const layout = await page.locator("#page-title").evaluate((node) => {
-      const back = document.querySelector("#back-btn").getBoundingClientRect();
-      const bar = node.closest(".topbar").getBoundingClientRect();
+    const layout = await target.evaluate((node, picker) => {
+      const topbar = node.closest(".topbar");
+      const back = topbar.querySelector("#back-btn").getBoundingClientRect();
+      const bar = topbar.getBoundingClientRect();
       const rect = node.getBoundingClientRect();
       return {
-        text: node.innerText.trim().replace(/\s+/g, " "),
-        clipped: !rect.width || node.scrollWidth > node.clientWidth + 1 || node.scrollHeight > node.clientHeight + 1,
-        fits: back.width >= 44 && back.height >= 44 && rect.top >= back.bottom - 1 && rect.right <= bar.right,
+        text: (picker ? node.firstElementChild : node).innerText.trim().replace(/\s+/g, " "),
+        clipped: getComputedStyle(node).clipPath !== "none" || !rect.width || !rect.height
+          || node.scrollWidth > node.clientWidth + 1 || node.scrollHeight > node.clientHeight + 1,
+        fits: back.width >= 44 && back.height >= 44 && rect.top >= back.bottom - 1
+          && rect.left >= bar.left && rect.right <= bar.right && rect.bottom <= bar.bottom,
+        touchSize: rect.width >= 44 && rect.height >= 44,
       };
-    });
-    if (title) assert.equal(layout.text, title);
+    }, Boolean(pickerLabel));
+    if (pickerLabel) {
+      const headingClipped = await pageTitle.evaluate((node) => {
+        const { width, height } = node.getBoundingClientRect();
+        return width <= 1 && height <= 1 && getComputedStyle(node).clipPath === "inset(50%)";
+      });
+      assert(headingClipped, "The page picker should be the only visible title");
+      assert(layout.touchSize, "The page picker should meet the minimum touch size");
+      assert(!(await textGeometry(target.locator("span").first())).clipped, "The full page picker label should fit");
+    }
+    if (visibleTitle) assert.equal(layout.text, visibleTitle);
     assert(layout.text && layout.text !== parent && !/…|\.\.\./.test(layout.text), `Full title expected at ${page.url()}`);
     assert(!layout.clipped && layout.fits,
       `Title should fit below Back at ${page.viewportSize().width}px (${colorScheme}): ${page.url()}`);
@@ -1013,16 +1036,16 @@ async function navigationRule(page, { phone }) {
     ["#lane/release-engineering/workers", "lane-detail", "#lanes", "Lanes"],
     ["#lane/release-engineering/session/fixture-session", "lane-detail", "#lanes", "Lanes"],
     ["#lanes/topology/release-engineering", "lanes", "#lanes", "Lanes"],
-    ["#analytics/cost", "analytics", "#analytics", "Analytics"],
-    ["#analytics/quality", "analytics", "#analytics", "Analytics"],
-    ["#analytics/adoption", "analytics", "#analytics", "Analytics"],
-    ["#analytics/health", "analytics", "#analytics", "Analytics"],
+    ["#analytics/cost", "analytics", "#analytics", "Analytics", "Cost", "cost"],
+    ["#analytics/quality", "analytics", "#analytics", "Analytics", "Quality", "quality"],
+    ["#analytics/adoption", "analytics", "#analytics", "Analytics", "Adoption", "adoption"],
+    ["#analytics/health", "analytics", "#analytics", "Analytics", "Health", "health"],
     ["#factory", "factory", "#analytics", "Analytics"],
-    ["#adoption", "adoption", "#analytics", "Analytics"],
-    ["#adoption/product", "adoption", "#analytics", "Analytics"],
-    ["#adoption/post", "adoption", "#analytics", "Analytics"],
-    ["#adoption/publication", "adoption", "#analytics", "Analytics"],
-    ["#adoption/page", "adoption", "#analytics", "Analytics"],
+    ["#adoption", "adoption", "#analytics", "Analytics", "Open-Source"],
+    ["#adoption/product", "adoption", "#analytics", "Analytics", "Open-Source"],
+    ["#adoption/post", "adoption", "#analytics", "Analytics", "Published Posts"],
+    ["#adoption/publication", "adoption", "#analytics", "Analytics", "Publications"],
+    ["#adoption/page", "adoption", "#analytics", "Analytics", "Blog Views"],
     ["#adoption/product/release-kit", "adoption-detail", "#adoption/product", "Open-Source"],
     ["#settings/appearance", "settings", "#settings", "Settings"],
     ["#settings/health", "settings", "#settings", "Settings"],
@@ -1111,7 +1134,7 @@ async function navigationRule(page, { phone }) {
   const spacingIssues = spacingFindings(gaps.map(([page, top]) => ({ page, top })));
   assert.equal(spacingIssues.length, 0, spacingIssues.join("\n"));
   const url = new URL(page.url());
-  for (const [hash, key, parent, title] of drills) {
+  for (const [hash, key, parent, parentTitle, pickerLabel, semanticTitle = pickerLabel] of drills) {
     for (const direct of phone ? [true, false] : [true]) {
       if (direct) {
         const directUrl = new URL(hash, url);
@@ -1123,16 +1146,18 @@ async function navigationRule(page, { phone }) {
         await enter(hash, key);
       }
       await back.waitFor({ state: phone ? "visible" : "hidden" });
-      if (phone) await assertDrillHeader(page, title);
-      else {
+      if (phone) {
+        const pickerName = pickerLabel && key === "adoption" ? `${pickerLabel}, Adoption data` : pickerLabel;
+        await assertDrillHeader(page, parentTitle, semanticTitle, { pickerLabel, pickerName, focusPicker: !direct });
+      } else {
         const ancestor = breadcrumbs.locator(`a[href="${parent}"]`);
         await ancestor.waitFor();
-        assert.equal(await ancestor.innerText(), title);
+        assert.equal(await ancestor.innerText(), parentTitle);
         assert.equal(await current.innerText(), await page.locator("#page-title").innerText());
-        assert.notEqual(await current.innerText(), title);
+        assert.notEqual(await current.innerText(), parentTitle);
       }
       await layout();
-      await pressBack(page, "app", title);
+      await pressBack(page, "app", parentTitle);
       await at(page, parent, parent.startsWith("#adoption/") ? "adoption" : undefined);
     }
   }
@@ -1282,8 +1307,11 @@ async function mobileControls(page, { phone }) {
   await layout();
 
   await enter("#adoption/product", "adoption");
-  await pick(page, "Adoption data", "Blog Views");
+  await pick(page, "Open-Source, Adoption data", "Blog Views");
   await at(page, "#adoption/page", "adoption");
+  const topbar = page.locator(".topbar");
+  await button(topbar, "Blog Views, Adoption data").waitFor();
+  await topbar.getByRole("heading", { level: 1, name: "Blog Views", exact: true }).waitFor();
   await layout();
 
   if (page.viewportSize().width === 390) {
