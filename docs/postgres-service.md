@@ -25,6 +25,19 @@ authentication and a matching tenant on every request.
   decision outbox and pending waits, INSERT on checkpoints and write audit,
   and INSERT and UPDATE on the inbox and counters. Column-level UPDATE on
   `lane.updated_at` and `agent.updated_at` permits row locks.
+- The default `ostrom status` command uses
+  `GET /v1/health/summary?compact=true` with a tenant-matched read token.
+  Grant the service SELECT on just `host_id`, `connection_state` and
+  `last_reconciled_at` in `ostrom.t3_host_state` for this read. It reports
+  totals across all hosts and at most 25 host records. The CI image reports
+  the same commit as its revision label. Check that value against the approved
+  release and verify the image digest separately.
+  The optional `OSTROM_AVAILABILITY_FILE` provides the 24-hour uptime sample.
+  Without samples, uptime is unknown. Spend availability requires a live
+  monthly report from the configured Semon client (`OSTROM_SEMON_BASE_URL`
+  and `OSTROM_SEMON_TOKEN_FILE`). There is no local spend history fallback.
+  The service still denies `status --full` and the dashboard endpoint.
+  Both reader profiles deny the compact route.
 - A tenant-matched read token can list lanes, read checkpoints, decisions,
   decision audits and open waits, and list messages. Personal inbox reads
   additionally require a lane binding. The service also returns the same

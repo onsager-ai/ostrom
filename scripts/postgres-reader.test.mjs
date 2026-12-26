@@ -9,6 +9,7 @@ import test from "node:test";
 import { fileURLToPath } from "node:url";
 import postgres from "postgres";
 
+import { readPlatformBuild } from "../src/platform/build.ts";
 import { readCurrentStateAudit } from "../src/platform/current-state.ts";
 import { createHttpToken } from "../src/platform/http-tokens.ts";
 import { formatPostgresReaderHttpUrl, resolvePostgresReaderListen } from "../src/platform/postgres/reader.ts";
@@ -278,6 +279,7 @@ test("standalone hosted PostgreSQL reader matches SQLite and exposes only authen
     const serviceReads = ["lane_inbox", "lane_inbox_seq", "capability_write_audit", "lane_owner_history",
       "roster_meta", "decision_audit", "decision_outbox", "t3_pending_wait", "goal", "import_source"];
     for (const table of serviceReads) await sql`GRANT SELECT ON ostrom.${sql(table)} TO ${sql(serviceRole)}`;
+    await sql`GRANT SELECT (host_id, connection_state, last_reconciled_at) ON ostrom.t3_host_state TO ${sql(serviceRole)}`;
     await sql`GRANT INSERT ON ostrom.lane_checkpoints, ostrom.capability_write_audit TO ${sql(serviceRole)}`;
     await sql`GRANT INSERT, UPDATE ON ostrom.lane_inbox, ostrom.lane_inbox_seq TO ${sql(serviceRole)}`;
     await sql`GRANT UPDATE (updated_at) ON ostrom.lane, ostrom.agent TO ${sql(serviceRole)}`;
@@ -343,6 +345,7 @@ test("standalone hosted PostgreSQL reader matches SQLite and exposes only authen
         await expectJson(path, 403, { bearer: writeOnly });
       }
       await expectJson(statePath, 200, { bearer: readWrite });
+      await expectJson("/v1/health/summary?compact=true", 403, { bearer: readWrite });
       await expectJson("/v1/lanes", 403, { bearer: readWrite });
       await expectJson("/v1/lanes/checkin", 403, { bearer: readWrite });
       await expectJson("/v1/lanes/nudges", 403, { bearer: readWrite });
@@ -387,6 +390,71 @@ test("standalone hosted PostgreSQL reader matches SQLite and exposes only authen
         assert.deepEqual(row, { status: "acked", attempts: 0, t3_receipt_id: null });
       });
     }
+
+    await t.test("compact status returns bounded host fields and counts all hosts with column grants", async (t) => {
+      const entry = fileURLToPath(new URL("./serve-postgres-service.mjs", import.meta.url));
+      const samples = join(dir, "health-checks.jsonl");
+      const service = startReader(t, readerArgs(serviceDsnPath, tokensPath), entry,
+        { ...deployment, OSTROM_AVAILABILITY_FILE: samples });
+      const { httpUrl } = JSON.parse(await beforeDeadline(service.started, "status service startup"));
+      const get = async (query, bearer, status) => {
+        const response = await fetch(httpUrl + "/v1/health/summary" + query, {
+          headers: bearer ? { authorization: "Bearer " + bearer } : {}, signal: AbortSignal.timeout(5000),
+        });
+        const body = await response.json();
+        assert.equal(response.status, status);
+        if (status === 200) assert.equal(response.headers.get("cache-control"), "private, no-store");
+        return body;
+      };
+      const compact = "?compact=true";
+      await get(compact, null, 401);
+      for (const bearer of [unbound, wrongTenant, writeOnly]) await get(compact, bearer, 403);
+      for (const query of ["", "?compact=false"]) await get(query, token, 403);
+      for (const query of ["?compact=invalid", "?compact=1&tz=UTC&tz=UTC", "?compact=1&tz=invalid"]) {
+        await get(query, token, 400);
+      }
+      const empty = await get(compact, token, 200);
+      const { schemaVersion, ...counts } = expected.ready;
+      assert.deepEqual(empty, {
+        generatedAt: new Date(empty.generatedAt).toISOString(), build: readPlatformBuild(), ...counts,
+        hosts: [], hostCount: 0, unhealthyHosts: 0, spendAvailable: false,
+        availability24h: { total: 0, okCount: 0, uptimePct: null, incidentCount: 0 },
+      });
+      await sql`INSERT INTO ostrom.t3_host_state
+        (host_id, label, mcp_url, connection_state, last_reconciled_at, last_error, consecutive_failures, updated_at)
+        SELECT 'host-' || n, 'private', 'https://private.example.test',
+          CASE WHEN n IN (10, 35) THEN 'stale' ELSE 'connected' END, ${fixtureTime}, 'private', 0, ${fixtureTime}
+        FROM generate_series(35,10,-1) n`;
+      try {
+        const check = { ok: true, status: 200, latency_ms: 3 };
+        writeFileSync(samples, JSON.stringify({
+          schema: "ostrom-availability/v1", ts: new Date().toISOString(), source: "test", ok: true, latency_ms: 9,
+          checks: { platform_api: check, dashboard: check, status_mcp: check },
+        }) + "\n", { mode: 0o600 });
+        const result = await get("?compact=1&tz=UTC", token, 200);
+        assert.deepEqual(result.availability24h, { total: 1, okCount: 1, uptimePct: 100, incidentCount: 0 });
+        assert.equal(result.hostCount, 26);
+        assert.equal(result.unhealthyHosts, 2);
+        assert.deepEqual(result.hosts, Array.from({ length: 25 }, (_, index) => ({
+          hostId: "host-" + (index + 10), connectionState: index === 0 ? "stale" : "connected", lastReconciledAt: fixtureTime,
+        })));
+        await sql`REVOKE SELECT (last_reconciled_at) ON ostrom.t3_host_state FROM ${sql(serviceRole)}`;
+        try {
+          await get(compact, token, 503);
+          const ready = await fetch(httpUrl + "/v1/ready", {
+            headers: { authorization: "Bearer " + token }, signal: AbortSignal.timeout(5000),
+          });
+          assert.equal(ready.status, 503);
+          await ready.text();
+        } finally {
+          await sql`GRANT SELECT (last_reconciled_at) ON ostrom.t3_host_state TO ${sql(serviceRole)}`;
+        }
+      } finally {
+        await sql`DELETE FROM ostrom.t3_host_state WHERE host_id LIKE 'host-%'`;
+        service.child.kill("SIGTERM");
+        await beforeDeadline(service.closed, "status service shutdown");
+      }
+    });
 
     await t.test("application check-ins and nudge candidates match SQLite without sending anything", async (t) => {
       const entry = fileURLToPath(new URL("./serve-postgres-service.mjs", import.meta.url));

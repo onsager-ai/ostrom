@@ -83,7 +83,7 @@ import type {
   AdoptionCapture, AdoptionPublishedPostCapture, AnalyticsSummaryResponse, FactoryRangeOptions, FactoryResponse, FrictionKind, FrictionStatus, SpendRollup, SpendSummaryFilter,
   GitHubMergedPrInput, OwnerInteractionRollupInput, SyncDigestRemindersInput, UpdateFrictionInput,
   AddCheckpointInput, CapabilityInterface, CreateAnnouncementInput, EtaDoneInput, EtaEstimateInput, EtaStartInput,
-  IdentityShadowAttribution, LaneCheckinResponse, LaneDisplayMetadata, PeersMarkdownResponse,
+  IdentityShadowAttribution, LaneCheckinResponse, LaneDisplayMetadata, PeersMarkdownResponse, T3HostState,
 } from "./types.ts";
 
 const bodyLimit = 1024 * 1024;
@@ -374,7 +374,7 @@ function readPrFilter(store: PlatformStore, query: URLSearchParams, maxLimit?: n
   return { state: state === null || state === "all" ? undefined : state, lane: readLaneFilter(store, query), limit: readLimit(query, maxLimit) };
 }
 
-function querySwitch(query: URLSearchParams, key: string): boolean {
+export function querySwitch(query: URLSearchParams, key: string): boolean {
   const value = query.get(key);
   if (value === null || value === "false" || value === "0") return false;
   if (value === "true" || value === "1") return true;
@@ -401,7 +401,18 @@ export async function rosterPeersResponse(
   return { status: 200, body, headers: { "cache-control": "private, no-store" } };
 }
 
-function viewerZone(query: URLSearchParams) {
+export function compactHostStatus(hosts: Pick<T3HostState, "hostId" | "connectionState" | "lastReconciledAt">[]) {
+  return {
+    hostCount: hosts.length,
+    hosts: hosts.slice(0, 25).map(({ hostId, connectionState, lastReconciledAt }) => ({
+      hostId, connectionState, lastReconciledAt,
+    })),
+    unhealthyHosts: hosts.filter(({ connectionState }) =>
+      ["stale", "disconnected", "auth_expired"].includes(connectionState)).length,
+  };
+}
+
+export function viewerZone(query: URLSearchParams) {
   if (query.getAll("tz").length > 1) throw new PlatformValidationError("duplicate tz");
   return calendarZone(query.get("tz") ?? undefined);
 }
@@ -920,12 +931,7 @@ async function dispatch(
       const filter = { scopeKind: "team", scopeId: null, period: "monthly", source: "semon" } as const;
       const spend = bundle === undefined ? readSpendSummary(store, filter, now) : liveSpendReader(store, now, bundle)(filter);
       return ok({
-        generatedAt, build: readouts.build, hostCount: allHosts.length,
-        hosts: allHosts.slice(0, 25).map(({ hostId, connectionState, lastReconciledAt }) => ({
-          hostId, connectionState, lastReconciledAt,
-        })),
-        unhealthyHosts: allHosts.filter(({ connectionState }) =>
-          ["stale", "disconnected", "auth_expired"].includes(connectionState)).length,
+        generatedAt, build: readouts.build, ...compactHostStatus(allHosts),
         ...store.countHealthItems(),
         availability24h: availability.window24h, spendAvailable: spend.preferredUsd !== null,
       });
