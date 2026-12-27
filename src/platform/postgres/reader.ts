@@ -127,6 +127,9 @@ async function listen(
             new Date(now()), input => readLaneActivity(sql, input));
           return reply(response, 200, result, { "cache-control": "private, no-store" });
         }
+        if (method === "GET" && access === "read" && (route === "/v1/hosts" || route === "/v1/agents")) {
+          return reply(response, 200, await readOperationalRoute(sql, route, query), { "cache-control": "private, no-store" });
+        }
         if (method === "GET" && access === "read" && (route === "/v1/lanes" || route === "/v1/checkpoints")) {
           return reply(response, 200, await readOperationalRoute(sql, route, query));
         }

@@ -630,12 +630,12 @@ function validatePageViewSnapshot(value: unknown): AdoptionPageViewSnapshot {
   return { platform, projectSlug, projectName, requestPath, snapshotDate, capturedAt: time, windowDay, window7dStart, window7dEnd, ...counts };
 }
 
-const t3HostColumns = `host_id AS hostId, label, mcp_url AS mcpUrl, web_url AS webUrl, origin_namespace AS originNamespace,
-  environment_id AS environmentId, server_version AS serverVersion, token_expires_at AS tokenExpiresAt,
-  connection_state AS connectionState, last_reconciled_at AS lastReconciledAt, last_event_at AS lastEventAt,
-  last_error AS lastError, consecutive_failures AS consecutiveFailures,
-  partial_coverage AS partialCoverage,
-  updated_at AS updatedAt`;
+export const t3HostColumns = `host_id AS "hostId", label, mcp_url AS "mcpUrl", web_url AS "webUrl", origin_namespace AS "originNamespace",
+  environment_id AS "environmentId", server_version AS "serverVersion", token_expires_at AS "tokenExpiresAt",
+  connection_state AS "connectionState", last_reconciled_at AS "lastReconciledAt", last_event_at AS "lastEventAt",
+  last_error AS "lastError", consecutive_failures AS "consecutiveFailures",
+  partial_coverage AS "partialCoverage",
+  updated_at AS "updatedAt"`;
 type T3HostRow = Omit<T3HostState, "partialCoverage"> & { partialCoverage: number };
 const t3WaitColumns = `host_id AS hostId, thread_id AS threadId, request_id AS requestId, kind,
   questions_json AS questions, occurred_at AS occurredAt, resolved_at AS resolvedAt, resolution`;

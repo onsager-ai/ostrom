@@ -158,6 +158,7 @@ function createSnapshot(path) {
       roster: snapshot.readRosterSnapshot(),
       peers: snapshot.renderPeersMarkdown(new Date(asOf)),
       firstPeer: snapshot.renderPeersMarkdown(new Date(asOf), 1),
+      firstAgentPage: snapshot.listAgents(undefined, 1),
       state: readCurrentStateAudit(snapshot, new Date(asOf)),
       ready: snapshot.readReadiness(),
       metrics: snapshot.readMetrics(),
@@ -279,7 +280,9 @@ test("standalone hosted PostgreSQL reader matches SQLite and exposes only authen
     const serviceReads = ["lane_inbox", "lane_inbox_seq", "capability_write_audit", "lane_owner_history",
       "roster_meta", "decision_audit", "decision_outbox", "t3_pending_wait", "goal", "import_source"];
     for (const table of serviceReads) await sql`GRANT SELECT ON ostrom.${sql(table)} TO ${sql(serviceRole)}`;
-    await sql`GRANT SELECT (host_id, connection_state, last_reconciled_at) ON ostrom.t3_host_state TO ${sql(serviceRole)}`;
+    await sql`GRANT SELECT (host_id, label, mcp_url, web_url, origin_namespace, environment_id, server_version,
+      token_expires_at, connection_state, last_reconciled_at, last_event_at, last_error, consecutive_failures,
+      partial_coverage, updated_at) ON ostrom.t3_host_state TO ${sql(serviceRole)}`;
     await sql`GRANT INSERT ON ostrom.lane_checkpoints, ostrom.capability_write_audit TO ${sql(serviceRole)}`;
     await sql`GRANT INSERT, UPDATE ON ostrom.lane_inbox, ostrom.lane_inbox_seq TO ${sql(serviceRole)}`;
     await sql`GRANT UPDATE (updated_at) ON ostrom.lane, ostrom.agent TO ${sql(serviceRole)}`;
@@ -346,6 +349,8 @@ test("standalone hosted PostgreSQL reader matches SQLite and exposes only authen
       }
       await expectJson(statePath, 200, { bearer: readWrite });
       await expectJson("/v1/health/summary?compact=true", 403, { bearer: readWrite });
+      await expectJson("/v1/hosts", 403, { bearer: readWrite });
+      await expectJson("/v1/agents", 403, { bearer: readWrite });
       await expectJson("/v1/lanes", 403, { bearer: readWrite });
       await expectJson("/v1/lanes/checkin", 403, { bearer: readWrite });
       await expectJson("/v1/lanes/nudges", 403, { bearer: readWrite });
@@ -397,8 +402,8 @@ test("standalone hosted PostgreSQL reader matches SQLite and exposes only authen
       const service = startReader(t, readerArgs(serviceDsnPath, tokensPath), entry,
         { ...deployment, OSTROM_AVAILABILITY_FILE: samples });
       const { httpUrl } = JSON.parse(await beforeDeadline(service.started, "status service startup"));
-      const get = async (query, bearer, status) => {
-        const response = await fetch(httpUrl + "/v1/health/summary" + query, {
+      const get = async (query, bearer, status, route = "/v1/health/summary") => {
+        const response = await fetch(httpUrl + route + query, {
           headers: bearer ? { authorization: "Bearer " + bearer } : {}, signal: AbortSignal.timeout(5000),
         });
         const body = await response.json();
@@ -426,6 +431,15 @@ test("standalone hosted PostgreSQL reader matches SQLite and exposes only authen
           CASE WHEN n IN (10, 35) THEN 'stale' ELSE 'connected' END, ${fixtureTime}, 'private', 0, ${fixtureTime}
         FROM generate_series(35,10,-1) n`;
       try {
+        for (const route of ["/v1/hosts", "/v1/agents"]) {
+          await get("", null, 401, route);
+          for (const bearer of [unbound, wrongTenant, writeOnly]) await get("", bearer, 403, route);
+          await get("?limit=0", token, 400, route);
+          const rows = await get("?limit=1", token, 200, route);
+          assert.equal(rows.length, 1);
+          if (route === "/v1/hosts") assert.equal(rows[0].hostId, "host-10");
+          else assert.deepEqual(rows, expected.firstAgentPage);
+        }
         const check = { ok: true, status: 200, latency_ms: 3 };
         writeFileSync(samples, JSON.stringify({
           schema: "ostrom-availability/v1", ts: new Date().toISOString(), source: "test", ok: true, latency_ms: 9,
@@ -438,6 +452,14 @@ test("standalone hosted PostgreSQL reader matches SQLite and exposes only authen
         assert.deepEqual(result.hosts, Array.from({ length: 25 }, (_, index) => ({
           hostId: "host-" + (index + 10), connectionState: index === 0 ? "stale" : "connected", lastReconciledAt: fixtureTime,
         })));
+        await sql`REVOKE SELECT (mcp_url) ON ostrom.t3_host_state FROM ${sql(serviceRole)}`;
+        try {
+          await get("", token, 503, "/v1/hosts");
+          await get("", token, 503, "/v1/ready");
+          await get(compact, token, 200);
+        } finally {
+          await sql`GRANT SELECT (mcp_url) ON ostrom.t3_host_state TO ${sql(serviceRole)}`;
+        }
         await sql`REVOKE SELECT (last_reconciled_at) ON ostrom.t3_host_state FROM ${sql(serviceRole)}`;
         try {
           await get(compact, token, 503);
@@ -781,6 +803,7 @@ test("standalone hosted PostgreSQL reader matches SQLite and exposes only authen
       assert.ok(initial.report.attempts[0].httpMs >= 0);
       assert.deepEqual(run(wrongTenant), { status: 1, report: { ok: false, reason: "http_403" } });
       for (const [method, path] of [["GET", "/v1/lanes/checkin"], ["GET", "/v1/lanes/nudges"],
+        ["GET", "/v1/hosts"], ["GET", "/v1/agents"],
         ["GET", "/v1/metrics"], ["GET", "/v1/lanes"], ["GET", "/v1/roster/peers"], ["POST", "/v1/checkpoints/self"]]) {
         const response = await fetch(httpUrl + path, { method, headers: { authorization: "Bearer " + readWrite },
           signal: AbortSignal.timeout(5000) });

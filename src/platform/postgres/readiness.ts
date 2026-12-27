@@ -1,7 +1,7 @@
 import type { Sql, TransactionSql } from "postgres";
 
 import { compactHostStatus } from "../api.ts";
-import { liveRunStatuses, type PlatformReadiness } from "../store.ts";
+import { agentColumns, t3HostColumns, liveRunStatuses, type PlatformReadiness } from "../store.ts";
 import { checkCurrentStateDependencies, readPlatformSchemaVersion } from "./current-state.ts";
 
 export async function requireSnapshotBinding(tx: TransactionSql) {
@@ -17,6 +17,9 @@ export function readReadiness(sql: Sql, profile: "reader" | "service" = "reader"
     await checkCurrentStateDependencies(tx);
     if (profile === "service") {
       await requireSnapshotBinding(tx);
+      // Resolve the same column grants as the private service without fetching host or agent records.
+      await tx`SELECT ${tx.unsafe(t3HostColumns)} FROM ostrom.t3_host_state LIMIT 0`;
+      await tx`SELECT ${tx.unsafe(agentColumns)} FROM ostrom.agent LIMIT 0`;
       const [writer] = await tx`
         SELECT NOT pg_is_in_recovery() AND current_setting('default_transaction_read_only') = 'off'
           AND has_table_privilege('ostrom.lane_inbox', 'SELECT')
@@ -27,9 +30,6 @@ export function readReadiness(sql: Sql, profile: "reader" | "service" = "reader"
           AND has_table_privilege('ostrom.decision_audit', 'SELECT')
           AND has_table_privilege('ostrom.decision_outbox', 'SELECT')
           AND has_table_privilege('ostrom.t3_pending_wait', 'SELECT')
-          AND has_column_privilege('ostrom.t3_host_state', 'host_id', 'SELECT')
-          AND has_column_privilege('ostrom.t3_host_state', 'connection_state', 'SELECT')
-          AND has_column_privilege('ostrom.t3_host_state', 'last_reconciled_at', 'SELECT')
           AND has_table_privilege('ostrom.goal', 'SELECT')
           AND has_table_privilege('ostrom.lane_checkpoints', 'INSERT')
           AND has_table_privilege('ostrom.capability_write_audit', 'INSERT')
