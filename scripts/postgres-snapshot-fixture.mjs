@@ -3,8 +3,8 @@ import { chmodSync, readFileSync, unlinkSync, writeFileSync } from "node:fs";
 import { latestPlatformSchemaVersion } from "../src/platform/migrations.ts";
 import { importPostgresShadow } from "./import-postgres-shadow.mjs";
 
-// Only the platform snapshot is consumed by this importer. Other backup components are synthetic.
-export function writeFixtureManifest(path) {
+// Most fixtures consume only the platform snapshot. Combined recovery also imports OAuth.
+export function writeFixtureManifest(path, oauthPath) {
   const digest = (data) => ({ bytes: data.length, sha256: createHash("sha256").update(data).digest("hex") });
   const manifest = path + ".manifest.json";
   chmodSync(path, 0o600);
@@ -12,7 +12,7 @@ export function writeFixtureManifest(path) {
     format: 2, platformSchemaVersion: latestPlatformSchemaVersion,
     files: {
       "platform-db": digest(readFileSync(path)),
-      "oauth-db": digest("fixture"),
+      "oauth-db": digest(oauthPath ? readFileSync(oauthPath) : "fixture"),
       "tokens-file": digest("fixture"),
     },
   }), { mode: 0o600, flag: "wx" });

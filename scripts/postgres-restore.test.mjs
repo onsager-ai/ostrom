@@ -11,12 +11,20 @@ import postgres from "postgres";
 
 import { createServerWritePolicyConfig, verifyDecisionOwner } from "../src/platform/m4-write-policy.ts";
 import { readCurrentState } from "../src/platform/postgres/current-state.ts";
-import { enqueueLaneInboxMessage } from "../src/platform/postgres/inbox.ts";
+import { ackLaneInboxMessage, enqueueLaneInboxMessage } from "../src/platform/postgres/inbox.ts";
 import { leaseNextLaneInboxMessage, recordLaneInboxQueuedReceipt } from "../src/platform/postgres/inbox-leases.ts";
 import { readReadiness } from "../src/platform/postgres/readiness.ts";
 import { readHeldT3Work } from "../src/platform/postgres/t3.ts";
 import { PlatformStore, t3AgentId } from "../src/platform/store.ts";
-import { importFixtureSnapshot } from "./postgres-snapshot-fixture.mjs";
+import { hash, secret } from "../src/platform/postgres/oauth-protocol.ts";
+import { createPostgresStatusOAuth } from "../src/platform/postgres/oauth.ts";
+import { postgresOwnerLogStore } from "../src/platform/postgres/owner-log.ts";
+import { openStatusOAuthState } from "../src/platform/status-mcp-oauth.ts";
+import { importPostgresOAuth } from "./import-postgres-oauth.mjs";
+import { importPostgresShadow } from "./import-postgres-shadow.mjs";
+import { migratePostgresOwnerLog } from "./migrate-postgres-owner-log.mjs";
+import { writeFixtureManifest } from "./postgres-snapshot-fixture.mjs";
+import { readManifest } from "./postgres-snapshot.mjs";
 import { migratePostgresCurrentState } from "./migrate-postgres-inbox.mjs";
 
 const fixtureTime = "2026-12-21T11:00:00.000Z";
@@ -37,7 +45,26 @@ function docker(operation, args, input) {
   return result.stdout;
 }
 
+const origin = "https://status.example.test";
+const entryId = "ol_0123456789abcdef01234567";
+
+function createOAuthSnapshot(dir) {
+  const key = secret();
+  const active = secret();
+  const revoked = secret();
+  const db = openStatusOAuthState(dir);
+  try {
+    db.prepare("INSERT INTO signing_key VALUES (1, ?)").run(key);
+    const insert = db.prepare("INSERT INTO token VALUES (?, ?, 'status:read', ?)");
+    for (const token of [active, revoked]) insert.run(hash(token), origin + "/mcp", Date.now() + 3_600_000);
+  } finally {
+    db.close();
+  }
+  return { key, active, revoked };
+}
+
 function createSnapshot(path) {
+  let decisionId;
   const store = PlatformStore.open(path, { now: () => fixtureTime });
   const actor = { sub: "fixture-owner", email: "fixture-owner@example.test" };
   const owner = verifyDecisionOwner(actor, createServerWritePolicyConfig({ ownerSub: actor.sub, ownerEmails: [actor.email] }));
@@ -82,6 +109,7 @@ function createSnapshot(path) {
     const decision = store.createDecision({ laneId: lane.id, title: "Synthetic decision", authority: "owner",
       category: "direction", urgency: "digest", recommendation: "Proceed", requestedBy: "fixture-manager",
       followUpGoalId: goal.id });
+    decisionId = decision.id;
     const { confirmationToken } = store.issueOwnerDecisionChallenge(decision.id, "approve", owner);
     store.recordOwnerDecision(decision.id, "approve", owner, confirmationToken, null, "https://fixture.example.test");
   } finally {
@@ -95,18 +123,25 @@ function createSnapshot(path) {
     snapshot.close();
   }
   chmodSync(path, 0o600);
+  return { decisionId, owner };
 }
 
 function connect(url) {
   return postgres(url.href, { max: 1, connect_timeout: 5, debug: false, onnotice: () => {} });
 }
 
-async function readAsReader(url, role) {
+function connectAs(url, role) {
   const readerUrl = new URL(url);
   readerUrl.username = role;
   readerUrl.password = readerPassword;
-  const reader = connect(readerUrl);
+  return connect(readerUrl);
+}
+
+async function readAsReader(url, role) {
+  const reader = connectAs(url, role);
   try {
+    await assert.rejects(reader`SELECT 1 FROM ostrom_status_oauth.token`, { code: "42501" });
+    await assert.rejects(reader`SELECT 1 FROM ostrom_owner_log.owner_log_decision_links`, { code: "42501" });
     await assert.rejects(reader`SELECT id FROM ostrom.capability_write_audit LIMIT 1`, { code: "42501" });
     for (const table of ["t3_host_state", "t3_cursor", "t3_pending_wait", "t3_thread_pr"]) {
       await assert.rejects(reader`SELECT * FROM ostrom.${reader(table)} LIMIT 1`, { code: "42501" });
@@ -158,16 +193,24 @@ test("PostgreSQL custom archive restores all application data and reader access"
   const suffix = randomUUID().replaceAll("-", "");
   const restoreDb = `ostrom_restore_${suffix}`;
   const readerRole = `ostrom_reader_${suffix}`;
+  const oauthRole = `ostrom_oauth_${suffix}`;
+  const logRole = `ostrom_log_${suffix}`;
   const sql = connect(url);
+  let ownsRoles = false;
+  let ownsOAuth = false;
+  let ownsLog = false;
   let ownsShadow = false;
   let ownsSchema = false;
   let ownsReader = false;
   t.after(async () => {
     try {
-      if (ownsShadow || ownsSchema || ownsReader) await sql.begin(async (tx) => {
+      await sql.begin(async (tx) => {
+        if (ownsOAuth) await tx`DROP SCHEMA ostrom_status_oauth CASCADE`;
+        if (ownsLog) await tx`DROP SCHEMA ostrom_owner_log CASCADE`;
         if (ownsShadow) await tx`DROP SCHEMA ostrom_shadow CASCADE`;
         if (ownsSchema) await tx`DROP SCHEMA ostrom CASCADE`;
         if (ownsReader) await tx`DROP ROLE ${tx(readerRole)}`;
+        if (ownsRoles) await tx`DROP ROLE ${tx(oauthRole)}, ${tx(logRole)}`;
       });
     } finally {
       await sql.end({ timeout: 5 });
@@ -176,7 +219,8 @@ test("PostgreSQL custom archive restores all application data and reader access"
 
   const [source] = await sql`SELECT current_database() AS name, system_identifier::text AS cluster,
     current_setting('server_version_num')::int / 10000 AS version,
-    to_regnamespace('ostrom') IS NULL AND to_regnamespace('ostrom_shadow') IS NULL AS schemas_absent
+    to_regnamespace('ostrom') IS NULL AND to_regnamespace('ostrom_shadow') IS NULL
+      AND to_regnamespace('ostrom_status_oauth') IS NULL AND to_regnamespace('ostrom_owner_log') IS NULL AS schemas_absent
     FROM pg_catalog.pg_control_system()`;
   assert.equal(source.name, "ostrom_test");
   assert.equal(source.version, 16);
@@ -189,13 +233,37 @@ test("PostgreSQL custom archive restores all application data and reader access"
   const dir = mkdtempSync(join(tmpdir(), "ostrom-postgres-restore-"));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   const path = join(dir, "snapshot.sqlite");
-  createSnapshot(path);
-  await importFixtureSnapshot(sql, path);
+  const { owner, decisionId } = createSnapshot(path);
+  const { key, active, revoked } = createOAuthSnapshot(dir);
+  const oauthPath = join(dir, "oauth.sqlite");
+  const manifest = writeFixtureManifest(path, oauthPath);
+  await importPostgresShadow(sql, path, { manifest });
   ownsShadow = true;
   await migratePostgresCurrentState(sql);
   ownsSchema = true;
+  await sql.begin(async (tx) => {
+    for (const role of [logRole, oauthRole]) await tx`CREATE ROLE ${tx(role)} LOGIN PASSWORD 'ostrom-restore-fixture'`;
+  });
+  ownsRoles = true;
+  await migratePostgresOwnerLog(sql, readManifest(manifest)["platform-db"].sha256, logRole);
+  ownsLog = true;
+  await importPostgresOAuth(sql, oauthPath, { manifest, runtimeRole: oauthRole });
+  ownsOAuth = true;
   await sql`DROP SCHEMA ostrom_shadow CASCADE`;
   ownsShadow = false;
+
+  // Only changes committed after import can distinguish this backup from the original SQLite inputs.
+  const oauth = await createPostgresStatusOAuth(sql, origin);
+  assert(await oauth.authenticate("Bearer " + revoked));
+  await oauth.revoke(new URLSearchParams({ token: revoked }));
+  await postgresOwnerLogStore(sql, owner).linkOwnerLogDecision(entryId, decisionId);
+  const accepted = { ...inboxRequest, clientRequestId: "acked-after-import" };
+  const { message } = await enqueueLaneInboxMessage(sql, accepted);
+  const delivery = await leaseNextLaneInboxMessage(sql, lease);
+  assert.equal(delivery?.id, message.id);
+  await ackLaneInboxMessage(sql, message.id, "fixture-env", "target-thread", fixtureTime);
+  assert(await recordLaneInboxQueuedReceipt(sql, { id: message.id, leaseOwner: lease.leaseOwner,
+    leasedAt: delivery.leasedAt, receiptId: "accepted-after-import" }, fixtureTime));
 
   // Import requires a drained SQLite source. Only create an outstanding lease on the PostgreSQL side.
   const pending = await enqueueLaneInboxMessage(sql, { ...inboxRequest, clientRequestId: "pending-at-backup" });
@@ -234,7 +302,8 @@ test("PostgreSQL custom archive restores all application data and reader access"
   assert.equal(sequences.length, 5);
 
   const archive = docker("Dump application schema", ["exec", service, "pg_dump", ...pgOptions,
-    "--dbname=ostrom_test", "--schema=ostrom", "--strict-names", "-Fc"]);
+    "--dbname=ostrom_test", "--schema=ostrom", "--schema=ostrom_owner_log", "--schema=ostrom_status_oauth",
+    "--strict-names", "-Fc"]);
   assert(archive.length > 0, "The PostgreSQL archive is empty");
 
   await sql`CREATE DATABASE ${sql(restoreDb)} TEMPLATE template0`;
@@ -261,6 +330,30 @@ test("PostgreSQL custom archive restores all application data and reader access"
     assert(isDeepStrictEqual(await readAsReader(restoreUrl, readerRole), expected),
       "Application current state or reader readiness differs after restore");
 
+    await t.test("restored service logins preserve owner audit and OAuth revocation in isolation", async () => {
+      const logDb = connectAs(restoreUrl, logRole);
+      const oauthDb = connectAs(restoreUrl, oauthRole);
+      try {
+        const [signing] = await oauthDb`SELECT key FROM ostrom_status_oauth.signing_key WHERE id = 1`;
+        assert(signing?.key === key, "OAuth signing key changed after restore");
+        const sessions = await createPostgresStatusOAuth(oauthDb, origin);
+        assert(await sessions.authenticate("Bearer " + active));
+        assert.equal(await sessions.authenticate("Bearer " + revoked), undefined);
+        await assert.rejects(oauthDb`SELECT 1 FROM ostrom_owner_log.owner_log_decision_links`, { code: "42501" });
+        await assert.rejects(logDb`SELECT 1 FROM ostrom_status_oauth.signing_key`, { code: "42501" });
+        const log = postgresOwnerLogStore(logDb, owner);
+        const links = await log.listOwnerLogLinksForEntries([entryId]);
+        assert.deepEqual(links.map(link => link.decisionId), [decisionId]);
+        await log.linkOwnerLogDecision(entryId, decisionId);
+        const audit = await restored`SELECT action, outcome, decision_id FROM ostrom_owner_log.owner_log_audit
+          WHERE entry_id = ${entryId}`;
+        assert.deepEqual([...audit], [{ action: "link", outcome: "succeeded", decision_id: decisionId }]);
+        await assert.rejects(restored`DELETE FROM ostrom_owner_log.owner_log_audit`, { code: "55000" });
+      } finally {
+        await Promise.all([logDb.end({ timeout: 5 }), oauthDb.end({ timeout: 5 })]);
+      }
+    });
+
     await t.test("restore retains receipts and only reclaims expired work", async () => {
       assert.equal(await leaseNextLaneInboxMessage(restored, lease), null);
       const retry = await enqueueLaneInboxMessage(restored, { ...inboxRequest, nowMs: asOf.getTime() });
@@ -269,6 +362,12 @@ test("PostgreSQL custom archive restores all application data and reader access"
       assert.equal(retry.message.queuedAtT3, fixtureTime);
 
       const now = asOf.toISOString();
+      const duplicate = await enqueueLaneInboxMessage(restored, { ...accepted, nowMs: asOf.getTime() });
+      assert.equal(duplicate.deduplicated, true);
+      assert.equal(duplicate.message.id, message.id);
+      assert.equal(duplicate.message.status, "acked");
+      assert.equal(duplicate.message.ackedAt, fixtureTime);
+      assert.equal(duplicate.message.t3ReceiptId, "accepted-after-import");
       const reclaimed = await leaseNextLaneInboxMessage(restored, { ...lease, now });
       assert.equal(reclaimed?.id, original.id);
       assert.equal(reclaimed.attempts, 2);
@@ -279,7 +378,7 @@ test("PostgreSQL custom archive restores all application data and reader access"
 
       const fresh = await enqueueLaneInboxMessage(restored, { ...inboxRequest, clientRequestId: "after-restore",
         nowMs: asOf.getTime() });
-      assert.equal(fresh.message.wbMsgId, "fixture-lane:3");
+      assert.equal(fresh.message.wbMsgId, "fixture-lane:4");
       const [row] = await restored`SELECT inbox_order::int AS position FROM ostrom.lane_inbox WHERE id = ${fresh.message.id}`;
       assert.equal(row.position, 41);
       assert.equal((await leaseNextLaneInboxMessage(restored, { ...lease, now }))?.id, fresh.message.id);
