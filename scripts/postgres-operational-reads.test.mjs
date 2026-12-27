@@ -20,6 +20,16 @@ const latest = "2026-12-21T11:00:00.000Z";
 function createSnapshot(path) {
   const store = PlatformStore.open(path, { now: () => earlier });
   try {
+    for (const id of ["z", "A"]) {
+      store.upsertT3HostState({ hostId: id, label: "Host " + id, mcpUrl: "https://fixture.example.test/mcp",
+        originNamespace: null, connectionState: id === "z" ? "connected" : "stale",
+        ...(id === "A" && { partialCoverage: true, consecutiveFailures: 3, lastError: "Synthetic timeout",
+          environmentId: "fixture-env", serverVersion: "fixture", lastReconciledAt: earlier, lastEventAt: latest,
+          webUrl: "https://fixture.example.test", tokenExpiresAt: latest }) });
+      store.upsertAgent({ id, hostId: id, label: "Agent " + id, role: "worker", connectorKind: "t3",
+        externalRef: "fixture-env/" + id, status: "idle", ...(id === "A" && { lastSeenAt: latest,
+          delegation: { parentRef: "fixture-env/fixture-thread", awaitedThreadIds: [], waitingFor: "ci" } }) });
+    }
     store.createLane({ id: "active-id", slug: "build", name: "Build", priorityRank: 2,
       ownerHost: "fixture-host", ownerEnvId: "fixture-env", ownerThreadId: "fixture-thread", ownerHarness: "codex",
       projectPaths: ["/work/build"], repositories: ["example/build"], silentThresholdHours: 1.5 });
@@ -133,6 +143,18 @@ test("PostgreSQL operational reads match the SQLite API", {
     await compare(lanes, "limit=200");
     for (const query of ["limit=", "limit=0", "limit=201", "limit=1.5", "limit=9007199254740992"]) {
       await reject(lanes, query, PlatformValidationError, 400);
+    }
+  });
+
+  await t.test("host and agent records match SQLite ordering, optional values, delegation and limits", async () => {
+    for (const route of ["/v1/hosts", "/v1/agents"]) {
+      const rows = await compare(route);
+      assert(rows.length >= 2);
+      assert.deepEqual(await compare(route, "limit=01&limit=2"), rows.slice(0, 1));
+      await compare(route, "limit=200");
+      for (const query of ["limit=", "limit=0", "limit=201", "limit=1.5", "limit=9007199254740992"]) {
+        await reject(route, query, PlatformValidationError, 400);
+      }
     }
   });
 

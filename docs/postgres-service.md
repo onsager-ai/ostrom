@@ -27,8 +27,8 @@ authentication and a matching tenant on every request.
   `lane.updated_at` and `agent.updated_at` permits row locks.
 - The default `ostrom status` command uses
   `GET /v1/health/summary?compact=true` with a tenant-matched read token.
-  Grant the service SELECT on just `host_id`, `connection_state` and
-  `last_reconciled_at` in `ostrom.t3_host_state` for this read. It reports
+  It reads only `host_id`, `connection_state` and `last_reconciled_at`
+  from `ostrom.t3_host_state`. It reports
   totals across all hosts and at most 25 host records. The CI image reports
   the same commit as its revision label. Check that value against the approved
   release and verify the image digest separately.
@@ -38,6 +38,13 @@ authentication and a matching tenant on every request.
   and `OSTROM_SEMON_TOKEN_FILE`). There is no local spend history fallback.
   The service still denies `status --full` and the dashboard endpoint.
   Both reader profiles deny the compact route.
+- The private service supports `GET /v1/hosts` and `GET /v1/agents` with the
+  same tenant-bound read permission and optional 1–200 limit as lane lists.
+  These operator responses include host URLs, error details and agent delegation.
+  The service login needs SELECT on the host columns listed in
+  [the hosted fixture](../scripts/postgres-reader.test.mjs) and the existing
+  agent columns. Readiness checks both projections. Keep those host grants off
+  the reader and shadow logins. Neither profile serves these routes.
 - A tenant-matched read token can list lanes, read checkpoints, decisions,
   decision audits and open waits, and list messages. Personal inbox reads
   additionally require a lane binding. The service also returns the same

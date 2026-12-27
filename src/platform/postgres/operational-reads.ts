@@ -4,12 +4,13 @@ import { PlatformApiError, rosterSnapshotStatus } from "../api.ts";
 import { checkpointEvidenceFields, checkpointPr } from "../checkpoint-validation.ts";
 import { PlatformNotFoundError, PlatformValidationError } from "../errors.ts";
 import {
-  buildRosterPeers, buildRosterSnapshot, checkpointColumns, checkpointFromRow, isoTimestamp, laneColumns, laneFromRow,
-  buildLaneCheckin, liveRunStatuses, pathIdentifier, rosterSnapshotEtag, type LaneCheckinRequest,
+  agentColumns, agentFromRow, buildLaneCheckin, buildRosterPeers, buildRosterSnapshot, checkpointColumns,
+  checkpointFromRow, isoTimestamp, laneColumns, laneFromRow, liveRunStatuses, pathIdentifier, rosterSnapshotEtag,
+  t3HostColumns, type LaneCheckinRequest,
 } from "../store.ts";
 import { isOwnerPageAlert } from "../policy-alert-routing.ts";
 import { resolvedRunLaneSql } from "./current-state.ts";
-import { checkpointKinds, type LaneCheckinEntry } from "../types.ts";
+import { checkpointKinds, type LaneCheckinEntry, type T3HostState } from "../types.ts";
 import { requireSnapshotBinding } from "./readiness.ts";
 
 type LaneRow = Omit<Parameters<typeof laneFromRow>[0], "priorityRank"> & { priorityRank: string | number | bigint };
@@ -115,7 +116,35 @@ async function readCheckpoints(sql: Sql, query: URLSearchParams) {
   return rows.map(checkpointFromRow);
 }
 
+// The SQLite host projection stores consecutiveFailures. Only PR checks store a failureStreak.
+type HostRow = Omit<T3HostState, "failureStreak" | "partialCoverage" | "consecutiveFailures"> & {
+  partialCoverage: string | number | bigint;
+  consecutiveFailures: string | number | bigint;
+};
+
+async function readInventory(sql: Sql, route: "/v1/agents" | "/v1/hosts", limit: number | null) {
+  return sql.begin("isolation level repeatable read read only", async (tx) => {
+    await tx`SET LOCAL search_path = pg_catalog`;
+    await requireSnapshotBinding(tx);
+    if (route === "/v1/agents") {
+      const rows = await tx<Parameters<typeof agentFromRow>[0][]>`
+        SELECT ${tx.unsafe(agentColumns)} FROM ostrom.agent ORDER BY id COLLATE "C" LIMIT ${limit}::bigint`;
+      return rows.map(agentFromRow);
+    }
+    const hosts = await tx<HostRow[]>`
+      SELECT ${tx.unsafe(t3HostColumns)} FROM ostrom.t3_host_state ORDER BY host_id COLLATE "C" LIMIT ${limit}::bigint`;
+    return hosts.map((row) => {
+      const consecutiveFailures = Number(row.consecutiveFailures);
+      if (!Number.isSafeInteger(consecutiveFailures)) throw new Error("Invalid PostgreSQL host failure count");
+      return { ...row, consecutiveFailures, partialCoverage: Number(row.partialCoverage) === 1 };
+    });
+  });
+}
+
 export async function readOperationalRoute(sql: Sql, route: string, query: URLSearchParams): Promise<unknown> {
+  if (route === "/v1/hosts" || route === "/v1/agents") {
+    return readInventory(sql, route, readLimit(query, "limit must be an integer from 1 to 200"));
+  }
   if (route === "/v1/lanes") return readLanes(sql, readLimit(query, "limit must be an integer from 1 to 200"));
   if (route === "/v1/checkpoints") {
     const id = query.get("id");
