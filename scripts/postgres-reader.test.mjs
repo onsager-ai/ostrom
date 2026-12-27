@@ -158,6 +158,7 @@ function createSnapshot(path) {
       roster: snapshot.readRosterSnapshot(),
       peers: snapshot.renderPeersMarkdown(new Date(asOf)),
       firstPeer: snapshot.renderPeersMarkdown(new Date(asOf), 1),
+      firstAgentPage: snapshot.listAgents(undefined, 1),
       state: readCurrentStateAudit(snapshot, new Date(asOf)),
       ready: snapshot.readReadiness(),
       metrics: snapshot.readMetrics(),
@@ -437,7 +438,7 @@ test("standalone hosted PostgreSQL reader matches SQLite and exposes only authen
           const rows = await get("?limit=1", token, 200, route);
           assert.equal(rows.length, 1);
           if (route === "/v1/hosts") assert.equal(rows[0].hostId, "host-10");
-          else assert.equal(rows[0].id, "fixture-agent");
+          else assert.deepEqual(rows, expected.firstAgentPage);
         }
         const check = { ok: true, status: 200, latency_ms: 3 };
         writeFileSync(samples, JSON.stringify({
