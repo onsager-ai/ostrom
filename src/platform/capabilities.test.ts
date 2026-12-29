@@ -432,7 +432,6 @@ test("stdio, direct database, CLI audit, and remote operator transport", async (
   assert.equal(failure.code, "not_found");
   assert(failure.fix);
 
-  let dbOutput = "";
   let disabledDbOutput = "";
   assert.equal(await runPlatformCli(["mcp", "--db", ":memory:"], {
     env, stdin: Readable.from([JSON.stringify(toolRpc("lane_create", { slug: "fixture", name: "Fixture" })) + "\n"]),
@@ -441,13 +440,16 @@ test("stdio, direct database, CLI audit, and remote operator transport", async (
   const disabledReply = JSON.parse(disabledDbOutput) as ToolReply;
   assert.equal(disabledReply.result?.isError, true);
   assert.equal(JSON.parse(disabledReply.result!.content[0]!.text).code, "mcp_writes_disabled");
-  assert.equal(await runPlatformCli(["mcp", "--db", ":memory:"], {
-    env: { ...env, OSTROM_MCP_WRITES: "1" }, stdin: Readable.from([JSON.stringify(toolRpc("lane_create", { slug: "fixture", name: "Fixture", role: "memory" })) + "\n"]),
-    stdout: { write: (text) => { dbOutput += text; } },
-  }), 0);
-  const created = JSON.parse(JSON.parse(dbOutput).result.content[0].text);
-  assert.equal(created.slug, "fixture");
-  assert.equal(created.role, "memory");
+  for (const role of ["memory", "perception"]) {
+    let dbOutput = "";
+    assert.equal(await runPlatformCli(["mcp", "--db", ":memory:"], {
+      env: { ...env, OSTROM_MCP_WRITES: "1" }, stdin: Readable.from([JSON.stringify(toolRpc("lane_create", { slug: "fixture", name: "Fixture", role })) + "\n"]),
+      stdout: { write: (text) => { dbOutput += text; } },
+    }), 0);
+    const created = JSON.parse(JSON.parse(dbOutput).result.content[0].text);
+    assert.equal(created.slug, "fixture");
+    assert.equal(created.role, role);
+  }
 
   const remoteConfig = join(env.XDG_STATE_HOME, "remote.json");
   writeFileSync(remoteConfig, JSON.stringify({ sshTarget: "fixture-ssh" }));
