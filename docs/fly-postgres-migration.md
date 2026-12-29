@@ -153,11 +153,14 @@ source migration history in `platform_schema_version`. Rebuild older rehearsal
 databases from a verified snapshot if they lack either history. The reader
 checks the imported version independently of the temporary shadow.
 
-For an existing v60 application schema, apply
+Before starting the v62 reader or service, upgrade existing application schemas
+as the schema owner. For v60, first apply
 [`006-memory-lane-role.sql`](../src/platform/postgres/006-memory-lane-role.sql)
-as the schema owner before starting the v61 reader or service. The transaction
-widens the lane role check and records schema version 61 together. Fresh imports
-already use the widened check and copy the v61 history from the snapshot.
+to reach v61. From v61, apply
+[`007-perception-lane-role.sql`](../src/platform/postgres/007-perception-lane-role.sql).
+Each transaction widens the lane role check and records the corresponding
+version. Fresh imports already include both roles and copy the v62 history
+from the snapshot.
 
 The hosted recovery test dumps the application schema with `pg_dump` and
 restores it to a fresh database in the same disposable cluster. It compares

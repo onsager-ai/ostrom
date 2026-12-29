@@ -63,13 +63,13 @@ The endpoint returns the bounded `ostrom-roster/v1` roster. It contains no free 
 | --- | --- |
 | `schema` | Required string literal `"ostrom-roster/v1"`. |
 | `generation` | Required integer `>= 1`, strictly monotonic. |
-| `as_of` | Required RFC 3339 UTC string ending in `Z`; time when this generation last incremented. |
+| `as_of` | Required RFC 3339 UTC string ending in `Z`; time of the last roster write. Schema 62 preserves that timestamp when it advances the generation solely to invalidate cached v1 bytes for existing memory lanes. |
 | `generated_at` | Required RFC 3339 UTC string ending in `Z`; snapshot timestamp for this generation, equal to `as_of`. |
 | `lanes` | Required array, sorted by `id` ascending. |
 | `lanes[].id` | Required string matching `^[a-z0-9](?:[a-z0-9-]{0,62}[a-z0-9])?$`. |
 | `lanes[].name` | Required display-label string, maximum 120 characters. |
 | `lanes[].state` | Required enum `"active" \| "parked"`. Ostrom `active` maps to `active`; `paused` and `archived` map to `parked`. Sync clients enroll only `active` lanes. |
-| `lanes[].role` | Required enum `"chief_pm" \| "coordinator" \| "lane" \| "observer"`. Add `"coordinator"` to `laneRoles`. |
+| `lanes[].role` | Required enum `"chief_pm" \| "coordinator" \| "lane" \| "observer"`. Ostrom exports `memory` and `perception` as `lane` here. The lane API retains their stored roles. |
 | `lanes[].host` | Required `string \| null`; logical host ID, non-null for active owned lanes. |
 | `lanes[].env` | Required `string \| null`; environment ID, non-null for active owned lanes. |
 | `lanes[].thread` | Required `string \| null`; thread ID, non-null for active owned lanes. |
