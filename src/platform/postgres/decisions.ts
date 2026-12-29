@@ -1,19 +1,30 @@
 import { randomUUID } from "node:crypto";
 import type { Sql, TransactionSql } from "postgres";
 
+import { apiError, objectBody, PlatformApiError } from "../api.ts";
+import type { HttpToken } from "../http-tokens.ts";
+import { matchCapabilityWrite } from "../capabilities.ts";
 import { sha256Hex } from "../connector-protocol.ts";
 import { decisionAuditColumns, decisionAuditFromRow, decisionColumns, decisionFromRow } from "../decisions-store.ts";
+import { PlatformConflictError, PlatformForbiddenError, PlatformValidationError } from "../errors.ts";
 import { assertVerifiedDecisionOwner, M4WritePolicyError } from "../m4-write-policy.ts";
 import type { VerifiedDecisionOwner } from "../m4-write-policy.ts";
 import {
   createOwnerDecisionChallenge, decisionDigest, DecisionExpiredError, DecisionReplayError, DecisionStateError, encode,
   isoTimestamp, ownerDecisionOutcome, ownerDecisionRequestId, pathIdentifier, requireOwnerDecision,
+  prepareDecisionInsert,
 } from "../store.ts";
+import type { CreateDecisionInput } from "../store.ts";
 import type { Decision, DecisionAudit, OwnerDecisionAction } from "../types.ts";
+import { lockBoundOwner } from "./lane-owner.ts";
+import { recordCapabilityWriteAudit } from "./capability-audit.ts";
 
 type DecisionRow = Parameters<typeof decisionFromRow>[0];
 type DecisionAuditRow = Parameters<typeof decisionAuditFromRow>[0];
 type ChallengeRow = { id: string; event_id: string; expires_at: string; audit_id: string | null };
+
+const { capabilityId: selfCreateCapabilityId, capabilityName: selfCreateCapabilityName } =
+  matchCapabilityWrite("POST", "/v1/decisions/self/create")!;
 
 export async function getDecision(sql: Sql | TransactionSql, id: string): Promise<Decision | null> {
   pathIdentifier(id, "decision ID");
@@ -116,4 +127,99 @@ export async function recordOwnerDecision(
     }
     return (await getDecision(tx, id))!;
   });
+}
+
+type SelfCreateInput = CreateDecisionInput & {
+  callerThread?: string;
+  callerEnvironment?: string;
+  laneSlug?: string;
+};
+
+async function auditSelfCreateFailure(sql: Sql, actor: string, error: unknown, now: string): Promise<never> {
+  try {
+    await recordCapabilityWriteAudit(sql, { capabilityId: selfCreateCapabilityId, capabilityName: selfCreateCapabilityName,
+      interface: "http", actor,
+      outcome: "failed", errorCode: apiError(error).code }, now);
+  } catch { /* preserve the original failure if storage is unavailable */ }
+  throw error;
+}
+
+export async function createBoundDecision(
+  sql: Sql, token: HttpToken, readBody: () => Promise<unknown>, nowIso: string,
+): Promise<Decision> {
+  const slug = token.lane;
+  let input: SelfCreateInput;
+  try {
+    if (slug === undefined || token.ownerHost !== undefined) {
+      throw new PlatformApiError(403, "A lane-bound credential is required", "caller_identity_required");
+    }
+    input = objectBody<SelfCreateInput>(await readBody());
+  } catch (error) {
+    return auditSelfCreateFailure(sql, token.id, error, nowIso);
+  }
+
+  return writeBoundDecision(sql, token.id, nowIso, async (tx) => {
+    if (Object.hasOwn(input, "callerEnvironment") ||
+        (input.laneSlug !== undefined && input.laneSlug !== slug)) {
+      throw new PlatformForbiddenError("Caller identity and lane are bound to the authenticated session");
+    }
+    const owner = await lockBoundOwner(tx, slug);
+    if (input.callerThread !== undefined && input.callerThread !== owner.callerThread) {
+      throw new PlatformForbiddenError("Bound lane does not match an active registered owner");
+    }
+    const thread = owner.callerThread;
+    if (input.laneId !== undefined && input.laneId !== owner.id) {
+      throw new PlatformForbiddenError("decision lane does not match caller lane");
+    }
+    if (input.requestedBy !== undefined && input.requestedBy !== thread && input.requestedBy !== slug) {
+      throw new PlatformForbiddenError("requestedBy must identify the caller lane or thread");
+    }
+
+    const createInput: CreateDecisionInput = { ...input, laneId: owner.id, requestedBy: input.requestedBy ?? thread };
+    const { id, expiresAt, evidence, options } = prepareDecisionInsert(createInput);
+    const createdAt = isoTimestamp(nowIso, "nowIso");
+
+    if (createInput.followUpGoalId != null) {
+      const [goal] = await tx<{ id: string }[]>`
+        SELECT id FROM ostrom.goal WHERE id = ${createInput.followUpGoalId} AND lane_id = ${owner.id}`;
+      if (!goal) throw new PlatformValidationError(`unknown follow-up goal ${createInput.followUpGoalId}`);
+    }
+
+    await tx`
+      INSERT INTO ostrom.decision (
+        id, lane_id, authority, category, urgency, title, evidence_json, recommendation, options_json,
+        status, requested_by, answer_json, created_at, expires_at
+      ) VALUES (
+        ${id}, ${owner.id}, ${createInput.authority}, ${createInput.category}, ${createInput.urgency},
+        ${createInput.title}, ${evidence}, ${createInput.recommendation}, ${options}, 'pending',
+        ${createInput.requestedBy}, 'null', ${createdAt}, ${expiresAt}
+      )`;
+    if (createInput.followUpGoalId != null) {
+      await tx`INSERT INTO ostrom.decision_follow_up_goal (decision_id, goal_id, linked_at)
+        VALUES (${id}, ${createInput.followUpGoalId}, ${createdAt})`;
+    }
+    await tx`INSERT INTO ostrom.decision_event (decision_id, kind, actor, detail_json, created_at)
+      VALUES (${id}, 'created', ${createInput.requestedBy}, 'null', ${createdAt})`;
+
+    const row = await getDecision(tx, id);
+    if (!row) throw new Error("platform write returned no row");
+    await recordCapabilityWriteAudit(tx, { capabilityId: selfCreateCapabilityId, capabilityName: selfCreateCapabilityName,
+      interface: "http", actor: token.id,
+      targetId: id, outcome: "succeeded" }, createdAt, owner);
+    return row;
+  });
+}
+
+async function writeBoundDecision(
+  sql: Sql, tokenId: string, nowIso: string,
+  create: (tx: TransactionSql) => Promise<Decision>,
+): Promise<Decision> {
+  try {
+    return await sql.begin("ISOLATION LEVEL READ COMMITTED", create);
+  } catch (error) {
+    const pgError = error as { code?: string; constraint_name?: string };
+    const mapped = pgError.code === "23505" && pgError.constraint_name === "decision_pkey"
+      ? new PlatformConflictError("decision already exists") : error;
+    return auditSelfCreateFailure(sql, tokenId, mapped, nowIso);
+  }
 }
