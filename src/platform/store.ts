@@ -982,7 +982,7 @@ function number(value: unknown, field: string, { integer = false, min = -Infinit
   }
 }
 
-function optionalNumber(value: unknown, field: string, range?: { integer?: boolean; min?: number }): void {
+export function optionalNumber(value: unknown, field: string, range?: { integer?: boolean; min?: number }): void {
   if (value !== null && value !== undefined) number(value, field, range);
 }
 
@@ -1012,7 +1012,7 @@ function validateLaneRoster(input: SetLaneRosterInput): void {
   }
 }
 
-function validateWeekStart(week: unknown): void {
+export function validateWeekStart(week: unknown): void {
   if (typeof week !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(week)) {
     throw new PlatformValidationError("weekStart must be a YYYY-MM-DD date");
   }
@@ -1241,6 +1241,56 @@ export function ownerDecisionRequestId(id: string, auditId: string, action: Owne
 
 export function goalFromRow(row: GoalRow): Goal {
   return { ...row, weeklyPlan: decode(row.weeklyPlan) };
+}
+
+export function prepareGoalSet(input: SetGoalInput, time: string) {
+  nonEmpty(input.laneId, "laneId");
+  nonEmpty(input.statement, "statement");
+  nonEmpty(input.metricName, "metricName");
+  number(input.metricTarget, "metricTarget");
+  optionalNumber(input.metricCurrent, "metricCurrent");
+  optionalText(input.metricUnit, "metricUnit");
+  optionalText(input.metricSource, "metricSource");
+  if (input.metricSource != null && !validMetricSource(input.metricSource)) {
+    throw new PlatformValidationError("metricSource must be a plain single-line label without a colon, github:merged_prs:<owner>/<repo>, adoption:npm_7d:<package>, or ostrom:uptime_24h");
+  }
+  const id = input.id === undefined ? newId("goal") : input.id;
+  nonEmpty(id, "id");
+  const week = input.weekStart === undefined ? weekOf(time) : input.weekStart;
+  validateWeekStart(week);
+  const weeklyPlan = encode(input.weeklyPlan ?? null, "weeklyPlan");
+  const metricUnit = input.metricUnit ?? null;
+  const approvedDecisionId = input.approvedDecisionId ?? null;
+  if (approvedDecisionId !== null) nonEmpty(approvedDecisionId, "approvedDecisionId");
+  return { id, week, weeklyPlan, metricUnit, approvedDecisionId };
+}
+
+export function validateGoalPlan(
+  input: SetGoalInput, prepared: ReturnType<typeof prepareGoalSet>, previous: Goal | null,
+  decision: Pick<Decision, "status" | "category" | "laneId"> | null,
+): void {
+  const { approvedDecisionId, metricUnit, weeklyPlan } = prepared;
+  const previousTitles = new Set(krTitles(previous !== null && previous.completedAt === null ? previous.weeklyPlan : null));
+  for (const title of krTitles(input.weeklyPlan ?? null)) {
+    if (!previousTitles.has(title) && invalidKrTitle(title)) {
+      throw new PlatformValidationError(`KR title "${title}" must be at most 60 characters without weights, dates, or "[Portfolio Obj" prefix; put progress in current/target and schedule or actions in nextStep.`);
+    }
+  }
+  if (approvedDecisionId !== null) {
+    if (decision?.status !== "approved") {
+      throw new PlatformValidationError(`decision ${approvedDecisionId} must be approved`);
+    }
+    if (decision.category !== "weekly_plan" || (decision.laneId !== null && decision.laneId !== input.laneId)) {
+      throw new PlatformValidationError(`decision ${approvedDecisionId} must approve a weekly plan for this lane or the team`);
+    }
+    if (previous?.approvedDecisionId === approvedDecisionId
+      && (previous.statement !== input.statement || previous.metricName !== input.metricName
+        || previous.metricUnit !== metricUnit || (input.metricSource !== undefined && previous.metricSource !== input.metricSource)
+        || previous.metricTarget !== input.metricTarget
+        || !isDeepStrictEqual(previous.weeklyPlan, decode(weeklyPlan)))) {
+      throw new PlatformValidationError("a changed weekly plan requires a new approval");
+    }
+  }
 }
 
 export function goalStaleKey(laneId: string, goalId: string): string {
@@ -3640,50 +3690,15 @@ export class PlatformStore {
   }
 
   setGoal(input: SetGoalInput): Goal {
-    nonEmpty(input.laneId, "laneId");
-    nonEmpty(input.statement, "statement");
-    nonEmpty(input.metricName, "metricName");
-    number(input.metricTarget, "metricTarget");
-    optionalNumber(input.metricCurrent, "metricCurrent");
-    optionalText(input.metricUnit, "metricUnit");
-    optionalText(input.metricSource, "metricSource");
-    if (input.metricSource != null && !validMetricSource(input.metricSource)) {
-      throw new PlatformValidationError("metricSource must be a plain single-line label without a colon, github:merged_prs:<owner>/<repo>, adoption:npm_7d:<package>, or ostrom:uptime_24h");
-    }
-    const id = input.id === undefined ? newId("goal") : input.id;
-    nonEmpty(id, "id");
     const time = this.now();
-    const week = input.weekStart === undefined ? weekOf(time) : input.weekStart;
-    validateWeekStart(week);
-    const weeklyPlan = encode(input.weeklyPlan ?? null, "weeklyPlan");
-    const metricUnit = input.metricUnit ?? null;
-    const approvedDecisionId = input.approvedDecisionId ?? null;
+    const prepared = prepareGoalSet(input, time);
+    const { id, week, weeklyPlan, metricUnit, approvedDecisionId } = prepared;
     return this.transaction(() => {
       this.validateLane(input.laneId);
       const previous = this.get<GoalRow>(`SELECT ${goalColumns} FROM goal WHERE lane_id = ? AND week_start = ?
         ORDER BY (completed_at IS NOT NULL), updated_at DESC, rowid DESC LIMIT 1`, input.laneId, week);
-      const previousTitles = new Set(krTitles(previous !== null && previous.completedAt === null ? decode(previous.weeklyPlan) : null));
-      for (const title of krTitles(input.weeklyPlan ?? null)) {
-        if (!previousTitles.has(title) && invalidKrTitle(title)) {
-          throw new PlatformValidationError(`KR title "${title}" must be at most 60 characters without weights, dates, or "[Portfolio Obj" prefix; put progress in current/target and schedule or actions in nextStep.`);
-        }
-      }
-      if (approvedDecisionId !== null) {
-        const decision = this.getDecision(approvedDecisionId);
-        if (decision?.status !== "approved") {
-          throw new PlatformValidationError(`decision ${approvedDecisionId} must be approved`);
-        }
-        if (decision.category !== "weekly_plan" || (decision.laneId !== null && decision.laneId !== input.laneId)) {
-          throw new PlatformValidationError(`decision ${approvedDecisionId} must approve a weekly plan for this lane or the team`);
-        }
-        if (previous?.approvedDecisionId === approvedDecisionId
-          && (previous.statement !== input.statement || previous.metricName !== input.metricName
-            || previous.metricUnit !== metricUnit || (input.metricSource !== undefined && previous.metricSource !== input.metricSource)
-            || previous.metricTarget !== input.metricTarget
-            || !isDeepStrictEqual(decode(previous.weeklyPlan), decode(weeklyPlan)))) {
-          throw new PlatformValidationError("a changed weekly plan requires a new approval");
-        }
-      }
+      validateGoalPlan(input, prepared, previous && goalFromRow(previous),
+        approvedDecisionId === null ? null : this.getDecision(approvedDecisionId));
       const row = this.write<GoalRow>(`INSERT INTO goal (id, lane_id, statement, metric_name, metric_unit, metric_source,
         metric_current, metric_target, week_start, weekly_plan_json, approved_decision_id, updated_at)
         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
