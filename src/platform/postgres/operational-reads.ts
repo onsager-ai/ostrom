@@ -10,7 +10,7 @@ import {
 } from "../store.ts";
 import { isOwnerPageAlert } from "../policy-alert-routing.ts";
 import { postgresRunFromRow, resolvedRunLaneSql } from "./current-state.ts";
-import { checkpointKinds, type LaneCheckinEntry, type T3HostState } from "../types.ts";
+import { checkpointKinds, type GoalMetricInput, type LaneCheckinEntry, type T3HostState } from "../types.ts";
 import { requireSnapshotBinding } from "./readiness.ts";
 
 type LaneRow = Omit<Parameters<typeof laneFromRow>[0], "priorityRank"> & { priorityRank: string | number | bigint };
@@ -152,6 +152,54 @@ async function findLane(tx: TransactionSql, slug: string) {
   const [row] = await tx<LaneRow[]>`SELECT ${tx.unsafe(laneColumns)} FROM ostrom.lane WHERE slug = ${slug}`;
   if (!row) throw new PlatformNotFoundError(`lane ${slug} not found`);
   return decodeLane(row);
+}
+
+function evaluateGoalMetricSource(
+  goal: ReturnType<typeof goalFromRow>,
+  uptime?: { value: number | null; observedAt: string | null },
+): GoalMetricInput {
+  const source = goal.metricSource;
+  if (!source || (source.length > 0 && source === source.trim() && !/[:\p{Cc}\p{Zl}\p{Zp}]/u.test(source))) {
+    return { metricInputStatus: "unconfigured", measuredMetric: null };
+  }
+  const measured = (value: number | null, observedAt: string | null, reason: string): GoalMetricInput => ({
+    metricInputStatus: value === null ? "unavailable" : "observed",
+    ...(value === null ? { metricInputReason: reason } : {}),
+    measuredMetric: { source, value, observedAt },
+  });
+  if (source === "ostrom:uptime_24h") {
+    return measured(uptime?.value ?? null, uptime?.observedAt ?? null, "No uptime measurement for the last 24 hours");
+  }
+  if (/^github:merged_prs:.+$/.test(source)) {
+    return measured(null, null, "PostgreSQL service does not yet read GitHub merge metrics");
+  }
+  if (/^adoption:npm_7d:.+$/.test(source)) {
+    return measured(null, null, "PostgreSQL service does not yet read adoption snapshots");
+  }
+  return { metricInputStatus: "unavailable", metricInputReason: "Unsupported metric source", measuredMetric: null };
+}
+
+export async function readLaneGoal(
+  sql: Sql,
+  slug: string,
+  availability?: () => Promise<{ window24h: { uptimePct: number | null }; latest: { ts: string } | null }>,
+) {
+  const goal = await sql.begin("isolation level repeatable read read only", async (tx) => {
+    await tx`SET LOCAL search_path = pg_catalog`;
+    await requireSnapshotBinding(tx);
+    const lane = await findLane(tx, slug);
+    type GoalRow = Parameters<typeof goalFromRow>[0];
+    const [row] = await tx<GoalRow[]>`
+      SELECT ${tx.unsafe(goalColumns)} FROM ostrom.goal WHERE lane_id = ${lane.id}
+      ORDER BY (completed_at IS NOT NULL), week_start COLLATE "C" DESC, updated_at COLLATE "C" DESC,
+        id COLLATE "C" DESC LIMIT 1`;
+    return row ? goalFromRow(row) : null;
+  });
+  if (goal === null) return null;
+  const sample = goal.metricSource === "ostrom:uptime_24h" && availability ? await availability() : undefined;
+  return { ...goal, ...evaluateGoalMetricSource(goal, sample && {
+    value: sample.window24h.uptimePct, observedAt: sample.latest?.ts ?? null,
+  }) };
 }
 
 function readRegistry(sql: Sql, route: string, query: URLSearchParams) {

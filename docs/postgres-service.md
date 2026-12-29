@@ -73,8 +73,14 @@ authentication and a matching tenant on every request.
   lane, active and limit filters. These routes require a tenant-bound read
   token. The reader and shadow profiles deny them. Goal order uses descending
   ID to break ties on week, completion state and update time because PostgreSQL
-  lacks SQLite row numbers. The separate dashboard detail and measured-goal
-  endpoints remain unavailable.
+  lacks SQLite row numbers. `GET /v1/lanes/:slug/goal` returns the latest goal
+  plus the SQLite API's measured-input fields. Uptime uses the existing
+  availability file reader. PostgreSQL does not yet expose `github_merged_pr`
+  or `adoption_snapshot` to the service, so those sources report
+  `metricInputStatus: unavailable`, a null measurement, and an explicit reason;
+  they never use counts from another store. Unsupported sources also report
+  unavailable. The reader and shadow profiles deny the goal endpoint. The
+  separate dashboard detail endpoint remains unavailable.
 - `POST /v1/decisions/self/create` creates a pending decision for the active
   registered owner of the token's bound lane. The service checks any supplied
   lane or thread against the locked owner record. The requester defaults to
