@@ -26,6 +26,8 @@ import { migratePostgresOwnerLog } from "./migrate-postgres-owner-log.mjs";
 import { writeFixtureManifest } from "./postgres-snapshot-fixture.mjs";
 import { readManifest } from "./postgres-snapshot.mjs";
 import { migratePostgresCurrentState } from "./migrate-postgres-inbox.mjs";
+import { grantPostgresReaderService } from "./postgres-service-grants.mjs";
+import { writeBoundGoal } from "../src/platform/postgres/goals.ts";
 
 const fixtureTime = "2026-12-21T11:00:00.000Z";
 const asOf = new Date("2026-12-21T12:00:00.000Z");
@@ -196,6 +198,7 @@ test("PostgreSQL custom archive restores all application data and reader access"
   const suffix = randomUUID().replaceAll("-", "");
   const restoreDb = `ostrom_restore_${suffix}`;
   const readerRole = `ostrom_reader_${suffix}`;
+  const serviceRole = `ostrom_service_${suffix}`;
   const oauthRole = `ostrom_oauth_${suffix}`;
   const logRole = `ostrom_log_${suffix}`;
   const sql = connect(url);
@@ -205,6 +208,7 @@ test("PostgreSQL custom archive restores all application data and reader access"
   let ownsShadow = false;
   let ownsSchema = false;
   let ownsReader = false;
+  let ownsService = false;
   t.after(async () => {
     try {
       await sql.begin(async (tx) => {
@@ -212,6 +216,7 @@ test("PostgreSQL custom archive restores all application data and reader access"
         if (ownsLog) await tx`DROP SCHEMA ostrom_owner_log CASCADE`;
         if (ownsShadow) await tx`DROP SCHEMA ostrom_shadow CASCADE`;
         if (ownsSchema) await tx`DROP SCHEMA ostrom CASCADE`;
+        if (ownsService) await tx`DROP ROLE ${tx(serviceRole)}`;
         if (ownsReader) await tx`DROP ROLE ${tx(readerRole)}`;
         if (ownsRoles) await tx`DROP ROLE ${tx(oauthRole)}, ${tx(logRole)}`;
       });
@@ -278,11 +283,27 @@ test("PostgreSQL custom archive restores all application data and reader access"
   await sql`SELECT setval(pg_get_serial_sequence('ostrom.lane_inbox', 'inbox_order')::regclass, 41, false)`;
   await sql.begin(async (tx) => {
     await tx`CREATE ROLE ${tx(readerRole)} LOGIN PASSWORD 'ostrom-restore-fixture'`;
+    await tx`CREATE ROLE ${tx(serviceRole)} LOGIN PASSWORD 'ostrom-restore-fixture'`;
     await tx`GRANT USAGE ON SCHEMA ostrom TO ${tx(readerRole)}`;
     await tx`GRANT SELECT ON ostrom.platform_schema_version, ostrom.lane, ostrom.agent, ostrom.run,
       ostrom.lane_checkpoints, ostrom.decision_read, ostrom.policy_event TO ${tx(readerRole)}`;
   });
   ownsReader = true;
+  ownsService = true;
+  await grantPostgresReaderService(sql, serviceRole, readerRole);
+
+  const serviceDb = connectAs(url, serviceRole);
+  try {
+    assert.deepEqual(await readReadiness(serviceDb, "service"), await readReadiness(sql, "service"));
+    const beforeBackupWrite = await writeBoundGoal(serviceDb, { id: "fixture-service-token", lane: "fixture-lane" },
+      "fixture-lane", async () => ({ action: "set", callerThread: "fixture-thread", weekStart: "2026-12-21",
+        statement: "Synthetic bound goal before backup", metricName: "restore checks", metricTarget: 3,
+        metricCurrent: 1, metricUnit: "checks", weeklyPlan: ["Bound write", "Restore safely"] }), fixtureTime);
+    assert.equal(beforeBackupWrite.goal.statement, "Synthetic bound goal before backup");
+    assert.equal(beforeBackupWrite.audit.action, "set");
+  } finally {
+    await serviceDb.end({ timeout: 5 });
+  }
 
   const host = { hostId: "fixture-host", environmentId: "fixture-env" };
   const work = await readHeldT3Work(sql, host);
@@ -332,6 +353,39 @@ test("PostgreSQL custom archive restores all application data and reader access"
     assert.deepEqual(await sequencePositions(restored), sequences, "Sequence positions differ after restore");
     assert(isDeepStrictEqual(await readAsReader(restoreUrl, readerRole), expected),
       "Application current state or reader readiness differs after restore");
+
+    const restoredService = connectAs(restoreUrl, serviceRole);
+    const restoredReader = connectAs(restoreUrl, readerRole);
+    try {
+      assert.deepEqual(await readReadiness(restoredService, "service"), await readReadiness(sql, "service"));
+      await assert.rejects(restoredService`SELECT 1 FROM ostrom_status_oauth.token`, { code: "42501" });
+      await assert.rejects(restoredService`SELECT 1 FROM ostrom_owner_log.owner_log_decision_links`, { code: "42501" });
+      await assert.rejects(restoredReader`UPDATE ostrom.goal SET statement = 'reader write'`, { code: "42501" });
+      await assert.rejects(restoredReader`INSERT INTO ostrom.goal (id) VALUES ('reader-write')`, { code: "42501" });
+      const beforeAudit = await restored`SELECT id::text AS id, action, caller_thread FROM ostrom.goal_audit_log
+        WHERE caller_thread = 'fixture-thread' ORDER BY id`;
+      assert.deepEqual([...beforeAudit], [
+        { id: "1", action: "set", caller_thread: "fixture-thread" },
+        { id: "2", action: "set", caller_thread: "fixture-thread" },
+      ]);
+      const afterRestoreWrite = await writeBoundGoal(restoredService,
+        { id: "fixture-service-token", lane: "fixture-lane" }, "fixture-lane",
+        async () => ({ action: "set", callerThread: "fixture-thread", weekStart: "2026-12-21",
+          statement: "Synthetic bound goal after restore", metricName: "restore checks", metricTarget: 4,
+          metricCurrent: 2, metricUnit: "checks", weeklyPlan: ["Bound write", "Restore safely"] }),
+        "2026-12-21T12:00:00.000Z");
+      assert.equal(afterRestoreWrite.audit.id, 3);
+      assert.equal(afterRestoreWrite.goal.statement, "Synthetic bound goal after restore");
+      const audits = await restored`SELECT id::text AS id, action, caller_thread FROM ostrom.goal_audit_log
+        WHERE caller_thread = 'fixture-thread' ORDER BY id`;
+      assert.deepEqual([...audits], [
+        { id: "1", action: "set", caller_thread: "fixture-thread" },
+        { id: "2", action: "set", caller_thread: "fixture-thread" },
+        { id: "3", action: "set", caller_thread: "fixture-thread" },
+      ]);
+    } finally {
+      await Promise.all([restoredService.end({ timeout: 5 }), restoredReader.end({ timeout: 5 })]);
+    }
 
     await t.test("restored service logins preserve owner audit and OAuth revocation in isolation", async () => {
       const logDb = connectAs(restoreUrl, logRole);
