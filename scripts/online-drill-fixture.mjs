@@ -21,7 +21,11 @@ try {
     occurredAt: at.toISOString(), watchEnded: false });
   store.createLane({ ...endpoint, slug: "chief", name: "Chief", role: "chief_pm" });
   store.createLane({ slug: "fixture-reader", name: "Reader", role: "perception" });
-  store.addCheckpointAsOwner(endpoint.ownerThreadId, { kind: "status", summary: "Synthetic checkpoint" });
+  const checkpoint = store.addCheckpointAsOwner(endpoint.ownerThreadId, { kind: "status", summary: "Synthetic checkpoint" });
+  store.recordCapabilityWriteAudit({
+    capabilityId: "CAP-23", capabilityName: "checkpoint_add", interface: "http",
+    actor: "fixture-client", targetId: checkpoint.id, outcome: "succeeded",
+  });
   const actor = { sub: "fixture-owner", email: "owner@example.test" };
   const owner = verifyDecisionOwner(actor, createServerWritePolicyConfig({ ownerSub: actor.sub, ownerEmails: [actor.email] }));
   for (let index = 0; index < 10; index++) {
@@ -40,12 +44,21 @@ try {
 const db = new DatabaseSync(path);
 try {
   db.exec("PRAGMA journal_mode=DELETE");
-  const stmt = db.prepare(`SELECT o.rowid,o.audit_id,o.client_request_id,o.wb_msg_id,o.delivery_status,
+  db.exec("INSERT INTO lane_inbox_seq (lane_id,next_seq) SELECT id, 7 FROM lane");
+  function digest(query) {
+    const stmt = db.prepare(query);
+    stmt.setReturnArrays(true);
+    return createHash("sha256").update(JSON.stringify(stmt.all())).digest("hex");
+  }
+  const deliverySha256 = digest(`SELECT o.rowid,o.audit_id,o.client_request_id,o.wb_msg_id,o.delivery_status,
     o.delivered_at,o.thread_mismatches,o.delivery_path,a.decision_id,a.retracts_audit_id
     FROM decision_outbox o LEFT JOIN decision_audit a ON a.audit_id=o.audit_id ORDER BY o.rowid`);
-  stmt.setReturnArrays(true);
-  const digest = createHash("sha256").update(JSON.stringify(stmt.all())).digest("hex");
-  writeFileSync(join(dir, "expected.txt"), digest, { flag: "wx" });
+  const laneSequenceSha256 = digest("SELECT lane_id,next_seq FROM lane_inbox_seq ORDER BY lane_id COLLATE BINARY");
+  const auditSequenceSha256 = digest(`SELECT name,seq FROM sqlite_sequence
+    WHERE name IN ('operator_audit_log','capability_write_audit') ORDER BY name`);
+  writeFileSync(join(dir, "expected.json"), JSON.stringify({
+    deliverySha256, laneSequenceSha256, auditSequenceSha256,
+  }), { flag: "wx" });
 } finally {
   db.close();
 }

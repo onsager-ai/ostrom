@@ -49,8 +49,12 @@ Supply a deterministic, spawn-compatible `observe(db)` that reads the approved
 queue, roster and checkpoint baseline without ending the transaction. It runs
 again on the detached copy. The parent calls `check_conditions(phase)` throughout.
 The phases are `startup`, `quiet`, `copies`, `platform`, `released`, `oauth`,
-`closed`, `verified` and `exit`. The worker waits for the first successful
-`platform` and `oauth` checks before starting the corresponding read.
+`closed`, `verified` and `exit`. The first successful `startup` check authorizes
+initial reads, including OAuth observations, registry reads and inspection
+of the platform journal mode. Establish continuous monitoring before that
+check. The `platform` check must succeed before the worker begins the pinned
+transaction. The `oauth` check must succeed before it copies the OAuth database.
+Raise an exception to deny either operation. A return value is ignored.
 The parent keeps checking while waiting for process exit. The final `exit`
 call must drain outstanding events and confirm the observer is healthy.
 Every call must return promptly and raise on pressure, release drift, a source path

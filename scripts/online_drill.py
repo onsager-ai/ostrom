@@ -275,7 +275,8 @@ def _worker(pipe, parent_pid, deadline, *args):
             arm(start + duration if duration else deadline)
             pipe.send(message)
             if duration:
-                # The monitor must confirm capacity before we take a read lock.
+                # Startup covers initial reads. Recheck capacity before the
+                # pinned platform transaction and the OAuth backup.
                 require(pipe.recv() == phase)
 
         arm(deadline)

@@ -24,6 +24,28 @@ SIGNAL = Path("/tmp/observing")
 RESUME = Path("/tmp/resume")
 
 
+# Record actual entry into the protected operations, even if the worker is
+# killed before a backup writes its first output page.
+PIN = Path("/tmp/pinned-select")
+AUTH_COPY = Path("/tmp/oauth-copy")
+if __name__ == "__mp_main__" and os.environ.get("TRACE_DRILL_GRANTS"):
+    read_rows = drill.rows
+    backup = drill.copy_pages
+
+    def trace_rows(db, query):
+        if db.in_transaction and "FROM platform_schema_version" in query:
+            PIN.touch()
+        return read_rows(db, query)
+
+    def trace_backup(source, target, check):
+        if not source.in_transaction:
+            AUTH_COPY.touch()
+        backup(source, target, check)
+
+    drill.rows = trace_rows
+    drill.copy_pages = trace_backup
+
+
 def observation(db):
     return drill.rows(db, "SELECT id FROM marker ORDER BY id")
 
@@ -57,10 +79,24 @@ def receipt(db):
         o.delivery_status,o.delivered_at,o.thread_mismatches,o.delivery_path,
         a.decision_id,a.retracts_audit_id
         FROM decision_outbox o LEFT JOIN decision_audit a ON a.audit_id=o.audit_id ORDER BY o.rowid""")
-    digest = sha256(json.dumps(deliveries, separators=(",", ":")).encode()).hexdigest()
-    return (digest, drill.rows(db, "SELECT slug,role FROM lane ORDER BY slug"),
-            drill.rows(db, "SELECT thread_id,number FROM t3_thread_pr WHERE watching=1"),
-            drill.rows(db, "SELECT id FROM lane_checkpoints ORDER BY id"))
+    def digest(records):
+        return sha256(json.dumps(records, separators=(",", ":")).encode()).hexdigest()
+
+    return {
+        "deliverySha256": digest(deliveries),
+        "laneSequenceSha256": digest(drill.rows(db, """SELECT lane_id,next_seq
+            FROM lane_inbox_seq ORDER BY lane_id COLLATE BINARY""")),
+        "auditSequenceSha256": digest(drill.rows(db, """SELECT name,seq FROM sqlite_sequence
+            WHERE name IN ('operator_audit_log','capability_write_audit') ORDER BY name""")),
+        "lanes": drill.rows(db, """SELECT rowid,id,slug,role,status,owner_agent_id,owner_host,
+            owner_env_id,owner_thread_id,owner_harness,project_paths_json,repositories_json
+            FROM lane ORDER BY rowid"""),
+        "watches": drill.rows(db, """SELECT host_id,thread_id,pr_host,repository,number
+            FROM t3_thread_pr WHERE watching=1 ORDER BY host_id,thread_id,pr_host,repository,number"""),
+        "generation": drill.scalar(db, "SELECT generation FROM roster_meta WHERE id=1"),
+        "latest": drill.rows(db, """SELECT id,created_at FROM lane_checkpoints
+            ORDER BY created_at DESC,id DESC LIMIT 1"""),
+    }
 
 
 def observe_receipt(db):
@@ -150,6 +186,39 @@ class OnlineDrill(unittest.TestCase):
     def released(self):
         self.assertEqual(drill.rows(self.writer, "PRAGMA wal_checkpoint(TRUNCATE)"), [(0, 0, 0)])
 
+    def deny_phase(self, denied):
+        PIN.unlink(missing_ok=True)
+        AUTH_COPY.unlink(missing_ok=True)
+
+        def monitor(phase):
+            if phase == denied:
+                # Allow a worker which incorrectly skipped the handshake to advance.
+                time.sleep(0.1)
+                raise RuntimeError("grant denied")
+
+        with patch.dict(os.environ, TRACE_DRILL_GRANTS="1"), self.assertRaisesRegex(RuntimeError, "grant denied"):
+            self.run_copy(on_phase=monitor)
+        self.assertEqual(PIN.exists(), denied == "oauth")
+        self.assertFalse(AUTH_COPY.exists())
+        self.released()
+
+    def test_startup_denial(self):
+        self.deny_phase("startup")
+        self.assertFalse(any(self.dest.iterdir()))
+
+    def test_platform_denial(self):
+        self.deny_phase("platform")
+
+    def test_oauth_denial(self):
+        self.deny_phase("oauth")
+
+    def test_grants_allow_both_operations(self):
+        PIN.unlink(missing_ok=True)
+        AUTH_COPY.unlink(missing_ok=True)
+        with patch.dict(os.environ, TRACE_DRILL_GRANTS="1"):
+            self.run_copy()
+        self.assertTrue(PIN.exists() and AUTH_COPY.exists())
+
     def test_before_and_during_backup(self):
         for observe in (await_change, hold_mid_copy):
             with self.subTest(phase=observe.__name__):
@@ -171,24 +240,52 @@ class OnlineDrill(unittest.TestCase):
                 self.assertFalse((self.live / "oauth.sqlite-journal").exists())
         self.released()
 
+    def test_large_snapshot_read_budget(self):
+        # Exercise the existing pin deadline with a larger main file. This
+        # measures hosted fixture throughput, not live disk or writer pressure.
+        for _ in range(150):
+            self.writer.execute("INSERT INTO padding VALUES(zeroblob(1048576))")
+        self.released()
+        self.writer.execute("INSERT INTO marker DEFAULT VALUES")
+        times = {}
+
+        def record(phase):
+            times.setdefault(phase, time.monotonic())
+
+        self.run_copy(receipt, on_phase=record)
+        elapsed = times["released"] - times["platform"]
+        size = (self.dest / "platform.sqlite").stat().st_size
+        self.assertGreater(size, 150 * 1024 * 1024)
+        self.assertLess(elapsed, drill.PIN_SECONDS)
+        print(f"Fixture snapshot of {size} bytes released in {elapsed:.3f}s", flush=True)
+        self.released()
+
     def test_schema_62_receipt_survives_concurrent_changes(self):
         expected = receipt(self.writer)
-        self.assertEqual(expected[0], (ROOT / "expected.txt").read_text())
+        for key, digest in json.loads((ROOT / "expected.json").read_text()).items():
+            self.assertEqual(expected[key], digest, key)
         self.assertEqual(drill.rows(self.writer, """SELECT delivery_status,count(*)
             FROM decision_outbox GROUP BY delivery_status ORDER BY delivery_status"""),
             [("pending", 2), ("pending_retry", 8)])
-        self.assertTrue(expected[2] and expected[3])
+        self.assertTrue(expected["watches"] and expected["latest"])
 
         def change():
             self.writer.executescript("""
                 UPDATE lane SET role='memory' WHERE role='perception';
                 UPDATE t3_thread_pr SET watching=0;
+                UPDATE lane_inbox_seq SET next_seq=next_seq+1;
+                UPDATE roster_meta SET generation=generation+1;
+                INSERT INTO capability_write_audit
+                    (occurred_at,capability_id,capability_name,interface,actor,outcome)
+                    VALUES ('2026-01-02','CAP-23','checkpoint_add','http','fixture-client','succeeded');
                 UPDATE decision_outbox SET delivery_status='pending_retry' WHERE delivery_status='pending';
             """)
 
         self.run_copy(observe_receipt, change)
         self.assertTrue(self.changed)
-        self.assertTrue(all(a != b for a, b in zip(expected[:3], receipt(self.writer)[:3])))
+        current = receipt(self.writer)
+        for key in expected.keys() - {"latest"}:
+            self.assertNotEqual(expected[key], current[key], key)
         with closing(sqlite3.connect(self.dest / "platform.sqlite")) as db:
             self.assertEqual(receipt(db), expected)
 
