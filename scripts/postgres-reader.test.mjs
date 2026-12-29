@@ -2,17 +2,19 @@ import assert from "node:assert/strict";
 import { spawn, spawnSync } from "node:child_process";
 import { once } from "node:events";
 import { chmodSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { createConnection } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import test from "node:test";
+import { setImmediate } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 import postgres from "postgres";
 
 import { readPlatformBuild } from "../src/platform/build.ts";
 import { readCurrentStateAudit } from "../src/platform/current-state.ts";
 import { createHttpToken } from "../src/platform/http-tokens.ts";
-import { formatPostgresReaderHttpUrl, resolvePostgresReaderListen } from "../src/platform/postgres/reader.ts";
+import { formatPostgresReaderHttpUrl, resolvePostgresReaderListen, startPostgresShadowReader } from "../src/platform/postgres/reader.ts";
 import { PlatformStore } from "../src/platform/store.ts";
 import { inspectCaptureSource, installShadowCapture, projectionTables, syncShadowProjection } from "./postgres-shadow-changes.mjs";
 import { importFixtureSnapshot, writeFixtureManifest } from "./postgres-snapshot-fixture.mjs";
@@ -180,6 +182,44 @@ async function beforeDeadline(promise, operation) {
     clearTimeout(timer);
   }
 }
+
+test("reader close waits for a disconnected in-flight handler to settle", async (t) => {
+  const dir = mkdtempSync(join(tmpdir(), "ostrom-pg-reader-drain-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const tokensPath = join(dir, "tokens.json");
+  const { token } = createHttpToken(tokensPath, "fixture-read", "read", { tenant });
+  const started = Promise.withResolvers();
+  const operation = Promise.withResolvers();
+  const reader = await startPostgresShadowReader({
+    sql: {}, httpListen: "127.0.0.1:0", httpTokensFile: tokensPath, env: deployment,
+  }, async () => {
+    started.resolve();
+    return operation.promise;
+  });
+  const { hostname, port } = new URL(reader.httpUrl);
+  const client = createConnection({ host: hostname, port: Number(port) });
+  let closing;
+  try {
+    const disconnected = once(client, "close");
+    client.write(`GET /v1/current-state HTTP/1.1\r\nHost: localhost\r\nAuthorization: Bearer ${token}\r\n\r\n`);
+    await beforeDeadline(started.promise, "blocked handler start");
+    // Wait for the peer's FIN so the TCP connection itself cannot keep close pending.
+    client.end();
+    await beforeDeadline(disconnected, "client disconnect");
+
+    let closed = false;
+    closing = reader.close().then(() => { closed = true; });
+    await setImmediate();
+    assert.equal(closed, false, "close resolved while the handler was still running");
+    operation.reject(new Error("fixture operation failed"));
+    await beforeDeadline(closing, "handler failure drain");
+    assert.equal(closed, true);
+  } finally {
+    client.destroy();
+    operation.resolve({});
+    if (!closing) await reader.close();
+  }
+});
 
 function startReader(t, args, entry = cli, env = deployment) {
   const child = spawn(process.execPath, ["--no-warnings", entry, ...args], {
