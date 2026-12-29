@@ -44,7 +44,7 @@ function createSnapshot(path) {
   try {
     store.createLane({ ...lane, slug: "chief", name: "Chief", role: "chief_pm", ownerThreadId: chief.thread });
     for (const slug of ["alpha", "beta"]) {
-      store.createLane({ ...lane, slug, name: slug, role: slug === "beta" ? "memory" : "lane",
+      store.createLane({ ...lane, slug, name: slug, role: slug === "beta" ? "memory" : "perception",
         ownerThreadId: `${slug}-thread`, group: "background" },
         undefined, chief);
     }
@@ -106,7 +106,8 @@ test("PostgreSQL inbox migration and write semantics", {
   shadowCreated = true;
   await migratePostgresInbox(sql);
   inboxCreated = true;
-  const [beta] = await sql`SELECT role FROM ostrom.lane WHERE slug = 'beta'`;
+  const [alpha, beta] = await sql`SELECT role FROM ostrom.lane WHERE slug IN ('alpha', 'beta') ORDER BY slug`;
+  assert.equal(alpha.role, "perception");
   assert.equal(beta.role, "memory");
 
   const clearInbox = () => sql`TRUNCATE ostrom.lane_inbox, ostrom.lane_inbox_seq`;

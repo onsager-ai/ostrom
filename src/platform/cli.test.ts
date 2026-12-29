@@ -862,6 +862,13 @@ for (const transport of ["db", "socket"]) {
     assert.deepEqual(await call("reminder", "list", "--source", "check-in"), synced.reminders);
     assert.deepEqual(await call("reminder", "list", "--source", "other"), []);
 
+    const perception = await call<Lane>("lane", "set", "fixture-perception", "--name", "Fixture perception",
+      "--role", "perception", "--owner-host", "fixture-host", "--owner-env-id", "fixture-env", "--owner-thread-id", "fixture-perception-thread");
+    assert.equal(perception.role, "perception");
+    assert.deepEqual(await call("lane", "show", perception.slug), { ...perception, goal: null });
+    assert.ok(perception.ownerAgentId);
+    assert.equal(store.getAgent(perception.ownerAgentId)?.role, "manager");
+
     const memory = await call<Lane>("lane", "create", "--slug", "fixture-memory", "--name", "Fixture memory", "--role", "memory");
     assert.equal(memory.role, "memory");
     assert.deepEqual(await call("lane", "show", memory.slug), { ...memory, goal: null });
