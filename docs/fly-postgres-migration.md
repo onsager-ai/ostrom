@@ -26,6 +26,57 @@ These endpoints are bearer-token protected when served over HTTP. The Fly
 Machine must bind only to its private address and the Managed PostgreSQL
 endpoint must not be public.
 
+## Online copy for a restore drill
+
+The promotion backup copies only the platform database. A restore drill also
+needs the OAuth database and token registry from the same observation period.
+The Linux Python module `scripts/online_drill.py` supplies a copy primitive for
+this drill. It has no production launcher. Its output is unsuitable for
+rollback, live comparison, import or write cutover.
+
+`copy_for_drill(platform, oauth, registry, output, observe, check_conditions)`
+accepts absolute paths to read-only mounts and an empty private scratch
+directory. Run unprivileged in isolation with no writable alias to the source.
+The synthetic CI fixture alone has a separate writable view to simulate other
+processes. The platform needs an existing WAL and shared-memory file. OAuth
+must use DELETE mode. The worker reads the registry once and compares its
+bytes and identity at subsequent boundaries. It checks OAuth for changes
+on a single connection over a 62-second quiet interval and both copies.
+This detects intervening commits but cannot prove continuity of in-flight
+authorization codes or provide a transaction spanning all three stores.
+
+Supply a deterministic, spawn-compatible `observe(db)` that reads the approved
+queue, roster and checkpoint baseline without ending the transaction. It runs
+again on the detached copy. The parent calls `check_conditions(phase)` throughout.
+The phases are `startup`, `quiet`, `copies`, `platform`, `released`, `oauth`,
+`closed`, `verified` and `exit`. The first successful `startup` check authorizes
+initial reads, including OAuth observations, registry reads and inspection
+of the platform journal mode. Establish continuous monitoring before that
+check. The `platform` check must succeed before the worker begins the pinned
+transaction. The `oauth` check must succeed before it copies the OAuth database.
+Raise an exception to deny either operation. A return value is ignored.
+The parent keeps checking while waiting for process exit. The final `exit`
+call must drain outstanding events and confirm the observer is healthy.
+Every call must return promptly and raise on pressure, release drift, a source path
+event or loss of event coverage. Provide independent process supervision,
+private memory-backed scratch, and operator cancellation outside this module.
+The module rejects a platform read over five seconds, WAL growth over 32 MiB
+during the read, an OAuth copy over one second or a total run over 90 seconds.
+
+The disposable child arms its own Linux timer for each deadline and requests
+termination on parent death. These signals cannot interrupt all kernel waits.
+Run the parent on its main thread and independently verify worker exit.
+
+A successful return includes `asOf` (UTC milliseconds) and `pinStart` and
+`pinEnd` samples bracketing the first schema read. Keep each sample's
+`utcNs` and `monotonicNs` integers in private provenance only. Only `asOf`
+belongs in the existing receipt. On failure,
+treat the entire scratch directory as unusable, confirm worker exit and
+release of read locks, and discard the attempt. Never retry a single input.
+After success, verify the manifest on the sealed copies, encrypt them, and
+bind the independent receipt to the drill-only purpose before any handoff.
+The drained snapshot below remains necessary for migration.
+
 ## Offline rehearsal
 
 The GitHub-hosted `postgres-shadow` job exercises import, current-state parity
