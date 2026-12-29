@@ -46,7 +46,7 @@ authentication and a matching tenant on every request.
   same tenant-bound read permission and optional 1–200 limit as lane lists.
   These operator responses include host URLs, error details and agent delegation.
   The service login needs SELECT on the host columns listed in
-  [the hosted fixture](../scripts/postgres-reader.test.mjs) and the existing
+  [the hosted fixture](../scripts/postgres-service-grants.mjs) and the existing
   agent columns. Readiness checks both projections. Keep those host grants off
   the reader and shadow logins. Neither profile serves these routes.
 - A tenant-matched read token can list lanes, read checkpoints, decisions,
