@@ -3130,7 +3130,9 @@ export class PlatformStore {
       const lanes = this.all<LaneRow>(`SELECT ${laneColumns} FROM lane ORDER BY slug`).map((row) => {
         const lane = laneFromRow(row);
         const active = lane.status === "active";
-        return { id: lane.slug, name: rosterText(lane.name, 120), state: active ? "active" : "parked", role: lane.role,
+        // The v1 identity consumers accept only the four original routing roles.
+        const role = lane.role === "memory" || lane.role === "perception" ? "lane" : lane.role;
+        return { id: lane.slug, name: rosterText(lane.name, 120), state: active ? "active" : "parked", role,
           host: lane.ownerHost, env: lane.ownerEnvId, thread: lane.ownerThreadId, harness: active ? lane.ownerHarness : null,
           ...(lane.group === null ? {} : { group: lane.group }),
           previous_threads: history.all(lane.id) as PreviousLaneThread[],

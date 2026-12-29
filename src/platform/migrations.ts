@@ -163,6 +163,11 @@ function widenLaneRoleCheck(oldCheck: string, newCheck: string) {
       ALTER TABLE lane_next RENAME TO lane;
     `);
     for (const object of schemaObjects) db.exec(object["sql"] as string);
+    // Only existing memory rows change the serialized v1 snapshot on upgrade.
+    if (newCheck === laneRoleCheck62) {
+      db.exec(`UPDATE roster_meta SET generation = generation + 1
+        WHERE id = 1 AND EXISTS (SELECT 1 FROM lane WHERE role = 'memory')`);
+    }
   };
 }
 

@@ -896,6 +896,19 @@ test("lane owner fields are capped and same-thread moves do not add history", (t
   assert.equal(JSON.parse(store.readRosterSnapshot().body.toString()).lanes.find((item: { id: string }) => item.id === "same").previous_threads.length, 0);
 });
 
+test("v1 snapshots keep ordinary routing roles without changing stored lane roles", (t) => {
+  const store = memory(t);
+  for (const role of ["memory", "perception", "observer"] as const) {
+    const slug = `fixture-${role}`;
+    store.createLane({ slug, name: slug, role, ownerHost: "fixture-host", ownerEnvId: "fixture-env", ownerThreadId: slug });
+    const snapshot = JSON.parse(store.readRosterSnapshot().body.toString());
+    const row = snapshot.lanes.find((item: { id: string }) => item.id === slug);
+    assert.equal(row.role, role === "observer" ? "observer" : "lane");
+    assert.equal(row.thread, slug);
+    assert.equal(store.getLaneBySlug(slug)?.role, role);
+  }
+});
+
 test("worst-case roster snapshot stays under its byte ceiling and keeps routing fields", (t) => {
   const store = memory(t);
   const long = (length: number, prefix = "a") => prefix + "x".repeat(length - 1);

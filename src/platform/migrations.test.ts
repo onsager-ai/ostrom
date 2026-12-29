@@ -516,6 +516,8 @@ for (const version of [60, 61]) {
     const db = new DatabaseSync(path);
     t.after(() => { db.close(); rmSync(directory, { recursive: true, force: true }); });
     const { sql } = db.prepare("SELECT sql FROM sqlite_schema WHERE name = 'lane'").get() as { sql: string };
+    const generation = () => Number(db.prepare("SELECT generation FROM roster_meta WHERE id = 1").get()?.["generation"]);
+    const before = generation();
     const addedRoles = version === 61 ? ", 'perception'" : ", 'memory', 'perception'";
     db.exec(`PRAGMA foreign_keys = OFF;
       ${sql.replace(/^CREATE TABLE "lane"/, "CREATE TABLE lane_previous").replace(addedRoles, "")};
@@ -536,6 +538,7 @@ for (const version of [60, 61]) {
     assert.deepEqual(migrated.getLaneBySlug(lane.slug), lane);
     assert.deepEqual(migrated.getLatestGoal(lane.id), goal);
     assert.equal(db.prepare("SELECT rowid FROM lane WHERE id = ?").get(lane.id)?.["rowid"], 17);
+    assert.equal(generation(), before + (version === 61 ? 1 : 0));
     assert.deepEqual(db.prepare("PRAGMA foreign_key_check").all(), []);
     assert.throws(() => db.exec("UPDATE lane SET owner_agent_id = 'missing'"), /FOREIGN KEY constraint failed/);
     assert.throws(() => db.exec("UPDATE lane SET role = 'worker'"), /CHECK constraint failed/);
