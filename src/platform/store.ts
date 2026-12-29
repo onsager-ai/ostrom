@@ -919,7 +919,7 @@ function newId(prefix: string): string {
   return `${prefix}_${randomBytes(6).toString("hex")}`;
 }
 
-function nonEmpty(value: unknown, field: string): asserts value is string {
+export function nonEmpty(value: unknown, field: string): asserts value is string {
   if (typeof value !== "string" || value.trim() === "") {
     throw new PlatformValidationError(`${field} must be non-empty text`);
   }
@@ -949,7 +949,7 @@ function digestReminderPrefix(source: unknown): string {
   return `${source}:`;
 }
 
-function optionalText(value: unknown, field: string): void {
+export function optionalText(value: unknown, field: string): void {
   if (value !== undefined && value !== null && typeof value !== "string") {
     throw new PlatformValidationError(`${field} must be text`);
   }
@@ -961,7 +961,7 @@ function manualMetricSource(source: string): boolean {
   return source.length > 0 && source === source.trim() && !/[:\p{Cc}\p{Zl}\p{Zp}]/u.test(source);
 }
 
-function validMetricSource(source: string): boolean {
+export function validMetricSource(source: string): boolean {
   if (manualMetricSource(source)) return true;
   const github = /^github:merged_prs:([A-Za-z0-9](?:[A-Za-z0-9-]{0,37}[A-Za-z0-9])?)\/([A-Za-z0-9._-]+)$/.exec(source);
   if (github !== null) return !github[2]!.endsWith(".git") && github[2] !== "." && github[2] !== "..";
@@ -975,14 +975,14 @@ function choice(value: unknown, values: readonly string[], field: string): void 
   }
 }
 
-function number(value: unknown, field: string, { integer = false, min = -Infinity, max = Infinity } = {}): asserts value is number {
+export function number(value: unknown, field: string, { integer = false, min = -Infinity, max = Infinity } = {}): asserts value is number {
   if (typeof value !== "number" || !Number.isFinite(value) || value < min || value > max
     || (integer && !Number.isSafeInteger(value))) {
     throw new PlatformValidationError(`invalid ${field}`);
   }
 }
 
-function optionalNumber(value: unknown, field: string, range?: { integer?: boolean; min?: number }): void {
+export function optionalNumber(value: unknown, field: string, range?: { integer?: boolean; min?: number }): void {
   if (value !== null && value !== undefined) number(value, field, range);
 }
 
@@ -1012,7 +1012,7 @@ function validateLaneRoster(input: SetLaneRosterInput): void {
   }
 }
 
-function validateWeekStart(week: unknown): void {
+export function validateWeekStart(week: unknown): void {
   if (typeof week !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(week)) {
     throw new PlatformValidationError("weekStart must be a YYYY-MM-DD date");
   }
@@ -1307,7 +1307,7 @@ const missingInteractions = {
 const utcDay = (time: number) => new Date(time).toISOString().slice(0, 10);
 const hourKey = (time: number) => new Date(time).toISOString().slice(0, 13);
 const krTitleFields = ["title", "name", "label", "summary", "text", "step", "description"] as const;
-const krTitles = (plan: JsonValue): string[] => {
+export const krTitles = (plan: JsonValue): string[] => {
   const items = Array.isArray(plan) ? plan
     : plan !== null && typeof plan === "object" && !Array.isArray(plan)
       ? [...(Array.isArray(plan.krs) ? plan.krs : []), ...(Array.isArray(plan.keyResults) ? plan.keyResults : [])] : [];
@@ -1318,7 +1318,7 @@ const krTitles = (plan: JsonValue): string[] => {
     return typeof value === "string" ? [value.trim()] : [];
   });
 };
-const invalidKrTitle = (title: string) => title.length > 60
+export const invalidKrTitle = (title: string) => title.length > 60
   || /\b(?:weight|wt)\b|\(\s*\d+(?:\.\d+)?%\s*\)/i.test(title)
   || /\b\d{4}-\d{2}-\d{2}\b|\b(?:Jan(?:uary)?|Feb(?:ruary)?|Mar(?:ch)?|Apr(?:il)?|May|Jun(?:e)?|Jul(?:y)?|Aug(?:ust)?|Sep(?:t(?:ember)?)?|Oct(?:ober)?|Nov(?:ember)?|Dec(?:ember)?)\.?\s+(?:0?[1-9]|[12]\d|3[01])\b/i.test(title)
   || /\b(?:0?[1-9]|1[0-2])\/(?:0?[1-9]|[12]\d|3[01])\/\d{2,4}\b|\b(?:by|due|on|before|after|until|target)\s+(?:0?[1-9]|1[0-2])\/(?:0?[1-9]|[12]\d|3[01])\b/i.test(title)

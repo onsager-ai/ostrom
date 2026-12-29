@@ -285,6 +285,13 @@ test("standalone hosted PostgreSQL reader matches SQLite and exposes only authen
       partial_coverage, updated_at) ON ostrom.t3_host_state TO ${sql(serviceRole)}`;
     await sql`GRANT INSERT ON ostrom.lane_checkpoints, ostrom.decision, ostrom.decision_event,
       ostrom.decision_follow_up_goal, ostrom.capability_write_audit TO ${sql(serviceRole)}`;
+    await sql`GRANT UPDATE (statement, metric_name, metric_unit, metric_source, metric_current, metric_target,
+      week_start, weekly_plan_json, approved_decision_id, updated_at, completed_at)
+      ON ostrom.goal TO ${sql(serviceRole)}`;
+    await sql`GRANT UPDATE (goal_id, linked_at) ON ostrom.decision_follow_up_goal TO ${sql(serviceRole)}`;
+    await sql`GRANT INSERT ON ostrom.goal, ostrom.goal_audit_log TO ${sql(serviceRole)}`;
+    await sql`GRANT SELECT (rule_code, dedupe_key, resolved_at), UPDATE (resolved_at)
+      ON ostrom.policy_event TO ${sql(serviceRole)}`;
     await sql`GRANT INSERT, UPDATE ON ostrom.lane_inbox, ostrom.lane_inbox_seq TO ${sql(serviceRole)}`;
     await sql`GRANT UPDATE (updated_at) ON ostrom.lane, ostrom.agent TO ${sql(serviceRole)}`;
     const serviceDsnPath = join(dir, "service.url");
@@ -649,12 +656,21 @@ test("standalone hosted PostgreSQL reader matches SQLite and exposes only authen
         }
       }
       for (const [table, privilege] of [["decision", "INSERT"], ["decision_event", "INSERT"],
-        ["decision_follow_up_goal", "INSERT"]]) {
+        ["decision_follow_up_goal", "INSERT"], ["goal", "INSERT"], ["goal_audit_log", "INSERT"]]) {
         await sql`REVOKE ${sql.unsafe(privilege)} ON ostrom.${sql(table)} FROM ${sql(serviceRole)}`;
         try {
           assert.equal(await readiness(), 503, `${table} ${privilege}`);
         } finally {
           await sql`GRANT ${sql.unsafe(privilege)} ON ostrom.${sql(table)} TO ${sql(serviceRole)}`;
+        }
+      }
+      for (const [table, columns] of [["goal", "statement, metric_name, metric_unit, metric_source, metric_current, metric_target, week_start, weekly_plan_json, approved_decision_id, updated_at, completed_at"],
+        ["decision_follow_up_goal", "goal_id, linked_at"]]) {
+        await sql`REVOKE UPDATE (${sql.unsafe(columns)}) ON ostrom.${sql(table)} FROM ${sql(serviceRole)}`;
+        try {
+          assert.equal(await readiness(), 503, `${table} UPDATE`);
+        } finally {
+          await sql`GRANT UPDATE (${sql.unsafe(columns)}) ON ostrom.${sql(table)} TO ${sql(serviceRole)}`;
         }
       }
       assert.equal(await readiness(), 200);
@@ -670,6 +686,50 @@ test("standalone hosted PostgreSQL reader matches SQLite and exposes only authen
         assert.equal(response.status, status, route);
         return JSON.parse(text);
       };
+      const selfGoalPath = "/v1/lanes/fixture-lane/goal/self";
+      const selfGoal = { action: "set", callerThread: "fixture-thread", weekStart: "2026-12-28",
+        statement: "Ship the PostgreSQL goal route", metricName: "acceptance cases", metricTarget: 3,
+        metricCurrent: 1, metricUnit: "cases", weeklyPlan: ["Set goal", "Complete goal"] };
+      await post(token, selfGoal, 403, selfGoalPath);
+      await post(writer, selfGoal, 403, "/v1/lanes/recipient/goal/self");
+      await post(writer, { ...selfGoal, callerThread: "foreign-thread" }, 403, selfGoalPath);
+      await post(writer, { ...selfGoal, laneId: "other-lane-id" }, 403, selfGoalPath);
+      await post(writer, { ...selfGoal, laneSlug: "recipient" }, 403, selfGoalPath);
+      await post(writer, { ...selfGoal, callerEnvironment: "fixture-env" }, 403, selfGoalPath);
+      await post(writer, { ...selfGoal, action: "delete" }, 400, selfGoalPath);
+      const setGoalResult = await post(writer, selfGoal, 200, selfGoalPath);
+      assert.equal(setGoalResult.goal.statement, selfGoal.statement);
+      assert.equal(setGoalResult.audit.action, "set");
+      assert.equal(setGoalResult.audit.callerThread, "fixture-thread");
+      await sql`INSERT INTO ostrom.decision (id, lane_id, authority, category, urgency, title, evidence_json,
+        recommendation, options_json, status, requested_by, answer_json, created_at, decided_by, decided_at)
+        VALUES ('hosted-week-plan-approval', ${setGoalResult.goal.laneId}, 'owner', 'weekly_plan', 'digest',
+          'Approve hosted plan', '[]', 'Use this plan', '[]', 'approved', 'fixture-thread', 'null',
+          ${fixtureTime}, 'fixture-owner', ${fixtureTime})`;
+      const approvedGoalResult = await post(writer, { ...selfGoal, approvedDecisionId: "hosted-week-plan-approval" }, 200, selfGoalPath);
+      assert.equal(approvedGoalResult.goal.approvedDecisionId, "hosted-week-plan-approval");
+      const [followUp] = await sql`SELECT goal_id FROM ostrom.decision_follow_up_goal WHERE decision_id = 'hosted-week-plan-approval'`;
+      assert.equal(followUp.goal_id, approvedGoalResult.goal.id);
+      await post(writer, { ...selfGoal, approvedDecisionId: "hosted-week-plan-approval", weeklyPlan: ["Set goal", "Changed plan"] }, 400, selfGoalPath);
+      const completedGoalResult = await post(writer, { action: "complete", callerThread: "fixture-thread",
+        weekStart: "2026-12-28", metricCurrent: 3 }, 200, selfGoalPath);
+      assert.equal(completedGoalResult.goal.completedAt, completedGoalResult.goal.updatedAt);
+      assert.equal(completedGoalResult.goal.metricCurrent, 3);
+      assert.equal(completedGoalResult.audit.action, "complete");
+      const goalAudits = await sql`SELECT action, caller_thread, goal_id FROM ostrom.goal_audit_log
+        WHERE goal_id = ${setGoalResult.goal.id} ORDER BY id`;
+      assert.deepEqual([...goalAudits], [
+        { action: "set", caller_thread: "fixture-thread", goal_id: setGoalResult.goal.id },
+        { action: "set", caller_thread: "fixture-thread", goal_id: setGoalResult.goal.id },
+        { action: "complete", caller_thread: "fixture-thread", goal_id: setGoalResult.goal.id },
+      ]);
+      const goalWriteAudits = await sql`SELECT capability_id, actor, outcome, identity_assurance, derived_owner_thread
+        FROM ostrom.capability_write_audit WHERE target_id = ${setGoalResult.goal.id} ORDER BY id`;
+      assert.deepEqual([...goalWriteAudits], [
+        { capability_id: "CAP-10", actor: "fixture-writer", outcome: "succeeded", identity_assurance: "lane-token", derived_owner_thread: "fixture-thread" },
+        { capability_id: "CAP-10", actor: "fixture-writer", outcome: "succeeded", identity_assurance: "lane-token", derived_owner_thread: "fixture-thread" },
+        { capability_id: "CAP-11", actor: "fixture-writer", outcome: "succeeded", identity_assurance: "lane-token", derived_owner_thread: "fixture-thread" },
+      ]);
       for (const bearer of [token, foreign, readWrite, host]) await post(bearer, payload, 403);
       await post(writer, payload, 403, "/v1/lanes");
       await post(writer, payload, 403, "/v1/decisions/example/decide");

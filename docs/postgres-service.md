@@ -22,10 +22,12 @@ authentication and a matching tenant on every request.
   and privileges needed for service reads, row locks and writes. The hosted
   fixture grants a dedicated service login the reader role, SELECT on the
   import binding, inbox, counters, owner history, roster metadata, goals, audit,
-  decision outbox and pending waits, INSERT on checkpoints, decisions, decision
-  events, decision follow-up links and write audit, and INSERT and UPDATE on
-  the inbox and counters. Column-level UPDATE on `lane.updated_at` and
-  `agent.updated_at` permits row locks.
+  decision outbox and pending waits, INSERT and UPDATE on goals, INSERT on goal
+  audit rows, INSERT and UPDATE on decision follow-up links, INSERT on
+  checkpoints, decisions, decision events and write audit, and INSERT and
+  UPDATE on the inbox and counters. The service can update only
+  `policy_event.resolved_at` for completion cleanup. Column-level UPDATE on
+  `lane.updated_at` and `agent.updated_at` permits row locks.
 - The default `ostrom status` command uses
   `GET /v1/health/summary?compact=true` with a tenant-matched read token.
   It reads only `host_id`, `connection_state` and `last_reconciled_at`
@@ -80,6 +82,15 @@ authentication and a matching tenant on every request.
   event, optional follow-up link and success audit commit together. The service
   records a separate failure audit after rollback when storage is available.
   The reader and shadow profiles deny this write.
+- `POST /v1/lanes/:slug/goal/self` accepts `action: "set"` or
+  `action: "complete"` for a token bound to that lane. The route derives the
+  owner thread from the locked roster, checks supplied lane and thread fields,
+  and serializes goal changes for the lane. Goal validation, active-week
+  upsert, approval checks, follow-up links, completion policy cleanup, goal
+  history and the success audit preserve SQLite behavior. The goal, history
+  row and success audit commit together. Failed writes record a separate
+  failure audit when storage is available. The reader and shadow profiles deny
+  this write.
 - Checkpoint creation, decision creation, message send and acknowledgement require a
   tenant-matched lane-write token bound to a lane. A host token plus a
   caller-supplied thread does not authorize a write. PostgreSQL holds
