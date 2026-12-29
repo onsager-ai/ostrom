@@ -26,6 +26,41 @@ These endpoints are bearer-token protected when served over HTTP. The Fly
 Machine must bind only to its private address and the Managed PostgreSQL
 endpoint must not be public.
 
+## Online copy for a restore drill
+
+The promotion backup copies only the platform database. A restore drill also
+needs the OAuth database and token registry from the same observation period.
+The Linux Python module `scripts/online_drill.py` supplies a copy primitive for
+this drill. It has no production launcher. Its output is unsuitable for
+rollback, live comparison, import or write cutover.
+
+`copy_for_drill(platform, oauth, registry, output, observe, check_conditions)`
+accepts absolute paths to read-only mounts and an empty private scratch
+directory. Run unprivileged in isolation with no writable alias to the source.
+The synthetic CI fixture alone has a separate writable view to simulate other
+processes. The platform needs an existing WAL and shared-memory file. OAuth
+must use DELETE mode. The worker reads the registry once and compares its
+bytes and identity at subsequent boundaries. It checks OAuth for changes
+on a single connection over a 62-second quiet interval and both copies.
+This detects intervening commits but cannot prove continuity of in-flight
+authorization codes or provide a transaction spanning all three stores.
+
+Supply a deterministic, spawn-compatible `observe(db)` that reads the approved
+queue, roster and checkpoint baseline without ending the transaction. It runs
+again on the detached copy. The parent calls `check_conditions()` throughout.
+It must return promptly and raise on pressure, release drift, a source path
+event or loss of event coverage. Provide independent process supervision,
+private memory-backed scratch, and operator cancellation outside this module.
+The module rejects a platform read over five seconds, WAL growth over 32 MiB
+during the read, an OAuth copy over one second or a total run over 90 seconds.
+
+Only a successful return supplies the UTC observation time. On failure,
+treat the entire scratch directory as unusable, confirm worker exit and
+release of read locks, and discard the attempt. Never retry a single input.
+After success, verify the manifest on the sealed copies, encrypt them, and
+bind the independent receipt to the drill-only purpose before any handoff.
+The drained snapshot below remains necessary for migration.
+
 ## Offline rehearsal
 
 The GitHub-hosted `postgres-shadow` job exercises import, current-state parity
