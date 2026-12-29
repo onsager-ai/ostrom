@@ -1,6 +1,7 @@
 import { lookup } from "node:dns/promises";
 import { existsSync, readFileSync } from "node:fs";
 import { createServer } from "node:http";
+import type { IncomingMessage, ServerResponse } from "node:http";
 import { isIPv6 } from "node:net";
 import type { Sql } from "postgres";
 
@@ -91,7 +92,9 @@ async function listen(
     build: serviceBuild(), availability: availabilityReader(env), spend: createSemonSpendClient({ env, now }),
     defaultHours: loadPlatformDisplayConfig(env).silentLaneHours, metrics: hostMetricsReader(env),
   } : undefined;
-  const server = createServer(async (request, response) => {
+  const handlers = new Set<Promise<void>>();
+  let closing = false;
+  const handle = async (request: IncomingMessage, response: ServerResponse) => {
     try {
       const token = requireLoopbackHttpToken(tokens, request, response, tenantId);
       const path = request.url ?? "/";
@@ -214,6 +217,16 @@ async function listen(
         : mapped;
       reply(response, failure.status, failure.payload());
     }
+  };
+  const server = createServer((request, response) => {
+    if (closing) {
+      response.destroy();
+      return;
+    }
+    const completion = handle(request, response);
+    handlers.add(completion);
+    const done = () => handlers.delete(completion);
+    void completion.then(done, done);
   });
 
   await new Promise<void>((resolve, reject) => {
@@ -227,9 +240,13 @@ async function listen(
   if (address === null || typeof address === "string") throw new Error("Expected a bound HTTP address");
   return {
     httpUrl: formatPostgresReaderHttpUrl(httpAddress.host, address.port),
-    close: () => new Promise<void>((resolve, reject) => {
-      // Stop accepting requests and let active reads drain within the CLI shutdown deadline.
-      server.close((error) => error ? reject(error) : resolve());
-    }),
+    close: async () => {
+      // Stop accepting requests, then drain accepted handlers even when their clients disconnect.
+      closing = true;
+      await new Promise<void>((resolve, reject) => {
+        server.close((error) => error ? reject(error) : resolve());
+      });
+      await Promise.allSettled(handlers);
+    },
   };
 }
