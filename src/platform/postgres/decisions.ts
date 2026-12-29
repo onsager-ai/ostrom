@@ -1,4 +1,4 @@
-import { randomBytes, randomUUID } from "node:crypto";
+import { randomUUID } from "node:crypto";
 import type { Sql, TransactionSql } from "postgres";
 
 import { apiError, objectBody, PlatformApiError } from "../api.ts";
@@ -12,7 +12,7 @@ import type { VerifiedDecisionOwner } from "../m4-write-policy.ts";
 import {
   createOwnerDecisionChallenge, decisionDigest, DecisionExpiredError, DecisionReplayError, DecisionStateError, encode,
   isoTimestamp, ownerDecisionOutcome, ownerDecisionRequestId, pathIdentifier, requireOwnerDecision,
-  validateCreateDecisionInput,
+  prepareDecisionInsert,
 } from "../store.ts";
 import type { CreateDecisionInput } from "../store.ts";
 import type { Decision, DecisionAudit, OwnerDecisionAction } from "../types.ts";
@@ -176,12 +176,8 @@ export async function createBoundDecision(
     }
 
     const createInput: CreateDecisionInput = { ...input, laneId: owner.id, requestedBy: input.requestedBy ?? thread };
-    validateCreateDecisionInput(createInput);
-    const id = createInput.id ?? `dec_${randomBytes(6).toString("hex")}`;
+    const { id, expiresAt, evidence, options } = prepareDecisionInsert(createInput);
     const createdAt = isoTimestamp(nowIso, "nowIso");
-    const expiresAt = createInput.expiresAt ?? null;
-    const evidence = encode(createInput.evidence ?? null, "evidence");
-    const options = encode(createInput.options === undefined ? [] : createInput.options, "options");
 
     if (createInput.followUpGoalId != null) {
       const [goal] = await tx<{ id: string }[]>`
@@ -189,7 +185,7 @@ export async function createBoundDecision(
       if (!goal) throw new PlatformValidationError(`unknown follow-up goal ${createInput.followUpGoalId}`);
     }
 
-    const [inserted] = await tx<{ id: string }[]>`
+    await tx`
       INSERT INTO ostrom.decision (
         id, lane_id, authority, category, urgency, title, evidence_json, recommendation, options_json,
         status, requested_by, answer_json, created_at, expires_at
@@ -197,8 +193,7 @@ export async function createBoundDecision(
         ${id}, ${owner.id}, ${createInput.authority}, ${createInput.category}, ${createInput.urgency},
         ${createInput.title}, ${evidence}, ${createInput.recommendation}, ${options}, 'pending',
         ${createInput.requestedBy}, 'null', ${createdAt}, ${expiresAt}
-      ) RETURNING id`;
-    if (!inserted) throw new Error("platform write returned no row");
+      )`;
     if (createInput.followUpGoalId != null) {
       await tx`INSERT INTO ostrom.decision_follow_up_goal (decision_id, goal_id, linked_at)
         VALUES (${id}, ${createInput.followUpGoalId}, ${createdAt})`;
@@ -206,14 +201,12 @@ export async function createBoundDecision(
     await tx`INSERT INTO ostrom.decision_event (decision_id, kind, actor, detail_json, created_at)
       VALUES (${id}, 'created', ${createInput.requestedBy}, 'null', ${createdAt})`;
 
-    const [row] = await tx<DecisionRow[]>`
-      SELECT ${tx.unsafe(decisionColumns)}, delivery_status AS "ownerDeliveryStatus"
-      FROM ostrom.decision_read WHERE id = ${id}`;
+    const row = await getDecision(tx, id);
     if (!row) throw new Error("platform write returned no row");
     await recordCapabilityWriteAudit(tx, { capabilityId: selfCreateCapabilityId, capabilityName: selfCreateCapabilityName,
       interface: "http", actor: token.id,
       targetId: id, outcome: "succeeded" }, createdAt, owner);
-    return decisionFromRow(row);
+    return row;
   });
 }
 

@@ -398,19 +398,22 @@ export type CreateDecisionInput = Pick<Decision, "authority" | "category" | "urg
   & Partial<Pick<Decision, "id" | "laneId" | "evidence" | "options" | "expiresAt" | "followUpGoalId">>;
 export type { DecisionFilter } from "./decisions-store.ts";
 
-export function validateCreateDecisionInput(input: CreateDecisionInput): void {
+export function prepareDecisionInsert(input: CreateDecisionInput) {
   nonEmpty(input.title, "title");
   nonEmpty(input.recommendation, "recommendation");
   nonEmpty(input.requestedBy, "requestedBy");
   choice(input.authority, decisionAuthorities, "authority");
   choice(input.category, decisionCategories, "category");
   choice(input.urgency, decisionUrgencies, "urgency");
-  if (input.id !== undefined) pathIdentifier(input.id, "decision ID");
-  if (input.expiresAt !== undefined) isoTimestamp(input.expiresAt, "expiresAt");
+  const id = input.id === undefined ? newId("dec") : input.id;
+  pathIdentifier(id, "decision ID");
+  const expiresAt = input.expiresAt === undefined ? null : isoTimestamp(input.expiresAt, "expiresAt");
   if (input.followUpGoalId != null) nonEmpty(input.followUpGoalId, "follow-up goal ID");
-  encode(input.evidence ?? null, "evidence");
-  encode(input.options === undefined ? [] : input.options, "options");
+  const evidence = encode(input.evidence ?? null, "evidence");
+  const options = encode(input.options === undefined ? [] : input.options, "options");
+  return { id, expiresAt, evidence, options };
 }
+
 import type { DecisionFilter } from "./decisions-store.ts";
 export interface OwnerDecisionRecordOptions {
   source?: "dashboard_v2" | "hayek";
@@ -2832,9 +2835,7 @@ export class PlatformStore {
   }
 
   createDecision(input: CreateDecisionInput): Decision {
-    validateCreateDecisionInput(input);
-    const id = input.id === undefined ? newId("dec") : input.id;
-    const expiresAt = input.expiresAt === undefined ? null : isoTimestamp(input.expiresAt, "expiresAt");
+    const { id, expiresAt, evidence, options } = prepareDecisionInsert(input);
     const followUpGoalId = input.followUpGoalId ?? null;
     const time = this.now();
     return this.transaction(() => {
@@ -2846,8 +2847,7 @@ export class PlatformStore {
       }
       insertDecisionRow(this.db, () => [
         id, input.laneId ?? null, input.authority, input.category, input.urgency, input.title,
-        encode(input.evidence ?? null, "evidence"), input.recommendation,
-        encode(input.options === undefined ? [] : input.options, "options"), input.requestedBy, time, expiresAt,
+        evidence, input.recommendation, options, input.requestedBy, time, expiresAt,
       ]);
       if (followUpGoalId !== null) insertDecisionFollowUpGoal(this.db, id, followUpGoalId, time);
       this.appendDecisionEvent(id, "created", input.requestedBy, null, time);

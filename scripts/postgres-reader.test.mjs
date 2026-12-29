@@ -716,13 +716,15 @@ test("standalone hosted PostgreSQL reader matches SQLite and exposes only authen
         FROM ostrom.lane WHERE slug = 'recipient' RETURNING id`;
       assert.ok(goal && foreignGoal);
       const decisionInput = { authority: "owner", category: "direction", urgency: "digest",
-        title: "Hosted self decision", recommendation: "Review this request", followUpGoalId: goal.id };
+        title: "Hosted self decision", recommendation: "Review this request", followUpGoalId: goal.id,
+        expiresAt: "2035-01-02T09:30:00+08:00" };
       await post(writeOnly, decisionInput, 403, "/v1/decisions/self/create");
       const [ownerLane] = await sql`SELECT id FROM ostrom.lane WHERE slug = 'fixture-lane'`;
       const created = await post(writer, decisionInput, 200, "/v1/decisions/self/create");
       assert.equal(created.laneId, ownerLane.id);
       assert.equal(created.requestedBy, "fixture-thread");
       assert.equal(created.followUpGoalId, goal.id);
+      assert.equal(created.expiresAt, "2035-01-02T01:30:00.000Z");
       assert.equal(created.status, "pending");
       assert.equal(new Date(created.createdAt).toISOString(), created.createdAt);
       const [createdEvent] = await sql`SELECT actor, kind, created_at FROM ostrom.decision_event
