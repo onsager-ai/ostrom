@@ -20,7 +20,7 @@ import { createBoundDecision } from "./decisions.ts";
 import { isDecisionReadRoute, readDecisionRoute } from "./decision-reads.ts";
 import { dispatchPostgresInbox } from "./inbox-http.ts";
 import { writeBoundGoal } from "./goals.ts";
-import { isRegistryRead, readLaneActivity, readOperationalRoute, readRosterPeers, readRosterSnapshot } from "./operational-reads.ts";
+import { isRegistryRead, readLaneActivity, readLaneGoal, readOperationalRoute, readRosterPeers, readRosterSnapshot } from "./operational-reads.ts";
 import { readCurrentState } from "./current-state.ts";
 import { readCompactStatus, readReadiness } from "./readiness.ts";
 
@@ -122,6 +122,12 @@ async function listen(
         if (method === "GET" && access === "read" && route === "/v1/roster/snapshot") {
           const result = await readRosterSnapshot(sql, request.headers["if-none-match"]);
           return reply(response, result.status, result.body, result.headers);
+        }
+        const goalPath = /^\/v1\/lanes\/([^/]+)\/goal$/.exec(route);
+        if (method === "GET" && access === "read" && goalPath) {
+          const slug = decodeRouteParam(goalPath[1]!);
+          const goal = await readLaneGoal(sql, slug, () => service.availability(new Date(now())));
+          return reply(response, 200, goal, { "cache-control": "private, no-store" });
         }
         if (method === "GET" && access === "read" &&
             (route === "/v1/lanes/checkin" || route === "/v1/lanes/nudges")) {

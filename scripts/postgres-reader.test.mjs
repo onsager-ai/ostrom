@@ -346,7 +346,7 @@ test("standalone hosted PostgreSQL reader matches SQLite and exposes only authen
       await expectJson("/v1/hosts", 403, { bearer: readWrite });
       await expectJson("/v1/agents", 403, { bearer: readWrite });
       await expectJson("/v1/lanes", 403, { bearer: readWrite });
-      for (const route of ["/v1/lanes/fixture-lane", "/v1/goals", "/v1/runs"]) {
+      for (const route of ["/v1/lanes/fixture-lane", "/v1/lanes/fixture-lane/goal", "/v1/goals", "/v1/runs"]) {
         await expectJson(route, 403, { bearer: readWrite });
       }
       await expectJson("/v1/lanes/checkin", 403, { bearer: readWrite });
@@ -415,12 +415,23 @@ test("standalone hosted PostgreSQL reader matches SQLite and exposes only authen
       for (const query of ["?compact=invalid", "?compact=1&tz=UTC&tz=UTC", "?compact=1&tz=invalid"]) {
         await get(query, token, 400);
       }
-      for (const route of ["/v1/lanes/fixture-lane", "/v1/goals", "/v1/runs"]) {
+      for (const route of ["/v1/lanes/fixture-lane", "/v1/lanes/fixture-lane/goal", "/v1/goals", "/v1/runs"]) {
         await get("", null, 401, route);
         for (const bearer of [unbound, wrongTenant, writeOnly]) await get("", bearer, 403, route);
       }
       const lane = await get("", token, 200, "/v1/lanes/fixture-lane");
       assert.equal(lane.goal.statement, "Verify the reader");
+      const goalPath = "/v1/lanes/fixture-lane/goal";
+      const getGoal = () => get("", token, 200, goalPath);
+      assert.deepEqual(await getGoal(), { ...lane.goal, metricInputStatus: "unconfigured", measuredMetric: null });
+      assert.equal(await get("", token, 200, "/v1/lanes/recipient/goal"), null);
+      await get("", token, 404, "/v1/lanes/missing/goal");
+      await sql`REVOKE SELECT ON ostrom.import_source FROM ${sql(serviceRole)}`;
+      try {
+        await get("", token, 503, goalPath);
+      } finally {
+        await sql`GRANT SELECT ON ostrom.import_source TO ${sql(serviceRole)}`;
+      }
       assert.deepEqual(await get("?lane=fixture-lane", token, 200, "/v1/goals"), [lane.goal]);
       const active = await get("?lane=fixture-lane&active=true", token, 200, "/v1/runs");
       assert.deepEqual(active.map(row => row.id), ["fixture-active"]);
@@ -448,11 +459,36 @@ test("standalone hosted PostgreSQL reader matches SQLite and exposes only authen
           if (route === "/v1/hosts") assert.equal(rows[0].hostId, "host-10");
           else assert.deepEqual(rows, expected.firstAgentPage);
         }
-        const check = { ok: true, status: 200, latency_ms: 3 };
-        writeFileSync(samples, JSON.stringify({
-          schema: "ostrom-availability/v1", ts: new Date().toISOString(), source: "test", ok: true, latency_ms: 9,
-          checks: { platform_api: check, dashboard: check, status_mcp: check },
-        }) + "\n", { mode: 0o600 });
+        const availabilityAt = new Date().toISOString();
+        const setMetric = source => sql`UPDATE ostrom.goal SET metric_source = ${source} WHERE id = ${lane.goal.id}`;
+        try {
+          await setMetric("manual");
+          assert.equal((await getGoal()).metricInputStatus, "unconfigured");
+          for (const [source, reason] of [
+            ["github:merged_prs:example/repo", "PostgreSQL service does not yet read GitHub merge metrics"],
+            ["adoption:npm_7d:example-package", "PostgreSQL service does not yet read adoption snapshots"],
+            ["unknown:source", "Unsupported metric source"],
+            ["ostrom:uptime_24h", "No uptime measurement for the last 24 hours"],
+          ]) {
+            await setMetric(source);
+            const measured = await getGoal();
+            assert.equal(measured.metricSource, source);
+            assert.equal(measured.metricInputStatus, "unavailable");
+            assert.equal(measured.metricInputReason, reason);
+            assert.deepEqual(measured.measuredMetric, source === "unknown:source" ? null : { source, value: null, observedAt: null });
+          }
+          const check = { ok: true, status: 200, latency_ms: 3 };
+          writeFileSync(samples, JSON.stringify({
+            schema: "ostrom-availability/v1", ts: availabilityAt, source: "test", ok: true, latency_ms: 9,
+            checks: { platform_api: check, dashboard: check, status_mcp: check },
+          }) + "\n", { mode: 0o600 });
+          await setMetric("ostrom:uptime_24h");
+          const uptime = await getGoal();
+          assert.equal(uptime.metricInputStatus, "observed");
+          assert.deepEqual(uptime.measuredMetric, { source: "ostrom:uptime_24h", value: 100, observedAt: availabilityAt });
+        } finally {
+          await setMetric(lane.goal.metricSource);
+        }
         const result = await get("?compact=1&tz=UTC", token, 200);
         assert.deepEqual(result.availability24h, { total: 1, okCount: 1, uptimePct: 100, incidentCount: 0 });
         assert.equal(result.hostCount, 26);
@@ -953,7 +989,8 @@ test("standalone hosted PostgreSQL reader matches SQLite and exposes only authen
       assert.deepEqual(run(wrongTenant), { status: 1, report: { ok: false, reason: "http_403" } });
       for (const [method, path] of [["GET", "/v1/lanes/checkin"], ["GET", "/v1/lanes/nudges"],
         ["GET", "/v1/hosts"], ["GET", "/v1/agents"],
-        ["GET", "/v1/lanes/fixture-lane"], ["GET", "/v1/goals"], ["GET", "/v1/runs"],
+        ["GET", "/v1/lanes/fixture-lane"], ["GET", "/v1/lanes/fixture-lane/goal"],
+        ["GET", "/v1/goals"], ["GET", "/v1/runs"],
         ["GET", "/v1/metrics"], ["GET", "/v1/lanes"], ["GET", "/v1/roster/peers"],
         ["POST", "/v1/checkpoints/self"], ["POST", "/v1/decisions/self/create"],
         ["POST", "/v1/lanes/fixture-lane/goal/self"]]) {
