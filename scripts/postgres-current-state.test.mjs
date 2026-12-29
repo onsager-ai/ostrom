@@ -307,10 +307,13 @@ test("PostgreSQL application current state matches SQLite and reads independentl
     await assert.rejects(setRole("memory"), { code: "23514", constraint_name: "lane_role_check" });
     await sql.file(new URL("../src/platform/postgres/006-memory-lane-role.sql", import.meta.url));
     await setRole("memory");
+    const generation = async () => Number((await sql`SELECT generation FROM ostrom.roster_meta WHERE id = 1`)[0].generation);
+    const before = await generation();
     await assert.rejects(setRole("perception"), { code: "23514", constraint_name: "lane_role_check" });
     await sql.file(new URL("../src/platform/postgres/007-perception-lane-role.sql", import.meta.url));
     const [preserved] = await sql`SELECT role FROM ostrom.lane WHERE slug = 'fixture-active'`;
     assert.equal(preserved.role, "memory");
+    assert.equal(await generation(), before + 1);
     const [updated] = await setRole("perception");
     assert.equal(updated.role, "perception");
     await assert.rejects(setRole("worker"), { code: "23514", constraint_name: "lane_role_check" });
