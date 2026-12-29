@@ -64,6 +64,13 @@ authentication and a matching tenant on every request.
   configuration. Without it, check-ins report an unconfigured alert source.
   When completed goals tie on both week and update time, PostgreSQL uses
   descending goal ID because the imported goals lack SQLite row numbers.
+- The service supports `GET /v1/lanes/:slug` with the latest stored goal,
+  `GET /v1/goals` with an optional lane filter and `GET /v1/runs` with
+  lane, active and limit filters. These routes require a tenant-bound read
+  token. The reader and shadow profiles deny them. Goal order uses descending
+  ID to break ties on week, completion state and update time because PostgreSQL
+  lacks SQLite row numbers. The separate dashboard detail and measured-goal
+  endpoints remain unavailable.
 - Checkpoint creation, message send and acknowledgement require a
   tenant-matched lane-write token bound to a lane. A host token plus a
   caller-supplied thread does not authorize a write. PostgreSQL holds

@@ -18,7 +18,7 @@ import { rosterPeersPath } from "../types.ts";
 import { addBoundCheckpoint } from "./checkpoints.ts";
 import { isDecisionReadRoute, readDecisionRoute } from "./decision-reads.ts";
 import { dispatchPostgresInbox } from "./inbox-http.ts";
-import { readLaneActivity, readOperationalRoute, readRosterPeers, readRosterSnapshot } from "./operational-reads.ts";
+import { isRegistryRead, readLaneActivity, readOperationalRoute, readRosterPeers, readRosterSnapshot } from "./operational-reads.ts";
 import { readCurrentState } from "./current-state.ts";
 import { readCompactStatus, readReadiness } from "./readiness.ts";
 
@@ -127,7 +127,7 @@ async function listen(
             new Date(now()), input => readLaneActivity(sql, input));
           return reply(response, 200, result, { "cache-control": "private, no-store" });
         }
-        if (method === "GET" && access === "read" && (route === "/v1/hosts" || route === "/v1/agents")) {
+        if (method === "GET" && access === "read" && (route === "/v1/hosts" || route === "/v1/agents" || isRegistryRead(route))) {
           return reply(response, 200, await readOperationalRoute(sql, route, query), { "cache-control": "private, no-store" });
         }
         if (method === "GET" && access === "read" && (route === "/v1/lanes" || route === "/v1/checkpoints")) {

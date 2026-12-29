@@ -8,7 +8,7 @@ import { isSemonKey, type Run, type SemonSessionIdentity } from "../types.ts";
 
 type RunRow = Omit<Parameters<typeof runFromRow>[0], "failureCount"> & { failureCount: string | bigint };
 
-function postgresRunFromRow(row: RunRow): Run {
+export function postgresRunFromRow(row: RunRow): Run {
   const failureCount = Number(row.failureCount);
   if (!Number.isSafeInteger(failureCount)) throw new Error("Run failure count cannot be read as a safe number");
   return runFromRow({ ...row, failureCount });
