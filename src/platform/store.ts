@@ -397,6 +397,20 @@ type GoalLaneReference = { laneId?: string; laneSlug?: string };
 export type CreateDecisionInput = Pick<Decision, "authority" | "category" | "urgency" | "title" | "recommendation" | "requestedBy">
   & Partial<Pick<Decision, "id" | "laneId" | "evidence" | "options" | "expiresAt" | "followUpGoalId">>;
 export type { DecisionFilter } from "./decisions-store.ts";
+
+export function validateCreateDecisionInput(input: CreateDecisionInput): void {
+  nonEmpty(input.title, "title");
+  nonEmpty(input.recommendation, "recommendation");
+  nonEmpty(input.requestedBy, "requestedBy");
+  choice(input.authority, decisionAuthorities, "authority");
+  choice(input.category, decisionCategories, "category");
+  choice(input.urgency, decisionUrgencies, "urgency");
+  if (input.id !== undefined) pathIdentifier(input.id, "decision ID");
+  if (input.expiresAt !== undefined) isoTimestamp(input.expiresAt, "expiresAt");
+  if (input.followUpGoalId != null) nonEmpty(input.followUpGoalId, "follow-up goal ID");
+  encode(input.evidence ?? null, "evidence");
+  encode(input.options === undefined ? [] : input.options, "options");
+}
 import type { DecisionFilter } from "./decisions-store.ts";
 export interface OwnerDecisionRecordOptions {
   source?: "dashboard_v2" | "hayek";
@@ -2818,21 +2832,14 @@ export class PlatformStore {
   }
 
   createDecision(input: CreateDecisionInput): Decision {
-    nonEmpty(input.title, "title");
-    nonEmpty(input.recommendation, "recommendation");
-    nonEmpty(input.requestedBy, "requestedBy");
-    choice(input.authority, decisionAuthorities, "authority");
-    choice(input.category, decisionCategories, "category");
-    choice(input.urgency, decisionUrgencies, "urgency");
+    validateCreateDecisionInput(input);
     const id = input.id === undefined ? newId("dec") : input.id;
-    pathIdentifier(id, "decision ID");
     const expiresAt = input.expiresAt === undefined ? null : isoTimestamp(input.expiresAt, "expiresAt");
     const followUpGoalId = input.followUpGoalId ?? null;
     const time = this.now();
     return this.transaction(() => {
       this.validateLane(input.laneId);
       if (followUpGoalId !== null) {
-        nonEmpty(followUpGoalId, "follow-up goal ID");
         if (this.get("SELECT 1 FROM goal WHERE id = ?", followUpGoalId) === null) {
           throw new PlatformValidationError(`unknown follow-up goal ${followUpGoalId}`);
         }

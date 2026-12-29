@@ -283,7 +283,9 @@ test("standalone hosted PostgreSQL reader matches SQLite and exposes only authen
     await sql`GRANT SELECT (host_id, label, mcp_url, web_url, origin_namespace, environment_id, server_version,
       token_expires_at, connection_state, last_reconciled_at, last_event_at, last_error, consecutive_failures,
       partial_coverage, updated_at) ON ostrom.t3_host_state TO ${sql(serviceRole)}`;
-    await sql`GRANT INSERT ON ostrom.lane_checkpoints, ostrom.capability_write_audit TO ${sql(serviceRole)}`;
+    await sql`GRANT INSERT ON ostrom.lane_checkpoints, ostrom.decision, ostrom.decision_event,
+      ostrom.decision_follow_up_goal, ostrom.capability_write_audit TO ${sql(serviceRole)}`;
+    await sql`GRANT USAGE ON SEQUENCE ostrom.decision_event_id_seq TO ${sql(serviceRole)}`;
     await sql`GRANT INSERT, UPDATE ON ostrom.lane_inbox, ostrom.lane_inbox_seq TO ${sql(serviceRole)}`;
     await sql`GRANT UPDATE (updated_at) ON ostrom.lane, ostrom.agent TO ${sql(serviceRole)}`;
     const serviceDsnPath = join(dir, "service.url");
@@ -348,6 +350,7 @@ test("standalone hosted PostgreSQL reader matches SQLite and exposes only authen
         await expectJson(path, 403, { bearer: writeOnly });
       }
       await expectJson(statePath, 200, { bearer: readWrite });
+      await expectJson("/v1/decisions/self/create", 403, { method: "POST", bearer: readWrite, body: {} });
       await expectJson("/v1/health/summary?compact=true", 403, { bearer: readWrite });
       await expectJson("/v1/hosts", 403, { bearer: readWrite });
       await expectJson("/v1/agents", 403, { bearer: readWrite });
@@ -646,6 +649,21 @@ test("standalone hosted PostgreSQL reader matches SQLite and exposes only authen
           await sql`GRANT SELECT ON ostrom.${sql(table)} TO ${sql(serviceRole)}`;
         }
       }
+      for (const [table, privilege] of [["decision", "INSERT"], ["decision_event", "INSERT"],
+        ["decision_follow_up_goal", "INSERT"]]) {
+        await sql`REVOKE ${sql.unsafe(privilege)} ON ostrom.${sql(table)} FROM ${sql(serviceRole)}`;
+        try {
+          assert.equal(await readiness(), 503, `${table} ${privilege}`);
+        } finally {
+          await sql`GRANT ${sql.unsafe(privilege)} ON ostrom.${sql(table)} TO ${sql(serviceRole)}`;
+        }
+      }
+      await sql`REVOKE USAGE ON SEQUENCE ostrom.decision_event_id_seq FROM ${sql(serviceRole)}`;
+      try {
+        assert.equal(await readiness(), 503, "decision_event sequence USAGE");
+      } finally {
+        await sql`GRANT USAGE ON SEQUENCE ostrom.decision_event_id_seq TO ${sql(serviceRole)}`;
+      }
       assert.equal(await readiness(), 200);
       const payload = { kind: "status", summary: "Hosted checkpoint", ownerLine: "Example service accepted the update." };
       const post = async (bearer, body, status, route = "/v1/checkpoints/self") => {
@@ -697,6 +715,45 @@ test("standalone hosted PostgreSQL reader matches SQLite and exposes only authen
         FROM ostrom.capability_write_audit WHERE target_id = ${saved.id}`;
       assert.deepEqual(audit, { actor: "fixture-writer", outcome: "succeeded", identity_assurance: "lane-token",
         derived_owner_thread: "fixture-thread", owner_generation: "7", identity_lane_id: saved.laneId });
+
+      const [goal] = await sql`SELECT id FROM ostrom.goal WHERE lane_id = ${saved.laneId}`;
+      const [foreignGoal] = await sql`INSERT INTO ostrom.goal
+        (id, lane_id, statement, metric_name, metric_target, week_start, weekly_plan_json, updated_at)
+        SELECT 'foreign-goal', id, 'Foreign lane goal', 'items', 1, '2026-12-28', '[]', ${fixtureTime}
+        FROM ostrom.lane WHERE slug = 'recipient' RETURNING id`;
+      assert.ok(goal && foreignGoal);
+      const decisionInput = { authority: "owner", category: "direction", urgency: "digest",
+        title: "Hosted self decision", recommendation: "Review this request", followUpGoalId: goal.id };
+      await post(writeOnly, decisionInput, 403, "/v1/decisions/self/create");
+      const [ownerLane] = await sql`SELECT id FROM ostrom.lane WHERE slug = 'fixture-lane'`;
+      const created = await post(writer, decisionInput, 200, "/v1/decisions/self/create");
+      assert.equal(created.laneId, ownerLane.id);
+      assert.equal(created.requestedBy, "fixture-thread");
+      assert.equal(created.followUpGoalId, goal.id);
+      assert.equal(created.status, "pending");
+      await post(writer, { ...decisionInput, id: created.id }, 409, "/v1/decisions/self/create");
+      await post(writer, { ...decisionInput, requestedBy: "spoofed" }, 403, "/v1/decisions/self/create");
+      await post(writer, { ...decisionInput, laneSlug: "recipient" }, 403, "/v1/decisions/self/create");
+      await post(writer, { ...decisionInput, callerThread: "spoofed" }, 403, "/v1/decisions/self/create");
+      await post(writer, { ...decisionInput, callerEnvironment: "fixture-env" }, 403, "/v1/decisions/self/create");
+      await post(writer, { ...decisionInput, followUpGoalId: foreignGoal.id }, 400, "/v1/decisions/self/create");
+      await sql`UPDATE ostrom.lane SET status = 'paused' WHERE slug = 'fixture-lane'`;
+      await post(writer, decisionInput, 403, "/v1/decisions/self/create");
+      await sql`UPDATE ostrom.lane SET status = 'active' WHERE slug = 'fixture-lane'`;
+      const [decisionAudit] = await sql`SELECT actor, outcome, identity_assurance, derived_owner_thread,
+        owner_generation::text, identity_lane_id FROM ostrom.capability_write_audit
+        WHERE capability_id = 'CAP-18' AND target_id = ${created.id}`;
+      assert.deepEqual(decisionAudit, { actor: "fixture-writer", outcome: "succeeded", identity_assurance: "lane-token",
+        derived_owner_thread: "fixture-thread", owner_generation: "7", identity_lane_id: created.laneId });
+      const decisionFailures = await sql`SELECT outcome, error_code FROM ostrom.capability_write_audit
+        WHERE capability_id = 'CAP-18' AND outcome = 'failed' ORDER BY id`;
+      assert.deepEqual([...decisionFailures], [
+        { outcome: "failed", error_code: "caller_identity_required" },
+        { outcome: "failed", error_code: "conflict" }, { outcome: "failed", error_code: "forbidden" },
+        { outcome: "failed", error_code: "forbidden" }, { outcome: "failed", error_code: "forbidden" },
+        { outcome: "failed", error_code: "forbidden" }, { outcome: "failed", error_code: "invalid_request" },
+        { outcome: "failed", error_code: "forbidden" },
+      ]);
       service.child.kill("SIGTERM");
       assert.deepEqual(await beforeDeadline(service.closed, "service shutdown"), [0, null]);
       const restarted = startReader(t, args, entry);
@@ -709,6 +766,7 @@ test("standalone hosted PostgreSQL reader matches SQLite and exposes only authen
         return response.json();
       };
       assert.deepEqual(await get("/v1/checkpoints?id=" + saved.id), { ...saved, pullRequestUrl: null });
+      assert.equal((await get("/v1/decisions?ids=" + created.id))[0].id, created.id);
       assert.deepEqual((await get("/v1/lanes")).map(lane => lane.slug).sort(), ["fixture-lane", "recipient", "setup"]);
       const lanes = (await get("/v1/current-state")).lanes;
       assert.equal(lanes.find(entry => entry.lane.slug === "fixture-lane").checkpoints[0].id, saved.id);
@@ -819,7 +877,8 @@ test("standalone hosted PostgreSQL reader matches SQLite and exposes only authen
       for (const [method, path] of [["GET", "/v1/lanes/checkin"], ["GET", "/v1/lanes/nudges"],
         ["GET", "/v1/hosts"], ["GET", "/v1/agents"],
         ["GET", "/v1/lanes/fixture-lane"], ["GET", "/v1/goals"], ["GET", "/v1/runs"],
-        ["GET", "/v1/metrics"], ["GET", "/v1/lanes"], ["GET", "/v1/roster/peers"], ["POST", "/v1/checkpoints/self"]]) {
+        ["GET", "/v1/metrics"], ["GET", "/v1/lanes"], ["GET", "/v1/roster/peers"],
+        ["POST", "/v1/checkpoints/self"], ["POST", "/v1/decisions/self/create"]]) {
         const response = await fetch(httpUrl + path, { method, headers: { authorization: "Bearer " + readWrite },
           signal: AbortSignal.timeout(5000) });
         assert.equal(response.status, 403);

@@ -16,6 +16,7 @@ import { loadHttpTokens, parseHttpListen } from "../http-tokens.ts";
 import { formatPlatformMetrics, isoTimestamp } from "../store.ts";
 import { rosterPeersPath } from "../types.ts";
 import { addBoundCheckpoint } from "./checkpoints.ts";
+import { createBoundDecision } from "./decisions.ts";
 import { isDecisionReadRoute, readDecisionRoute } from "./decision-reads.ts";
 import { dispatchPostgresInbox } from "./inbox-http.ts";
 import { isRegistryRead, readLaneActivity, readOperationalRoute, readRosterPeers, readRosterSnapshot } from "./operational-reads.ts";
@@ -140,6 +141,10 @@ async function listen(
         if (write && route === "/v1/checkpoints/self") {
           const result = await addBoundCheckpoint(sql, token, () => requestBody(request), new Date(now()).toISOString());
           return reply(response, 201, result);
+        }
+        if (write && route === "/v1/decisions/self/create") {
+          const result = await createBoundDecision(sql, token, () => requestBody(request), new Date(now()).toISOString());
+          return reply(response, 200, result);
         }
         if ((method === "GET" && access === "read" && route === "/v1/messages") ||
             (write && (route === "/v1/messages/send" || /^\/v1\/messages\/[^/]+\/ack$/.test(route)))) {

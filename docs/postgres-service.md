@@ -22,9 +22,10 @@ authentication and a matching tenant on every request.
   and privileges needed for service reads, row locks and writes. The hosted
   fixture grants a dedicated service login the reader role, SELECT on the
   import binding, inbox, counters, owner history, roster metadata, goals, audit,
-  decision outbox and pending waits, INSERT on checkpoints and write audit,
-  and INSERT and UPDATE on the inbox and counters. Column-level UPDATE on
-  `lane.updated_at` and `agent.updated_at` permits row locks.
+  decision outbox and pending waits, INSERT on checkpoints, decisions, decision
+  events, decision follow-up links and write audit, USAGE on the decision event
+  sequence, and INSERT and UPDATE on the inbox and counters. Column-level UPDATE
+  on `lane.updated_at` and `agent.updated_at` permits row locks.
 - The default `ostrom status` command uses
   `GET /v1/health/summary?compact=true` with a tenant-matched read token.
   It reads only `host_id`, `connection_state` and `last_reconciled_at`
@@ -71,7 +72,14 @@ authentication and a matching tenant on every request.
   ID to break ties on week, completion state and update time because PostgreSQL
   lacks SQLite row numbers. The separate dashboard detail and measured-goal
   endpoints remain unavailable.
-- Checkpoint creation, message send and acknowledgement require a
+- `POST /v1/decisions/self/create` creates a pending decision for the active
+  registered owner of the token's bound lane. The service derives the lane and
+  requester from the locked owner record, rejects body-supplied identity or
+  cross-lane follow-up goals, and returns the same decision object as the
+  existing route. Duplicate IDs return 409. Its row, creation event, optional
+  follow-up link and success audit commit together; rejected requests get a
+  failure audit after rollback. The reader and shadow profiles deny this write.
+- Checkpoint creation, decision creation, message send and acknowledgement require a
   tenant-matched lane-write token bound to a lane. A host token plus a
   caller-supplied thread does not authorize a write. PostgreSQL holds
   the lane and owner locks through the audit and commit. Each successful
