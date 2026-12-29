@@ -11,6 +11,7 @@ import postgres from "postgres";
 
 import { createServerWritePolicyConfig, verifyDecisionOwner } from "../src/platform/m4-write-policy.ts";
 import { readCurrentState } from "../src/platform/postgres/current-state.ts";
+import { writeBoundGoal } from "../src/platform/postgres/goals.ts";
 import { ackLaneInboxMessage, enqueueLaneInboxMessage } from "../src/platform/postgres/inbox.ts";
 import { leaseNextLaneInboxMessage, recordLaneInboxQueuedReceipt } from "../src/platform/postgres/inbox-leases.ts";
 import { readReadiness } from "../src/platform/postgres/readiness.ts";
@@ -27,7 +28,6 @@ import { writeFixtureManifest } from "./postgres-snapshot-fixture.mjs";
 import { readManifest } from "./postgres-snapshot.mjs";
 import { migratePostgresCurrentState } from "./migrate-postgres-inbox.mjs";
 import { grantPostgresReaderService } from "./postgres-service-grants.mjs";
-import { writeBoundGoal } from "../src/platform/postgres/goals.ts";
 
 const fixtureTime = "2026-12-21T11:00:00.000Z";
 const asOf = new Date("2026-12-21T12:00:00.000Z");
@@ -148,6 +148,8 @@ async function readAsReader(url, role) {
     await assert.rejects(reader`SELECT 1 FROM ostrom_owner_log.owner_log_decision_links`, { code: "42501" });
     await assert.rejects(reader`SELECT id FROM ostrom.capability_write_audit LIMIT 1`, { code: "42501" });
     await assert.rejects(reader`SELECT id FROM ostrom.goal_audit_log LIMIT 1`, { code: "42501" });
+    await assert.rejects(reader`UPDATE ostrom.goal SET statement = 'reader write'`, { code: "42501" });
+    await assert.rejects(reader`INSERT INTO ostrom.goal (id) VALUES ('reader-write')`, { code: "42501" });
     for (const table of ["t3_host_state", "t3_cursor", "t3_pending_wait", "t3_thread_pr"]) {
       await assert.rejects(reader`SELECT * FROM ostrom.${reader(table)} LIMIT 1`, { code: "42501" });
     }
@@ -181,7 +183,7 @@ async function sequencePositions(sql) {
   return positions;
 }
 
-test("PostgreSQL custom archive restores all application data and reader access", async (t) => {
+test("PostgreSQL custom archive restores application data, reader access and restricted service writes", async (t) => {
   assert(process.env.GITHUB_ACTIONS === "true" && process.env.RUNNER_ENVIRONMENT === "github-hosted",
     "The restore test requires a GitHub-hosted Actions runner");
   const dsn = process.env.TEST_DATABASE_URL ?? "";
@@ -292,15 +294,20 @@ test("PostgreSQL custom archive restores all application data and reader access"
   ownsService = true;
   await grantPostgresReaderService(sql, serviceRole, readerRole);
 
+  // A restore must preserve sequence state even when a JS number would round the ID.
+  await sql`SELECT setval('ostrom.goal_audit_log_id_seq', 9007199254740993, false)`;
+  const serviceToken = { id: "fixture-service-token", lane: "fixture-lane" };
   const serviceDb = connectAs(url, serviceRole);
+  let beforeBackupWrite;
   try {
     assert.deepEqual(await readReadiness(serviceDb, "service"), await readReadiness(sql, "service"));
-    const beforeBackupWrite = await writeBoundGoal(serviceDb, { id: "fixture-service-token", lane: "fixture-lane" },
-      "fixture-lane", async () => ({ action: "set", callerThread: "fixture-thread", weekStart: "2026-12-21",
+    beforeBackupWrite = await writeBoundGoal(serviceDb, serviceToken, serviceToken.lane,
+      async () => ({ action: "set", callerThread: "fixture-thread", weekStart: "2026-12-21",
         statement: "Synthetic bound goal before backup", metricName: "restore checks", metricTarget: 3,
         metricCurrent: 1, metricUnit: "checks", weeklyPlan: ["Bound write", "Restore safely"] }), fixtureTime);
     assert.equal(beforeBackupWrite.goal.statement, "Synthetic bound goal before backup");
     assert.equal(beforeBackupWrite.audit.action, "set");
+    assert.equal(beforeBackupWrite.audit.id, "9007199254740993");
   } finally {
     await serviceDb.end({ timeout: 5 });
   }
@@ -354,38 +361,29 @@ test("PostgreSQL custom archive restores all application data and reader access"
     assert(isDeepStrictEqual(await readAsReader(restoreUrl, readerRole), expected),
       "Application current state or reader readiness differs after restore");
 
-    const restoredService = connectAs(restoreUrl, serviceRole);
-    const restoredReader = connectAs(restoreUrl, readerRole);
-    try {
-      assert.deepEqual(await readReadiness(restoredService, "service"), await readReadiness(sql, "service"));
-      await assert.rejects(restoredService`SELECT 1 FROM ostrom_status_oauth.token`, { code: "42501" });
-      await assert.rejects(restoredService`SELECT 1 FROM ostrom_owner_log.owner_log_decision_links`, { code: "42501" });
-      await assert.rejects(restoredReader`UPDATE ostrom.goal SET statement = 'reader write'`, { code: "42501" });
-      await assert.rejects(restoredReader`INSERT INTO ostrom.goal (id) VALUES ('reader-write')`, { code: "42501" });
-      const beforeAudit = await restored`SELECT id::text AS id, action, caller_thread FROM ostrom.goal_audit_log
-        WHERE caller_thread = 'fixture-thread' ORDER BY id`;
-      assert.deepEqual([...beforeAudit], [
-        { id: "1", action: "set", caller_thread: "fixture-thread" },
-        { id: "2", action: "set", caller_thread: "fixture-thread" },
-      ]);
-      const afterRestoreWrite = await writeBoundGoal(restoredService,
-        { id: "fixture-service-token", lane: "fixture-lane" }, "fixture-lane",
-        async () => ({ action: "set", callerThread: "fixture-thread", weekStart: "2026-12-21",
-          statement: "Synthetic bound goal after restore", metricName: "restore checks", metricTarget: 4,
-          metricCurrent: 2, metricUnit: "checks", weeklyPlan: ["Bound write", "Restore safely"] }),
-        "2026-12-21T12:00:00.000Z");
-      assert.equal(afterRestoreWrite.audit.id, 3);
-      assert.equal(afterRestoreWrite.goal.statement, "Synthetic bound goal after restore");
-      const audits = await restored`SELECT id::text AS id, action, caller_thread FROM ostrom.goal_audit_log
-        WHERE caller_thread = 'fixture-thread' ORDER BY id`;
-      assert.deepEqual([...audits], [
-        { id: "1", action: "set", caller_thread: "fixture-thread" },
-        { id: "2", action: "set", caller_thread: "fixture-thread" },
-        { id: "3", action: "set", caller_thread: "fixture-thread" },
-      ]);
-    } finally {
-      await Promise.all([restoredService.end({ timeout: 5 }), restoredReader.end({ timeout: 5 })]);
-    }
+    await t.test("restricted service completes the saved goal and continues the audit sequence", async () => {
+      const service = connectAs(restoreUrl, serviceRole);
+      try {
+        assert.deepEqual(await readReadiness(service, "service"), await readReadiness(sql, "service"));
+        await assert.rejects(service`SELECT 1 FROM ostrom_status_oauth.token`, { code: "42501" });
+        await assert.rejects(service`SELECT 1 FROM ostrom_owner_log.owner_log_decision_links`, { code: "42501" });
+        const { goal, audit } = await writeBoundGoal(service, serviceToken, serviceToken.lane,
+          async () => ({ action: "complete", callerThread: "fixture-thread", weekStart: beforeBackupWrite.goal.weekStart,
+            metricCurrent: 3 }), asOf.toISOString());
+        assert.equal(goal.id, beforeBackupWrite.goal.id);
+        assert.equal(goal.statement, beforeBackupWrite.goal.statement);
+        assert.equal(goal.completedAt, asOf.toISOString());
+        assert.equal(audit.id, "9007199254740994");
+        const audits = await restored`SELECT id::text AS id, action, caller_thread FROM ostrom.goal_audit_log
+          WHERE goal_id = ${goal.id} AND id >= ${beforeBackupWrite.audit.id} ORDER BY goal_audit_log.id`;
+        assert.deepEqual([...audits], [
+          { id: beforeBackupWrite.audit.id, action: "set", caller_thread: "fixture-thread" },
+          { id: audit.id, action: "complete", caller_thread: "fixture-thread" },
+        ]);
+      } finally {
+        await service.end({ timeout: 5 });
+      }
+    });
 
     await t.test("restored service logins preserve owner audit and OAuth revocation in isolation", async () => {
       const logDb = connectAs(restoreUrl, logRole);
