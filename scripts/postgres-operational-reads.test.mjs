@@ -36,6 +36,13 @@ function createSnapshot(path) {
     store.createLane({ id: "paused-id", slug: "a-release", name: "Release", status: "paused", priorityRank: 2,
       parkedReason: "Waiting for review" });
     store.createLane({ id: "archived-id", slug: "history", name: "History", status: "archived", priorityRank: -1 });
+    const goal = { laneId: "active-id", metricName: "builds", metricTarget: 2, metricCurrent: 1, metricUnit: "jobs" };
+    store.setGoal({ ...goal, statement: "First week", weekStart: "2026-12-14" });
+    store.setGoal({ ...goal, statement: "Second week", weekStart: "2026-12-21", weeklyPlan: ["Review", "Ship"] });
+    const run = { connectorKind: "t3", hostId: "A", agentId: "A" };
+    store.upsertRun({ ...run, id: "A-wait", externalRunRef: "wait", startedAt: earlier, status: "waiting_input",
+      failureCount: 2, waitingDetail: { source: "synthetic" } });
+    store.upsertRun({ ...run, id: "z-done", externalRunRef: "done", status: "completed", completedAt: latest, laneId: "paused-id" });
   } finally {
     store.close();
   }
@@ -143,6 +150,32 @@ test("PostgreSQL operational reads match the SQLite API", {
     await compare(lanes, "limit=200");
     for (const query of ["limit=", "limit=0", "limit=201", "limit=1.5", "limit=9007199254740992"]) {
       await reject(lanes, query, PlatformValidationError, 400);
+    }
+  });
+
+  await t.test("lane lookup, latest goal and goal lists preserve the SQLite shapes", async () => {
+    const lane = await compare("/v1/lanes/%62uild");
+    assert.deepEqual(lane.goal.weeklyPlan, ["Review", "Ship"]);
+    assert.equal((await compare("/v1/lanes/history")).goal, null);
+    assert.equal((await compare("/v1/goals")).length, 2);
+    assert.deepEqual((await compare("/v1/goals", "lane=build"))[0], lane.goal);
+    assert.deepEqual(await compare("/v1/goals", "lane=history"), []);
+    await reject("/v1/lanes/unknown", "", PlatformNotFoundError, 404);
+    await reject("/v1/lanes/a%2Fb", "", PlatformValidationError, 400);
+    await reject("/v1/goals", "lane=unknown", PlatformNotFoundError, 404);
+  });
+
+  await t.test("run history preserves delegated lane resolution, active filters and page order", async () => {
+    const runs = "/v1/runs";
+    const rows = await compare(runs);
+    assert.deepEqual(rows.map(row => row.id), ["A-wait", "z-done"]);
+    assert.deepEqual(await compare(runs, "active=true&lane=build"), [rows[0]]);
+    assert.deepEqual(await compare(runs, "active=false&lane=a-release"), [rows[1]]);
+    assert.deepEqual(await compare(runs, "limit=1"), [rows[1]]);
+    assert.deepEqual(await compare(runs, "lane=history"), []);
+    await reject(runs, "lane=unknown", PlatformNotFoundError, 404);
+    for (const query of ["active=1", "active=", "limit=0", "limit=201", "lane=%00"]) {
+      await reject(runs, query, PlatformValidationError, 400);
     }
   });
 

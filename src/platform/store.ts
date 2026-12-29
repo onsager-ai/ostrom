@@ -795,10 +795,10 @@ export function laneNudgeCandidates({ generatedAt, lanes }: LaneCheckinResponse)
   return { generatedAt, candidates };
 }
 
-const goalColumns = `id, lane_id AS laneId, statement, metric_name AS metricName,
-  metric_unit AS metricUnit, metric_source AS metricSource, metric_current AS metricCurrent, metric_target AS metricTarget,
-  week_start AS weekStart, weekly_plan_json AS weeklyPlan, approved_decision_id AS approvedDecisionId,
-  completed_at AS completedAt, updated_at AS updatedAt`;
+export const goalColumns = `id, lane_id AS "laneId", statement, metric_name AS "metricName",
+  metric_unit AS "metricUnit", metric_source AS "metricSource", metric_current AS "metricCurrent", metric_target AS "metricTarget",
+  week_start AS "weekStart", weekly_plan_json AS "weeklyPlan", approved_decision_id AS "approvedDecisionId",
+  completed_at AS "completedAt", updated_at AS "updatedAt"`;
 const goalAuditColumns = `id, lane_id AS laneId, goal_id AS goalId, action, caller_thread AS callerThread,
   detail_json AS detail, created_at AS createdAt`;
 const policyEventColumns = `id, rule_code AS ruleCode, lane_id AS laneId, summary,
@@ -1222,7 +1222,7 @@ export function ownerDecisionRequestId(id: string, auditId: string, action: Owne
   return deliveryPath === "legacy" ? `decision:${id}:${verb}:${auditId}` : `decision:${id}:${auditId}`;
 }
 
-function goalFromRow(row: GoalRow): Goal {
+export function goalFromRow(row: GoalRow): Goal {
   return { ...row, weeklyPlan: decode(row.weeklyPlan) };
 }
 

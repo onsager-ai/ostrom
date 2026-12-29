@@ -352,6 +352,9 @@ test("standalone hosted PostgreSQL reader matches SQLite and exposes only authen
       await expectJson("/v1/hosts", 403, { bearer: readWrite });
       await expectJson("/v1/agents", 403, { bearer: readWrite });
       await expectJson("/v1/lanes", 403, { bearer: readWrite });
+      for (const route of ["/v1/lanes/fixture-lane", "/v1/goals", "/v1/runs"]) {
+        await expectJson(route, 403, { bearer: readWrite });
+      }
       await expectJson("/v1/lanes/checkin", 403, { bearer: readWrite });
       await expectJson("/v1/lanes/nudges", 403, { bearer: readWrite });
       await expectJson("/v1/roster/snapshot", 403, { bearer: readWrite });
@@ -418,6 +421,17 @@ test("standalone hosted PostgreSQL reader matches SQLite and exposes only authen
       for (const query of ["?compact=invalid", "?compact=1&tz=UTC&tz=UTC", "?compact=1&tz=invalid"]) {
         await get(query, token, 400);
       }
+      for (const route of ["/v1/lanes/fixture-lane", "/v1/goals", "/v1/runs"]) {
+        await get("", null, 401, route);
+        for (const bearer of [unbound, wrongTenant, writeOnly]) await get("", bearer, 403, route);
+      }
+      const lane = await get("", token, 200, "/v1/lanes/fixture-lane");
+      assert.equal(lane.goal.statement, "Verify the reader");
+      assert.deepEqual(await get("?lane=fixture-lane", token, 200, "/v1/goals"), [lane.goal]);
+      const active = await get("?lane=fixture-lane&active=true", token, 200, "/v1/runs");
+      assert.deepEqual(active.map(row => row.id), ["fixture-active"]);
+      await get("", token, 404, "/v1/lanes/unknown");
+      await get("", token, 403, "/v1/lanes/fixture-lane/detail");
       const empty = await get(compact, token, 200);
       const { schemaVersion, ...counts } = expected.ready;
       assert.deepEqual(empty, {
@@ -804,6 +818,7 @@ test("standalone hosted PostgreSQL reader matches SQLite and exposes only authen
       assert.deepEqual(run(wrongTenant), { status: 1, report: { ok: false, reason: "http_403" } });
       for (const [method, path] of [["GET", "/v1/lanes/checkin"], ["GET", "/v1/lanes/nudges"],
         ["GET", "/v1/hosts"], ["GET", "/v1/agents"],
+        ["GET", "/v1/lanes/fixture-lane"], ["GET", "/v1/goals"], ["GET", "/v1/runs"],
         ["GET", "/v1/metrics"], ["GET", "/v1/lanes"], ["GET", "/v1/roster/peers"], ["POST", "/v1/checkpoints/self"]]) {
         const response = await fetch(httpUrl + path, { method, headers: { authorization: "Bearer " + readWrite },
           signal: AbortSignal.timeout(5000) });

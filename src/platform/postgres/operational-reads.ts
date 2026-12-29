@@ -5,11 +5,11 @@ import { checkpointEvidenceFields, checkpointPr } from "../checkpoint-validation
 import { PlatformNotFoundError, PlatformValidationError } from "../errors.ts";
 import {
   agentColumns, agentFromRow, buildLaneCheckin, buildRosterPeers, buildRosterSnapshot, checkpointColumns,
-  checkpointFromRow, isoTimestamp, laneColumns, laneFromRow, liveRunStatuses, pathIdentifier, rosterSnapshotEtag,
+  checkpointFromRow, decodeRouteParam, goalColumns, goalFromRow, isoTimestamp, laneColumns, laneFromRow, liveRunStatuses, pathIdentifier, rosterSnapshotEtag, runColumns,
   t3HostColumns, type LaneCheckinRequest,
 } from "../store.ts";
 import { isOwnerPageAlert } from "../policy-alert-routing.ts";
-import { resolvedRunLaneSql } from "./current-state.ts";
+import { postgresRunFromRow, resolvedRunLaneSql } from "./current-state.ts";
 import { checkpointKinds, type LaneCheckinEntry, type T3HostState } from "../types.ts";
 import { requireSnapshotBinding } from "./readiness.ts";
 
@@ -141,7 +141,63 @@ async function readInventory(sql: Sql, route: "/v1/agents" | "/v1/hosts", limit:
   });
 }
 
+const lanePath = /^\/v1\/lanes\/([^/?#]+)$/;
+
+export function isRegistryRead(route: string) {
+  return route === "/v1/runs" || route === "/v1/goals" || lanePath.test(route);
+}
+
+async function findLane(tx: TransactionSql, slug: string) {
+  pathIdentifier(slug, "lane slug");
+  const [row] = await tx<LaneRow[]>`SELECT ${tx.unsafe(laneColumns)} FROM ostrom.lane WHERE slug = ${slug}`;
+  if (!row) throw new PlatformNotFoundError(`lane ${slug} not found`);
+  return decodeLane(row);
+}
+
+function readRegistry(sql: Sql, route: string, query: URLSearchParams) {
+  return sql.begin("isolation level repeatable read read only", async (tx) => {
+    await tx`SET LOCAL search_path = pg_catalog`;
+    await requireSnapshotBinding(tx);
+    const encoded = lanePath.exec(route)?.[1];
+    type GoalRow = Parameters<typeof goalFromRow>[0];
+    if (encoded !== undefined) {
+      const lane = await findLane(tx, decodeRouteParam(encoded));
+      const [goal] = await tx<GoalRow[]>`
+        SELECT ${tx.unsafe(goalColumns)} FROM ostrom.goal WHERE lane_id = ${lane.id}
+        ORDER BY (completed_at IS NOT NULL), week_start COLLATE "C" DESC, updated_at COLLATE "C" DESC,
+          id COLLATE "C" DESC LIMIT 1`;
+      return { ...lane, goal: goal ? goalFromRow(goal) : null };
+    }
+    const active = query.get("active");
+    if (route === "/v1/runs" && active !== null && active !== "true" && active !== "false") {
+      throw new PlatformValidationError("active must be true or false");
+    }
+    const slug = query.get("lane");
+    const lane = slug === null ? null : await findLane(tx, slug);
+    if (route === "/v1/goals") {
+      const goals = await tx<GoalRow[]>`
+        SELECT ${tx.unsafe(goalColumns)} FROM ostrom.goal
+        ${lane ? tx`WHERE lane_id = ${lane.id}` : tx``}
+        ORDER BY week_start COLLATE "C" DESC, (completed_at IS NOT NULL), updated_at COLLATE "C" DESC, id COLLATE "C" DESC`;
+      return goals.map(goalFromRow);
+    }
+    const limit = readLimit(query, "limit must be an integer from 1 to 200");
+    const resolvedLane = resolvedRunLaneSql("ostrom");
+    // SQLite orders the unfiltered registry by ID, and filtered or limited pages by recency.
+    const byTime = active !== null || lane !== null || limit !== null;
+    const rows = await tx<Parameters<typeof postgresRunFromRow>[0][]>`
+      SELECT ${tx.unsafe(runColumns("r.", resolvedLane))}
+      FROM ostrom.run r LEFT JOIN ostrom.agent a ON a.id = r.agent_id WHERE true
+      ${active === null ? tx`` : tx`AND (r.status IN (${tx.unsafe(liveRunStatuses)}) AND r.completed_at IS NULL) = ${active === "true"}`}
+      ${lane ? tx`AND ${tx.unsafe(resolvedLane)} = ${lane.id}` : tx``}
+      ORDER BY ${byTime ? tx`coalesce(r.started_at, r.completed_at, r.updated_at) COLLATE "C" DESC,` : tx``}
+        r.id COLLATE "C" LIMIT ${limit}::bigint`;
+    return rows.map(postgresRunFromRow);
+  });
+}
+
 export async function readOperationalRoute(sql: Sql, route: string, query: URLSearchParams): Promise<unknown> {
+  if (isRegistryRead(route)) return readRegistry(sql, route, query);
   if (route === "/v1/hosts" || route === "/v1/agents") {
     return readInventory(sql, route, readLimit(query, "limit must be an integer from 1 to 200"));
   }
