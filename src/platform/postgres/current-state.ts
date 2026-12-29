@@ -24,6 +24,10 @@ function safeInteger(value: PgInteger | undefined): number {
   return number;
 }
 
+export function postgresRunFromRow(row: RunRow) {
+  return runFromRow({ ...row, failureCount: safeInteger(row.failureCount) });
+}
+
 export async function readPlatformSchemaVersion(tx: TransactionSql): Promise<number> {
   const versions = await tx<{ version: string; isBigint: boolean }[]>`
     SELECT version::text AS version, pg_typeof(version) = 'pg_catalog.int8'::regtype AS "isBigint"
@@ -66,7 +70,7 @@ export async function projectPostgresCurrentState(
   return projectCurrentState({
     lanes: lanes.map((row) => laneFromRow({ ...row, priorityRank: safeInteger(row.priorityRank) })),
     agents,
-    runs: runs.map((row) => runFromRow({ ...row, failureCount: safeInteger(row.failureCount) })),
+    runs: runs.map(postgresRunFromRow),
     decisions: decisions.map(decisionFromRow),
     checkpoints: checkpoints.map(checkpointFromRow),
   }, now);

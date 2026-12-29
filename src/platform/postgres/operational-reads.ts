@@ -9,9 +9,8 @@ import {
   t3HostColumns, type LaneCheckinRequest,
 } from "../store.ts";
 import { isOwnerPageAlert } from "../policy-alert-routing.ts";
-import { resolvedRunLaneSql } from "./current-state.ts";
+import { postgresRunFromRow, resolvedRunLaneSql } from "./current-state.ts";
 import { checkpointKinds, type LaneCheckinEntry, type T3HostState } from "../types.ts";
-import { postgresRunFromRow } from "./runs.ts";
 import { requireSnapshotBinding } from "./readiness.ts";
 
 type LaneRow = Omit<Parameters<typeof laneFromRow>[0], "priorityRank"> & { priorityRank: string | number | bigint };
