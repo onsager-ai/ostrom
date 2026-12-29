@@ -1,5 +1,3 @@
-import { randomUUID } from "node:crypto";
-import { isDeepStrictEqual } from "node:util";
 import type { Sql, TransactionSql } from "postgres";
 
 import { apiError, objectBody, PlatformApiError } from "../api.ts";
@@ -7,11 +5,12 @@ import type { HttpToken } from "../http-tokens.ts";
 import { matchCapabilityWrite } from "../capabilities.ts";
 import { PlatformConflictError, PlatformForbiddenError, PlatformNotFoundError, PlatformValidationError } from "../errors.ts";
 import {
-  encode, goalColumns, goalFromRow, invalidKrTitle, isoTimestamp, krTitles, nonEmpty, number, optionalNumber,
-  optionalText, validMetricSource, validateWeekStart, weekOf,
+  encode, goalColumns, goalFromRow, goalStaleKey, isoTimestamp, optionalNumber, prepareGoalSet,
+  validateGoalPlan, validateWeekStart,
 } from "../store.ts";
 import type { CompleteGoalOptions, SetGoalInput } from "../store.ts";
 import type { Goal, GoalAuditEvent, JsonValue } from "../types.ts";
+import { getDecision } from "./decisions.ts";
 import { lockBoundOwner } from "./lane-owner.ts";
 import { recordCapabilityWriteAudit } from "./capability-audit.ts";
 
@@ -19,6 +18,7 @@ const setCapability = matchCapabilityWrite("PUT", "/v1/lanes/:slug/goal")!;
 const completeCapability = matchCapabilityWrite("POST", "/v1/lanes/:slug/goal/complete")!;
 
 type GoalRow = Parameters<typeof goalFromRow>[0];
+type GoalWrite = { goal: Goal; audit: Omit<GoalAuditEvent, "id"> & { id: number | string } };
 type SelfGoalInput = Partial<SetGoalInput & CompleteGoalOptions> & {
   action?: unknown; callerThread?: unknown; callerEnvironment?: unknown; laneId?: unknown; laneSlug?: unknown;
 };
@@ -34,9 +34,8 @@ async function auditFailure(sql: Sql, tokenId: string, input: SelfGoalInput, err
 
 export async function writeBoundGoal(
   sql: Sql, token: HttpToken, slug: string, readBody: () => Promise<unknown>, nowIso: string,
-): Promise<{ goal: Goal; audit: GoalAuditEvent }> {
-  const capabilityFallback: SelfGoalInput = {};
-  let input = capabilityFallback;
+): Promise<GoalWrite> {
+  let input: SelfGoalInput = {};
   try {
     if (token.lane === undefined || token.ownerHost !== undefined || token.lane !== slug) {
       throw new PlatformApiError(403, "A lane-bound credential for this lane is required", "caller_identity_required");
@@ -50,7 +49,7 @@ export async function writeBoundGoal(
   }
 
   try {
-    return await sql.begin("ISOLATION LEVEL READ COMMITTED", async (tx) => {
+    return await sql.begin("ISOLATION LEVEL READ COMMITTED", async (tx): Promise<GoalWrite> => {
       if (Object.hasOwn(input, "callerEnvironment") || (input.laneSlug !== undefined && input.laneSlug !== slug)) {
         throw new PlatformForbiddenError("Caller identity and lane are bound to the authenticated session");
       }
@@ -71,7 +70,7 @@ export async function writeBoundGoal(
       const completed = input.action === "complete";
       const goal = completed
         ? await completeGoal(tx, owner.id, input as CompleteGoalOptions, now)
-        : await setGoal(tx, owner.id, input as SetGoalInput, now);
+        : await setGoal(tx, { ...input, laneId: owner.id } as SetGoalInput, now);
       const detail: JsonValue = {
         statement: goal.statement, metricName: goal.metricName, metricUnit: goal.metricUnit, metricSource: goal.metricSource,
         metricCurrent: goal.metricCurrent, metricTarget: goal.metricTarget, weekStart: goal.weekStart, completedAt: goal.completedAt,
@@ -81,61 +80,31 @@ export async function writeBoundGoal(
         VALUES (${owner.id}, ${goal.id}, ${completed ? "complete" : "set"}, ${owner.callerThread}, ${encode(detail, "detail")}, ${goal.updatedAt})
         RETURNING id::text`;
       if (!auditRow) throw new Error("platform write returned no goal audit row");
+      const auditId = Number(auditRow.id);
       const capability = completed ? completeCapability : setCapability;
       await recordCapabilityWriteAudit(tx, { capabilityId: capability.capabilityId, capabilityName: capability.capabilityName,
         interface: "http", actor: token.id, targetId: goal.id, outcome: "succeeded" }, now, owner);
-      return { goal, audit: { id: Number(auditRow.id), laneId: owner.id, goalId: goal.id,
+      return { goal, audit: { id: Number.isSafeInteger(auditId) ? auditId : auditRow.id, laneId: owner.id, goalId: goal.id,
         action: completed ? "complete" : "set", callerThread: owner.callerThread, detail, createdAt: goal.updatedAt } };
     });
   } catch (error) {
     const pgError = error as { code?: string; constraint_name?: string };
-    const mapped = pgError.code === "23505" && pgError.constraint_name === "idx_goal_active_lane_week"
-      ? new PlatformConflictError("active goal already exists for lane and week") : error;
+    const mapped = pgError.code === "23505" && (pgError.constraint_name === "idx_goal_active_lane_week" || pgError.constraint_name === "goal_pkey")
+      ? new PlatformConflictError("goal already exists") : error;
     return auditFailure(sql, token.id, input, mapped, nowIso);
   }
 }
 
-async function setGoal(tx: TransactionSql, laneId: string, input: SetGoalInput, now: string): Promise<Goal> {
-  nonEmpty(input.statement, "statement");
-  nonEmpty(input.metricName, "metricName");
-  number(input.metricTarget, "metricTarget");
-  optionalNumber(input.metricCurrent, "metricCurrent");
-  optionalText(input.metricUnit, "metricUnit");
-  optionalText(input.metricSource, "metricSource");
-  if (input.metricSource != null && !validMetricSource(input.metricSource)) {
-    throw new PlatformValidationError("metricSource must be a plain single-line label without a colon, github:merged_prs:<owner>/<repo>, adoption:npm_7d:<package>, or ostrom:uptime_24h");
-  }
-  const week = input.weekStart === undefined ? weekOf(now) : input.weekStart;
-  validateWeekStart(week);
-  const weeklyPlan = encode(input.weeklyPlan ?? null, "weeklyPlan");
-  const metricUnit = input.metricUnit ?? null;
-  const approvedDecisionId = input.approvedDecisionId ?? null;
-  if (input.id !== undefined) nonEmpty(input.id, "id");
+async function setGoal(tx: TransactionSql, input: SetGoalInput, now: string): Promise<Goal> {
+  const { laneId } = input;
+  const prepared = prepareGoalSet(input, now);
+  const { id, week, weeklyPlan, metricUnit, approvedDecisionId } = prepared;
   const [previousRow] = await tx<GoalRow[]>`
     SELECT ${tx.unsafe(goalColumns)} FROM ostrom.goal WHERE lane_id = ${laneId} AND week_start = ${week}
     ORDER BY (completed_at IS NOT NULL), updated_at COLLATE "C" DESC, id COLLATE "C" DESC LIMIT 1`;
   const previous = previousRow ? goalFromRow(previousRow) : null;
-  const previousTitles = new Set(krTitles(previous?.completedAt === null ? previous.weeklyPlan : null));
-  for (const title of krTitles(input.weeklyPlan ?? null)) {
-    if (!previousTitles.has(title) && invalidKrTitle(title)) {
-      throw new PlatformValidationError(`KR title "${title}" must be at most 60 characters without weights, dates, or "[Portfolio Obj" prefix; put progress in current/target and schedule or actions in nextStep.`);
-    }
-  }
-  if (approvedDecisionId !== null) {
-    const [decision] = await tx<{ status: string; category: string; laneId: string | null }[]>`
-      SELECT status, category, lane_id AS "laneId" FROM ostrom.decision_read WHERE id = ${approvedDecisionId}`;
-    if (decision?.status !== "approved") throw new PlatformValidationError(`decision ${approvedDecisionId} must be approved`);
-    if (decision.category !== "weekly_plan" || (decision.laneId !== null && decision.laneId !== laneId)) {
-      throw new PlatformValidationError(`decision ${approvedDecisionId} must approve a weekly plan for this lane or the team`);
-    }
-    if (previous?.approvedDecisionId === approvedDecisionId
-      && (previous.statement !== input.statement || previous.metricName !== input.metricName || previous.metricUnit !== metricUnit
-        || (input.metricSource !== undefined && previous.metricSource !== input.metricSource)
-        || previous.metricTarget !== input.metricTarget || !isDeepStrictEqual(previous.weeklyPlan, JSON.parse(weeklyPlan)))) {
-      throw new PlatformValidationError("a changed weekly plan requires a new approval");
-    }
-  }
-  const id = previous?.completedAt === null ? previous.id : input.id ?? `goal_${randomUUID()}`;
+  validateGoalPlan(input, prepared, previous,
+    approvedDecisionId === null ? null : await getDecision(tx, approvedDecisionId));
   const metricSource = input.metricSource === undefined && previous?.completedAt === null ? previous.metricSource : input.metricSource ?? null;
   const [row] = await tx<GoalRow[]>`
     INSERT INTO ostrom.goal (id, lane_id, statement, metric_name, metric_unit, metric_source, metric_current, metric_target,
@@ -151,9 +120,11 @@ async function setGoal(tx: TransactionSql, laneId: string, input: SetGoalInput, 
   if (!row) throw new Error("platform write returned no goal row");
   const goal = goalFromRow(row);
   if (approvedDecisionId !== null) {
-    await tx`INSERT INTO ostrom.decision_follow_up_goal (decision_id, goal_id, linked_at)
+    const linked = await tx`INSERT INTO ostrom.decision_follow_up_goal AS link (decision_id, goal_id, linked_at)
       VALUES (${approvedDecisionId}, ${goal.id}, ${now}) ON CONFLICT (decision_id) DO UPDATE SET
-        goal_id = excluded.goal_id, linked_at = excluded.linked_at`;
+        goal_id = excluded.goal_id, linked_at = ${now}
+        WHERE EXISTS (SELECT 1 FROM ostrom.goal WHERE id = link.goal_id AND lane_id = ${laneId})`;
+    if (linked.count !== 1) throw new PlatformConflictError("decision already linked to another lane");
   }
   return goal;
 }
@@ -171,7 +142,7 @@ async function completeGoal(tx: TransactionSql, laneId: string, input: CompleteG
   if (!row) throw new PlatformNotFoundError(`no open goal for lane ${laneId}`);
   const goal = goalFromRow(row);
   await tx`UPDATE ostrom.policy_event SET resolved_at = ${now}
-    WHERE rule_code = 'goal_stale' AND dedupe_key = ${`goal:${laneId}:${goal.id}`} AND resolved_at IS NULL`;
+    WHERE rule_code = 'goal_stale' AND dedupe_key = ${goalStaleKey(laneId, goal.id)} AND resolved_at IS NULL`;
   await tx`UPDATE ostrom.policy_event SET resolved_at = ${now}
     WHERE rule_code = 'goal_exceeded_unclosed' AND dedupe_key = ${`goal-exceeded:${laneId}:${goal.id}`} AND resolved_at IS NULL`;
   return goal;

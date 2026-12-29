@@ -286,9 +286,11 @@ test("standalone hosted PostgreSQL reader matches SQLite and exposes only authen
     await sql`GRANT INSERT ON ostrom.lane_checkpoints, ostrom.decision, ostrom.decision_event,
       ostrom.decision_follow_up_goal, ostrom.capability_write_audit TO ${sql(serviceRole)}`;
     await sql`GRANT UPDATE (statement, metric_name, metric_unit, metric_source, metric_current, metric_target,
-      week_start, weekly_plan_json, approved_decision_id, updated_at, completed_at)
+      weekly_plan_json, approved_decision_id, updated_at, completed_at)
       ON ostrom.goal TO ${sql(serviceRole)}`;
-    await sql`GRANT UPDATE (goal_id, linked_at) ON ostrom.decision_follow_up_goal TO ${sql(serviceRole)}`;
+    await sql`GRANT SELECT (decision_id, goal_id), UPDATE (goal_id, linked_at)
+      ON ostrom.decision_follow_up_goal TO ${sql(serviceRole)}`;
+    await sql`GRANT SELECT (id) ON ostrom.goal_audit_log TO ${sql(serviceRole)}`;
     await sql`GRANT INSERT ON ostrom.goal, ostrom.goal_audit_log TO ${sql(serviceRole)}`;
     await sql`GRANT SELECT (rule_code, dedupe_key, resolved_at), UPDATE (resolved_at)
       ON ostrom.policy_event TO ${sql(serviceRole)}`;
@@ -357,6 +359,7 @@ test("standalone hosted PostgreSQL reader matches SQLite and exposes only authen
       }
       await expectJson(statePath, 200, { bearer: readWrite });
       await expectJson("/v1/decisions/self/create", 403, { method: "POST", bearer: readWrite, body: {} });
+      await expectJson("/v1/lanes/fixture-lane/goal/self", 403, { method: "POST", bearer: readWrite, body: {} });
       await expectJson("/v1/health/summary?compact=true", 403, { bearer: readWrite });
       await expectJson("/v1/hosts", 403, { bearer: readWrite });
       await expectJson("/v1/agents", 403, { bearer: readWrite });
@@ -664,13 +667,14 @@ test("standalone hosted PostgreSQL reader matches SQLite and exposes only authen
           await sql`GRANT ${sql.unsafe(privilege)} ON ostrom.${sql(table)} TO ${sql(serviceRole)}`;
         }
       }
-      for (const [table, columns] of [["goal", "statement, metric_name, metric_unit, metric_source, metric_current, metric_target, week_start, weekly_plan_json, approved_decision_id, updated_at, completed_at"],
-        ["decision_follow_up_goal", "goal_id, linked_at"]]) {
-        await sql`REVOKE UPDATE (${sql.unsafe(columns)}) ON ostrom.${sql(table)} FROM ${sql(serviceRole)}`;
+      for (const [table, privilege, column] of [["goal", "UPDATE", "completed_at"],
+        ["decision_follow_up_goal", "UPDATE", "linked_at"], ["goal_audit_log", "SELECT", "id"],
+        ["policy_event", "UPDATE", "resolved_at"]]) {
+        await sql`REVOKE ${sql.unsafe(privilege)} (${sql(column)}) ON ostrom.${sql(table)} FROM ${sql(serviceRole)}`;
         try {
-          assert.equal(await readiness(), 503, `${table} UPDATE`);
+          assert.equal(await readiness(), 503, `${table}.${column} ${privilege}`);
         } finally {
-          await sql`GRANT UPDATE (${sql.unsafe(columns)}) ON ostrom.${sql(table)} TO ${sql(serviceRole)}`;
+          await sql`GRANT ${sql.unsafe(privilege)} (${sql(column)}) ON ostrom.${sql(table)} TO ${sql(serviceRole)}`;
         }
       }
       assert.equal(await readiness(), 200);
@@ -697,7 +701,16 @@ test("standalone hosted PostgreSQL reader matches SQLite and exposes only authen
       await post(writer, { ...selfGoal, laneSlug: "recipient" }, 403, selfGoalPath);
       await post(writer, { ...selfGoal, callerEnvironment: "fixture-env" }, 403, selfGoalPath);
       await post(writer, { ...selfGoal, action: "delete" }, 400, selfGoalPath);
+      await sql`REVOKE INSERT ON ostrom.goal_audit_log FROM ${sql(serviceRole)}`;
+      try {
+        await post(writer, selfGoal, 503, selfGoalPath);
+        assert.equal((await sql`SELECT id FROM ostrom.goal WHERE statement = ${selfGoal.statement}`).length, 0);
+      } finally {
+        await sql`GRANT INSERT ON ostrom.goal_audit_log TO ${sql(serviceRole)}`;
+      }
+      await sql`SELECT setval('ostrom.goal_audit_log_id_seq', 9007199254740993, false)`;
       const setGoalResult = await post(writer, selfGoal, 200, selfGoalPath);
+      assert.equal(setGoalResult.audit.id, "9007199254740993");
       assert.equal(setGoalResult.goal.statement, selfGoal.statement);
       assert.equal(setGoalResult.audit.action, "set");
       assert.equal(setGoalResult.audit.callerThread, "fixture-thread");
@@ -711,8 +724,13 @@ test("standalone hosted PostgreSQL reader matches SQLite and exposes only authen
       const [followUp] = await sql`SELECT goal_id FROM ostrom.decision_follow_up_goal WHERE decision_id = 'hosted-week-plan-approval'`;
       assert.equal(followUp.goal_id, approvedGoalResult.goal.id);
       await post(writer, { ...selfGoal, approvedDecisionId: "hosted-week-plan-approval", weeklyPlan: ["Set goal", "Changed plan"] }, 400, selfGoalPath);
+      await sql`INSERT INTO ostrom.policy_event (id, rule_code, lane_id, summary, detail_json, created_at, dedupe_key)
+        VALUES ('old-goal-alert', 'goal_stale', ${setGoalResult.goal.laneId}, 'Stale goal', '{}', ${fixtureTime},
+          ${`goal:${setGoalResult.goal.laneId}:${setGoalResult.goal.id}`})`;
       const completedGoalResult = await post(writer, { action: "complete", callerThread: "fixture-thread",
         weekStart: "2026-12-28", metricCurrent: 3 }, 200, selfGoalPath);
+      const [alert] = await sql`SELECT resolved_at FROM ostrom.policy_event WHERE id = 'old-goal-alert'`;
+      assert.equal(alert.resolved_at, completedGoalResult.goal.completedAt);
       assert.equal(completedGoalResult.goal.completedAt, completedGoalResult.goal.updatedAt);
       assert.equal(completedGoalResult.goal.metricCurrent, 3);
       assert.equal(completedGoalResult.audit.action, "complete");
@@ -730,6 +748,10 @@ test("standalone hosted PostgreSQL reader matches SQLite and exposes only authen
         { capability_id: "CAP-10", actor: "fixture-writer", outcome: "succeeded", identity_assurance: "lane-token", derived_owner_thread: "fixture-thread" },
         { capability_id: "CAP-11", actor: "fixture-writer", outcome: "succeeded", identity_assurance: "lane-token", derived_owner_thread: "fixture-thread" },
       ]);
+      const concurrent = await Promise.all([1, 2].map(metricCurrent =>
+        post(writer, { ...selfGoal, metricCurrent, weekStart: "2027-01-04" }, 200, selfGoalPath)));
+      assert.equal(concurrent[0].goal.id, concurrent[1].goal.id);
+      assert.notEqual(concurrent[0].audit.id, concurrent[1].audit.id);
       for (const bearer of [token, foreign, readWrite, host]) await post(bearer, payload, 403);
       await post(writer, payload, 403, "/v1/lanes");
       await post(writer, payload, 403, "/v1/decisions/example/decide");
@@ -775,6 +797,16 @@ test("standalone hosted PostgreSQL reader matches SQLite and exposes only authen
         SELECT 'foreign-goal', id, 'Foreign lane goal', 'items', 1, '2026-12-28', '[]', ${fixtureTime}
         FROM ostrom.lane WHERE slug = 'recipient' RETURNING id`;
       assert.ok(goal && foreignGoal);
+      await sql`INSERT INTO ostrom.decision (id, authority, category, urgency, title, evidence_json, recommendation,
+        options_json, status, requested_by, answer_json, created_at, decided_by, decided_at)
+        VALUES ('team-approval', 'owner', 'weekly_plan', 'digest', 'Shared plan', '[]', 'Approve', '[]',
+          'approved', 'fixture-thread', 'null', ${fixtureTime}, 'fixture-owner', ${fixtureTime})`;
+      await sql`INSERT INTO ostrom.decision_follow_up_goal (decision_id, goal_id, linked_at)
+        VALUES ('team-approval', ${foreignGoal.id}, ${fixtureTime})`;
+      await post(writer, { ...selfGoal, approvedDecisionId: "team-approval", weekStart: "2027-01-11" }, 409, selfGoalPath);
+      const [unchanged] = await sql`SELECT goal_id FROM ostrom.decision_follow_up_goal WHERE decision_id = 'team-approval'`;
+      assert.equal(unchanged.goal_id, foreignGoal.id);
+      assert.equal((await sql`SELECT id FROM ostrom.goal WHERE approved_decision_id = 'team-approval'`).length, 0);
       const decisionInput = { authority: "owner", category: "direction", urgency: "digest",
         title: "Hosted self decision", recommendation: "Review this request", followUpGoalId: goal.id,
         expiresAt: "2035-01-02T09:30:00+08:00" };
@@ -941,7 +973,8 @@ test("standalone hosted PostgreSQL reader matches SQLite and exposes only authen
         ["GET", "/v1/hosts"], ["GET", "/v1/agents"],
         ["GET", "/v1/lanes/fixture-lane"], ["GET", "/v1/goals"], ["GET", "/v1/runs"],
         ["GET", "/v1/metrics"], ["GET", "/v1/lanes"], ["GET", "/v1/roster/peers"],
-        ["POST", "/v1/checkpoints/self"], ["POST", "/v1/decisions/self/create"]]) {
+        ["POST", "/v1/checkpoints/self"], ["POST", "/v1/decisions/self/create"],
+        ["POST", "/v1/lanes/fixture-lane/goal/self"]]) {
         const response = await fetch(httpUrl + path, { method, headers: { authorization: "Bearer " + readWrite },
           signal: AbortSignal.timeout(5000) });
         assert.equal(response.status, 403);

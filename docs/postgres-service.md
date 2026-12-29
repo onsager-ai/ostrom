@@ -23,7 +23,8 @@ authentication and a matching tenant on every request.
   fixture grants a dedicated service login the reader role, SELECT on the
   import binding, inbox, counters, owner history, roster metadata, goals, audit,
   decision outbox and pending waits, INSERT and UPDATE on goals, INSERT on goal
-  audit rows, INSERT and UPDATE on decision follow-up links, INSERT on
+  audit rows with SELECT on their IDs, INSERT and UPDATE on decision follow-up
+  links with SELECT on their decision and goal IDs, INSERT on
   checkpoints, decisions, decision events and write audit, and INSERT and
   UPDATE on the inbox and counters. The service can update only
   `policy_event.resolved_at` for completion cleanup. Column-level UPDATE on
@@ -88,7 +89,10 @@ authentication and a matching tenant on every request.
   and serializes goal changes for the lane. Goal validation, active-week
   upsert, approval checks, follow-up links, completion policy cleanup, goal
   history and the success audit preserve SQLite behavior. The goal, history
-  row and success audit commit together. Failed writes record a separate
+  row and success audit commit together. The service rejects attempts to move a
+  team approval's existing follow-up to another lane. Audit IDs beyond the
+  JavaScript safe integer range are returned as decimal strings to preserve
+  their exact values. Failed writes record a separate
   failure audit when storage is available. The reader and shadow profiles deny
   this write.
 - Checkpoint creation, decision creation, message send and acknowledgement require a

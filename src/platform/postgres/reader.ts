@@ -148,7 +148,7 @@ async function listen(
           return reply(response, 200, result);
         }
         const goalSelf = /^\/v1\/lanes\/([^/]+)\/goal\/self$/.exec(route);
-        if (write && method === "POST" && goalSelf) {
+        if (write && goalSelf) {
           const slug = decodeRouteParam(goalSelf[1]!);
           const result = await writeBoundGoal(sql, token, slug, () => requestBody(request), new Date(now()).toISOString());
           return reply(response, 200, result);
