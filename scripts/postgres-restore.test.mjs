@@ -105,7 +105,9 @@ function createSnapshot(path) {
     });
     store.recordPolicyEvent({ laneId: lane.id, ruleCode: "two_failure_stop", summary: "Synthetic policy alert" });
 
-    const goal = store.setGoal({ laneId: lane.id, statement: "Synthetic follow-up", metricName: "count", metricTarget: 1.5 });
+    const { goal } = store.setGoalAsOwner(lane.slug, "fixture-thread", {
+      statement: "Synthetic follow-up", metricName: "count", metricTarget: 1.5,
+    });
     const decision = store.createDecision({ laneId: lane.id, title: "Synthetic decision", authority: "owner",
       category: "direction", urgency: "digest", recommendation: "Proceed", requestedBy: "fixture-manager",
       followUpGoalId: goal.id });
@@ -143,6 +145,7 @@ async function readAsReader(url, role) {
     await assert.rejects(reader`SELECT 1 FROM ostrom_status_oauth.token`, { code: "42501" });
     await assert.rejects(reader`SELECT 1 FROM ostrom_owner_log.owner_log_decision_links`, { code: "42501" });
     await assert.rejects(reader`SELECT id FROM ostrom.capability_write_audit LIMIT 1`, { code: "42501" });
+    await assert.rejects(reader`SELECT id FROM ostrom.goal_audit_log LIMIT 1`, { code: "42501" });
     for (const table of ["t3_host_state", "t3_cursor", "t3_pending_wait", "t3_thread_pr"]) {
       await assert.rejects(reader`SELECT * FROM ostrom.${reader(table)} LIMIT 1`, { code: "42501" });
     }
@@ -291,7 +294,7 @@ test("PostgreSQL custom archive restores all application data and reader access"
   assert.equal(expected.state.effectiveDecisionCount, 1);
   assert.equal(expected.ready.openAlerts, 1);
   const tables = await tableNames(sql);
-  assert.equal(tables.length, 25); // 24 application tables plus the manifest binding
+  assert.equal(tables.length, 26); // 25 application tables plus the manifest binding
   const sourceContents = new Map();
   for (const table of tables) {
     const snapshot = await tableContents(sql, table);
@@ -299,7 +302,7 @@ test("PostgreSQL custom archive restores all application data and reader access"
     sourceContents.set(table, snapshot);
   }
   const sequences = await sequencePositions(sql);
-  assert.equal(sequences.length, 5);
+  assert.equal(sequences.length, 6);
 
   const archive = docker("Dump application schema", ["exec", service, "pg_dump", ...pgOptions,
     "--dbname=ostrom_test", "--schema=ostrom", "--schema=ostrom_owner_log", "--schema=ostrom_status_oauth",

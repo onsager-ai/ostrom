@@ -249,6 +249,10 @@ test("imports verified rows into a disposable PostgreSQL shadow", { skip: !dsn }
     await assert.rejects(migratePostgresCurrentState(sql), /invalid SQLite sequence for capability_write_audit/);
     assert.equal(await schemaExists("ostrom"), false);
     await sql`INSERT INTO ostrom_shadow.sqlite_sequence VALUES ('capability_write_audit', 0)`;
+    await sql`DELETE FROM ostrom_shadow.sqlite_sequence WHERE name = 'goal_audit_log'`;
+    await assert.rejects(migratePostgresCurrentState(sql), /invalid SQLite sequence for goal_audit_log/);
+    assert.equal(await schemaExists("ostrom"), false);
+    await sql`INSERT INTO ostrom_shadow.sqlite_sequence VALUES ('goal_audit_log', 0)`;
     await sql`UPDATE ostrom_shadow.roster_meta SET generation = 0`;
     try {
       await assert.rejects(migratePostgresCurrentState(sql), /copying or verifying roster_meta rows/);
@@ -259,7 +263,7 @@ test("imports verified rows into a disposable PostgreSQL shadow", { skip: !dsn }
 
     const promoted = await migratePostgresCurrentState(sql);
     ownsInbox = true;
-    assert.equal(promoted.tables, 24);
+    assert.equal(promoted.tables, 25);
     const [exhausted] = await sql`SELECT last_value::text, is_called FROM ostrom.operator_audit_log_id_seq`;
     const [unused] = await sql`SELECT last_value::text, is_called FROM ostrom.capability_write_audit_id_seq`;
     assert.deepEqual(exhausted, { last_value: "9223372036854775807", is_called: true });
@@ -374,6 +378,9 @@ test("imports verified rows into a disposable PostgreSQL shadow", { skip: !dsn }
         VALUES ('goal', 'lane-id', 'Follow up', 'metric', 1.5, '2026-01-01', '[]', 'decision', ?, 'fixture')
       `).run(sqliteTime);
       db.prepare("INSERT INTO decision_follow_up_goal VALUES ('decision', 'goal', ?)").run(sqliteTime);
+      db.prepare(`INSERT INTO goal_audit_log (id, lane_id, goal_id, action, caller_thread, detail_json, created_at)
+        VALUES (?, 'lane-id', 'goal', 'set', 'fixture-thread', ?, ?)`)
+        .run(bigId, payload, sqliteTime);
       db.prepare(`
         INSERT INTO operator_audit_log (id, occurred_at, actor, action, outcome, detail_json)
         VALUES (?, ?, 'owner', 'decision_resolve', 'succeeded', ' { "channel": "hayek" } ')
@@ -392,6 +399,7 @@ test("imports verified rows into a disposable PostgreSQL shadow", { skip: !dsn }
       const advance = db.prepare("UPDATE sqlite_sequence SET seq = ? WHERE name = ?");
       advance.run(bigId + 7n, "operator_audit_log");
       advance.run(bigId + 11n, "capability_write_audit");
+      advance.run(bigId + 13n, "goal_audit_log");
       db.prepare(`
         INSERT INTO policy_event (id, rule_code, lane_id, summary, detail_json, created_at, dedupe_key)
         VALUES ('policy-event', 'decision_delivery_failed', 'lane-id', 'Fixture', ?, ?, 'fixture')
@@ -662,18 +670,37 @@ test("imports verified rows into a disposable PostgreSQL shadow", { skip: !dsn }
     }
   });
 
-  await t.test("imports all 24 application tables and preserves version, run and checkpoint rows", async () => {
+  await t.test("imports all 25 application tables and preserves version, run and checkpoint rows", async () => {
     const result = await migratePostgresCurrentState(sql);
     ownsInbox = true;
     const [rules] = await sql`SELECT count(*)::int AS rows FROM ostrom_shadow.policy_rule`;
-    assert.deepEqual(result, { tables: 24, rows: 26 + rules.rows + latestPlatformSchemaVersion });
+    assert.deepEqual(result, { tables: 25, rows: 27 + rules.rows + latestPlatformSchemaVersion });
     const [tableCount] = await sql`
       SELECT count(*)::int AS tables FROM information_schema.tables
       WHERE table_schema = 'ostrom' AND table_type = 'BASE TABLE'
     `;
-    assert.equal(tableCount.tables, 25); // Includes the manifest binding.
+    assert.equal(tableCount.tables, 26); // Includes the manifest binding.
     assert.deepEqual([...(await sql`SELECT * FROM ostrom.import_source`)],
       [...(await sql`SELECT * FROM ostrom_shadow.import_source`)]);
+    const [goalAudit] = await sql`SELECT id::text AS id, lane_id, goal_id, action, caller_thread, detail_json, created_at
+      FROM ostrom.goal_audit_log`;
+    assert.deepEqual(goalAudit, { id: String(bigId), lane_id: "lane-id", goal_id: "goal", action: "set",
+      caller_thread: "fixture-thread", detail_json: payload, created_at: sqliteTime });
+    // Failed inserts can consume sequence values. Check the first allocation before testing rejections.
+    const [completed] = await sql`INSERT INTO ostrom.goal_audit_log
+      (lane_id, goal_id, action, caller_thread, detail_json, created_at)
+      VALUES ('lane-id', 'goal', 'complete', 'fixture-thread', '{}', ${sqliteTime})
+      RETURNING id::text AS id`;
+    assert.equal(completed.id, String(bigId + 14n));
+    await assert.rejects(sql`UPDATE ostrom.goal_audit_log SET caller_thread = 'changed'`, /append-only/);
+    await assert.rejects(sql`DELETE FROM ostrom.goal_audit_log`, /append-only/);
+    await assert.rejects(sql`TRUNCATE ostrom.goal_audit_log`, /append-only/);
+    await assert.rejects(sql`INSERT INTO ostrom.goal_audit_log
+      (lane_id, goal_id, action, caller_thread, detail_json, created_at)
+      VALUES ('lane-id', 'goal', 'set', 'fixture-thread', 'invalid', ${sqliteTime})`, { code: "23514" });
+    await assert.rejects(sql`INSERT INTO ostrom.goal_audit_log
+      (lane_id, goal_id, action, caller_thread, detail_json, created_at)
+      VALUES ('missing-lane', 'goal', 'set', 'fixture-thread', '{}', ${sqliteTime})`, { code: "23503" });
     const versions = await sql`SELECT version::text FROM ostrom.platform_schema_version AS history ORDER BY history.version`;
     const shadowVersions = await sql`SELECT version::text FROM ostrom_shadow.platform_schema_version AS history ORDER BY history.version`;
     assert.deepEqual([...versions], [...shadowVersions]);

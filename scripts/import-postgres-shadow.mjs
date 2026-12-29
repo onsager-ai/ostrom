@@ -295,7 +295,7 @@ async function copyAuditSequences(db, tx) {
   const counter = db.prepare("SELECT seq FROM main.sqlite_sequence WHERE name = ? LIMIT 2");
   counter.setReadBigInts(true);
   await tx`CREATE TABLE ostrom_shadow.sqlite_sequence (name text PRIMARY KEY, seq bigint NOT NULL CHECK (seq >= 0))`;
-  for (const table of ["operator_audit_log", "capability_write_audit"]) {
+  for (const table of ["operator_audit_log", "capability_write_audit", "goal_audit_log"]) {
     const entries = counter.all(table);
     const seq = entries.length === 0 ? 0n : entries[0].seq;
     const maximum = db.prepare(`SELECT max(id) AS id FROM main.${identifier(table)}`);
