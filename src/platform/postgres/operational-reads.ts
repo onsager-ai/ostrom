@@ -6,7 +6,7 @@ import { PlatformNotFoundError, PlatformValidationError } from "../errors.ts";
 import {
   agentColumns, agentFromRow, buildLaneCheckin, buildRosterPeers, buildRosterSnapshot, checkpointColumns,
   checkpointFromRow, decodeRouteParam, goalColumns, goalFromRow, isoTimestamp, laneColumns, laneFromRow, liveRunStatuses, pathIdentifier, rosterSnapshotEtag, runColumns,
-  t3HostColumns, type LaneCheckinRequest,
+  manualMetricSource, t3HostColumns, type LaneCheckinRequest,
 } from "../store.ts";
 import { isOwnerPageAlert } from "../policy-alert-routing.ts";
 import { postgresRunFromRow, resolvedRunLaneSql } from "./current-state.ts";
@@ -159,7 +159,7 @@ function evaluateGoalMetricSource(
   uptime?: { value: number | null; observedAt: string | null },
 ): GoalMetricInput {
   const source = goal.metricSource;
-  if (!source || (source.length > 0 && source === source.trim() && !/[:\p{Cc}\p{Zl}\p{Zp}]/u.test(source))) {
+  if (!source || manualMetricSource(source)) {
     return { metricInputStatus: "unconfigured", measuredMetric: null };
   }
   const measured = (value: number | null, observedAt: string | null, reason: string): GoalMetricInput => ({
@@ -179,24 +179,28 @@ function evaluateGoalMetricSource(
   return { metricInputStatus: "unavailable", metricInputReason: "Unsupported metric source", measuredMetric: null };
 }
 
+async function latestGoal(tx: TransactionSql, laneId: string) {
+  type GoalRow = Parameters<typeof goalFromRow>[0];
+  const [row] = await tx<GoalRow[]>`
+    SELECT ${tx.unsafe(goalColumns)} FROM ostrom.goal WHERE lane_id = ${laneId}
+    ORDER BY (completed_at IS NOT NULL), week_start COLLATE "C" DESC, updated_at COLLATE "C" DESC,
+      id COLLATE "C" DESC LIMIT 1`;
+  return row ? goalFromRow(row) : null;
+}
+
 export async function readLaneGoal(
   sql: Sql,
   slug: string,
-  availability?: () => Promise<{ window24h: { uptimePct: number | null }; latest: { ts: string } | null }>,
+  availability: () => Promise<{ window24h: { uptimePct: number | null }; latest: { ts: string } | null }>,
 ) {
   const goal = await sql.begin("isolation level repeatable read read only", async (tx) => {
     await tx`SET LOCAL search_path = pg_catalog`;
     await requireSnapshotBinding(tx);
     const lane = await findLane(tx, slug);
-    type GoalRow = Parameters<typeof goalFromRow>[0];
-    const [row] = await tx<GoalRow[]>`
-      SELECT ${tx.unsafe(goalColumns)} FROM ostrom.goal WHERE lane_id = ${lane.id}
-      ORDER BY (completed_at IS NOT NULL), week_start COLLATE "C" DESC, updated_at COLLATE "C" DESC,
-        id COLLATE "C" DESC LIMIT 1`;
-    return row ? goalFromRow(row) : null;
+    return latestGoal(tx, lane.id);
   });
   if (goal === null) return null;
-  const sample = goal.metricSource === "ostrom:uptime_24h" && availability ? await availability() : undefined;
+  const sample = goal.metricSource === "ostrom:uptime_24h" ? await availability() : undefined;
   return { ...goal, ...evaluateGoalMetricSource(goal, sample && {
     value: sample.window24h.uptimePct, observedAt: sample.latest?.ts ?? null,
   }) };
@@ -210,11 +214,7 @@ function readRegistry(sql: Sql, route: string, query: URLSearchParams) {
     type GoalRow = Parameters<typeof goalFromRow>[0];
     if (encoded !== undefined) {
       const lane = await findLane(tx, decodeRouteParam(encoded));
-      const [goal] = await tx<GoalRow[]>`
-        SELECT ${tx.unsafe(goalColumns)} FROM ostrom.goal WHERE lane_id = ${lane.id}
-        ORDER BY (completed_at IS NOT NULL), week_start COLLATE "C" DESC, updated_at COLLATE "C" DESC,
-          id COLLATE "C" DESC LIMIT 1`;
-      return { ...lane, goal: goal ? goalFromRow(goal) : null };
+      return { ...lane, goal: await latestGoal(tx, lane.id) };
     }
     const active = query.get("active");
     if (route === "/v1/runs" && active !== null && active !== "true" && active !== "false") {

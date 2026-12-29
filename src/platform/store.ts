@@ -957,7 +957,7 @@ function optionalText(value: unknown, field: string): void {
 
 // A plain label describes the manually reported current value. Reserve colons
 // for automatic sources so a malformed binding cannot silently become manual.
-function manualMetricSource(source: string): boolean {
+export function manualMetricSource(source: string): boolean {
   return source.length > 0 && source === source.trim() && !/[:\p{Cc}\p{Zl}\p{Zp}]/u.test(source);
 }
 

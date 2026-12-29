@@ -77,10 +77,10 @@ authentication and a matching tenant on every request.
   plus the SQLite API's measured-input fields. Uptime uses the existing
   availability file reader. PostgreSQL does not yet expose `github_merged_pr`
   or `adoption_snapshot` to the service, so those sources report
-  `metricInputStatus: unavailable`, a null measurement, and an explicit reason;
-  they never use counts from another store. Unsupported sources also report
-  unavailable. The reader and shadow profiles deny the goal endpoint. The
-  separate dashboard detail endpoint remains unavailable.
+  `metricInputStatus: unavailable`, a null value and an explicit reason.
+  Unsupported sources return a null measurement. The reader and shadow
+  profiles deny the goal endpoint. The separate dashboard detail endpoint
+  remains unavailable.
 - `POST /v1/decisions/self/create` creates a pending decision for the active
   registered owner of the token's bound lane. The service checks any supplied
   lane or thread against the locked owner record. The requester defaults to
