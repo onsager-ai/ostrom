@@ -47,14 +47,26 @@ authorization codes or provide a transaction spanning all three stores.
 
 Supply a deterministic, spawn-compatible `observe(db)` that reads the approved
 queue, roster and checkpoint baseline without ending the transaction. It runs
-again on the detached copy. The parent calls `check_conditions()` throughout.
-It must return promptly and raise on pressure, release drift, a source path
+again on the detached copy. The parent calls `check_conditions(phase)` throughout.
+The phases are `startup`, `quiet`, `copies`, `platform`, `released`, `oauth`,
+`closed`, `verified` and `exit`. The worker waits for the first successful
+`platform` and `oauth` checks before starting the corresponding read.
+The parent keeps checking while waiting for process exit. The final `exit`
+call must drain outstanding events and confirm the observer is healthy.
+Every call must return promptly and raise on pressure, release drift, a source path
 event or loss of event coverage. Provide independent process supervision,
 private memory-backed scratch, and operator cancellation outside this module.
 The module rejects a platform read over five seconds, WAL growth over 32 MiB
 during the read, an OAuth copy over one second or a total run over 90 seconds.
 
-Only a successful return supplies the UTC observation time. On failure,
+The disposable child arms its own Linux timer for each deadline and requests
+termination on parent death. These signals cannot interrupt all kernel waits.
+Run the parent on its main thread and independently verify worker exit.
+
+A successful return includes `asOf` (UTC milliseconds) and `pinStart` and
+`pinEnd` samples bracketing the first schema read. Keep each sample's
+`utcNs` and `monotonicNs` integers in private provenance only. Only `asOf`
+belongs in the existing receipt. On failure,
 treat the entire scratch directory as unusable, confirm worker exit and
 release of read locks, and discard the attempt. Never retry a single input.
 After success, verify the manifest on the sealed copies, encrypt them, and

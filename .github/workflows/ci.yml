@@ -138,10 +138,11 @@ jobs:
       - name: Verify online drill copies with a read-only source view
         run: |
           fixture="$(mktemp -d)"
+          node scripts/online-drill-fixture.mjs "$fixture"
           docker run --rm --network none --read-only --cap-drop ALL \
             --user "$(id -u):$(id -g)" --tmpfs /tmp:rw,nodev,nosuid,noexec,mode=1777 \
             -v "$fixture:/fixture" -v "$fixture:/source:ro" -v "$PWD/scripts:/scripts:ro" \
-            python:3.12-slim-bookworm python -B /scripts/online_drill_test.py
+            python:3.12-slim-trixie python -B /scripts/online_drill_test.py
       - name: Build the PostgreSQL reader image
         run: docker build -f deploy/postgres-reader.Dockerfile --tag ostrom-reader:ci --build-arg "REVISION=$GITHUB_SHA" .
       - name: Verify PostgreSQL import, current state, writes and restore

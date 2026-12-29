@@ -4,15 +4,18 @@ The operator supplies read-only mounts, isolated scratch, the platform observati
 and an independent monitor. Never use this output for handover or rollback.
 """
 from contextlib import closing
+import ctypes
 from datetime import datetime, timezone
 import multiprocessing
 import os
 from pathlib import Path
+import signal
 import sqlite3
 import stat
 import time
 
 
+TOTAL_SECONDS = 90
 QUIET_SECONDS = 62
 WAL_GROWTH = 32 * 1024 * 1024
 PIN_SECONDS = 5
@@ -124,6 +127,10 @@ def copy_pages(source, target, check):
     check()
 
 
+def clock_sample():
+    return {"utcNs": time.time_ns(), "monotonicNs": time.monotonic_ns()}
+
+
 def pinned_copy(platform, target, observe, check, send):
     wal, shm, journal = sidecars(platform)
     originals = [identity(path) for path in (platform, wal, shm)]
@@ -142,8 +149,15 @@ def pinned_copy(platform, target, observe, check, send):
 
         rows(db, "BEGIN")
         try:
-            versions = rows(db, "SELECT version FROM platform_schema_version ORDER BY version")
-            as_of = datetime.now(timezone.utc).isoformat(timespec="milliseconds").replace("+00:00", "Z")
+            first = clock_sample()
+            versions = rows(db, "SELECT version FROM platform_schema_version ORDER BY version LIMIT 63")
+            last = clock_sample()
+            elapsed = last["monotonicNs"] - first["monotonicNs"]
+            utc_elapsed = last["utcNs"] - first["utcNs"]
+            require(utc_elapsed >= 0 and abs(utc_elapsed - elapsed) < 250_000_000)
+            seconds, nanos = divmod(last["utcNs"], 1_000_000_000)
+            instant = datetime.fromtimestamp(seconds, timezone.utc).replace(microsecond=nanos // 1000)
+            as_of = instant.isoformat(timespec="milliseconds").replace("+00:00", "Z")
             require(versions == [(i,) for i in range(1, 63)])
             pinned()
             baseline = observe(db)
@@ -152,7 +166,7 @@ def pinned_copy(platform, target, observe, check, send):
         finally:
             rows(db, "ROLLBACK")
     require(time.monotonic() - started < PIN_SECONDS)
-    return as_of, baseline
+    return {"asOf": as_of, "pinStart": first, "pinEnd": last}, baseline
 
 
 def verify_copy(path, observe, expected):
@@ -200,15 +214,21 @@ def acquire(platform, oauth, registry, output, observe, send):
                 check_clock()
                 require(identity(platform) == platform_id)
                 require(metadata(oauth.lstat()) == auth_meta and all(absent(path) for path in sidecars(oauth)))
-                require(auth_state(auth) == initial and registry_state(registry, handle.fileno()) == original)
+                require(auth_state(auth) == initial)
+                require(registry_state(registry, handle.fileno()) == original)
+                require(scalar(auth, "PRAGMA data_version") == initial[0])
+                require(metadata(oauth.lstat()) == auth_meta and identity(oauth) == auth_id)
+                require(not auth.in_transaction)
+                check_clock()
 
             stable()
+            send(("quiet", time.monotonic(), None))
             time.sleep(QUIET_SECONDS)
             stable()
             start = time.monotonic()
             send(("copies", start, None))
             # No OAuth queries from progress callbacks while its backup is active.
-            as_of, baseline = pinned_copy(platform, pt, observe, check_clock, send)
+            observation, baseline = pinned_copy(platform, pt, observe, check_clock, send)
             send(("released", time.monotonic(), None))
             stable()
             started = time.monotonic()
@@ -225,72 +245,117 @@ def acquire(platform, oauth, registry, output, observe, send):
     verify_copy(o, lambda db: auth_state(db)[1], initial[1])
     identity(t)
     require(t.read_bytes() == original[1])
-    return as_of
+    return observation
 
 
-def _worker(pipe, *args):
+def _worker(pipe, parent_pid, deadline, *args):
     try:
-        value = acquire(*args, pipe.send)
+        # Linux delivers these signals even when Python is inside a blocking
+        # SQLite call. Only this disposable child arms a timer or death signal.
+        parent_death_signal = 1  # PR_SET_PDEATHSIG
+        require(ctypes.CDLL(None).prctl(parent_death_signal, signal.SIGKILL, 0, 0, 0) == 0)
+        require(os.getppid() == parent_pid)
+        signal.signal(signal.SIGALRM, signal.SIG_DFL)
+        signal.pthread_sigmask(signal.SIG_UNBLOCK, {signal.SIGALRM})
+        copy_end = deadline
+
+        def arm(end):
+            remaining = min(end, copy_end, deadline) - time.monotonic()
+            require(remaining > 0)
+            signal.setitimer(signal.ITIMER_REAL, remaining)
+
+        def notify(message):
+            nonlocal copy_end
+            phase, start, _ = message
+            if phase == "copies":
+                copy_end = start + 10
+            elif phase == "closed":
+                copy_end = deadline
+            duration = {"platform": PIN_SECONDS, "oauth": OAUTH_SECONDS}.get(phase)
+            arm(start + duration if duration else deadline)
+            pipe.send(message)
+            if duration:
+                # The monitor must confirm capacity before we take a read lock.
+                require(pipe.recv() == phase)
+
+        arm(deadline)
+        value = acquire(*args, notify)
         pipe.send(("verified", time.monotonic(), value))
     except BaseException:
-        # Do not send SQLite exceptions, file names, or row values to the parent.
+        # No SQLite exceptions, paths or row values in the parent or logs.
         raise SystemExit(1) from None
     finally:
         pipe.close()
 
 
 def copy_for_drill(platform, oauth, registry, output, observe, check_conditions):
-    """Return the observation time only after clean exit and verification.
+    """Return asOf and private pin timing only after clean exit and verification.
 
-    observe(db) is the operator's deterministic read-only platform baseline.
-    check_conditions() must raise on a resource, release or filesystem event.
-    A failed attempt leaves untrusted scratch for the operator to discard.
+    observe(db) reads the platform baseline. check_conditions(phase) must
+    raise on monitor loss, resource, release or filesystem events. Unaccepted
+    scratch always remains under the operator's control.
     """
     context = multiprocessing.get_context("spawn")
-    reader, writer = context.Pipe(duplex=False)
-    child = context.Process(target=_worker, args=(writer, platform, oauth, registry, output, observe))
-    deadline = time.monotonic() + 90
-    copy_end = phase_end = deadline
+    reader, writer = context.Pipe()
+    deadline = time.monotonic() + TOTAL_SECONDS
+    child = context.Process(target=_worker, args=(
+        writer, os.getpid(), deadline, platform, oauth, registry, output, observe))
     wal = sidecars(platform)[0]
     wal_limit = None
-    check_conditions()
-    child.start()
-    writer.close()
+    phase = "startup"
+    copy_end = phase_end = deadline
+
+    def guard():
+        end = min(deadline, copy_end, phase_end)
+        require(time.monotonic() < end)
+        check_conditions(phase)
+        if wal_limit is not None:
+            require(wal.lstat().st_size <= wal_limit)
+        require(time.monotonic() < end)
+
     try:
+        guard()
+        child.start()
+        writer.close()
         while True:
-            check_conditions()
-            require(time.monotonic() < min(deadline, copy_end, phase_end))
-            if wal_limit is not None:
-                require(wal.lstat().st_size <= wal_limit)
+            guard()
             if not reader.poll(0.025):
                 continue
             try:
-                phase, start, value = reader.recv()
+                message = reader.recv()
             except EOFError:
                 raise RuntimeError("Drill worker exited without a verified copy") from None
             require(time.monotonic() < min(deadline, copy_end, phase_end))
+            phase, start, value = message
+            if phase == "quiet":
+                continue
             if phase == "copies":
                 copy_end = start + 10
-            elif phase == "platform":
-                wal_limit = value + WAL_GROWTH
-                phase_end = start + PIN_SECONDS
-            elif phase == "oauth":
-                phase_end = start + OAUTH_SECONDS
+            elif phase in ("platform", "oauth"):
+                if phase == "platform":
+                    wal_limit = value + WAL_GROWTH
+                phase_end = start + (PIN_SECONDS if phase == "platform" else OAUTH_SECONDS)
+                guard()
+                reader.send(phase)
             elif phase == "released":
                 phase_end = deadline
                 wal_limit = None
             elif phase == "closed":
                 phase_end = copy_end = deadline
             elif phase == "verified":
-                child.join(max(0, deadline - time.monotonic()))
-                require(child.exitcode == 0 and time.monotonic() < deadline)
-                check_conditions()
+                while child.is_alive():
+                    guard()
+                    child.join(0.025)
+                require(child.exitcode == 0)
+                phase = "exit"
+                guard()
                 return value
             else:
                 raise RuntimeError("Unknown drill phase")
     finally:
+        writer.close()
         reader.close()
-        if child.is_alive():
+        if child.pid is not None and child.is_alive():
             child.kill()
             child.join(1)
             require(not child.is_alive())
