@@ -40,6 +40,7 @@ const decisionProjections = {
 };
 const currentStateProjections = {
   platform_schema_version: "version",
+  goal_audit_log: `id, lane_id, goal_id, action, caller_thread, detail_json, created_at`,
   t3_host_state: `host_id, label, mcp_url, web_url, origin_namespace, environment_id, server_version,
     token_expires_at, connection_state, last_reconciled_at, last_event_at, last_error, consecutive_failures,
     updated_at, partial_coverage`,
@@ -62,6 +63,7 @@ const identityColumns = {
   decision_event: "id",
   operator_audit_log: "id",
   capability_write_audit: "id",
+  goal_audit_log: "id",
 };
 
 class MigrationError extends Error {}
@@ -118,7 +120,7 @@ async function migratePostgres(sql, scope, projections, schemaFiles) {
       const [source] = await tx`SELECT to_regclass('ostrom_shadow.import_source') IS NOT NULL AS present`;
       if (!source.present) throw new MigrationError("PostgreSQL promotion requires a manifest-bound shadow");
       shadowTables.add("import_source");
-      if (projections.operator_audit_log || projections.capability_write_audit) shadowTables.add("sqlite_sequence");
+      if (projections.operator_audit_log || projections.capability_write_audit || projections.goal_audit_log) shadowTables.add("sqlite_sequence");
       // Block shadow writes from the first check through the final comparison.
       await tx.unsafe(`LOCK TABLE ${[...shadowTables].map((table) => `ostrom_shadow.${table}`).join(", ")} IN SHARE MODE`);
       const positions = await tx`SELECT snapshot_sha256 FROM ostrom_shadow.import_source LIMIT 2`;
@@ -195,7 +197,7 @@ async function migratePostgres(sql, scope, projections, schemaFiles) {
         // Only SQLite AUTOINCREMENT tables retain deleted positions. Other
         // identities (including outbox rowids) resume at the largest surviving ID.
         let highWater = "0";
-        if (table === "operator_audit_log" || table === "capability_write_audit") {
+        if (table === "operator_audit_log" || table === "capability_write_audit" || table === "goal_audit_log") {
           const counters = await tx`SELECT seq::text AS seq FROM ostrom_shadow.sqlite_sequence WHERE name = ${table}`;
           if (counters.length !== 1 || !/^[0-9]+$/.test(counters[0].seq)) {
             throw new MigrationError(`Missing or invalid SQLite sequence for ${table}`);

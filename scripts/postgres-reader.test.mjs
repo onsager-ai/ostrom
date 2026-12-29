@@ -249,7 +249,7 @@ test("standalone hosted PostgreSQL reader matches SQLite and exposes only authen
     const loaded = migrate();
     assert.equal(loaded.status, 0);
     schemaCreated = true;
-    assert.equal(JSON.parse(loaded.stdout).tables, 24);
+    assert.equal(JSON.parse(loaded.stdout).tables, 25);
     const duplicate = migrate();
     assert.equal(duplicate.status, 1);
     assert.match(duplicate.stderr, /schema ostrom already exists/);
