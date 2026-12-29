@@ -36,7 +36,6 @@ export function readReadiness(sql: Sql, profile: "reader" | "service" = "reader"
           AND has_table_privilege('ostrom.decision_event', 'INSERT')
           AND has_table_privilege('ostrom.decision_follow_up_goal', 'INSERT')
           AND has_table_privilege('ostrom.capability_write_audit', 'INSERT')
-          AND has_sequence_privilege('ostrom.decision_event_id_seq', 'USAGE')
           AND has_table_privilege('ostrom.lane_inbox', 'INSERT')
           AND has_table_privilege('ostrom.lane_inbox', 'UPDATE')
           AND has_table_privilege('ostrom.lane_inbox_seq', 'INSERT')

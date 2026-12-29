@@ -285,7 +285,6 @@ test("standalone hosted PostgreSQL reader matches SQLite and exposes only authen
       partial_coverage, updated_at) ON ostrom.t3_host_state TO ${sql(serviceRole)}`;
     await sql`GRANT INSERT ON ostrom.lane_checkpoints, ostrom.decision, ostrom.decision_event,
       ostrom.decision_follow_up_goal, ostrom.capability_write_audit TO ${sql(serviceRole)}`;
-    await sql`GRANT USAGE ON SEQUENCE ostrom.decision_event_id_seq TO ${sql(serviceRole)}`;
     await sql`GRANT INSERT, UPDATE ON ostrom.lane_inbox, ostrom.lane_inbox_seq TO ${sql(serviceRole)}`;
     await sql`GRANT UPDATE (updated_at) ON ostrom.lane, ostrom.agent TO ${sql(serviceRole)}`;
     const serviceDsnPath = join(dir, "service.url");
@@ -657,12 +656,6 @@ test("standalone hosted PostgreSQL reader matches SQLite and exposes only authen
         } finally {
           await sql`GRANT ${sql.unsafe(privilege)} ON ostrom.${sql(table)} TO ${sql(serviceRole)}`;
         }
-      }
-      await sql`REVOKE USAGE ON SEQUENCE ostrom.decision_event_id_seq FROM ${sql(serviceRole)}`;
-      try {
-        assert.equal(await readiness(), 503, "decision_event sequence USAGE");
-      } finally {
-        await sql`GRANT USAGE ON SEQUENCE ostrom.decision_event_id_seq TO ${sql(serviceRole)}`;
       }
       assert.equal(await readiness(), 200);
       const payload = { kind: "status", summary: "Hosted checkpoint", ownerLine: "Example service accepted the update." };

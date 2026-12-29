@@ -23,9 +23,9 @@ authentication and a matching tenant on every request.
   fixture grants a dedicated service login the reader role, SELECT on the
   import binding, inbox, counters, owner history, roster metadata, goals, audit,
   decision outbox and pending waits, INSERT on checkpoints, decisions, decision
-  events, decision follow-up links and write audit, USAGE on the decision event
-  sequence, and INSERT and UPDATE on the inbox and counters. Column-level UPDATE
-  on `lane.updated_at` and `agent.updated_at` permits row locks.
+  events, decision follow-up links and write audit, and INSERT and UPDATE on
+  the inbox and counters. Column-level UPDATE on `lane.updated_at` and
+  `agent.updated_at` permits row locks.
 - The default `ostrom status` command uses
   `GET /v1/health/summary?compact=true` with a tenant-matched read token.
   It reads only `host_id`, `connection_state` and `last_reconciled_at`
