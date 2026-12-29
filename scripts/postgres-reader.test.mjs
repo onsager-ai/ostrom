@@ -731,7 +731,13 @@ test("standalone hosted PostgreSQL reader matches SQLite and exposes only authen
       assert.equal(created.requestedBy, "fixture-thread");
       assert.equal(created.followUpGoalId, goal.id);
       assert.equal(created.status, "pending");
+      assert.equal(new Date(created.createdAt).toISOString(), created.createdAt);
+      const [createdEvent] = await sql`SELECT actor, kind, created_at FROM ostrom.decision_event
+        WHERE decision_id = ${created.id}`;
+      assert.deepEqual(createdEvent, { actor: "fixture-thread", kind: "created", created_at: created.createdAt });
       await post(writer, { ...decisionInput, id: created.id }, 409, "/v1/decisions/self/create");
+      await post(writer, { ...decisionInput, title: " " }, 400, "/v1/decisions/self/create");
+      await post(writer, "{", 400, "/v1/decisions/self/create");
       await post(writer, { ...decisionInput, requestedBy: "spoofed" }, 403, "/v1/decisions/self/create");
       await post(writer, { ...decisionInput, laneSlug: "recipient" }, 403, "/v1/decisions/self/create");
       await post(writer, { ...decisionInput, callerThread: "spoofed" }, 403, "/v1/decisions/self/create");
@@ -749,9 +755,11 @@ test("standalone hosted PostgreSQL reader matches SQLite and exposes only authen
         WHERE capability_id = 'CAP-18' AND outcome = 'failed' ORDER BY id`;
       assert.deepEqual([...decisionFailures], [
         { outcome: "failed", error_code: "caller_identity_required" },
-        { outcome: "failed", error_code: "conflict" }, { outcome: "failed", error_code: "forbidden" },
+        { outcome: "failed", error_code: "conflict" },
+        { outcome: "failed", error_code: "invalid_request" }, { outcome: "failed", error_code: "invalid_request" },
         { outcome: "failed", error_code: "forbidden" }, { outcome: "failed", error_code: "forbidden" },
-        { outcome: "failed", error_code: "forbidden" }, { outcome: "failed", error_code: "invalid_request" },
+        { outcome: "failed", error_code: "forbidden" }, { outcome: "failed", error_code: "forbidden" },
+        { outcome: "failed", error_code: "invalid_request" },
         { outcome: "failed", error_code: "forbidden" },
       ]);
       service.child.kill("SIGTERM");
