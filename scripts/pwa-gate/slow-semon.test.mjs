@@ -48,6 +48,11 @@ test("Chromium keeps Home and Analytics Cost responsive through cold and expired
   const wallClock = Date.parse("2026-12-06T18:00:00Z");
   t.mock.timers.enable({ apis: ["Date"], now: wallClock });
   const store = PlatformStore.open(":memory:");
+  const lane = store.createLane({ slug: "ship", name: "Ship" });
+  for (const statement of ["Release the API", "Release the dashboard"]) {
+    store.setGoal({ laneId: lane.id, statement, metricName: "Releases", metricTarget: 1 });
+    store.completeGoal(lane.id, { metricCurrent: 1 });
+  }
   const { token, tokenFile } = semonFixtureToken(directory);
   const socketPath = join(directory, "api.sock");
   const originalTime = new Date(wallClock - 7 * 3_600_000).toISOString();
@@ -73,7 +78,28 @@ test("Chromium keeps Home and Analytics Cost responsive through cold and expired
     const report = semonSpendV2Fixture(replacement ? nextTime : observedTimes[range], {
       range, windowDay, tz: searchParams.get("tz"), granularity: searchParams.get("granularity"),
     });
-    if (range === "today") report.window.current.exact_usd = replacement ? 42 : 0;
+    if (range === "today") {
+      const usd = replacement ? 42 : 0;
+      Object.assign(report.window.current, {
+        exact_usd: usd, metered_exact_usd: usd, metered_exact_plus_proxy_usd: usd, exact_plus_proxy_usd: usd,
+        antigravity_list_usd: 0, unpriced_tokens: 0, unpriced_steps: 0,
+      });
+    }
+    if (range === "7d") {
+      // Selected window amounts from Semon's 7d-utc.json at 39cdef8016cdaa97b3424b1d7ef486c5c8749706.
+      Object.assign(report.window, { end: report.generated_at_utc });
+      Object.assign(report.window.current, {
+        exact_usd: 14, metered_exact_usd: 14, metered_exact_plus_proxy_usd: 42,
+        antigravity_list_usd: 14, exact_plus_proxy_usd: 56,
+        total_tokens: 2_000_828, priced_steps: 6, unpriced_steps: 2, unpriced_tokens: 32,
+        cache_unknown_steps: 2, cache_unknown_tokens: 2_000_000, cache_unknown_usd_range: [0.4, 16],
+        cache_estimated_steps: 2, cache_estimated_tokens: 2_000_000, cache_estimated_usd: 0.864221748509,
+        cache_range_only_steps: 0, cache_range_only_tokens: 0, usd_estimated: true,
+      });
+      Object.assign(report.window.buckets[0], {
+        exact_usd: 14, metered_exact_plus_proxy_usd: 42, antigravity_list_usd: 14, exact_plus_proxy_usd: 56,
+      });
+    }
     outgoing.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify(report));
     finished.set(range, (finished.get(range) ?? 0) + 1);
   });
@@ -156,7 +182,16 @@ test("Chromium keeps Home and Analytics Cost responsive through cold and expired
     }
     await loadBoth("cold", "spend unavailable", "Unavailable");
     await finishRefresh(1);
-    await loadBoth("warm", "$0.00", "$4.00");
+    await loadBoth("warm", "$0.00", "$14.00");
+    const weeklySpend = cost.page.locator('#analytics-cost [data-drill-target="spend"]');
+    assert.equal(await weeklySpend.locator(".kpi-val").innerText(), "$14.00");
+    assert.equal(await weeklySpend.locator(".kpi-foot").innerText(),
+      "Some usage not yet priced · Exact subtotal · $28.00 known-cache proxy · $0.86 estimated (cache split from backtest) · $14.00 plan list estimate");
+    const goalCost = cost.page.locator('#analytics-cost [data-drill-target="cost-per-goal"] .kpi-val');
+    assert.equal(await goalCost.innerText(), "$7.00");
+    const cacheDetails = cost.page.locator("#analytics-cost details.cache-estimate-details");
+    await cacheDetails.locator("summary").click();
+    assert.match(await cacheDetails.innerText(), /\$0\.40–\$16\.00 cache range.*2,000,000 of 2,000,000 cache-unknown tokens estimated/s);
     assert.equal(await cost.page.locator("#analytics-cost .data-health").count(), 0);
     for (const page of [home.page, cost.page]) {
       await assertStaleDetailButton(page);
@@ -169,7 +204,7 @@ test("Chromium keeps Home and Analytics Cost responsive through cold and expired
     const hits = chart.locator(".analytics-hit");
     await hits.nth(await hits.count() - 2).dispatchEvent("click");
     const priced = await inspection.innerText();
-    assert.match(priced, /\$4\.00/);
+    assert.match(priced, /\$14\.00/);
     assert.doesNotMatch(priced, /synced|as of/i);
     await hits.last().dispatchEvent("click");
     const unpriced = await inspection.innerText();
@@ -193,13 +228,13 @@ test("Chromium keeps Home and Analytics Cost responsive through cold and expired
     await healthPage.close();
     cacheOffset = 60_001;
     upstream = Promise.withResolvers();
-    await loadBoth("expired", "$0.00", "$4.00");
+    await loadBoth("expired", "$0.00", "$14.00");
     for (const page of [home.page, cost.page]) {
       await assertStaleDetailButton(page);
       assert.equal(await page.locator(".load-error").count(), 0);
     }
     await finishRefresh(2);
-    await loadBoth("refreshed", "$42.00", "$4.00");
+    await loadBoth("refreshed", "$42.00", "$14.00");
     assert.deepEqual(errors, []);
   } finally {
     upstream.resolve();

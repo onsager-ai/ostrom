@@ -5,7 +5,7 @@ import { liveDigestCostLines } from "./digest-cost-lines.ts";
 import { semonFixtureTime, semonSpendCacheEstimateFixture, semonSpendV2Fixture, semonSpendWindowFixture } from "./semon-api.fixture.ts";
 import { parseSemonSpendV2, type SemonSpendV2 } from "./semon-api.ts";
 import { aggregateLaneSpend, aggregateWindowLaneSpend, createScopeLaneMapper, type ScopeLaneMapper } from "./semon-spend-attribution.ts";
-import { liveAnalyticsCost, liveAnalyticsSpendDigest, liveSpendReader } from "./semon-spend-view.ts";
+import { liveAnalyticsCost, liveAnalyticsSpendDigest, liveSpendReader, projectFactorySpend } from "./semon-spend-view.ts";
 import { PlatformStore } from "./store.ts";
 
 type Scope = Parameters<ScopeLaneMapper>[0];
@@ -143,6 +143,243 @@ test("harness routes count cache-unknown calls once and retain unnamed model usa
   assert.equal(cost.completeDelta.priorMergedPrs, null);
   assert.equal(cost.completeDelta.priorCostPerGoalDone, null);
   assert.equal(cost.completeDelta.priorCostPerMergedPr, null);
+});
+
+test("Today shows selected-window exact spend, classified estimates, and partial pricing", (t) => {
+  const store = PlatformStore.open(":memory:");
+  t.after(() => store.close());
+  for (const slug of ["active", "quiet", "range", "unknown"]) store.createLane({ slug, name: slug });
+  const metrics = store.readFactoryMetricsForRange({ range: "today", tz: "Asia/Shanghai" }, semonFixtureTime);
+  const raw = semonSpendV2Fixture(semonFixtureTime, { range: "today", tz: metrics.timeZone, todayUsd: 100 });
+  const { window } = raw;
+  const empty = {
+    exact_usd: 0, metered_exact_usd: 0, metered_exact_plus_proxy_usd: 0, exact_plus_proxy_usd: 0, antigravity_list_usd: 0,
+    total_tokens: 0, priced_steps: 0, unpriced_tokens: 0, unpriced_steps: 0, cache_unknown_tokens: 0, cache_unknown_steps: 0,
+  };
+  const exact = { ...empty, exact_usd: 4, metered_exact_usd: 4, metered_exact_plus_proxy_usd: 4, total_tokens: 10, priced_steps: 1 };
+  const proxy = { ...exact, metered_exact_plus_proxy_usd: 6, exact_plus_proxy_usd: 6 };
+  const range = { ...empty, cache_unknown_steps: 1, cache_unknown_tokens: 8, total_tokens: 8,
+    cache_unknown_usd_range: [1, 3], usd_est: null };
+  const unknown = { ...empty, unpriced_steps: 1, usd_est: null };
+  const rawScope = window.by_scope[0]!;
+  const rawModel = window.by_harness_model[0]!;
+  const mixed = { ...proxy, cache_unknown_steps: 1, cache_unknown_tokens: 8, cache_unknown_usd_range: [1, 3],
+    total_tokens: 18, usd_est: 6 };
+  const modelRows = [
+    { ...rawModel, ...unknown, harness: "claude", unpriced_steps: 0, unpriced_tokens: 1, total_tokens: 1 },
+    { ...rawModel, ...empty, harness: "antigravity", antigravity_list_usd: 5, total_tokens: 20, prior_exact_usd: 0 },
+  ];
+  const view = (report: SemonSpendV2 | null) => liveAnalyticsCost(store, { today: report, requested: report }, metrics, null).todayBreakdown;
+  assert.equal(view(null), null);
+
+  const reportFor = (combined: boolean) => parseSemonSpendV2({ ...raw, window: { ...window,
+    current: { ...mixed, unpriced_steps: 1, antigravity_list_usd: 5, total_tokens: 38,
+      // This historical estimate is independent of the producer's known-cache proxy.
+      cache_estimated_usd: 9, cache_estimated_tokens: 8, cache_estimated_steps: 1,
+      cache_range_only_tokens: 0, cache_range_only_steps: 0 },
+    prior_comparable: exact,
+    by_scope: [
+      { ...rawScope, ...proxy, lane: "active" },
+      { ...rawScope, ...empty, usd_est: null, lane: "quiet" },
+      { ...rawScope, ...range, lane: "range", prior_exact_usd: 0 },
+      { ...rawScope, ...unknown, lane: "unknown" },
+    ],
+    by_harness_model: [...(combined
+      ? [{ ...rawModel, ...mixed, cache_unknown: true }]
+      : [{ ...rawModel, ...proxy, usd_est: 6 },
+        { ...rawModel, ...range, cache_unknown_usd_range: undefined, usd_range: [1, 3], cache_unknown: true }]),
+    ...modelRows],
+  } });
+  for (const combined of [false, true]) {
+    const report = reportFor(combined);
+    assert.equal(report.window.current.metered_exact_plus_proxy_usd, 6);
+    assert.equal(report.window.current.cache_estimated_usd, 9);
+    const cost = view(report);
+    assert(cost);
+    assert.deepEqual(cost.total, {
+      exactUsd: 4, knownCacheProxyUsd: 2, cacheEstimatedUsd: 9, cacheUnknownRange: [1, 3], antigravityListUsd: 5, partial: true,
+    });
+    assert.equal(cost.priorExactUsd, null);
+    assert.deepEqual(cost.byLane.map(({ lane, exactUsd, partial, cacheUnknownRange }) => [lane, exactUsd, partial, cacheUnknownRange]), [
+      ["active", 4, false, null], ["range", null, true, [1, 3]], ["unknown", null, true, null], ["quiet", 0, false, null],
+    ]);
+    assert.deepEqual(cost.byModel.map(({ harness, model, exactUsd, knownCacheProxyUsd, partial, antigravityListUsd }) =>
+      [harness, model, exactUsd, knownCacheProxyUsd, partial, antigravityListUsd]), [
+      ["codex", "example-model", 4, 2, true, 0], ["claude", "example-model", null, 0, true, 0],
+      ["antigravity", "example-model", null, 0, false, 5],
+    ]);
+    assert.deepEqual(cost.byModel[0]?.cacheUnknownRange, [1, 3]);
+  }
+
+  const report = reportFor(true);
+
+  report.window.current = { ...report.window.prior_comparable, ...empty, cache_unknown_usd_range: null };
+  assert.equal(view(report)?.total.exactUsd, 0);
+  assert.equal(view(report)?.priorExactUsd, 4);
+  report.window.prior_comparable.cache_unknown_steps = 1;
+  assert.equal(view(report)?.priorExactUsd, null);
+  report.window.prior_comparable.cache_unknown_steps = undefined;
+  assert.equal(view(report)?.priorExactUsd, null);
+  const nativeZero = { ...report.window.current, total_tokens: 10, priced_steps: 1 };
+  report.window.current = nativeZero;
+  assert.equal(view(report)?.total.exactUsd, 0);
+  assert.equal(view(report)?.priorExactUsd, null);
+  report.window.prior_comparable = { ...nativeZero, priced_steps: 0 };
+  assert.equal(view(report)?.priorExactUsd, null);
+  report.window.prior_comparable = nativeZero;
+  assert.equal(view(report)?.priorExactUsd, 0);
+  report.window.tz = "UTC";
+  assert.equal(view(report), null);
+});
+
+test("Factory week spend components use the selected calendar window and cutoff", (t) => {
+  const store = PlatformStore.open(":memory:");
+  t.after(() => store.close());
+  const now = semonFixtureTime;
+  const raw = semonSpendV2Fixture(now, { range: "7d", tz: "Asia/Shanghai" });
+  const today = parseSemonSpendV2(semonSpendV2Fixture(now, { range: "today" }));
+  const metrics = store.readFactoryMetricsForRange({ range: "7d", tz: "Asia/Shanghai" }, now);
+  const spend = (window: unknown, target = metrics) => projectFactorySpend(target, {
+    today, requested: window === null ? null : parseSemonSpendV2({ ...raw, window }),
+  }).spend;
+  const legacy = spend(raw.window);
+  assert.deepEqual([legacy.pricedUsd, legacy.knownCacheProxyUsd, legacy.antigravityListUsd], [4, 1, 2]);
+  const noPrice = spend({ ...raw.window, current: {
+    ...raw.window.current, exact_usd: 0, metered_exact_usd: 0, metered_exact_plus_proxy_usd: 0,
+    exact_plus_proxy_usd: 0, antigravity_list_usd: 0, priced_steps: 0,
+  } });
+  assert.deepEqual([noPrice.pricedUsd, noPrice.knownCacheProxyUsd, noPrice.antigravityListUsd], [null, 0, 0]);
+  for (const window of [null, { ...raw.window, range: "today" }, { ...raw.window, tz: "UTC" },
+    { ...raw.window, to_date: "2026-12-03" }, { ...raw.window, end: "2026-12-04T11:00:00Z" }]) {
+    const result = spend(window);
+    assert.equal(result.knownCacheProxyUsd, undefined);
+    assert.equal(result.antigravityListUsd, undefined);
+  }
+  const custom = store.readFactoryMetricsForRange({ from: "2026-12-02T12:00:00Z", to: now, tz: "Asia/Shanghai" }, now);
+  assert.equal(spend(raw.window, custom).knownCacheProxyUsd, undefined);
+});
+
+test("Today leaves zero hours without pricing coverage missing in a fractional-offset zone", (t) => {
+  const store = PlatformStore.open(":memory:");
+  t.after(() => store.close());
+  const tz = "Asia/Kolkata";
+  const metrics = store.readFactoryMetricsForRange({ range: "today", tz }, semonFixtureTime);
+  const raw = semonSpendV2Fixture(semonFixtureTime, { range: "today", granularity: "hour", tz: metrics.timeZone });
+  const point = { ...raw.window.buckets[1]!, total_tokens: 0 };
+  const covered = { ...raw.totals.today, exact_usd: 0, metered_exact_usd: 0, metered_exact_plus_proxy_usd: 0,
+    antigravity_list_usd: 0, exact_plus_proxy_usd: 0, priced_steps: 1, unpriced_steps: 0 };
+  const current = { ...covered, exact_usd: 4, metered_exact_usd: 4, metered_exact_plus_proxy_usd: 4,
+    exact_plus_proxy_usd: 4, total_tokens: 20, priced_steps: 2 };
+  const report = parseSemonSpendV2({ ...raw, window: { ...raw.window, current, buckets: [
+    { ...point, bucket: "2026-12-04T15:00+05:30", partial: false },
+    { ...point, bucket: "2026-12-04T16:00+05:30", total_tokens: 10, partial: false },
+    { ...raw.window.buckets[0]!, bucket: "2026-12-04T17:00+05:30", partial: true },
+  ] }, buckets: { ...raw.buckets, hourly_48h: [
+    { ...covered, bucket: "2026-12-04T09", total_tokens: 0, priced_steps: 0 },
+    { ...covered, bucket: "2026-12-04T10", total_tokens: 10 },
+  ] } });
+  const { series } = projectFactorySpend(metrics, { today: report, requested: report });
+  const pointFor = (hour: string) => {
+    const row = series.find(({ bucket }) => bucket === `2026-12-04T${hour}`);
+    assert(row);
+    return [row.pricedUsd, row.pricedSteps, row.unpricedSteps, row.spendObservedAt];
+  };
+  assert.deepEqual(pointFor("08"), [null, null, null, null]);
+  assert.deepEqual(pointFor("09"), [null, null, null, null]);
+  assert.deepEqual(pointFor("10"), [null, null, null, null]);
+  assert.deepEqual(pointFor("11"), [4, null, null, semonFixtureTime]);
+  assert.deepEqual(series.find(({ pricedUsd }) => pricedUsd === 4)?.spendInterval,
+    { from: "2026-12-04T11:30:00.000Z", to: "2026-12-04T12:30:00.000Z" });
+});
+
+test("Today verifies the zone offset and keeps the actual start of a DST-shortened hour", (t) => {
+  const store = PlatformStore.open(":memory:");
+  t.after(() => store.close());
+  const now = "2026-10-03T16:15:00Z";
+  const tz = "Australia/Lord_Howe";
+  const metrics = store.readFactoryMetricsForRange({ range: "today", tz }, now);
+  const raw = semonSpendV2Fixture(now, { range: "today", granularity: "hour", tz: metrics.timeZone, windowDay: "2026-10-04" });
+  const amount = raw.window.buckets[0]!;
+  const report = parseSemonSpendV2({ ...raw, window: { ...raw.window, buckets: [
+    { ...amount, bucket: "2026-10-04T02:00+11:00" },
+    { ...amount, bucket: "2026-10-04T01:00+11:00" },
+  ] } });
+  const { series } = projectFactorySpend(metrics, { today: report, requested: report });
+  const points = series.filter(({ pricedUsd }) => pricedUsd !== null);
+  assert.equal(points.length, 1);
+  assert.equal(points[0]?.pricedUsd, 4);
+  assert.deepEqual(points[0]?.spendInterval, { from: "2026-10-03T15:30:00.000Z", to: "2026-10-03T16:00:00.000Z" });
+});
+
+test("Today leaves plan-only spend and unit costs unavailable", (t) => {
+  const now = "2026-12-04T12:30:00Z";
+  const store = PlatformStore.open(":memory:", { now: () => now });
+  t.after(() => store.close());
+  store.upsertGitHubMergedPrs([{ repository: "org/plan", number: 1, mergedAt: "2026-12-04T11:15:00Z" }]);
+  const metrics = store.readFactoryMetricsForRange({ range: "today" }, now, undefined, false);
+  const raw = semonSpendV2Fixture(now, { range: "today", granularity: "hour" });
+  const catalog = { ...raw.window.current, exact_usd: 0, metered_exact_usd: 0, metered_exact_plus_proxy_usd: 0,
+    exact_plus_proxy_usd: 3, antigravity_list_usd: 2, total_tokens: 10, priced_steps: 0, unpriced_steps: 0, unpriced_tokens: 0 };
+  const empty = { ...catalog, exact_plus_proxy_usd: 0, antigravity_list_usd: 0, total_tokens: 0 };
+  const report = parseSemonSpendV2({ ...raw, billing_headline: { ...raw.billing_headline,
+    subscription_list_equivalent: [{ route: "antigravity", label: "Antigravity", kind: "point",
+      today_usd: 3, prev_7d_daily_avg_usd: null }],
+  }, window: { ...raw.window, current: catalog, buckets: [
+    { ...empty, bucket: "2026-12-04T10:00Z", partial: false },
+    { ...catalog, bucket: "2026-12-04T11:00Z", partial: false },
+  ] }, buckets: { ...raw.buckets, hourly_48h: [
+    { ...empty, bucket: "2026-12-04T10" }, { ...catalog, bucket: "2026-12-04T11" },
+  ] } });
+  const bundle = { today: report, requested: report };
+  const { series, spend } = projectFactorySpend(metrics, bundle);
+  assert.equal(series.find(({ bucket }) => bucket.endsWith("T10"))?.pricedUsd, 0);
+  const plan = series.find(({ bucket }) => bucket.endsWith("T11"));
+  assert.equal(plan?.mergedPrs, 1);
+  assert.equal(plan?.pricedSteps, 0);
+  assert.equal(plan?.pricedUsd, null);
+  assert.equal(plan?.costPerMergedPr, null);
+  assert.equal(spend.pricedUsd, null);
+  assert.equal(spend.costPerMergedPr, null);
+  const cost = liveAnalyticsCost(store, bundle, metrics, null);
+  assert.deepEqual(cost.todayBreakdown?.total, { exactUsd: null, knownCacheProxyUsd: 0, cacheUnknownRange: null,
+    antigravityListUsd: 2, partial: false });
+  assert.equal(cost.todayCompare.currentUsd, null);
+});
+
+test("Today omits history-only models and uses classified Carbon fallback only at model scope", (t) => {
+  const store = PlatformStore.open(":memory:");
+  t.after(() => store.close());
+  const metrics = store.readFactoryMetricsForRange({ range: "today", tz: "UTC" }, semonFixtureTime);
+  const raw = semonSpendV2Fixture(semonFixtureTime, { range: "today" });
+  const empty = { ...raw.window.by_harness_model[0]!, exact_usd: 0, metered_exact_usd: 0,
+    metered_exact_plus_proxy_usd: 0, exact_plus_proxy_usd: 0, antigravity_list_usd: 0, usd_est: null,
+    priced_steps: 0, unpriced_steps: 0, total_tokens: 0, unpriced_tokens: 0 };
+  const report = parseSemonSpendV2({ ...raw, window: { ...raw.window, by_harness_model: [
+    ...Array.from({ length: 11 }, (_, index) => ({ ...empty, model: `historic-${index}`, prior_exact_usd: 5 })),
+    { ...empty, model: "observed-zero", total_tokens: 10, priced_steps: 1 },
+    { ...empty, model: "unpriced", total_tokens: 100, unpriced_tokens: 100, unpriced_steps: 1 },
+    { ...empty, harness: "antigravity", model: "gemini-4-carbon", total_tokens: 10, usd_est: 0.0000804 },
+    { ...empty, harness: "antigravity", model: "gemini-4-carbon-mixed", total_tokens: 30, priced_steps: 1,
+      antigravity_list_usd: 2, exact_plus_proxy_usd: 2, usd_est: 7 },
+  ] } });
+  const breakdown = () => liveAnalyticsCost(store, { today: report, requested: report }, metrics, null).todayBreakdown;
+  const before = breakdown();
+  assert(before);
+  assert.deepEqual(before.byModel.map(({ model, exactUsd, antigravityListUsd, partial }) => [model, exactUsd, antigravityListUsd, partial]), [
+    ["unpriced", null, 0, true], ["gemini-4-carbon-mixed", null, 2, false],
+    ["gemini-4-carbon", null, 0, false], ["observed-zero", 0, 0, false],
+  ]);
+  report.billing_headline.subscription_list_equivalent.push({
+    kind: "point", route: "antigravity", label: "Antigravity", today_usd: 7.0000804, prev_7d_daily_avg_usd: null,
+  });
+  const after = breakdown();
+  assert(after);
+  for (const [model, antigravityListUsd] of [["gemini-4-carbon", 0.0000804], ["gemini-4-carbon-mixed", 7]] as const) {
+    assert.deepEqual(after.byModel.find((row) => row.model === model), { harness: "antigravity", model,
+      exactUsd: null, knownCacheProxyUsd: 0, antigravityListUsd, cacheUnknownRange: null, partial: false });
+  }
+  assert.deepEqual(after.total, before.total);
+  assert.deepEqual(after.byLane, before.byLane);
 });
 
 test("live lane spend sums scopes, preserves unassigned spend, and records zero for quiet lanes", (t) => {

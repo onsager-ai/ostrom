@@ -2,6 +2,7 @@ import type { CapabilityId } from "./capabilities.ts";
 import type { DispatchFields, HandbackFields, ReviewFields } from "../pilot/wire.ts";
 import type { SourceFreshness } from "./freshness.ts";
 import type { DatedQualityAudit } from "./quality-audits.ts";
+import type { SemonCacheEstimate } from "./semon-api.ts";
 import type { SemonBillingHeadline, SemonQuotaHeadroom } from "./spend-digest-cost.ts";
 
 export const decisionAuthorities = ["owner", "chief_pm"] as const;
@@ -752,7 +753,13 @@ export interface CalendarZone {
 }
 
 export type FactorySpendBucket = Pick<FactoryBucket, "bucket" | "label" | "pricedUsd" | "pricedSteps" | "unpricedSteps"
-  | "spendObservedAt" | "completedGoals" | "mergedPrs" | "costPerGoalDone" | "costPerMergedPr"> & { partial: boolean };
+  | "spendObservedAt" | "costPerGoalDone" | "costPerMergedPr"> & {
+    completedGoals: number | null;
+    mergedPrs: number | null;
+    partial: boolean;
+    /** Selected spend interval when it differs from the UTC activity bucket. */
+    spendInterval?: { from: string; to: string };
+  };
 
 export interface FactoryRangeMetrics extends CalendarZone {
   range: typeof factoryRanges[number] | "custom";
@@ -770,11 +777,12 @@ export interface FactoryRangeMetrics extends CalendarZone {
   todayPricedUsd: number | null;
   todayTimeZone: string;
   todaySpendDate: string;
-  /** Separate UTC buckets when hourly spend cannot reconstruct the delivery days. */
+  /** Separate spend buckets for UTC daily fallback or multiple intervals in one UTC activity hour. */
   spendSeries?: FactorySpendBucket[];
   spend: { rollupPaused: boolean; observedAt: string | null; todayObservedAt: string | null; pricedUsd: number | null; pricedSteps: number; unpricedSteps: number; unpricedShare: number | null;
     stale?: boolean; todayStale?: boolean;
     estimatedUsd?: number; usdEstimated?: boolean;
+    knownCacheProxyUsd?: number; antigravityListUsd?: number;
     completedGoals?: number; mergedPrs?: number;
     goalCostWindowUnverified?: boolean;
     prCostWindowUnverified?: boolean;
@@ -795,12 +803,13 @@ export interface FactoryRangeMetrics extends CalendarZone {
   ciVerifiedMergeRate: Omit<FactoryMetrics["ciVerifiedMergeRate"], "windowDays"> & { windowDays: number };
 }
 
-export type FactorySeriesBucket = FactoryBucket & { partial: boolean };
+export type FactorySeriesBucket = FactoryBucket & Pick<FactorySpendBucket, "partial" | "spendInterval">;
 export type FactoryResponse = FactoryRangeMetrics & { sourceFreshness: SourceFreshness[] };
 
 export interface AnalyticsSpendDigest {
   dateUtc: string;
   generatedAtUtc: string;
+  cacheEstimation?: { today: AnalyticsCacheEstimate; prev_7d: AnalyticsCacheEstimate };
   billingHeadline?: SemonBillingHeadline | null;
   quotaHeadroom?: SemonQuotaHeadroom;
   eodProjection: {
@@ -823,6 +832,16 @@ export interface AnalyticsSpendDigest {
   byModel: { harness: string; model: string; todayUsd: number | null; prev7dDailyAvgUsd: number | null }[];
   byRoute: { route: string; access: string; calls: number; todayUsd: number | null }[];
   antigravityQuota: { quotaPct: number | null; limitHits24h: number | null; nextWeeklyResetUtc: string | null } | null;
+}
+
+export interface AnalyticsCacheEstimate {
+  usd: number | null;
+  range: [number, number] | null;
+  estimatedTokens: number | null;
+  unknownTokens: number | null;
+  estimatedSteps: number | null;
+  unknownSteps: number | null;
+  cohorts: SemonCacheEstimate[];
 }
 
 export interface AnalyticsCacheEstimateSource {
@@ -914,6 +933,23 @@ export interface AnalyticsCostWindowBreakdown {
   byRoute: AnalyticsWindowRouteSpend[];
 }
 
+export interface AnalyticsTodaySpend {
+  exactUsd: number | null;
+  knownCacheProxyUsd: number;
+  cacheEstimatedUsd?: number | null;
+  cacheUnknownRange: [number, number] | null;
+  antigravityListUsd: number;
+  partial: boolean;
+}
+
+export interface AnalyticsTodaySpendBreakdown {
+  total: AnalyticsTodaySpend;
+  priorExactUsd: number | null;
+  byLane: (AnalyticsTodaySpend & { lane: string })[];
+  byModel: (AnalyticsTodaySpend & { harness: string; model: string })[];
+  byRoute?: AnalyticsSpendDigest["byRoute"];
+}
+
 export interface FeedbackLoopStats {
   sampleCount: number;
   medianMinutes: number | null;
@@ -971,6 +1007,8 @@ export interface AnalyticsSummary extends Pick<FactoryRangeMetrics, "range" | "f
   };
   cost: {
     digest: AnalyticsSpendDigest | null;
+    cacheEstimate?: AnalyticsCacheEstimate | null;
+    todayBreakdown?: AnalyticsTodaySpendBreakdown | null;
     unpriced?: AnalyticsCostUnpriced | null;
     todayUnpriced?: AnalyticsCostUnpriced | null;
     windowBreakdown?: AnalyticsCostWindowBreakdown | null;

@@ -191,7 +191,8 @@ function readHealthSignals(store: PlatformStore, { now, liveSpend, hostMetrics }
         gap: heldProxyGap,
       },
       pricingCoverage: pricing ? {
-        pricedPct: pricing.priced_pct, exactPct: pricing.exact_pct, proxyPct: pricing.proxy_pct,
+        pricedPct: Math.max(0, pricing.priced_pct - (pricing.cache_estimated_pct ?? 0)),
+        exactPct: pricing.exact_pct, proxyPct: pricing.proxy_pct,
         rangePct: pricing.range_pct, unpricedPct: pricing.unpriced_pct,
       } : null,
     },

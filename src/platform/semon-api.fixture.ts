@@ -139,6 +139,32 @@ export function semonSpendV2Fixture(generated = semonFixtureTime, {
   };
 }
 
+export function semonSpendCacheCohortFixture() {
+  const report = semonSpendV2Fixture("2026-12-03T01:30:00.000Z", { range: "today", granularity: "hour" });
+  // Cache fields from docs/reference/fixtures/spend-v2/today-utc.json at Semon 9dc65f14.
+  const cache = {
+    cache_estimated_steps: 1, cache_estimated_tokens: 1_000_000, cache_estimated_usd: 0.432110874255,
+    cache_range_only_steps: 0, cache_range_only_tokens: 0, cache_unknown_steps: 1, cache_unknown_tokens: 1_000_000,
+    cache_unknown_usd_range: [0.2, 8], usd_estimated: true,
+  };
+  const cohort = {
+    ...cache, harness: "claude", model: "claude-opus-5-5", donor_model: "claude-opus-5-5", basis: "direct_model",
+    method: "token_weighted_known_split", training_start_utc: "2026-12-02", training_end_utc_exclusive: "2026-12-09",
+    historical_error: { kind: "guarded_backtest_aggregate_error", absolute_pct: 20.7, observed_signed_pct: 20.7,
+      test_start_utc: "2026-12-02", test_end_utc_exclusive: "2026-12-06" },
+  };
+  const { today_usd_midpoint: _today, prev_7d_daily_usd_midpoint: _prior, ...kiroRange } = report.digest.kiro_range;
+  return { ...report, digest: { ...report.digest, kiro_range: kiroRange },
+    totals: { ...report.totals, today: { ...report.totals.today, ...cache },
+      prev_7d: { ...report.totals["7d"], ...cache, daily_avg: { cache_estimated_usd: cache.cache_estimated_usd / 7 } } },
+    window: { ...report.window, cache_estimation: [cohort], current: { ...report.window.current, ...cache } },
+    pricing_coverage: {
+      today: { ...report.pricing_coverage.today, cache_estimated_pct: 99.95861713250714, cache_estimation: [cohort] },
+      prev_7d: { ...report.pricing_coverage.prev_7d, cache_estimation: [cohort] },
+    },
+  };
+}
+
 export function semonSpendWindowFixture(...args: Parameters<typeof semonSpendV2Fixture>) {
   const report = semonSpendV2Fixture(...args);
   const { window } = report;
@@ -207,7 +233,8 @@ export function semonSpendCacheEstimateFixture(...args: Parameters<typeof semonS
       ...report.buckets,
       hourly_48h: [{
         ...report.buckets.hourly_48h[0]!, bucket: `${offsetDay(window.to_date, -1)}T00`,
-        exact_usd: 0, priced_steps: 0, unpriced_steps: 1, cache_estimated_usd: 2,
+        exact_usd: 0, metered_exact_usd: 0, metered_exact_plus_proxy_usd: 0, exact_plus_proxy_usd: 0,
+        priced_steps: 0, unpriced_steps: 1, cache_estimated_usd: 2,
       }],
     },
     window: {
