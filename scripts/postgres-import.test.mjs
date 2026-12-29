@@ -686,6 +686,12 @@ test("imports verified rows into a disposable PostgreSQL shadow", { skip: !dsn }
       FROM ostrom.goal_audit_log`;
     assert.deepEqual(goalAudit, { id: String(bigId), lane_id: "lane-id", goal_id: "goal", action: "set",
       caller_thread: "fixture-thread", detail_json: payload, created_at: sqliteTime });
+    // Failed inserts can consume sequence values. Check the first allocation before testing rejections.
+    const [completed] = await sql`INSERT INTO ostrom.goal_audit_log
+      (lane_id, goal_id, action, caller_thread, detail_json, created_at)
+      VALUES ('lane-id', 'goal', 'complete', 'fixture-thread', '{}', ${sqliteTime})
+      RETURNING id::text AS id`;
+    assert.equal(completed.id, String(bigId + 14n));
     await assert.rejects(sql`UPDATE ostrom.goal_audit_log SET caller_thread = 'changed'`, /append-only/);
     await assert.rejects(sql`DELETE FROM ostrom.goal_audit_log`, /append-only/);
     await assert.rejects(sql`TRUNCATE ostrom.goal_audit_log`, /append-only/);
@@ -794,11 +800,6 @@ test("imports verified rows into a disposable PostgreSQL shadow", { skip: !dsn }
       RETURNING id::text AS id
     `;
     assert.equal(audit.id, String(bigId + 12n));
-    const [goalAudit] = await sql`INSERT INTO ostrom.goal_audit_log
-      (lane_id, goal_id, action, caller_thread, detail_json, created_at)
-      VALUES ('lane-id', 'goal', 'complete', 'fixture-thread', '{}', ${sqliteTime})
-      RETURNING id::text AS id`;
-    assert.equal(goalAudit.id, String(bigId + 14n));
   });
 
   await t.test("reads PostgreSQL health counters and formats the same metrics as SQLite", async () => {

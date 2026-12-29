@@ -199,9 +199,10 @@ node scripts/migrate-postgres-inbox.mjs --current-state --dsn-file private/impor
 
 The command requires a manifest-bound shadow and refuses to replace an
 existing application schema. It preserves the checksum in `ostrom.import_source`. One transaction
-loads 25 application tables, including both write audits, goal audit history and T3 state, plus the
-source migration history in `platform_schema_version`. Rebuild older rehearsal
-databases from a verified snapshot if they lack either history. The reader
+loads 25 tables, including the operator, capability and goal audit logs,
+T3 state and source migration history in `platform_schema_version`. Rebuild
+older rehearsal databases from a verified snapshot if they lack any of these
+histories or the retained SQLite sequence positions. The reader
 checks the imported version independently of the temporary shadow.
 
 Before starting the v62 reader or service, upgrade existing application schemas
@@ -215,9 +216,10 @@ from the snapshot.
 
 The hosted recovery test dumps the application schema with `pg_dump` and
 restores it to a fresh database in the same disposable cluster. It compares
-all 25 tables and six sequence positions. The restricted reader must return
-the same current state and readiness while direct access to the write audit
-and the four T3 tables remains denied. A restore to another cluster also requires recreating roles
+all 25 imported tables, the manifest binding and six sequence positions.
+The restricted reader must return the same current state and readiness while
+direct access to the capability and goal audit logs and the four T3 tables
+remains denied. A restore to another cluster also requires recreating roles
 and verifying access there.
 
 Run the comparison again with the same snapshot and instant, using a reader
