@@ -73,12 +73,13 @@ authentication and a matching tenant on every request.
   lacks SQLite row numbers. The separate dashboard detail and measured-goal
   endpoints remain unavailable.
 - `POST /v1/decisions/self/create` creates a pending decision for the active
-  registered owner of the token's bound lane. The service derives the lane and
-  requester from the locked owner record, rejects body-supplied identity or
-  cross-lane follow-up goals, and returns the same decision object as the
-  existing route. Duplicate IDs return 409. Its row, creation event, optional
-  follow-up link and success audit commit together; rejected requests get a
-  failure audit after rollback. The reader and shadow profiles deny this write.
+  registered owner of the token's bound lane. The service checks any supplied
+  lane or thread against the locked owner record. The requester defaults to
+  the owner thread and can also be the matching lane slug. Follow-up goals
+  must belong to that lane. Duplicate IDs return 409. The decision, creation
+  event, optional follow-up link and success audit commit together. The service
+  records a separate failure audit after rollback when storage is available.
+  The reader and shadow profiles deny this write.
 - Checkpoint creation, decision creation, message send and acknowledgement require a
   tenant-matched lane-write token bound to a lane. A host token plus a
   caller-supplied thread does not authorize a write. PostgreSQL holds
