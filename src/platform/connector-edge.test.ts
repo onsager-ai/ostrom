@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { randomUUID, verify } from "node:crypto";
-import { mkdtempSync, rmSync, statSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, statSync, unlinkSync, writeFileSync } from "node:fs";
 import { request as httpRequest } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -101,12 +101,12 @@ test("the nonce cache bounds each scope and restores capacity after expiry", () 
 
 const jsonHeaders = { "Content-Type": "application/json" };
 
-async function fixture(t: TestContext, allowedHosts: readonly string[] = []) {
+async function fixture(t: TestContext, allowedHosts: readonly string[] = [], env = process.env) {
   let clock = epoch;
   const keys = generateEd25519Keypair();
   const store = PlatformStore.open(":memory:", { now: () => new Date(clock) });
   const hub = new ConnectorHub(store, keys, () => clock);
-  const server = await startConnectorEdgeServer({ host: "127.0.0.1", port: 0, store, hub, allowedHosts, heartbeatMs: 20 });
+  const server = await startConnectorEdgeServer({ host: "127.0.0.1", port: 0, store, hub, allowedHosts, heartbeatMs: 20, env });
   t.after(async () => {
     await server.close();
     store.close();
@@ -370,7 +370,12 @@ test("an authenticated host can use 320 distinct nonces in the same second", asy
 });
 
 test("SSE routes signed instructions without owner credentials and rejects replay, late results and revoked hosts", async (t) => {
-  const f = await fixture(t);
+  const root = mkdtempSync(join(tmpdir(), "ostrom-connector-maintenance-"));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const directory = join(root, "ostrom");
+  mkdirSync(directory, { mode: 0o700 });
+  const marker = join(directory, "maintenance");
+  const f = await fixture(t, [], { XDG_STATE_HOME: root });
   const key = generateEd25519Keypair();
   const credential = await f.approve(await f.start(key), key);
   const { hostId } = credential;
@@ -404,6 +409,14 @@ test("SSE routes signed instructions without owner credentials and rejects repla
   assert.equal(Date.parse(reading.expiresAt) - Date.parse(reading.issuedAt), CONNECTOR_INSTRUCTION_TTL_MS);
   const projects = [{ id: "project-alpha", title: "Project alpha" }];
   const readResult = { instructionId: reading.instructionId, ok: true, result: projects };
+  writeFileSync(marker, "", { mode: 0o600 });
+  const refusal = await f.signedRequest("/results", key, readResult, credential);
+  assert.equal(refusal.status, 503);
+  assert.equal(refusal.headers.get("cache-control"), "no-store");
+  await refusal.text();
+  assert.deepEqual(f.hub.drainCounts(), { streams: 1, pendingInstructions: 1, handoffs: 0 });
+  assert.equal(await stream.next(), ": ping");
+  unlinkSync(marker);
   await json(await f.signedRequest("/results", key, readResult, credential), 200);
   assert.deepEqual((await read).body, { projects });
   await json(await f.signedRequest("/results", key, readResult, credential), 404);

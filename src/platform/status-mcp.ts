@@ -1,10 +1,10 @@
 import { once } from "node:events";
-import { createServer } from "node:http";
 import type { IncomingMessage, ServerResponse } from "node:http";
 
 import { decisionAuditMismatch, PlatformApiError } from "./api.ts";
 import { mcpToolDefinitions } from "./capabilities.ts";
 import { isDigestWindow } from "./digest.ts";
+import { createMaintenanceServer } from "./maintenance.ts";
 import { createStatusOAuth, statusPublicOrigin } from "./status-mcp-oauth.ts";
 import { createStatusReader } from "./status-mcp-sanitize.ts";
 
@@ -136,8 +136,8 @@ async function handleRpc(value: unknown, response: ServerResponse, reader: Retur
   }
 }
 
-export async function startStatusMcp({ publicUrl, socketPath, stateDir, port = 0, redirectAllowlist }: {
-  publicUrl: string; socketPath: string; stateDir: string; port?: number; redirectAllowlist?: readonly string[];
+export async function startStatusMcp({ publicUrl, socketPath, stateDir, port = 0, redirectAllowlist, env = process.env }: {
+  publicUrl: string; socketPath: string; stateDir: string; port?: number; redirectAllowlist?: readonly string[]; env?: NodeJS.ProcessEnv;
 }) {
   const origin = statusPublicOrigin(publicUrl);
   const oauth = createStatusOAuth(origin, stateDir, redirectAllowlist);
@@ -232,18 +232,22 @@ export async function startStatusMcp({ publicUrl, socketPath, stateDir, port = 0
     }
   }
 
-  const server = createServer({ requestTimeout: 15_000 }, (request, response) => {
-    void handle(request, response).catch((error: unknown) => {
+  const server = createMaintenanceServer({
+    surface: "status-mcp", env, http: { requestTimeout: 15_000 },
+    onConnect: (request, socket) => {
+      socket.end(request.url === "/mcp"
+        ? "HTTP/1.1 405 Method Not Allowed\r\nAllow: POST\r\nCache-Control: no-store\r\nReferrer-Policy: no-referrer\r\nX-Content-Type-Options: nosniff\r\nConnection: close\r\nContent-Length: 0\r\n\r\n"
+        : "HTTP/1.1 404 Not Found\r\nConnection: close\r\nContent-Length: 0\r\n\r\n");
+    },
+  }, async (request, response) => {
+    try {
+      await handle(request, response);
+    } catch (error) {
       if (response.headersSent || response.destroyed) return;
       const status = error instanceof RequestError ? error.status : 500;
       if (!request.complete) response.setHeader("Connection", "close");
       json(response, status, { error: status === 500 ? "internal_error" : "request_rejected" });
-    });
-  });
-  server.on("connect", (request, socket) => {
-    socket.end(request.url === "/mcp"
-      ? "HTTP/1.1 405 Method Not Allowed\r\nAllow: POST\r\nCache-Control: no-store\r\nReferrer-Policy: no-referrer\r\nX-Content-Type-Options: nosniff\r\nConnection: close\r\nContent-Length: 0\r\n\r\n"
-      : "HTTP/1.1 404 Not Found\r\nConnection: close\r\nContent-Length: 0\r\n\r\n");
+    }
   });
   try {
     server.listen(port, "127.0.0.1");

@@ -86,6 +86,51 @@ can still take effect.
 Review pending deliveries and reconcile any uncertain prior attempts before clearing the setting
 and restarting. Normal startup can process the backlog immediately.
 
+#### Draining platform requests before SQLite maintenance
+
+Keep the automation hold set. Coordinate existing connector sessions, outstanding instructions
+and unclaimed pairing tokens before fencing. A fenced edge refuses new streams, heartbeats,
+results and pairing polls. Established streams can still send heartbeats and check credentials
+until they close normally. A local instruction timeout or stream disconnect does not establish
+that work at the connector host finished.
+
+For host maintenance, use `/etc/ostrom/maintenance` in a persistent root-owned directory
+without group or world write access. All service and CLI processes must see the same directory
+and have search permission there. This check is independent of the caller's environment.
+An absent system directory leaves the per-account check in effect.
+
+For a per-account pause, use the same service account and state directory for the API,
+dashboard, Status MCP and direct CLI calls. The marker is `$XDG_STATE_HOME/ostrom/maintenance` for an absolute
+`XDG_STATE_HOME`, or `~/.local/state/ostrom/maintenance` otherwise. Custom database, socket
+and OAuth paths still use this shared marker. Keep the state directory under the service account's
+control, without group or world write access. Create the chosen marker as an empty file with
+mode 0600. Any entry at either path fences admission, including across process restarts.
+An indeterminate lookup also refuses admission. Removing one marker preserves the other pause.
+
+Each new HTTP or Unix socket request, including requests on existing keep-alive connections,
+receives a generic HTTP 503 with `Cache-Control: no-store`. Direct platform `--db` operations
+and `status-mcp-approve` fail before opening their database. `token create` also refuses to
+issue a token or change the registry. The services do not queue refused
+requests for replay.
+
+After placing the marker, send `SIGUSR2` to each confirmed fence-capable service PID and read
+its private service log. Each enabled listener reports `state: 'fenced'` and its count of running
+handlers. The connector listener also reports streams, pending instructions and unclaimed
+handoffs. Sample until all counts are zero. A client disconnect can precede completion of an
+admitted handler. Reconcile any connector operations whose remote outcomes remain uncertain.
+
+The marker fences request admission. The held collector, service startup, separate trial
+listeners and other jobs or tools can still access storage. For a quiet database interval, stop
+the relevant SQLite owners and prevent their restart after draining. Include the optional held
+collector and the dashboard's owner-log connection. Exclude direct commands already in flight,
+open stdio MCP processes, raw SQLite clients, scripts and timers at the host. Keep Status MCP and
+approval minting quiet through OAuth database copy or replacement. Startup opens and initializes
+the OAuth database even with the marker installed, and restarting Status MCP invalidates
+authorization grants that still live in memory.
+
+Remove the marker only when ready to admit requests. Verify authentication and service health
+afterward, with the automation hold and any independent holds still in place.
+
 #### Restarting with SQLite change capture
 
 During a private comparison keep the pinned SQLite writer and dashboard on
