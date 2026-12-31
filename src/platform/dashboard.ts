@@ -216,7 +216,9 @@ export async function startPlatformDashboard({
       }
     });
     const upstreamClosed = new Promise<void>((resolve) => { upstream.once("close", resolve); });
-    const downstreamClosed = new Promise<void>((resolve) => { outgoing.once("close", resolve); });
+    // An earlier access or body check may have outlived the client connection.
+    const downstreamClosed = outgoing.closed ? Promise.resolve()
+      : new Promise<void>((resolve) => { outgoing.once("close", resolve); });
     upstream.end(body);
     await Promise.all([upstreamClosed, downstreamClosed]);
   }
