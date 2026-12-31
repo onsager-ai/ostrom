@@ -33,6 +33,11 @@ function configPath(file: string, env: NodeJS.ProcessEnv): string {
   return join(isAbsolute(config) ? config : join(homedir(), ".config"), "ostrom", file);
 }
 
+export function platformStateDirectory(env: NodeJS.ProcessEnv): string {
+  const state = env["XDG_STATE_HOME"] ?? "";
+  return join(isAbsolute(state) ? state : join(homedir(), ".local", "state"), "ostrom");
+}
+
 const connectorEnvKeys = [
   "OSTROM_CONNECTOR_SERVER", "OSTROM_CONNECTOR_SERVER_KEY_FINGERPRINT", "OSTROM_T3_TOKEN_PATH", "OSTROM_T3_URL",
   "OSTROM_T3_OAUTH_ORIGIN", "OSTROM_CONNECTOR_HOST_ID", "OSTROM_CONNECTOR_STATE_DIR",

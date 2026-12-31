@@ -41,6 +41,7 @@ import { formatObservationAge, summarizeControlModelHealth } from "./control-mod
 import { isDigestWindow } from "./digest.ts";
 import { evaluatePolicyAndHealth } from "./policy-observer.ts";
 import { dryRunSemonAnalytics } from "./semon-api.ts";
+import { requirePlatformAdmission } from "./maintenance.ts";
 import { createOperatorMcpHandler, runStdioMcp } from "./mcp.ts";
 import { startStatusMcp } from "./status-mcp.ts";
 import { productsPath } from "./product-read-routes.ts";
@@ -1313,7 +1314,7 @@ async function runCli(argv: readonly string[], program: "ostrom" | "ostrom-platf
       if (command === "status-mcp-approve") {
         const ttl = parseNumber(flags.get("--ttl-sec"), "ttl-sec") ?? 600;
         if (!Number.isInteger(ttl) || ttl < 1 || ttl > 600) throw new UsageError("--ttl-sec must be an integer from 1 to 600");
-        const code = mintStatusApproval(stateDir, ttl);
+        const code = mintStatusApproval(stateDir, ttl, env);
         stdout.write(json ? `${JSON.stringify({ code })}\n` : `${code}\n`);
         return 0;
       }
@@ -1325,7 +1326,7 @@ async function runCli(argv: readonly string[], program: "ostrom" | "ostrom-platf
       } catch (error) {
         throw new UsageError((error as Error).message);
       }
-      const server = await startStatusMcp({ publicUrl, socketPath: socket ?? defaultPlatformSocketPath(env), stateDir, port });
+      const server = await startStatusMcp({ publicUrl, socketPath: socket ?? defaultPlatformSocketPath(env), stateDir, port, env });
       try {
         await waitForShutdown(() => {
           stdout.write(json ? `${JSON.stringify({ url: server.url })}\n` : `${server.url}\n`);
@@ -1405,6 +1406,7 @@ async function runCli(argv: readonly string[], program: "ostrom" | "ostrom-platf
       ? remoteHttpTransport(socketPath, env) : undefined;
     const transport = remoteHttp === undefined ? { apiUrl, tokenFile } : { ...remoteHttp };
     if (command === "mcp") {
+      if (db !== undefined) requirePlatformAdmission(env);
       const store = db === undefined ? undefined : PlatformStore.open(db, loadPlatformDisplayConfig(env));
       try {
         const handler = createOperatorMcpHandler({ store, socketPath: socket, local: flags.has("--local"), env, ssh, ...transport });
@@ -1425,6 +1427,7 @@ async function runCli(argv: readonly string[], program: "ostrom" | "ostrom-platf
         stdout.write(`${JSON.stringify(result)}\n`);
         return 0;
       }
+      requirePlatformAdmission(env);
       const auditStore = PlatformStore.open(db, loadPlatformDisplayConfig(env));
       try {
         const result = await dispatchPlatformRequest(auditStore, "POST", path, async () => request, undefined, undefined, { headers, env });
@@ -1458,6 +1461,7 @@ async function runCli(argv: readonly string[], program: "ostrom" | "ostrom-platf
       const sync = async () => {
         if (flags.has("--dry-run")) return dryRunSemonAnalytics(options, fetcher);
         if (db === undefined) return new PlatformApiClient(socketPath, transport).request("POST", "/v1/semon/sync", options, headers);
+        requirePlatformAdmission(env);
         const store = PlatformStore.open(db);
         try {
           const result = await dispatchPlatformRequest(store, "POST", "/v1/semon/sync", async () => options,
@@ -1564,6 +1568,7 @@ async function runCli(argv: readonly string[], program: "ostrom" | "ostrom-platf
       return result.status ?? 1;
     }
 
+    if (db !== undefined) requirePlatformAdmission(env);
     const store = db === undefined ? undefined : PlatformStore.open(db, loadPlatformDisplayConfig(env));
     try {
       const client = new PlatformApiClient(socketPath, transport);

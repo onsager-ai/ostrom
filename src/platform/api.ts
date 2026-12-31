@@ -1,8 +1,8 @@
 import { chmodSync, lstatSync, mkdirSync, writeFileSync } from "node:fs";
-import { createServer, request as httpRequest } from "node:http";
+import { request as httpRequest } from "node:http";
 import { request as httpsRequest } from "node:https";
 import type { IncomingMessage, ServerResponse } from "node:http";
-import { homedir, userInfo } from "node:os";
+import { userInfo } from "node:os";
 import { dirname, isAbsolute, join } from "node:path";
 
 import { syncFeedPublications, syncKirznerAdoption } from "./adoption.ts";
@@ -24,7 +24,7 @@ import {
 import { spendMethodShares } from "./dashboard-spend.ts";
 import { ConnectorError, ConnectorHub, parseConnectorListen, startConnectorEdgeServer } from "./connector-edge.ts";
 import { loadOrCreateServerSigningKey, sha256Hex } from "./connector-protocol.ts";
-import { defaultConnectorT3TokenPath, loadLaneDisplayMetadata, platformAutomationHeld } from "./config.ts";
+import { defaultConnectorT3TokenPath, loadLaneDisplayMetadata, platformAutomationHeld, platformStateDirectory } from "./config.ts";
 import { defaultLocalT3Url, readPrivateConnectorFile } from "./connector-state.ts";
 import { readControlModelHealth, recordControlModelEvaluation } from "./control-model-health.ts";
 import { controlModelWindowMs } from "./control-model-rules.ts";
@@ -51,6 +51,7 @@ import { dispatchM4Route } from "./m4-routes.ts";
 import { M4WritePolicyError, createServerWritePolicyConfig, verifyDecisionOwner, verifyOwnerActor } from "./m4-write-policy.ts";
 import type { M4Dispatch } from "./m4-routes.ts";
 import type { OwnerIdentity } from "./m4-write-policy.ts";
+import { createMaintenanceServer, PlatformMaintenanceError } from "./maintenance.ts";
 import { adoptionFreshness, liveSemonSpendIngestAt, qualityAuditFreshness, readFactoryFreshness, readLiveSemonCompleteness, readSemonFreshness, readSourceFreshness, STALE_THRESHOLD_MS } from "./freshness.ts";
 import { createOwnerLogHandler, isOwnerLogPath } from "./owner-log-api.ts";
 import type { SemonOwnerLogOptions } from "./semon-owner-log-client.ts";
@@ -272,11 +273,6 @@ function decodeAuditTarget(encoded: string): string {
   catch { return encoded; }
 }
 
-function stateDirectory(env: NodeJS.ProcessEnv): string {
-  const state = env["XDG_STATE_HOME"] ?? "";
-  return join(isAbsolute(state) ? state : join(homedir(), ".local", "state"), "ostrom");
-}
-
 async function readOwnerSubPin(path: string): Promise<string> {
   const sub = (await readPrivateConnectorFile(path)).trim();
   if (!sub) throw new Error("Owner subject pin must be non-empty");
@@ -284,12 +280,12 @@ async function readOwnerSubPin(path: string): Promise<string> {
 }
 
 export function defaultPlatformDbPath(env: NodeJS.ProcessEnv = process.env): string {
-  return join(stateDirectory(env), "platform.sqlite");
+  return join(platformStateDirectory(env), "platform.sqlite");
 }
 
 export function defaultPlatformSocketPath(env: NodeJS.ProcessEnv = process.env): string {
   const runtime = env["XDG_RUNTIME_DIR"] ?? "";
-  return join(isAbsolute(runtime) ? join(runtime, "ostrom") : stateDirectory(env), "platform.sock");
+  return join(isAbsolute(runtime) ? join(runtime, "ostrom") : platformStateDirectory(env), "platform.sock");
 }
 
 function objectBody<T extends object>(body: unknown): T {
@@ -1305,6 +1301,7 @@ function sqliteStatus(error: Error): number | undefined {
 export function apiError(error: unknown): PlatformApiError {
   if (error instanceof GroupMessagePolicyError) return new PlatformApiError(403, error.message, error.reason, "Change the target or message kind to match lane messaging policy.");
   if (error instanceof PlatformApiError) return error;
+  if (error instanceof PlatformMaintenanceError) return new PlatformApiError(503, error.message, "platform_unavailable");
   if (error instanceof ConnectorError) return new PlatformApiError(error.status, error.message, error.code);
   if (error instanceof M4WritePolicyError) return new PlatformApiError(403, error.message, error.code);
   if (error instanceof M4AuditWriteError) {
@@ -1351,7 +1348,7 @@ export async function startPlatformApiServer({
   httpListen, httpTokensFile,
   kirznerFetch = fetch, adoptionFeedFetch = fetch, semonFetch = fetch, semonSpendOptions, ownerLogOptions,
   controlModelIntervalMs = process.env["NODE_TEST_CONTEXT"] === undefined ? controlModelWindowMs : 0,
-  ownerSubPinPath = env["OSTROM_M4_OWNER_SUB_FILE"] ?? join(stateDirectory(env), "owner-sub.pin"),
+  ownerSubPinPath = env["OSTROM_M4_OWNER_SUB_FILE"] ?? join(platformStateDirectory(env), "owner-sub.pin"),
 }: {
   store: PlatformStore;
   socketPath: string;
@@ -1478,7 +1475,7 @@ export async function startPlatformApiServer({
   }
   const listener = connectorListen === undefined ? undefined : parseConnectorListen(connectorListen);
   const hub = listener === undefined ? undefined
-    : new ConnectorHub(store, loadOrCreateServerSigningKey(join(stateDirectory(env), "connector")));
+    : new ConnectorHub(store, loadOrCreateServerSigningKey(join(platformStateDirectory(env), "connector")));
   const configuredOwnerSub = env["OSTROM_M4_OWNER_SUB"];
   const useOwnerSubPin = configuredOwnerSub === undefined && externalInboxTrialOwner === undefined;
   let ownerSub = configuredOwnerSub;
@@ -1498,7 +1495,7 @@ export async function startPlatformApiServer({
       : [externalInboxTrialOwner],
   });
   const control = new M4Control(store, new T3OrchestratorAdapter({
-    secretDirectory: join(stateDirectory(env), "t3-host-secrets"),
+    secretDirectory: join(platformStateDirectory(env), "t3-host-secrets"),
     redirectUri: env["OSTROM_M4_OAUTH_REDIRECT_URI"],
     binding: (id, includeInactive) => store.getOrchestratorHostBinding(id, includeInactive),
   }), policy, hub, env["OSTROM_DECISION_OUTBOX_INBOX_ENABLED"] === "1" ? "inbox" : "legacy");
@@ -1571,7 +1568,7 @@ export async function startPlatformApiServer({
   };
   // Warm the bounded tail before serving requests. Later reads process newly appended lines.
   await readouts.readAvailability();
-  const server = createServer(async (request, response) => {
+  const server = createMaintenanceServer({ surface: "api-socket", env }, async (request, response) => {
     try {
       const path = request.url ?? "/";
       const pathname = path.split("?", 1)[0]!;
@@ -1749,7 +1746,7 @@ export async function startPlatformApiServer({
     });
   });
   let telegram: Awaited<ReturnType<typeof startTelegramLoopback>> | undefined;
-  let loopback: ReturnType<typeof createServer> | undefined;
+  let loopback: ReturnType<typeof createMaintenanceServer> | undefined;
   let httpUrl: string | undefined;
   const reloadHttpTokens = () => {
     if (httpTokensFile === undefined) return;
@@ -1768,7 +1765,7 @@ export async function startPlatformApiServer({
   };
   try {
     if (httpAddress !== undefined) {
-      const httpServer = createServer(async (request, response) => {
+      const httpServer = createMaintenanceServer({ surface: "api-http", env }, async (request, response) => {
         try {
           const token = authenticateHttpToken(httpTokens, request.headersDistinct.authorization);
           if (token === undefined) {
@@ -1812,7 +1809,7 @@ export async function startPlatformApiServer({
     }
     if (telegramLoopback !== undefined) telegram = await startTelegramLoopback(store, telegramLoopback);
     const connector = listener === undefined || hub === undefined ? undefined
-      : await startConnectorEdgeServer({ ...listener, store, hub, allowedHosts: connectorHost?.split(",") ?? [] });
+      : await startConnectorEdgeServer({ ...listener, store, hub, env, allowedHosts: connectorHost?.split(",") ?? [] });
     startOutbox();
     startInboxRouter();
     let pendingEvaluation: Promise<void> | undefined;

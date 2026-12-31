@@ -4,6 +4,7 @@ import { dirname, join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 
 import { defaultPlatformDbPath } from "./api.ts";
+import { requirePlatformAdmission } from "./maintenance.ts";
 
 const scope = "status:read";
 const tokenTtl = 7 * 86_400;
@@ -64,10 +65,11 @@ function openState(stateDir: string): DatabaseSync {
   }
 }
 
-export function mintStatusApproval(stateDir: string, ttlSec = 600): string {
+export function mintStatusApproval(stateDir: string, ttlSec = 600, env = process.env): string {
   if (!Number.isInteger(ttlSec) || ttlSec < 1 || ttlSec > 600) {
     throw new Error("--ttl-sec must be an integer from 1 to 600");
   }
+  requirePlatformAdmission(env);
   const code = secret();
   const db = openState(stateDir);
   try {

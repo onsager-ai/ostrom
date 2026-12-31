@@ -7,6 +7,7 @@ import {
 } from "./capabilities.ts";
 import type { Capability, JsonSchema } from "./capabilities.ts";
 import { remoteTransport } from "./cli-transport.ts";
+import { requirePlatformAdmission } from "./maintenance.ts";
 import type { SshRunner } from "./cli-transport.ts";
 import type { PlatformStore } from "./store.ts";
 
@@ -193,6 +194,7 @@ export function createOperatorMcpHandler({
             try { return JSON.parse(response.stdout) as unknown; }
             catch { throw new PlatformApiError(502, "Remote Ostrom MCP returned invalid JSON", "upstream_error"); }
           }
+          if (store !== undefined) requirePlatformAdmission(env);
           const { method, path, body } = operatorRequest(entry, args);
           const data = store === undefined ? await client.request(method, path, body, headers)
             : (await dispatchPlatformRequest(store, method, path, async () => body, undefined, undefined, { headers, env })).body;

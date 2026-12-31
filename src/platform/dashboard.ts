@@ -2,10 +2,11 @@ import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
 import { closeSync, constants, fstatSync, lstatSync, openSync, readFileSync } from "node:fs";
 import type { Stats } from "node:fs";
 import { readFile } from "node:fs/promises";
-import { createServer, request } from "node:http";
+import { request } from "node:http";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { isIP } from "node:net";
 import { performance } from "node:perf_hooks";
+import type { Duplex } from "node:stream";
 import { createGzip, gzipSync } from "node:zlib";
 import { dirname, join, resolve } from "node:path";
 
@@ -16,6 +17,7 @@ import {
   hayekAssertionHeader, hayekDecisionActionAllowed, hayekDeepRequestPath, hayekDeepRequestsPath, hayekPrefix,
   hayekRequestIdHeader, hayekRouteMethod, hayekServiceAssertionHeader, hayekServiceIdentity, hayekWriteBodyLimit,
 } from "./hayek-routes.ts";
+import { createMaintenanceServer } from "./maintenance.ts";
 import { dashboardOriginHeader, decisionRequestOrigin, isM4DecisionWritePath, isM4WriteRoute, isOwnerDecisionWrite } from "./m4-control.ts";
 import { createOwnerLogHandler, isOwnerLogPath, ownerLogError } from "./owner-log-api.ts";
 import type { SemonOwnerLogOptions } from "./semon-owner-log-client.ts";
@@ -137,7 +139,7 @@ export async function startPlatformDashboard({
   let authority = "";
   const trusted = (host: string | undefined, origin: string | undefined) =>
     host === (publicOrigin?.host ?? authority) && (origin === undefined || origin === (publicOrigin?.origin ?? `http://${authority}`));
-  function proxy(outgoing: ServerResponse, path: string, gzip: boolean, options: {
+  async function proxy(outgoing: ServerResponse, path: string, gzip: boolean, options: {
     body?: string;
     assertion?: string | undefined;
     decisionOrigin?: string | undefined;
@@ -213,7 +215,10 @@ export async function startPlatformDashboard({
         upstream.destroy();
       }
     });
+    const upstreamClosed = new Promise<void>((resolve) => { upstream.once("close", resolve); });
+    const downstreamClosed = new Promise<void>((resolve) => { outgoing.once("close", resolve); });
     upstream.end(body);
+    await Promise.all([upstreamClosed, downstreamClosed]);
   }
   let ownerLogStore: PlatformStore | undefined;
   // Keep verified browser requests off the operator socket so it cannot accept private calls.
@@ -223,7 +228,17 @@ export async function startPlatformDashboard({
     ownerLogStore = PlatformStore.open(ownerLogDbPath);
     return ownerLogStore;
   });
-  const server = createServer(async (incoming, outgoing) => {
+  // Node delivers CONNECT outside the ordinary request handler.
+  function rejectConnect(_incoming: IncomingMessage, socket: Duplex) {
+    if (readOnly) {
+      socket.end("HTTP/1.1 403 Forbidden\r\nX-Robots-Tag: noindex, nofollow\r\nCache-Control: no-store\r\nConnection: close\r\nContent-Length: 17\r\n\r\nRead-only preview");
+      return;
+    }
+    socket.end("HTTP/1.1 405 Method Not Allowed\r\nAllow: GET\r\nCache-Control: no-store\r\nReferrer-Policy: no-referrer\r\nConnection: close\r\nContent-Length: 0\r\n\r\n");
+  }
+  const server = createMaintenanceServer({
+    surface: "dashboard", env: ownerLogOptions.env ?? process.env, onConnect: rejectConnect,
+  }, async (incoming, outgoing) => {
     outgoing.setHeader("Cache-Control", "no-store");
     outgoing.setHeader("Referrer-Policy", "no-referrer");
     outgoing.setHeader("X-Content-Type-Options", "nosniff");
@@ -467,18 +482,10 @@ export async function startPlatformDashboard({
     const snapshot = pathname === "/v1/roster/snapshot";
     const forwardAccess = snapshot || pathname === "/v1/dashboard" || pathname === recentPath
       || pathname === "/v1/health/summary" || pathname.startsWith("/v1/m4/");
-    proxy(outgoing, snapshot ? pathname : path, gzip, {
+    return proxy(outgoing, snapshot ? pathname : path, gzip, {
       assertion: forwardAccess && assertions?.length === 1 ? assertions[0] : undefined,
       ifNoneMatch: snapshot ? incoming.headersDistinct["if-none-match"]?.join(",") : undefined,
     });
-  });
-  // Node delivers CONNECT outside the ordinary request handler.
-  server.on("connect", (_incoming, socket) => {
-    if (readOnly) {
-      socket.end("HTTP/1.1 403 Forbidden\r\nX-Robots-Tag: noindex, nofollow\r\nCache-Control: no-store\r\nConnection: close\r\nContent-Length: 17\r\n\r\nRead-only preview");
-      return;
-    }
-    socket.end("HTTP/1.1 405 Method Not Allowed\r\nAllow: GET\r\nCache-Control: no-store\r\nReferrer-Policy: no-referrer\r\nConnection: close\r\nContent-Length: 0\r\n\r\n");
   });
   server.once("close", () => ownerLogStore?.close());
   await new Promise<void>((resolve, reject) => {

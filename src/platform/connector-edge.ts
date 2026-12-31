@@ -1,5 +1,4 @@
 import { randomBytes, randomInt, randomUUID, timingSafeEqual } from "node:crypto";
-import { createServer } from "node:http";
 import type { IncomingMessage, ServerResponse } from "node:http";
 
 import {
@@ -7,6 +6,7 @@ import {
   NonceReplayCache, computeKeyFingerprint, sha256Hex, signInstructionEnvelope, verifyPopRequest,
 } from "./connector-protocol.ts";
 import type { ConnectorKeypair, ConnectorResult, InstructionEnvelope } from "./connector-protocol.ts";
+import { createMaintenanceServer } from "./maintenance.ts";
 import { orchestratorKinds } from "./orchestrator-adapter.ts";
 import type { PlatformStore } from "./store.ts";
 
@@ -66,6 +66,10 @@ export class ConnectorHub {
     this.store = store;
     this.keys = keys;
     this.clock = now;
+  }
+
+  drainCounts() {
+    return { streams: this.streams.size, pendingInstructions: this.pending.size, handoffs: this.handoffs.size };
   }
 
   now(): number {
@@ -262,13 +266,14 @@ export function parseConnectorListen(value: string): { host: string; port: numbe
 }
 
 export async function startConnectorEdgeServer({
-  host, port, store, hub, allowedHosts = [], heartbeatMs = CONNECTOR_SSE_HEARTBEAT_MS, now = () => hub.now(),
+  host, port, store, hub, allowedHosts = [], env = process.env, heartbeatMs = CONNECTOR_SSE_HEARTBEAT_MS, now = () => hub.now(),
 }: {
   host: string;
   port: number;
   store: PlatformStore;
   hub: ConnectorHub;
   allowedHosts?: readonly string[];
+  env?: NodeJS.ProcessEnv;
   heartbeatMs?: number;
   now?: () => number;
 }): Promise<{ port: number; close(): Promise<void> }> {
@@ -305,7 +310,9 @@ export async function startConnectorEdgeServer({
   }
 
   // Handle missing Host here so it receives the same response as any other disallowed Host.
-  const server = createServer({ requireHostHeader: false }, async (request, response) => {
+  const server = createMaintenanceServer({
+    surface: "connector", env, http: { requireHostHeader: false }, drainCounts: () => hub.drainCounts(),
+  }, async (request, response) => {
     try {
       if (request.headersDistinct["origin"] !== undefined) {
         throw new ConnectorError(403, "cross_origin_forbidden", "connector requests cannot include Origin");
