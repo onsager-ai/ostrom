@@ -1,4 +1,4 @@
-import { lstatSync } from "node:fs";
+import fs from "node:fs";
 import { createServer } from "node:http";
 import type { IncomingMessage, ServerOptions, ServerResponse } from "node:http";
 import { join } from "node:path";
@@ -6,18 +6,25 @@ import type { Duplex } from "node:stream";
 
 import { platformStateDirectory } from "./config.ts";
 
-export function maintenanceState(env: NodeJS.ProcessEnv = process.env): "open" | "fenced" | "indeterminate" {
+type MaintenanceState = "open" | "fenced" | "indeterminate";
+
+function markerState(directory: string, owner: number | undefined): MaintenanceState {
   try {
-    const directory = platformStateDirectory(env);
-    const parent = lstatSync(directory, { throwIfNoEntry: false });
+    const parent = fs.lstatSync(directory, { throwIfNoEntry: false });
     if (parent === undefined) return "open";
-    if (!parent.isDirectory() || parent.uid !== process.geteuid?.() || (parent.mode & 0o022) !== 0) {
+    if (!parent.isDirectory() || parent.uid !== owner || (parent.mode & 0o022) !== 0) {
       return "indeterminate";
     }
-    return lstatSync(join(directory, "maintenance"), { throwIfNoEntry: false }) === undefined ? "open" : "fenced";
+    return fs.lstatSync(join(directory, "maintenance"), { throwIfNoEntry: false }) === undefined ? "open" : "fenced";
   } catch {
     return "indeterminate";
   }
+}
+
+export function maintenanceState(env: NodeJS.ProcessEnv = process.env): MaintenanceState {
+  // The system operator's pause must survive a different service or CLI state directory.
+  const system = markerState("/etc/ostrom", 0);
+  return system === "open" ? markerState(platformStateDirectory(env), process.geteuid?.()) : system;
 }
 
 export class PlatformMaintenanceError extends Error {

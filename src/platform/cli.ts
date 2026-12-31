@@ -1211,6 +1211,7 @@ async function runCli(argv: readonly string[], program: "ostrom" | "ostrom-platf
 
     if (command === "token create") {
       if (db !== undefined || socket !== undefined) throw new UsageError("token create does not use --db or --socket");
+      requirePlatformAdmission(env);
       const { required, optional } = flagReaders(flags);
       const csv = (name: string) => optional(name)?.split(",");
       const result = createHttpToken(resolve(required("tokens-file")), required("id"), required("scopes"), {

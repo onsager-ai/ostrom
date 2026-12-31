@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { once } from "node:events";
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs";
+import fs, { chmodSync, existsSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs";
 import { Agent, request } from "node:http";
 import type { RequestOptions } from "node:http";
 import { tmpdir } from "node:os";
@@ -15,6 +15,7 @@ import { runPlatformCli } from "./cli.ts";
 import { startPlatformDashboard } from "./dashboard.ts";
 import { createHttpToken } from "./http-tokens.ts";
 import { maintenanceState } from "./maintenance.ts";
+import { runOstromCli } from "./ostrom-cli.ts";
 import { semonFixtureToken, semonFixtureUrl } from "./semon-api.fixture.ts";
 import { PlatformStore } from "./store.ts";
 
@@ -172,6 +173,36 @@ test("a disconnected client stays counted until its admitted handler completes",
     if (typeof record === "object" && record !== null && "handlers" in record && record.handlers === 0) break;
   }
   assert.deepEqual(sample(), { ...expected, handlers: 0 });
+});
+
+test("system maintenance covers alternate state directories and token registry writes", async (t) => {
+  const { root, env, fence } = fixture();
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const stat = fs.lstatSync;
+  const parent = { uid: 0, mode: 0o750, isDirectory: () => true };
+  let paused = true;
+  t.mock.method(fs, "lstatSync", (path: string, options: fs.StatOptions) => {
+    if (path === "/etc/ostrom") return parent;
+    if (path === "/etc/ostrom/maintenance") return paused ? {} : undefined;
+    return stat(path, options);
+  });
+  const other = { XDG_STATE_HOME: join(root, "elsewhere") };
+  assert.equal(maintenanceState(env), "fenced");
+  assert.equal(maintenanceState(other), "fenced");
+  const file = join(root, "registry.json");
+  let stdout = "";
+  const code = await runOstromCli(["token", "create", "--tokens-file", file, "--id", "fixture", "--scopes", "read"], {
+    env: other, stdout: { write(chunk) { stdout += chunk; } }, stderr: { write() {} },
+  });
+  assert.equal(code, 1);
+  assert.equal(stdout, "");
+  assert.equal(existsSync(file), false);
+  fence();
+  paused = false;
+  assert.equal(maintenanceState(env), "fenced");
+  assert.equal(maintenanceState(other), "open");
+  parent.uid = 42;
+  assert.equal(maintenanceState(other), "indeterminate");
 });
 
 test("marker lookup fails closed for an unprotected directory and a dangling marker", (t) => {

@@ -94,17 +94,23 @@ results and pairing polls. Established streams can still send heartbeats and che
 until they close normally. A local instruction timeout or stream disconnect does not establish
 that work at the connector host finished.
 
-Use the same service account and state directory for the API, dashboard, Status MCP and direct
-CLI calls. The marker is `$XDG_STATE_HOME/ostrom/maintenance` for an absolute
+For host maintenance, use `/etc/ostrom/maintenance` in a persistent root-owned directory
+without group or world write access. All service and CLI processes must see the same directory
+and have search permission there. This check is independent of the caller's environment.
+An absent system directory leaves the per-account check in effect.
+
+For a per-account pause, use the same service account and state directory for the API,
+dashboard, Status MCP and direct CLI calls. The marker is `$XDG_STATE_HOME/ostrom/maintenance` for an absolute
 `XDG_STATE_HOME`, or `~/.local/state/ostrom/maintenance` otherwise. Custom database, socket
 and OAuth paths still use this shared marker. Keep the state directory under the service account's
-control, without group or world write access. Create an empty file there with mode 0600.
-Any entry at that path fences admission. An indeterminate lookup also refuses admission.
-The marker persists across process restarts.
+control, without group or world write access. Create the chosen marker as an empty file with
+mode 0600. Any entry at either path fences admission, including across process restarts.
+An indeterminate lookup also refuses admission. Removing one marker preserves the other pause.
 
 Each new HTTP or Unix socket request, including requests on existing keep-alive connections,
 receives a generic HTTP 503 with `Cache-Control: no-store`. Direct platform `--db` operations
-and `status-mcp-approve` fail before opening their database. The services do not queue refused
+and `status-mcp-approve` fail before opening their database. `token create` also refuses to
+issue a token or change the registry. The services do not queue refused
 requests for replay.
 
 After placing the marker, send `SIGUSR2` to each confirmed fence-capable service PID and read
